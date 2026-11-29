@@ -197,4 +197,26 @@ describe('scoreArchitecturalPlan — Honest 5-Pillar Architectural Quality Ratin
     expect(scorecard.issues).toHaveLength(0);
     expect(scorecard.strengths.length).toBeGreaterThan(0);
   });
+
+  it('deducts points and blocks 90+ score if even a single bathroom has aspectRatio > 1.9 or maxDim > 3200mm', () => {
+    const bld = makeClean2BhkBuilding();
+    const fl = bld.floors[0]!;
+    const mutatedBuilding = {
+      ...bld,
+      floors: [
+        {
+          ...fl,
+          rooms: fl.rooms.map((r) =>
+            r.id === 'r-bath1'
+              ? { ...r, width: 4800, height: 1400 } // aspectRatio 3.43 > 1.9 and maxDim 4800 > 3200
+              : r
+          ),
+        },
+        ...bld.floors.slice(1),
+      ],
+    };
+    const scorecard = scoreFromConstraintEngine(mutatedBuilding);
+    expect(scorecard.totalScore).toBeLessThan(90);
+    expect(scorecard.issues.some(i => i.includes('Bathroom proportion violation'))).toBe(true);
+  });
 });

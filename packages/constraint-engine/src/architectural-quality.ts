@@ -328,8 +328,28 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   if (efficiencyRatio >= 0.9 && junkHalls.length === 0) {
     strengths.push(`${Math.round(efficiencyRatio * 100)}% space efficiency with compact circulation`);
   }
-  const propScore = Math.max(0, Math.min(20, propSubPts + effSubPts));
-  propDetails.push(`Proportions ${propSubPts}/10 · Space efficiency ${Math.round(efficiencyRatio * 100)}% (${effSubPts}/10)`);
+  const wetRooms = floor.rooms.filter(
+    r => r.type === RoomType.Bathroom && (r.unitId || unitGroups[0]?.id === 'house_main'),
+  );
+  let badBathrooms = 0;
+  for (const bath of wetRooms) {
+    const shortDim = Math.min(bath.width, bath.height);
+    const longDim = Math.max(bath.width, bath.height);
+    const ratio = shortDim > 0 ? longDim / shortDim : 99;
+    if (ratio > 1.9 || longDim > 3200 || shortDim < 1200) {
+      badBathrooms += 1;
+      issues.push(
+        `Bathroom proportion violation in "${bath.name}" (${Math.round(bath.width)}x${Math.round(bath.height)}mm, ${ratio.toFixed(2)}:1).`,
+      );
+    }
+  }
+  const bathPropPenalty = badBathrooms > 0 ? Math.min(16, 8 + badBathrooms * 4) : 0;
+  const propScore = Math.max(0, Math.min(20, propSubPts + effSubPts - bathPropPenalty));
+  propDetails.push(
+    badBathrooms > 0
+      ? `Proportions ${propSubPts}/10 · Space efficiency ${Math.round(efficiencyRatio * 100)}% (${effSubPts}/10) · Bath proportion penalty -${bathPropPenalty}`
+      : `Proportions ${propSubPts}/10 · Space efficiency ${Math.round(efficiencyRatio * 100)}% (${effSubPts}/10)`,
+  );
 
   // ─── 3. Daylight, Cross-Ventilation & Wet Ducts (20 pts) ──────────────────
   const ventDetails: string[] = [];
@@ -347,9 +367,6 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   const daylightPts =
     habitableRooms.length > 0 ? Math.round((ventilatedHabitable / habitableRooms.length) * 12) : 0;
 
-  const wetRooms = floor.rooms.filter(
-    r => r.type === RoomType.Bathroom && (r.unitId || unitGroups[0]?.id === 'house_main'),
-  );
   let ventilatedWet = 0;
   for (const bath of wetRooms) {
     const extWet = isOnBoundaryOrOts(bath, ext, otsAndShafts);
@@ -445,6 +462,13 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
       }
       for (let j = i + 1; j < nonRug.length; j++) {
         const b = nonRug[j]!;
+        if (
+          rm?.type === RoomType.Kitchen &&
+          ((a.type === 'counter' && ['stove', 'sink', 'oven'].includes(b.type)) ||
+            (b.type === 'counter' && ['stove', 'sink', 'oven'].includes(a.type)))
+        ) {
+          continue;
+        }
         if (a.xMm + 20 < b.xMm + b.widthMm && a.xMm + a.widthMm > b.xMm + 20 && a.yMm + 20 < b.yMm + b.depthMm && a.yMm + a.depthMm > b.yMm + 20) {
           itemOverlaps++;
         }
@@ -460,8 +484,9 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   const furnScore = Math.max(0, Math.min(15, coveragePts + alignPts));
   furnDetails.push(`${floorFurn.length} fixtures across ${furnishedCount}/${furnishableRooms.length} rooms, ${itemOverlaps} overlaps`);
 
-  // Aggregate final honest score (extra penalty applies when fatal junk-hall or bedroom-entry defects exist)
-  const rawTotal = spatialScore + propScore + ventScore + codeScore + furnScore - (spatialHardPenalty >= 15 ? 8 : 0);
+  // Aggregate final honest score (extra penalty applies when fatal junk-hall, bedroom-entry, or tunnel-bath defects exist)
+  const rawTotalBase = spatialScore + propScore + ventScore + codeScore + furnScore - (spatialHardPenalty >= 15 ? 8 : 0);
+  const rawTotal = badBathrooms > 0 ? Math.min(88, rawTotalBase) : rawTotalBase;
   const totalScore = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
   const pillars: ArchitecturalQualityPillar[] = [

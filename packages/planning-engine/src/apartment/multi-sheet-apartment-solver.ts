@@ -1421,18 +1421,21 @@ export function solveTypicalFloorSheet(
     unitId?: string,
   ) => {
     const rType = (r.type === 'common_toilet' ? RoomType.Bathroom : r.type ?? defaultType) as RoomType;
+    const isServiceShaft = rType === RoomType.ServiceShaft;
+    const resolvedUnitId = isServiceShaft ? undefined : unitId;
+    const extraTags = isServiceShaft && unitId ? ['shaft:plumbing', 'shaft:interflat'] : [];
     rooms.push(
       createBoxRoom({
         id: `apt-room:${r.id}`,
-        architecturalRole: r.architecturalRole,
+        architecturalRole: r.architecturalRole ?? (isServiceShaft ? 'SERVICE_SHAFT' : undefined),
         name: r.name,
         type: rType,
-        spaceUse: rType === RoomType.Balcony ? 'OUTDOOR' : unitId ? 'UNIT' : rType === RoomType.ServiceShaft ? 'SERVICE' : (rType === RoomType.Lift || rType === RoomType.Staircase) ? 'CORE' : 'COMMON',
+        spaceUse: isServiceShaft ? 'SERVICE' : rType === RoomType.Balcony ? 'OUTDOOR' : resolvedUnitId ? 'UNIT' : (rType === RoomType.Lift || rType === RoomType.Staircase) ? 'CORE' : 'COMMON',
         planningZone: r.planningZone,
         box: { x: r.rect.x, y: r.rect.y, w: r.rect.width, h: r.rect.height },
         floorId,
-        unitId,
-        tags: [`apt-room:${r.id}`, ...(r.tags ?? [])],
+        unitId: resolvedUnitId,
+        tags: [`apt-room:${r.id}`, ...extraTags, ...(r.tags ?? [])],
       }),
     );
   };

@@ -91,14 +91,12 @@ export function furnishRoom(
   const rw = room.width;
   const rh = room.height;
   const rName = (room.name || '').toUpperCase();
-  // A bedroom/kitchen name in a balcony or passage label describes its host, not its use.
-  // Keep outdoor spaces and circulation corridors/passages free of indoor fixtures.
+  // Keep utility yards and circulation corridors/passages free of indoor fixtures.
   if (
-    room.type === RoomType.Balcony ||
     room.type === RoomType.Utility ||
     room.type === RoomType.Corridor ||
     room.type === RoomType.Foyer ||
-    /BALCONY|SIT[ -]?OUT|TERRACE|PASSAGE|CORRIDOR|FOYER|VESTIBULE|LOBBY|AISLE/.test(rName)
+    /UTILITY|PASSAGE|CORRIDOR|FOYER|VESTIBULE|LOBBY|AISLE/.test(rName)
   ) {
     return items;
   }
@@ -150,6 +148,27 @@ export function furnishRoom(
 
     // Check door collision
     if (!force && collidesWithDoorClearance({ x: clampedX, y: clampedY, w, h: d }, doorBoxes)) {
+      return;
+    }
+
+    // Check pairwise collision with already-placed items in this room
+    // (Kitchen stove/sink/oven intentionally mount onto the kitchen counter).
+    const allowOnCounter =
+      (type === 'stove' || type === 'sink' || type === 'oven') &&
+      room.type === RoomType.Kitchen;
+    const collidesWithPlaced = items.some(existing => {
+      if (existing.roomId !== room.id) return false;
+      if (allowOnCounter && existing.type === 'counter') return false;
+      const ew = existing.widthMm;
+      const ed = existing.depthMm;
+      return (
+        clampedX + 25 < existing.xMm + ew &&
+        clampedX + w > existing.xMm + 25 &&
+        clampedY + 25 < existing.yMm + ed &&
+        clampedY + d > existing.yMm + 25
+      );
+    });
+    if (collidesWithPlaced) {
       return;
     }
 
@@ -495,19 +514,40 @@ export function furnishRoom(
     rName.includes('TOILET') ||
     rName.includes('WC')
   ) {
-    // WC fixture against wet wall (try North, South, West, East, both left and right sides)
+    // WC fixture against wet wall (try North, South, West, East, both vertical and rotated orientations)
     const wcCandidates = [
-      { x: rx + 200, y: ry + 200, w: 400, d: 700, wall: 'NORTH' as const },
-      { x: rx + rw - 600, y: ry + 200, w: 400, d: 700, wall: 'NORTH' as const },
-      { x: rx + 200, y: ry + rh - 900, w: 400, d: 700, wall: 'SOUTH' as const },
-      { x: rx + rw - 600, y: ry + rh - 900, w: 400, d: 700, wall: 'SOUTH' as const },
-      { x: rx + 200, y: ry + (rh - 700) / 2, w: 400, d: 700, wall: 'WEST' as const },
-      { x: rx + rw - 600, y: ry + (rh - 700) / 2, w: 400, d: 700, wall: 'EAST' as const },
+      { x: rx + 200, y: ry + 200, w: 400, d: 700, rot: 0 as const, wall: 'NORTH' as const },
+      { x: rx + rw - 600, y: ry + 200, w: 400, d: 700, rot: 0 as const, wall: 'NORTH' as const },
+      { x: rx + 200, y: ry + rh - 900, w: 400, d: 700, rot: 0 as const, wall: 'SOUTH' as const },
+      { x: rx + rw - 600, y: ry + rh - 900, w: 400, d: 700, rot: 0 as const, wall: 'SOUTH' as const },
+      { x: rx + 200, y: ry + (rh - 700) / 2, w: 400, d: 700, rot: 0 as const, wall: 'WEST' as const },
+      { x: rx + rw - 600, y: ry + (rh - 700) / 2, w: 400, d: 700, rot: 0 as const, wall: 'EAST' as const },
+      { x: rx + 180, y: ry + 180, w: 650, d: 400, rot: 90 as const, wall: 'WEST' as const },
+      { x: rx + rw - 830, y: ry + 180, w: 650, d: 400, rot: 270 as const, wall: 'EAST' as const },
+      { x: rx + 180, y: ry + rh - 580, w: 650, d: 400, rot: 90 as const, wall: 'WEST' as const },
+      { x: rx + rw - 830, y: ry + rh - 580, w: 650, d: 400, rot: 270 as const, wall: 'EAST' as const },
+      { x: rx + 180, y: ry + 180, w: 400, d: 620, rot: 0 as const, wall: 'NORTH' as const },
+      { x: rx + rw - 580, y: ry + 180, w: 400, d: 620, rot: 0 as const, wall: 'NORTH' as const },
+      { x: rx + 180, y: ry + rh - 800, w: 400, d: 620, rot: 180 as const, wall: 'SOUTH' as const },
+      { x: rx + rw - 580, y: ry + rh - 800, w: 400, d: 620, rot: 180 as const, wall: 'SOUTH' as const },
     ];
     for (const wc of wcCandidates) {
       if (rw >= wc.w + 100 && rh >= wc.d + 100) {
         const init = items.length;
-        addItem('toilet', wc.x, wc.y, wc.w, wc.d, 0, wc.wall);
+        addItem('toilet', wc.x, wc.y, wc.w, wc.d, wc.rot, wc.wall);
+        if (items.length > init) break;
+      }
+    }
+    if (!items.some(i => i.roomId === room.id && i.type === 'toilet')) {
+      const roomDoors = floor.doors.filter(d => d.connectsRooms?.includes(room.id) || (d as any).adjacentRoomId === room.id);
+      for (const wc of wcCandidates) {
+        if (rw < wc.w + 100 || rh < wc.d + 100) continue;
+        const cx = Math.max(innerMinX, Math.min(innerMaxX - wc.w, wc.x)) + wc.w / 2;
+        const cy = Math.max(innerMinY, Math.min(innerMaxY - wc.d, wc.y)) + wc.d / 2;
+        const clearsDoors = roomDoors.every(d => Math.hypot(cx - d.position.x, cy - d.position.y) > (d.width || 750) * 0.45);
+        if (!clearsDoors) continue;
+        const init = items.length;
+        addItem('toilet', wc.x, wc.y, wc.w, wc.d, wc.rot, wc.wall, true);
         if (items.length > init) break;
       }
     }
@@ -519,11 +559,24 @@ export function furnishRoom(
       { x: rx + rw - 700, y: ry + 200, w: 500, d: 400, wall: 'NORTH' as const },
       { x: rx + rw - 700, y: ry + rh - 600, w: 500, d: 400, wall: 'SOUTH' as const },
       { x: rx + rw - 600, y: ry + (rh - 400) / 2, w: 500, d: 400, wall: 'EAST' as const },
+      { x: rx + rw - 580, y: ry + 180, w: 400, d: 320, wall: 'NORTH' as const },
+      { x: rx + 180, y: ry + 180, w: 400, d: 320, wall: 'NORTH' as const },
+      { x: rx + rw - 580, y: ry + rh - 500, w: 400, d: 320, wall: 'SOUTH' as const },
+      { x: rx + 180, y: ry + rh - 500, w: 400, d: 320, wall: 'SOUTH' as const },
+      { x: rx + 180, y: ry + rh - 580, w: 320, d: 400, wall: 'WEST' as const },
+      { x: rx + rw - 500, y: ry + rh - 580, w: 320, d: 400, wall: 'EAST' as const },
     ];
     for (const sc of sinkCandidates) {
       if (rw >= sc.w + 100 && rh >= sc.d + 100) {
         const init = items.length;
         addItem('sink', sc.x, sc.y, sc.w, sc.d, 0, sc.wall);
+        if (items.length > init) break;
+      }
+    }
+    if (!items.some(i => i.roomId === room.id && i.type === 'sink')) {
+      for (const sc of sinkCandidates.slice(5)) {
+        const init = items.length;
+        addItem('sink', sc.x, sc.y, sc.w, sc.d, 0, sc.wall, true);
         if (items.length > init) break;
       }
     }
@@ -552,6 +605,14 @@ export function furnishRoom(
         { x: rx + 150, y: ry + rh - 850, w: 800, d: 800, wall: 'SOUTH' as const },
         { x: rx + rw - 850, y: ry + 150, w: 800, d: 800, wall: 'NORTH' as const },
         { x: rx + 150, y: ry + 150, w: 800, d: 800, wall: 'NORTH' as const },
+        { x: rx + rw - 820, y: ry + rh - 820, w: 700, d: 700, wall: 'SOUTH' as const },
+        { x: rx + 120, y: ry + rh - 820, w: 700, d: 700, wall: 'SOUTH' as const },
+        { x: rx + rw - 820, y: ry + 120, w: 700, d: 700, wall: 'NORTH' as const },
+        { x: rx + 120, y: ry + 120, w: 700, d: 700, wall: 'NORTH' as const },
+        { x: rx + rw - 760, y: ry + rh - 760, w: 640, d: 640, wall: 'SOUTH' as const },
+        { x: rx + 120, y: ry + rh - 760, w: 640, d: 640, wall: 'SOUTH' as const },
+        { x: rx + rw - 760, y: ry + 120, w: 640, d: 640, wall: 'NORTH' as const },
+        { x: rx + 120, y: ry + 120, w: 640, d: 640, wall: 'NORTH' as const },
       ];
       for (const sh of showerCandidates) {
         if (rw >= sh.w + 100 && rh >= sh.d + 100) {
@@ -561,9 +622,53 @@ export function furnishRoom(
         }
       }
       if (!items.some(i => i.roomId === room.id && (i.type === 'shower' || i.type === 'bathtub'))) {
-        const shX = Math.max(innerMinX, innerMaxX - 800);
-        const shY = Math.max(innerMinY, innerMaxY - 800);
-        addItem('shower', shX, shY, 800, 800, 0, 'SOUTH', true);
+        for (const shDim of [750, 680, 600]) {
+          for (const [shX, shY] of [
+            [Math.max(innerMinX, innerMaxX - shDim), Math.max(innerMinY, innerMaxY - shDim)],
+            [innerMinX, Math.max(innerMinY, innerMaxY - shDim)],
+            [Math.max(innerMinX, innerMaxX - shDim), innerMinY],
+            [innerMinX, innerMinY],
+          ] as const) {
+            const init = items.length;
+            addItem('shower', shX, shY, shDim, shDim, 0, 'SOUTH', true);
+            if (items.length > init) break;
+          }
+          if (items.some(i => i.roomId === room.id && (i.type === 'shower' || i.type === 'bathtub'))) break;
+        }
+      }
+    }
+  }
+
+  // ─── 5b. Balconies & Verandahs (Outdoor Bistro Table + Patio Chairs) ───────
+  else if (room.type === RoomType.Balcony || rName.includes('BALCONY') || rName.includes('VERANDAH')) {
+    const tblW = Math.min(680, Math.max(480, Math.min(rw, rh) - 420));
+    if (rw >= 1150 && rh >= 1150 && tblW >= 480) {
+      const tx = rx + (rw - tblW) / 2;
+      const ty = ry + (rh - tblW) / 2;
+      const before = items.length;
+      addItem('table', tx, ty, tblW, tblW, 0, 'CENTER');
+      if (items.length > before) {
+        if (rw >= rh) {
+          addItem('chair', tx - 540, ry + (rh - 500) / 2, 500, 500, 90, 'CENTER');
+          addItem('chair', tx + tblW + 40, ry + (rh - 500) / 2, 500, 500, 270, 'CENTER');
+        } else {
+          addItem('chair', rx + (rw - 500) / 2, ty - 540, 500, 500, 0, 'CENTER');
+          addItem('chair', rx + (rw - 500) / 2, ty + tblW + 40, 500, 500, 180, 'CENTER');
+        }
+      }
+    }
+  }
+
+  // ─── 5c. Walk-in Wardrobe / Dressing / Linen Store ─────────────────────────
+  else if (room.type === RoomType.Storage || room.type === RoomType.Dressing) {
+    const innerW = innerMaxX - innerMinX;
+    const innerH = innerMaxY - innerMinY;
+    if (innerW >= 700 && innerH >= 550) {
+      const wLen = Math.min(1400, innerW);
+      addItem('wardrobe', rx + (rw - wLen) / 2, innerMinY, wLen, 520, 0, 'NORTH');
+      if (!items.some(i => i.roomId === room.id)) {
+        const dLen = Math.min(1400, innerH);
+        addItem('wardrobe', innerMinX, ry + (rh - dLen) / 2, 520, dLen, 90, 'WEST');
       }
     }
   }

@@ -52,9 +52,18 @@ export const authService = {
     return () => listeners.delete(listener);
   },
 
+  getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+    const token = this.getSession()?.token;
+    return {
+      ...extra,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  },
+
   async login(credentials: { email: string; password?: string }): Promise<AuthSession> {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
     });
@@ -83,6 +92,7 @@ export const authService = {
       try {
         await fetch('/api/auth/logout', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${session.token}`,
@@ -100,6 +110,7 @@ export const authService = {
     if (!session) return false;
     try {
       const res = await fetch('/api/auth/me', {
+        credentials: 'include',
         headers: {
           Authorization: `Bearer ${session.token}`,
         },

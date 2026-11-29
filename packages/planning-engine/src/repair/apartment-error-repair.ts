@@ -955,7 +955,7 @@ function repairPrivacyAndCirculation(params: PrivacyRepairParams): {
   // B. ENSURE EXACTLY 1 PRIMARY ENTRANCE DOOR PER UNIT (1050 mm or 1000 mm)
   if (units) {
     for (const u of units) {
-      const unitRooms = rooms.filter(r => r.unitId === u.id);
+      const unitRooms = rooms.filter(r => r.unitId === u.id && r.type !== RoomType.ServiceShaft && r.type !== RoomType.OTS);
       const livingRoom = unitRooms.find(r => r.type === RoomType.Living || r.tags.includes('role:living')) ?? unitRooms[0];
       const commonCorridor = rooms.find(r => r.spaceUse === 'COMMON' || r.type === RoomType.Corridor);
 
@@ -1027,7 +1027,7 @@ function repairPrivacyAndCirculation(params: PrivacyRepairParams): {
 
   if (units) {
     for (const u of units) {
-      const unitRooms = rooms.filter(r => r.unitId === u.id);
+      const unitRooms = rooms.filter(r => r.unitId === u.id && r.type !== RoomType.ServiceShaft && r.type !== RoomType.OTS);
       const livingRoom = unitRooms.find(r => r.type === RoomType.Living || r.tags.includes('role:living')) ?? unitRooms[0];
       if (!livingRoom) continue;
 

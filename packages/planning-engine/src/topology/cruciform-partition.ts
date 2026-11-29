@@ -152,8 +152,8 @@ export function buildCruciformPartition(ctx: TopologyContext): TopologyPartition
     // Entry-First Reference Zoning (zero junk halls):
     // Core -> Living Room -> Verandah + Dining -> Kitchen (+Washyard/Store)
     // Living Room -> Compact Private Corridor (1.3m max) -> 2/3 Bedrooms + Toilets backed onto DUCTs
-    const northBedH = 4350;
-    const corridorH = 1300;
+    const northBedH = 4300;
+    const corridorH = 1350;
     const corrBotY = northBedH + corridorH; // 5650
     const xKitchen = 3050;
     const xMaster = 4350;
@@ -161,8 +161,8 @@ export function buildCruciformPartition(ctx: TopologyContext): TopologyPartition
     const xLiving = 7750; // Living Room = 3600 x 5995 (<= 22 sq m, aspect 1.67:1)
     const diningTopY = 7645;
     const kitchenBotY = 8950;
-    const eastBedBotY = 5400; // Overlaps corridor [4350..5400] = 1050mm for 800/900mm door
-    const eastToiletBotY = 6600;
+    const eastBedBotY = 5300; // Overlaps corridor [4300..5300] = 1000mm for 800mm door
+    const eastToiletBotY = 6650;
 
     // 1. North Private Sleeping Band + Wet Duct
     const masterBed = add('master_bed', 'Master Bedroom', 'bedroom', box(0, 0, xMaster, northBedH));

@@ -25068,8 +25068,8 @@
     }
   },
   "version": 2,
-  "createdAt": "2026-11-29T08:47:22.809Z",
-  "updatedAt": "2026-11-29T08:47:22.959Z",
+  "createdAt": "2026-11-29T15:22:51.247Z",
+  "updatedAt": "2026-11-29T15:22:51.640Z",
   "beams": [
     {
       "id": "hardening:synthesis:p1-elements:floor:0:beam:0",

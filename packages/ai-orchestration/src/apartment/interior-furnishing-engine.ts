@@ -281,6 +281,19 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       let d = catalog.defaultDepthMm;
       if (isCruciform && kind === 'dining_table_6') [w, d] = [2720, 1870];
       if (isCruciform && kind === 'dining_table_4') d = 1750;
+      if (kind === 'shower_tray' && minDim < 1700) {
+        w = 700;
+        d = 700;
+      }
+      if (kind === 'wardrobe' && (room.type === RoomType.Dressing || room.type === RoomType.Storage)) {
+        const availSpan = (rotationDeg === 90 || rotationDeg === 270)
+          ? (usable.maxY - usable.minY)
+          : (usable.maxX - usable.minX);
+        if (availSpan < w) {
+          w = Math.max(700, Math.round(availSpan - 40));
+          d = Math.min(d, 520);
+        }
+      }
       if (rotationDeg === 90 || rotationDeg === 270) {
         const tmp = w;
         w = d;
@@ -606,11 +619,12 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         if (wcPlaced) break;
       }
 
-      if (roomAreaM2 >= 2.2) {
+      if (roomAreaM2 >= 2.0) {
         const shSide = OPPOSITE_SIDE[rankedSides[0] ?? 'north'];
         snapToWall(shSide, 'shower_tray', 0.82) ??
           snapToWall(shSide, 'shower_tray', 0.2) ??
-          snapToWall(rankedSides[1] ?? shSide, 'shower_tray', 0.5);
+          snapToWall(rankedSides[1] ?? shSide, 'shower_tray', 0.5) ??
+          snapToWall(rankedSides[0] ?? 'north', 'shower_tray', 0.5);
       }
 
       placeItem('ceiling_light_recessed', centerX, centerY, 0, floorHeightMm - 40);
@@ -652,13 +666,16 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         snapToWall(sSide, 'study_desk', 0.5);
         snapToWall(OPPOSITE_SIDE[sSide], 'armchair', 0.5, 80);
       } else {
-        let fitted = false;
-        for (const ws of rankedSides) {
-          if (snapToWall(ws, 'wardrobe', 0.5)) {
-            fitted = true;
-            break;
-          }
-        }
+        const fitted = rankedSides.some((ws) => {
+          const catalog = INTERIOR_CATALOG.find((c) => c.kind === 'wardrobe');
+          if (!catalog) return false;
+          const rot = WALL_SIDE_ROTATION[ws];
+          const span = ws === 'north' || ws === 'south' ? usable.maxX - usable.minX : usable.maxY - usable.minY;
+          const halfDepth = Math.min(catalog.defaultDepthMm, 520) / 2;
+          const cx = ws === 'west' ? usable.minX + halfDepth : ws === 'east' ? usable.maxX - halfDepth : centerX;
+          const cy = ws === 'north' ? usable.minY + halfDepth : ws === 'south' ? usable.maxY - halfDepth : centerY;
+          return span >= 740 && Boolean(placeItem('wardrobe', cx, cy, rot));
+        });
         if (!fitted) {
           for (const ws of rankedSides) {
             if (snapToWall(ws, 'side_table', 0.5)) break;

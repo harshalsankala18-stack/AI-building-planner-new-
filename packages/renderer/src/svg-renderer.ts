@@ -412,11 +412,14 @@ function renderRooms(
 
     if (labelsOnly && (showLabels || showAreas)) {
       const annotation = roomAnnotation(room);
-      let labelCenter = { x: annotation.center.x, y: annotation.center.y };
+      const isBalconyOrUtility = room.type === RoomType.Balcony || room.type === RoomType.Utility;
+      let labelCenter = isBalconyOrUtility
+        ? { x: room.x + room.width / 2, y: room.y + room.height / 2 }
+        : { x: annotation.center.x, y: annotation.center.y };
       const roomFurn = (floor.furniture ?? []).filter(
         f => f.roomId === room.id && (f.kind === 'ceiling_fan' || ['bed', 'king_bed', 'queen_bed', 'single_bed', 'sectional_sofa', 'l_sofa', 'sofa', 'dining_table', 'table'].includes(f.type)),
       );
-      if (roomFurn.length > 0 && room.width >= 2600 && room.height >= 2600) {
+      if (!isBalconyOrUtility && roomFurn.length > 0 && room.width >= 2600 && room.height >= 2600) {
         const labelHalfW = Math.min(room.width * 0.35, 950);
         const labelHalfH = annotation.height * 2.5;
         const overlapsFurn = (pt: Point) =>
@@ -445,28 +448,46 @@ function renderRooms(
         }
       }
       const cleanRawName = room.name.replace(/^Flat\s+0?\d+\s+/i, '').trim().toUpperCase();
+      const conciseName =
+        isBalconyOrUtility
+          ? cleanRawName
+              .replace(/^MASTER\s+BEDROOM\s+BALCONY$/i, 'MASTER BALCONY')
+              .replace(/^BEDROOM\s+0?(\d+)\s+BALCONY$/i, 'BALCONY $1')
+              .replace(/^KITCHEN\s+UTILITY\s+BALCONY$/i, 'UTILITY BALCONY')
+          : cleanRawName;
       const displayName =
         room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID'
-          ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? cleanRawName : 'O.T.S.')
+          ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? conciseName : 'O.T.S.')
           : room.type === RoomType.ServiceShaft
             ? 'DUCT'
-            : cleanRawName;
+            : conciseName;
       const dimText = `${mmToFeetInches(room.width)} × ${mmToFeetInches(room.height)}`;
       const roomScreenW = scaleToScreen(room.width, transform);
       const roomScreenH = scaleToScreen(room.height, transform);
-      if (roomScreenW >= 24 && roomScreenH >= 16) {
-        const fontSize = Math.max(5.8, Math.min(8.6, scaleToScreen(annotation.height, transform)));
-        const dimFontSize = Math.max(5.2, fontSize - 1.1);
-        const showDimLine = roomScreenW >= 42 && roomScreenH >= 28;
+      const isNarrowVerticalBalcony =
+        isBalconyOrUtility && room.height > room.width * 1.15 && roomScreenW < 70 && roomScreenH >= 32;
+      if ((roomScreenW >= 24 && roomScreenH >= 16) || isNarrowVerticalBalcony) {
+        const availableSpan = Math.max(12, (isNarrowVerticalBalcony ? roomScreenH : roomScreenW) - 6);
+        const availableDepth = Math.max(10, (isNarrowVerticalBalcony ? roomScreenW : roomScreenH) - 4);
+        const baseFontSize = Math.max(5.2, Math.min(8.6, scaleToScreen(annotation.height, transform)));
+        const maxFontBySpan = availableSpan / Math.max(4, displayName.length * 0.58);
+        const fontSize = Math.max(4.4, Math.min(baseFontSize, maxFontBySpan, availableDepth * 0.55));
+        const dimFontSize = Math.max(4.2, fontSize - 1.1);
+        const maxDimFontBySpan = availableSpan / Math.max(4, dimText.length * 0.55);
+        const fitsTwoLines = availableDepth >= fontSize + dimFontSize + 3.5 && maxDimFontBySpan >= 4.2;
+        const showDimLine = isNarrowVerticalBalcony
+          ? roomScreenH >= 44 && roomScreenW >= 16 && fitsTwoLines
+          : roomScreenW >= 42 && roomScreenH >= 24 && fitsTwoLines;
         const sc = worldToScreen(labelCenter, transform);
+        const rotAttr = isNarrowVerticalBalcony ? ` transform="rotate(-90 ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';
         if (showLabels) {
           elements.push(
-            `<text x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
+            `<text${rotAttr} x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
           );
         }
         if (showDimLine) {
           elements.push(
-            `<text data-room-dimension="${escapeXml(room.id)}" x="${sc.x.toFixed(1)}" y="${(showLabels ? sc.y + fontSize * 0.72 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${dimFontSize.toFixed(1)}" font-weight="500" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="2.1" stroke-opacity="0.9" stroke-linejoin="round">${escapeXml(dimText)}</text>`,
+            `<text${rotAttr} data-room-dimension="${escapeXml(room.id)}" x="${sc.x.toFixed(1)}" y="${(showLabels ? sc.y + fontSize * 0.72 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${dimFontSize.toFixed(1)}" font-weight="500" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="2.1" stroke-opacity="0.9" stroke-linejoin="round">${escapeXml(dimText)}</text>`,
           );
         }
       }

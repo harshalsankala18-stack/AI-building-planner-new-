@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Building } from '@ai-floor-planner/core';
 import { MemberDiagramPanel } from './MemberDiagramPanel';
 import { ArgonBadge, ArgonButton, ArgonCard } from '../argon/ui';
 import { authService } from '../../services/auth-service';
@@ -131,7 +132,13 @@ function statusBadgeVariant(status?: CheckStatus): 'pass' | 'warn' | 'error' | '
   return 'neutral';
 }
 
-export function StructuralAnalysisWorkspace({ projectId }: { projectId: string }) {
+export function StructuralAnalysisWorkspace({
+  projectId,
+  building,
+}: {
+  projectId: string;
+  building?: Building;
+}) {
   const [designCode, setDesignCode] = useState('IS_456_1893');
   const [seismicZone, setSeismicZone] = useState('III');
   const [concreteGrade, setConcreteGrade] = useState('M30');
@@ -152,25 +159,36 @@ export function StructuralAnalysisWorkspace({ projectId }: { projectId: string }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const endpoint = '/api/projects/' + encodeURIComponent(projectId) + '/structural/';
+  const effectiveProjectId = projectId && projectId !== 'new' ? projectId : (building?.projectId || 'proj-demo-canonical');
+  const endpoint = '/api/projects/' + encodeURIComponent(effectiveProjectId) + '/structural/';
   const abortRef = useRef<AbortController | null>(null);
 
   const send = useCallback(
-    async (action: string, init?: RequestInit) => {
-      const token = authService.getSession()?.token;
-      if (!token) throw new Error('Sign in to use structural analysis.');
+    async (action: string, init?: RequestInit, allowSyncFallback = true): Promise<Response> => {
       const response = await fetch(endpoint + action, {
         ...init,
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        signal: init?.signal ?? AbortSignal.timeout(20_000),
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        signal: init?.signal ?? AbortSignal.timeout(60_000),
       });
+      if (response.status === 404 && allowSyncFallback && building) {
+        const syncRes = await fetch(`/api/projects/${encodeURIComponent(effectiveProjectId)}/canonical`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ building }),
+        });
+        if (syncRes.ok) {
+          return send(action, init, false);
+        }
+      }
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         throw new Error(payload?.error?.message ?? 'The structural analysis request failed.');
       }
       return response;
     },
-    [endpoint],
+    [endpoint, building, effectiveProjectId],
   );
 
   const runAnalysis = useCallback(
@@ -204,7 +222,7 @@ export function StructuralAnalysisWorkspace({ projectId }: { projectId: string }
         if (!signal?.aborted) setBusy(false);
       }
     },
-    [reviewedModel, solverBackend, designCode, seismicZone, concreteGrade, steelGrade, send],
+    [reviewedModel, solverBackend, designCode, seismicZone, concreteGrade, steelGrade, building, send],
   );
 
   // Auto-run live 3D FEA + RCC code checks on mount / projectId change
@@ -216,7 +234,7 @@ export function StructuralAnalysisWorkspace({ projectId }: { projectId: string }
     return () => controller.abort();
     // Only auto-trigger on projectId mount/switch; manual re-runs use button or param change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [effectiveProjectId]);
 
   const optimizeSections = async () => {
     setBusy(true);
@@ -501,7 +519,11 @@ export function StructuralAnalysisWorkspace({ projectId }: { projectId: string }
               <p className="mt-1 text-xs text-[#64748B]">
                 {result
                   ? `${result.backend === 'opensees' ? 'OpenSees 3D Solver' : 'ARGON4 Built-in 3D Matrix Stiffness FEA'} · Rev ${result.revision.slice(0, 12)}`
-                  : 'Running 3D Finite Element frame analysis and RCC code checks…'}
+                  : error
+                    ? 'Structural analysis could not complete — check details on the left and retry.'
+                    : busy
+                      ? 'Running 3D Finite Element frame analysis and RCC code checks…'
+                      : 'Click Run / Re-Analyze to compute 3D Finite Element frame forces and RCC code checks.'}
               </p>
               {result?.fallbackReason && (
                 <p className="mt-1 text-xs text-[#64748B]">{result.fallbackReason}</p>

@@ -37,7 +37,7 @@ export interface StudioTopBarProps {
   showTabs?: boolean;
   complianceScore: number;
   qualityScorecard?: ArchitecturalQualityScorecard;
-  syncStatus?: 'synced' | 'syncing' | 'unsaved';
+  syncStatus?: 'synced' | 'syncing' | 'unsaved' | 'error';
   isRefreshing?: boolean;
   onRefresh: () => void;
   onOpenCommandPalette: () => void;
@@ -327,7 +327,15 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         {/* 2D ⇄ 3D Live Sync Status */}
         <div
           data-testid="topbar-sync-status"
-          title={syncStatus === "synced" ? "2D and 3D synced" : syncStatus === "syncing" ? "Syncing" : "Modified"}
+          title={
+            syncStatus === 'synced'
+              ? '2D and 3D synced'
+              : syncStatus === 'syncing'
+                ? 'Syncing 2D and 3D'
+                : syncStatus === 'error'
+                  ? '2D-3D Sync Error'
+                  : 'Modified'
+          }
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#E2DDD5] bg-[#F7F5F0] text-[11px] font-mono text-[#5C6672]"
         >
           <span
@@ -335,11 +343,21 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
               syncStatus === 'synced'
                 ? 'bg-emerald-500'
                 : syncStatus === 'syncing'
-                ? 'bg-amber-500 animate-pulse'
-                : 'bg-sky-500'
+                  ? 'bg-amber-500 animate-pulse'
+                  : syncStatus === 'error'
+                    ? 'bg-red-500'
+                    : 'bg-sky-500'
             }`}
           />
-          <span className="max-[1499px]:sr-only">{syncStatus === 'synced' ? '2D ⇄ 3D Synced' : syncStatus === 'syncing' ? 'Syncing...' : 'Modified'}</span>
+          <span className="max-[1499px]:sr-only">
+            {syncStatus === 'synced'
+              ? '2D ⇄ 3D Synced'
+              : syncStatus === 'syncing'
+                ? 'Syncing...'
+                : syncStatus === 'error'
+                  ? 'Sync Error'
+                  : 'Modified'}
+          </span>
         </div>
 
         <div className="h-4 w-px bg-[#E2DDD5]" />

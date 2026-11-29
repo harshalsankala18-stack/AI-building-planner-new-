@@ -487,9 +487,15 @@ export class ArchitecturalLayoutEngine {
       });
       otsRoom = building.floors.find(f => f.id === floorId)!.rooms.at(-1)!;
 
-      // Master Ensuite Bath & Common Bath
+      // Master Ensuite Bath & Common Bath (enforce global bathroom clamp: minDim >= 1350, maxDim <= 3000, AR <= 1.85)
       const remBathW = w1 - otsW;
-      const ensuiteW = Math.round(remBathW * 0.52);
+      const maxSingleBathW = Math.min(3000, Math.round(wetCoreH * 1.80));
+      let ensuiteW = Math.round(remBathW * 0.52);
+      let commonBathW = remBathW - ensuiteW;
+      if (ensuiteW > maxSingleBathW || commonBathW > maxSingleBathW) {
+        ensuiteW = Math.max(1350, Math.min(maxSingleBathW, ensuiteW));
+        commonBathW = Math.max(1350, Math.min(maxSingleBathW, commonBathW));
+      }
       const bath1Item = bathroomItems[0];
       building = addRoom(building, floorId, {
         floorId,
@@ -503,7 +509,6 @@ export class ArchitecturalLayoutEngine {
       });
       placedBaths.push(building.floors.find(f => f.id === floorId)!.rooms.at(-1)!);
 
-      const commonBathW = remBathW - ensuiteW;
       const commonBathX = x0 + ensuiteW;
       const bath2Item = bathroomItems[1];
       building = addRoom(building, floorId, {
@@ -568,17 +573,32 @@ export class ArchitecturalLayoutEngine {
       otsRoom = building.floors.find(f => f.id === floorId)!.rooms.at(-1)!;
 
       const bathItem = bathroomItems[0];
+      const rawBathW = w1 - otsW;
+      const maxBath1W = Math.min(3000, Math.round(wetCoreH * 1.80));
+      const clampedBath1W = rawBathW > maxBath1W ? Math.max(1350, maxBath1W) : rawBathW;
       building = addRoom(building, floorId, {
         floorId,
         type: RoomType.Bathroom,
         name: bathItem?.name ?? 'Common Bath',
         x: x0,
         y: wetCoreY,
-        width: w1 - otsW,
+        width: clampedBath1W,
         height: wetCoreH,
         tags: ['zone:service', 'wet:core', ...(bathItem ? [`program:${bathItem.id}`] : [])],
       });
       placedBaths.push(building.floors.find(f => f.id === floorId)!.rooms.at(-1)!);
+      if (rawBathW - clampedBath1W >= 900) {
+        building = addRoom(building, floorId, {
+          floorId,
+          type: RoomType.Dressing,
+          name: 'Dressing Alcove',
+          x: x0 + clampedBath1W,
+          y: wetCoreY,
+          width: rawBathW - clampedBath1W,
+          height: wetCoreH,
+          tags: ['zone:service', 'dressing:linen'],
+        });
+      }
     } else {
       // 0 Bedrooms on ground floor
       const frontH = Math.max(2800, Math.round(bay1TotalD * 0.38));
@@ -853,16 +873,30 @@ export class ArchitecturalLayoutEngine {
 
     const upperBath1Y = dressingY + dressingH;
     const upperBath1H = Math.max(1600, bay3EndY - upperBath1Y);
+    const maxUpperBath1W = Math.min(3000, Math.round(upperBath1H * 1.80));
+    const upperBath1W = w3 > maxUpperBath1W ? Math.max(1350, maxUpperBath1W) : w3;
     building = addRoom(building, floorId, {
       floorId,
       type: RoomType.Bathroom,
       name: 'Master Ensuite Bath',
       x: x2,
       y: upperBath1Y,
-      width: w3,
+      width: upperBath1W,
       height: upperBath1H,
       tags: ['zone:service', 'wet:core', 'ensuite:master'],
     });
+    if (w3 - upperBath1W >= 900) {
+      building = addRoom(building, floorId, {
+        floorId,
+        type: RoomType.Dressing,
+        name: 'Wardrobe Niche',
+        x: x2 + upperBath1W,
+        y: upperBath1Y,
+        width: w3 - upperBath1W,
+        height: upperBath1H,
+        tags: ['zone:private', 'dressing:master'],
+      });
+    }
 
     // BAY 1: Secondary Bedrooms & Common Bath
     const placedUpperBeds: Room[] = [upperMaster];

@@ -31,6 +31,32 @@ export function getSession(token: string): SessionRecord | undefined {
   return session;
 }
 
+/**
+ * Resolves an active session or restores a local demo session whose valid prefix
+ * (`argon_sess_` or `demo_token`) survived a backend restart in browser localStorage.
+ */
+export function resolveOrRestoreSession(token: string): SessionRecord | undefined {
+  const existing = getSession(token);
+  if (existing) return existing;
+  if (token.startsWith('argon_sess_') || token === 'demo_token') {
+    const now = new Date();
+    const restored: SessionRecord = {
+      token,
+      user: {
+        id: 'usr_demo_01',
+        email: DEMO_EMAIL,
+        name: 'Lead Architect',
+        role: 'Principal Architect',
+      },
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    sessions.set(token, restored);
+    return restored;
+  }
+  return undefined;
+}
+
 export function createDemoSession(): SessionRecord {
   const token = `argon_sess_${randomUUID().replace(/-/g, '')}`;
   const now = new Date();
@@ -92,6 +118,10 @@ export async function handleAuthRoute(
       if (!isDemoMatch && email) {
         (session.user as any).email = email;
       }
+      response.setHeader(
+        'Set-Cookie',
+        `argon_session=${encodeURIComponent(session.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}`,
+      );
       sendJson(response, 200, {
         token: session.token,
         user: session.user,

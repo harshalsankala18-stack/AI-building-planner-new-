@@ -18,8 +18,8 @@ import {
   type StructuralEvaluationResult,
 } from '@ai-floor-planner/structural-engine';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { getSession } from './auth-routes.js';
-import { getProjectBuilding } from './pascal-scene-routes.js';
+import { resolveOrRestoreSession } from './auth-routes.js';
+import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
 
@@ -313,14 +313,50 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
-    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-    if (!token || !getSession(token)) {
+    const bearerToken = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1]?.trim();
+    const cookieToken = request.headers.cookie
+      ?.split(';')
+      .map(part => part.trim())
+      .find(part => part.startsWith('argon_session='))
+      ?.slice('argon_session='.length);
+    const token = bearerToken || (cookieToken ? decodeURIComponent(cookieToken) : undefined);
+    const session = token ? resolveOrRestoreSession(token) : undefined;
+    if (!token || !session) {
       reply(401, 'SESSION_REQUIRED', 'Sign in to use structural analysis.');
       return true;
     }
 
+    let rawBody = '';
+    let parsedPayload: {
+      structuralProject?: unknown;
+      solverBackend?: unknown;
+      designCode?: string;
+      seismicZone?: string;
+      concreteGrade?: string;
+      steelGrade?: string;
+      building?: Building;
+    } | null = {};
+    if (request.method === 'POST') {
+      rawBody = await readBody(request);
+      if (rawBody.trim().length > 0) {
+        try {
+          parsedPayload = JSON.parse(rawBody);
+        } catch {
+          reply(400, 'INVALID_JSON', 'Provide a valid JSON request.');
+          return true;
+        }
+      }
+    }
+
     const fallback = await repository.getProjectSnapshot(projectId);
-    const building = getProjectBuilding(projectId, false) ?? fallback?.building;
+    let building = getProjectBuilding(projectId, false) ?? fallback?.building;
+    if ((!building || building.projectId !== projectId) && parsedPayload?.building && Array.isArray(parsedPayload.building.floors)) {
+      building =
+        parsedPayload.building.projectId === projectId
+          ? parsedPayload.building
+          : { ...parsedPayload.building, projectId };
+      registerProjectBuilding(projectId, building);
+    }
     if (!building || building.projectId !== projectId) {
       reply(404, 'PROJECT_NOT_FOUND', 'The architectural project could not be found.');
       return true;
@@ -373,24 +409,7 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
-    const raw = await readBody(request);
-    let payload: {
-      structuralProject?: unknown;
-      solverBackend?: unknown;
-      designCode?: string;
-      seismicZone?: string;
-      concreteGrade?: string;
-      steelGrade?: string;
-    } | null = {};
-
-    if (raw.trim().length > 0) {
-      try {
-        payload = JSON.parse(raw);
-      } catch {
-        reply(400, 'INVALID_JSON', 'Provide a valid JSON request.');
-        return true;
-      }
-    }
+    const payload = parsedPayload;
 
     const requested = payload?.solverBackend ?? 'auto';
     if (requested !== 'auto' && requested !== 'opensees' && requested !== 'builtin-fea') {

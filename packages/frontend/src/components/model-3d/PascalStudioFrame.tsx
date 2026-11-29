@@ -33,7 +33,9 @@ import {
 export interface PascalStudioFrameProps {
   readonly projectId: string;
   readonly building?: Building;
-  readonly onBuildingUpdate?: (building: Building) => void;
+  readonly syncSource?: '2d' | '3d' | 'parametric' | 'init';
+  readonly onBuildingUpdate?: (building: Building, source?: '2d' | '3d') => void;
+  readonly onSyncStatusChange?: (status: 'synced' | 'syncing' | 'error') => void;
   readonly onFallbackToStandard?: () => void;
   readonly reloadKey?: number;
   readonly activeFloorId?: string;
@@ -43,7 +45,9 @@ export interface PascalStudioFrameProps {
 export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   projectId,
   building,
+  syncSource = 'init',
   onBuildingUpdate,
+  onSyncStatusChange,
   onFallbackToStandard,
   reloadKey,
   activeFloorId,
@@ -97,6 +101,14 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const isSyncingFrom3dRef = useRef(false);
   const isLoadingSceneRef = useRef(false);
   const lastLoadedSceneKeyRef = useRef<string>('');
+  const last3dPatchedRevisionRef = useRef<number | null>(null);
+  const syncSourceRef = useRef(syncSource);
+  useEffect(() => {
+    syncSourceRef.current = syncSource;
+  }, [syncSource]);
+  const wasPausedRef = useRef(paused);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   // Check WebGPU availability at mount
   useEffect(() => {
@@ -121,27 +133,42 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   }, []);
 
   const loadSceneFromBackend = useCallback(async (force = false) => {
+    if (pausedRef.current && !force) return;
     if (isLoadingSceneRef.current) return;
     if (isSyncingFrom3dRef.current && !force) return;
 
     const currentBuilding = buildingRef.current;
-    const revisionKey = `${currentBuilding?.id ?? projectId}_${currentBuilding?.version ?? 0}_${currentBuilding?.updatedAt ?? ''}`;
+    const revisionKey = `${currentBuilding?.projectId ?? projectId}_${currentBuilding?.version ?? 0}_${currentBuilding?.updatedAt ?? ''}`;
+    if (
+      !force &&
+      syncSourceRef.current === '3d' &&
+      currentBuilding?.version !== undefined &&
+      last3dPatchedRevisionRef.current === currentBuilding.version
+    ) {
+      lastLoadedSceneKeyRef.current = revisionKey;
+      onSyncStatusChange?.('synced');
+      return;
+    }
     if (!force && lastLoadedSceneKeyRef.current === revisionKey && lastLoadedSceneKeyRef.current !== '') {
       return;
     }
 
     try {
       isLoadingSceneRef.current = true;
+      onSyncStatusChange?.('syncing');
       setStatusMessage('Loading building scene...');
       let res: Response;
       if (currentBuilding) {
         res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ building: currentBuilding }),
         });
       } else {
-        res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`);
+        res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
+          credentials: 'include',
+        });
       }
       if (!res.ok) {
         throw new Error(`Failed to load scene (${res.status})`);
@@ -152,32 +179,53 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       }
       if (data.scene) {
         lastLoadedSceneKeyRef.current = revisionKey;
+        const activeLevelId = activeFloorIdRef.current
+          ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+          : undefined;
         postToStudio({
           type: 'LOAD_SCENE',
           projectId,
           scene: data.scene,
+          activeLevelId,
+          revision: currentBuilding?.version ?? data.revision ?? 1,
+          forceSync: force,
         });
+        onSyncStatusChange?.('synced');
         setStatusMessage(data.source === 'saved' ? 'Loaded saved scene' : 'Generated from 2D plan');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      onSyncStatusChange?.('error');
       setStatusMessage(`Error loading scene: ${msg}`);
     } finally {
       isLoadingSceneRef.current = false;
     }
-  }, [projectId, postToStudio]);
+  }, [projectId, postToStudio, onSyncStatusChange]);
 
   useEffect(() => {
     if (studioReady) {
       postToStudio({ type: 'SET_PAUSED', paused });
+      if (wasPausedRef.current && !paused) {
+        const revKey = `${buildingRef.current?.projectId ?? projectId}_${buildingRef.current?.version ?? 0}_${buildingRef.current?.updatedAt ?? ''}`;
+        if (lastLoadedSceneKeyRef.current !== revKey) {
+          void loadSceneFromBackend(true);
+        } else if (activeFloorIdRef.current && levelModeRef.current === 'solo') {
+          postToStudio({
+            type: 'SELECT_LEVEL',
+            levelId: `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+            isolate: true,
+          });
+        }
+      }
+      wasPausedRef.current = paused;
     }
-  }, [paused, studioReady, postToStudio]);
+  }, [paused, studioReady, projectId, postToStudio, loadSceneFromBackend]);
 
   useEffect(() => {
-    if (studioReady && building) {
+    if (studioReady && building && !paused) {
       void loadSceneFromBackend();
     }
-  }, [studioReady, building?.id, building?.version, building?.updatedAt, loadSceneFromBackend]);
+  }, [studioReady, building?.projectId, building?.version, building?.updatedAt, paused, loadSceneFromBackend]);
 
   useEffect(() => {
     if (activeFloorId && studioReady && levelModeRef.current === 'solo') {
@@ -257,19 +305,26 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           if (message.syncOrigin === 'pascal-studio') {
             try {
               isSyncingFrom3dRef.current = true;
+              onSyncStatusChange?.('syncing');
               const putRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
                 method: 'PUT',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ scene: message.scene }),
               });
               if (putRes.ok) {
                 const resData = await putRes.json() as any;
                 if (resData.building) {
-                  onBuildingUpdate?.(resData.building);
+                  last3dPatchedRevisionRef.current = resData.building.version ?? null;
+                  onBuildingUpdate?.(resData.building, '3d');
                 }
+                onSyncStatusChange?.('synced');
+              } else {
+                onSyncStatusChange?.('error');
               }
             } catch (err) {
               console.warn('Failed to live-sync 3D scene mutation to backend:', err);
+              onSyncStatusChange?.('error');
             } finally {
               setTimeout(() => {
                 isSyncingFrom3dRef.current = false;
@@ -388,6 +443,14 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setIsDirty(true);
 
     const pascalDoorId = `door_${doorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const nextPascalDoorType =
+      updates.type === 'sliding'
+        ? 'sliding'
+        : updates.type === 'double'
+          ? 'double'
+          : updates.type === 'single'
+            ? 'hinged'
+            : undefined;
     postToStudio({
       type: 'UPDATE_NODE',
       nodeId: pascalDoorId,
@@ -395,6 +458,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         width: updates.width !== undefined ? updates.width / 1000 : undefined,
         height: updates.height !== undefined ? updates.height / 1000 : undefined,
         swingDirection: updates.swingDirection === SwingDirection.Outward ? 'outward' : 'inward',
+        ...(nextPascalDoorType ? { doorType: nextPascalDoorType } : {}),
+        ...(updates.category || updates.style
+          ? { metadata: { ...(updates.category ? { category: updates.category } : {}), ...(updates.style ? { doorStyle: updates.style } : {}) } }
+          : {}),
       },
     });
   };

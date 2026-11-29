@@ -361,7 +361,10 @@ export const App: React.FC = () => {
           case 'LOAD_SCENE': {
             const { nodes, rootNodeIds } = message.scene;
             fullSceneNodesRef.current = structuredClone(nodes);
-            const selectedBefore = useViewer.getState().selection?.levelId ?? activeLevelIdRef.current;
+            const hostRequested = message.activeLevelId && fullSceneNodesRef.current[message.activeLevelId]
+              ? message.activeLevelId
+              : null;
+            const selectedBefore = hostRequested ?? useViewer.getState().selection?.levelId ?? activeLevelIdRef.current;
             const culled = buildActiveCulledNodes(
               fullSceneNodesRef.current,
               selectedBefore,
@@ -774,8 +777,12 @@ export const App: React.FC = () => {
             const state = useScene.getState();
             const node = state.nodes[nodeId];
             if (node) {
+              isHydratingRef.current = false;
               userEditActiveRef.current = true;
-              state.nodes[nodeId] = { ...node, ...patch } as any;
+              const mergedMetadata = patch.metadata
+                ? { ...((node as any).metadata ?? {}), ...patch.metadata }
+                : (node as any).metadata;
+              state.nodes[nodeId] = { ...node, ...patch, ...(mergedMetadata ? { metadata: mergedMetadata } : {}) } as any;
               state.dirtyNodes = new Set([...(state.dirtyNodes ?? []), nodeId]);
               useScene.setState({ nodes: { ...state.nodes }, dirtyNodes: state.dirtyNodes });
             }
@@ -787,6 +794,7 @@ export const App: React.FC = () => {
             const state = useScene.getState();
             const node = state.nodes[nodeId];
             if (node) {
+              isHydratingRef.current = false;
               userEditActiveRef.current = true;
               const newNodes = { ...state.nodes };
               delete newNodes[nodeId];

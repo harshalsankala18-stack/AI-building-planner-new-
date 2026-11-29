@@ -226,9 +226,27 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
 
     // Re-absorb any dropped balcony into its bedroom so the flat still tiles
     // exactly; an unassigned sliver would fail the area ledger.
-    const finalRooms = carvedInterflat.droppedRemaining.length
+    const absorbedRooms = carvedInterflat.droppedRemaining.length
       ? reabsorbDropped(carvedInterflat.keptRooms, carvedInterflat.droppedRemaining)
       : carvedInterflat.keptRooms;
+
+    // Route in-flat plumbing service shafts to structure.shafts with shaft:interflat
+    // so they generate 100mm SHAFT walls & V1 ventilators without needing a unit door.
+    const finalRooms: ApartmentPlanRoom[] = [];
+    for (const rm of absorbedRooms) {
+      if (rm.type === 'service_shaft') {
+        interflatOtsShafts.push({
+          id: rm.id,
+          architecturalRole: 'SERVICE_SHAFT',
+          name: rm.name,
+          rect: rm.rect,
+          tags: ['shaft:plumbing', 'shaft:interflat'],
+          assignedFlatId: null,
+        });
+      } else {
+        finalRooms.push(rm);
+      }
+    }
 
     // Rebuild in-flat openings in world space AFTER finalRooms are settled so
     // kept Sit-out Balconies preserve their wide sliding doors and dropped rooms

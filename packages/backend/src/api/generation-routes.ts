@@ -81,11 +81,21 @@ export async function handleProjectGeneration(
     };
   }
 
-  let proposalResult = await generateArchitecturalProposal(deps.gemini, {
+  const proposalParams = {
     config: parsed.config,
     seed: parsed.seed,
     rejectedTopologyHashes: parsed.rejectedTopologyHashes,
-  });
+  };
+  let proposalResult = deps.gemini
+    ? await Promise.race([
+        generateArchitecturalProposal(deps.gemini, proposalParams),
+        new Promise<Awaited<ReturnType<typeof generateArchitecturalProposal>>>((resolve) =>
+          setTimeout(() => {
+            void generateArchitecturalProposal(null, proposalParams).then(resolve);
+          }, 8_000),
+        ),
+      ])
+    : await generateArchitecturalProposal(null, proposalParams);
 
   try {
     let pipelineResult = await executeAuditedPlanningPipeline(proposalResult.enrichedConfig);

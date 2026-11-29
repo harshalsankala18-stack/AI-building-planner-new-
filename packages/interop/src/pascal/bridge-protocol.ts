@@ -7,6 +7,9 @@ export interface LoadSceneMessage {
   projectId: string;
   scene: PascalScenePayload;
   readOnly?: boolean;
+  activeLevelId?: string;
+  revision?: number;
+  forceSync?: boolean;
 }
 
 export interface RequestSaveMessage {

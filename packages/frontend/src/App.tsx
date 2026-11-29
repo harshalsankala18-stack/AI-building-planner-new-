@@ -141,6 +141,22 @@ export const App: React.FC = () => {
     );
   }
 
+  // Handle /projects/:projectId deep link directly in Studio
+  if (currentPath.startsWith('/projects/') && currentPath !== '/projects/') {
+    const deepProjectId = decodeURIComponent(currentPath.slice('/projects/'.length));
+    if (deepProjectId && projectStorage.getActiveProjectId() !== deepProjectId) {
+      projectStorage.setActiveProjectId(deepProjectId);
+    }
+    return (
+      <StudioErrorBoundary>
+        <ArgonStudioShell
+          initialWorkspace="studio"
+          onBackToProjects={() => navigate('/projects')}
+        />
+      </StudioErrorBoundary>
+    );
+  }
+
   // Studio workspace (at /studio or /)
   return (
     <StudioErrorBoundary>

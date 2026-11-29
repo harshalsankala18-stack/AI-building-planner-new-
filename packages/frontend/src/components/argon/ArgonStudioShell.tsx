@@ -63,6 +63,15 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [isolateFloor3d, setIsolateFloor3d] = useState(false);
   const [studioEngine, setStudioEngine] = useState<'pascal' | 'standard'>('pascal');
   const [sync3dCount, setSync3dCount] = useState<number>(0);
+  const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
+  const [hasActivated3d, setHasActivated3d] = useState(false);
+  const buildingFrom3dRef = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (activeTab === '3d-studio') {
+      setHasActivated3d(true);
+    }
+  }, [activeTab]);
 
   // Split View contextual states
   const [splitLeftMode, setSplitLeftMode] = useState<'engineering' | 'archlang'>('engineering');
@@ -89,10 +98,14 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     return unsub;
   }, []);
 
-  // Support deep-link `/studio?project=<id>` project switching cleanly
+  // Support deep-link `/studio?project=<id>` and `/projects/<id>` project switching cleanly
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const reqProjectId = new URLSearchParams(window.location.search).get('project');
+    const queryPid = new URLSearchParams(window.location.search).get('project');
+    const pathMatch = window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new'
+      ? decodeURIComponent(window.location.pathname.slice('/projects/'.length))
+      : null;
+    const reqProjectId = queryPid || pathMatch;
     if (!reqProjectId || reqProjectId === editor.building.projectId) return;
     let cancelled = false;
     (async () => {
@@ -191,11 +204,16 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const handleLoadDemo = () => {
     const demoId = 'proj-demo-canonical';
     const demoBuilding = createCanonical30x50_2BHK('Demo Architectural Project (30x50 2BHK)', demoId);
+    buildingFrom3dRef.current = null;
     editor.setBuilding(demoBuilding, 'Demo Architectural Project (30x50 2BHK)');
     projectStorage.setActiveProjectId(demoId);
+    if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
+      window.history.replaceState(null, '', `/projects/${encodeURIComponent(demoId)}`);
+    }
     void fetch(`/api/projects/${demoId}/canonical`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ building: demoBuilding }),
     }).catch(err => console.warn('Failed to sync demo building to backend:', err));
     const firstResidential = demoBuilding.floors.find((f) => f.apartmentUnits?.length) || demoBuilding.floors[0];
@@ -251,7 +269,13 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                 ? report.violations.map(v => `${v.rank}. ${v.severity}: ${v.description}`)
                 : [],
             );
+            buildingFrom3dRef.current = null;
+            const createdProjectId = event.data.result.building.projectId;
             const outcome = editor.setBuilding(event.data.result.building, data.projectName, {}, 'residential');
+            projectStorage.setActiveProjectId(createdProjectId);
+            if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
+              window.history.replaceState(null, '', `/projects/${encodeURIComponent(createdProjectId)}`);
+            }
             const firstResidential = event.data.result.building.floors.find(floor => floor.apartmentUnits?.length);
             if (firstResidential) editor.switchFloor(firstResidential.id);
             setIsGenerating(false);
@@ -260,9 +284,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             setSaveWarning('');
 
             // Immediately register generated building in backend registry
-            void fetch(`/api/projects/${encodeURIComponent(event.data.result.building.projectId)}/canonical`, {
+            void fetch(`/api/projects/${encodeURIComponent(createdProjectId)}/canonical`, {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
               body: JSON.stringify({ building: event.data.result.building }),
             }).catch(err => console.warn('Failed to sync canonical building to backend:', err));
 
@@ -391,7 +416,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         }}
         complianceScore={complianceScore}
         qualityScorecard={qualityScorecard}
-        syncStatus="synced"
+        syncStatus={syncStatus}
         isRefreshing={isRefreshing}
         onRefresh={handleRefreshWorkspace}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -493,7 +518,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         )}
 
         {/* 3. 3D STUDIO (KEEP-ALIVE PASCAL STUDIO OR STANDARD MASSING) */}
-        {workspaceMode === 'studio' && studioEngine === 'pascal' && activeTab !== 'split-view' && (
+        {hasActivated3d && workspaceMode === 'studio' && studioEngine === 'pascal' && activeTab !== 'split-view' && (
           <div
             data-testid="pascal-keepalive-container"
             aria-hidden={activeTab !== '3d-studio'}
@@ -506,7 +531,16 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             <PascalStudioFrame
               projectId={editor.building.projectId}
               building={editor.building}
-              onBuildingUpdate={(updatedBuilding) => editor.setBuilding(updatedBuilding)}
+              syncSource={editor.building === buildingFrom3dRef.current ? '3d' : '2d'}
+              onBuildingUpdate={(updatedBuilding, source) => {
+                if (source === '3d') {
+                  buildingFrom3dRef.current = updatedBuilding;
+                } else {
+                  buildingFrom3dRef.current = null;
+                }
+                editor.setBuilding(updatedBuilding);
+              }}
+              onSyncStatusChange={setSyncStatus}
               activeFloorId={editor.activeFloor.id}
               reloadKey={sync3dCount}
               paused={activeTab !== '3d-studio'}
@@ -593,7 +627,16 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                 <PascalStudioFrame
                   projectId={editor.building.projectId}
                   building={editor.building}
-                  onBuildingUpdate={(updatedBuilding) => editor.setBuilding(updatedBuilding)}
+                  syncSource={editor.building === buildingFrom3dRef.current ? '3d' : '2d'}
+                  onBuildingUpdate={(updatedBuilding, source) => {
+                    if (source === '3d') {
+                      buildingFrom3dRef.current = updatedBuilding;
+                    } else {
+                      buildingFrom3dRef.current = null;
+                    }
+                    editor.setBuilding(updatedBuilding);
+                  }}
+                  onSyncStatusChange={setSyncStatus}
                   activeFloorId={editor.activeFloor.id}
                   reloadKey={sync3dCount}
                   onFallbackToStandard={() => setStudioEngine('standard')}
@@ -605,7 +648,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
 
         {/* 5. EXPORT CENTER */}
         {workspaceMode === 'studio' && activeTab === 'structural' && (
-          <StructuralAnalysisWorkspace key={editor.projectId + ':' + editor.building.version} projectId={editor.projectId} />
+          <StructuralAnalysisWorkspace
+            key={(editor.building.projectId || editor.projectId) + ':' + editor.building.version}
+            projectId={editor.building.projectId || editor.projectId}
+            building={editor.building}
+          />
         )}
 
         {workspaceMode === 'studio' && activeTab === 'export' && (

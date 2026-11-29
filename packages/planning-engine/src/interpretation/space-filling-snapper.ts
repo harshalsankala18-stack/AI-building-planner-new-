@@ -359,7 +359,7 @@ export function solveOrthogonalSpaceFillingApartment(
 
   const shafts: ApartmentCoreElement[] = shaftBoxes.map((b, i) => ({
     id: `core_shaft_${i + 1}`,
-    architecturalRole: b.w >= 3500 && b.h >= 3500 ? 'OPEN_TO_SKY_VOID' : 'SERVICE_SHAFT',
+    architecturalRole: (b.w >= 3500 && b.h >= 3500 ? 'OPEN_TO_SKY_VOID' : 'SERVICE_SHAFT') as ApartmentCoreElement['architecturalRole'],
     name: (b.w >= 3500 && b.h >= 3500)
       ? 'Internal Open-to-Sky (OTS) Central Courtyard / Atrium'
       : `MEP / Plumbing Duct 0${i + 1}`,
@@ -1125,98 +1125,154 @@ export function sliceFlatRooms(params: {
 
   if (unitType === '1BHK') {
     // 1BHK: Strictly 1 Bedroom (Master Bedroom) + 1 Bath + Living & Dining + Kitchen + Utility + Balcony
-    const bathH = 1800;
-    const availH = box.h - bathH;
-    const masterBedH = Math.min(maxBedH, Math.max(minBedH, snap10(availH * 0.70)));
-    const passH = box.h - (masterBedH + bathH);
+    // Enforce global bathroom clamp: minDim >= 1350, maxDim <= 3000, aspectRatio <= 1.85
+    const passW1 = snap10(Math.min(1300, Math.max(1150, bedZoneW - 2000)));
+    const wetAvailW1 = bedZoneW - passW1;
+    const targetWetH1 = wetAvailW1 <= 2800 ? Math.max(1800, snap10(wetAvailW1 / 1.80)) : 1850;
+    const availH = box.h - targetWetH1;
+    const masterBedH = Math.min(maxBedH, Math.max(minBedH, snap10(availH * 0.86)));
+    const remAfterBed1 = box.h - masterBedH;
+    const wetBandH = remAfterBed1 > 2700 ? snap10(Math.min(2500, Math.max(1850, remAfterBed1 * 0.35))) : remAfterBed1;
+    const extraStudyH1 = remAfterBed1 - wetBandH;
 
     let bY = box.y;
     let masterBed: ApartmentPlanRoom;
     let commonBath: ApartmentPlanRoom;
+    let passage1: ApartmentPlanRoom;
+    let study1: ApartmentPlanRoom | undefined;
+
+    const pushOneBhkWetBand = (wetY: number, ownerId: string, ownerRect: { x: number; y: number; width: number; height: number }) => {
+      const passX1 = corridorIsEast ? bedZoneX + wetAvailW1 : bedZoneX;
+      const wetStartX1 = corridorIsEast ? bedZoneX : bedZoneX + passW1;
+      passage1 = {
+        id: `${flatId}__internal_passage`,
+        name: `${flatLabel} Internal Passage`,
+        type: 'corridor',
+        planningZone: 'SERVICE',
+        rect: { x: passX1, y: wetY, width: passW1, height: wetBandH },
+      };
+      rooms.push(passage1);
+      const dPass = createConnectingDoor(`${flatId}__door_passage`, livingRoom, passage1, 900, { doorType: 'open_passage' })
+        ?? createConnectingDoor(`${flatId}__door_passage`, diningRoom, passage1, 900, { doorType: 'open_passage' });
+      if (dPass) flatOpenings.push(dPass);
+
+      const maxBathW1 = Math.min(2600, snap10(wetBandH * 1.65));
+      const clampedW = wetAvailW1 > maxBathW1 ? snap10(Math.min(maxBathW1, Math.max(1500, wetAvailW1 - 700))) : wetAvailW1;
+      const remW = wetAvailW1 - clampedW;
+      const bathX = corridorIsEast ? wetStartX1 : wetStartX1 + remW;
+      commonBath = {
+        id: `${flatId}__common_bath`,
+        name: `${flatLabel} Master Bathroom`,
+        type: 'bathroom',
+        planningZone: 'SERVICE',
+        bathroomOwnerRoomId: ownerId,
+        rect: { x: bathX, y: wetY, width: clampedW, height: wetBandH },
+      };
+      rooms.push(commonBath);
+      if (remW >= 650) {
+        const ductW = remW >= 1550 ? snap10(Math.min(900, Math.max(650, remW * 0.38))) : remW;
+        const dressW = remW - ductW;
+        const ductX = corridorIsEast ? wetStartX1 + clampedW : wetStartX1 + dressW;
+        rooms.push({
+          id: `${flatId}__bath_duct`,
+          name: `${flatLabel} Plumbing DUCT`,
+          type: 'service_shaft',
+          planningZone: 'SERVICE',
+          rect: { x: ductX, y: wetY, width: ductW, height: wetBandH },
+        });
+        if (dressW >= 900) {
+          const dressX = corridorIsEast ? wetStartX1 + clampedW + ductW : wetStartX1;
+          const wardrobe: ApartmentPlanRoom = {
+            id: `${flatId}__wardrobe_store`,
+            name: `${flatLabel} Walk-in Wardrobe`,
+            type: 'storage',
+            planningZone: 'SERVICE',
+            rect: { x: dressX, y: wetY, width: dressW, height: wetBandH },
+          };
+          rooms.push(wardrobe);
+          const dDress = createConnectingDoor(`${flatId}__door_wardrobe`, { id: ownerId, rect: ownerRect }, wardrobe, 750);
+          if (dDress) flatOpenings.push(dDress);
+        }
+      }
+    };
 
     if (!isSouth) {
+      const mRect = { x: bedZoneX, y: bY, width: bedZoneW, height: masterBedH };
       masterBed = {
         id: `${flatId}__master_bed`,
         name: `${flatLabel} Master Bedroom`,
         type: 'bedroom',
         planningZone: 'PRIVATE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: masterBedH },
+        rect: mRect,
       };
       rooms.push(masterBed);
       bY += masterBedH;
-
-      if (passH > 0) {
-        const passage: ApartmentPlanRoom = {
-          id: `${flatId}__internal_passage`,
-          name: `${flatLabel} Internal Passage`,
-          type: 'corridor',
-          planningZone: 'SERVICE',
-          rect: { x: bedZoneX, y: bY, width: bedZoneW, height: passH },
+      pushOneBhkWetBand(bY, masterBed.id, mRect);
+      bY += wetBandH;
+      if (extraStudyH1 > 0) {
+        study1 = {
+          id: `${flatId}__study`,
+          name: `${flatLabel} Study & Home Office`,
+          type: 'study',
+          planningZone: 'PRIVATE',
+          rect: { x: bedZoneX, y: bY, width: bedZoneW, height: extraStudyH1 },
         };
-        rooms.push(passage);
-        bY += passH;
-        const dPass = createConnectingDoor(`${flatId}__door_passage`, livingRoom, passage, 900, { doorType: 'open_passage' });
-        if (dPass) flatOpenings.push(dPass);
+        rooms.push(study1);
       }
-
-      commonBath = {
-        id: `${flatId}__common_bath`,
-        name: `${flatLabel} Master Bathroom`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: bathH },
-      };
-      rooms.push(commonBath);
     } else {
-      if (passH > 0) {
-        const passage: ApartmentPlanRoom = {
-          id: `${flatId}__internal_passage`,
-          name: `${flatLabel} Internal Passage`,
-          type: 'corridor',
-          planningZone: 'SERVICE',
-          rect: { x: bedZoneX, y: bY, width: bedZoneW, height: passH },
+      if (extraStudyH1 > 0) {
+        study1 = {
+          id: `${flatId}__study`,
+          name: `${flatLabel} Study & Home Office`,
+          type: 'study',
+          planningZone: 'PRIVATE',
+          rect: { x: bedZoneX, y: bY, width: bedZoneW, height: extraStudyH1 },
         };
-        rooms.push(passage);
-        bY += passH;
-        const dPass = createConnectingDoor(`${flatId}__door_passage`, livingRoom, passage, 900, { doorType: 'open_passage' });
-        if (dPass) flatOpenings.push(dPass);
+        rooms.push(study1);
+        bY += extraStudyH1;
       }
-
-      commonBath = {
-        id: `${flatId}__common_bath`,
-        name: `${flatLabel} Master Bathroom`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: bathH },
-      };
-      rooms.push(commonBath);
-      bY += bathH;
-
+      const mRect = { x: bedZoneX, y: bY + wetBandH, width: bedZoneW, height: masterBedH };
+      pushOneBhkWetBand(bY, `${flatId}__master_bed`, mRect);
+      bY += wetBandH;
       masterBed = {
         id: `${flatId}__master_bed`,
         name: `${flatLabel} Master Bedroom`,
         type: 'bedroom',
         planningZone: 'PRIVATE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: masterBedH },
+        rect: mRect,
       };
       rooms.push(masterBed);
     }
 
-    const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, livingRoom, masterBed, 900);
+    if (study1) {
+      const dStudy = createConnectingDoor(`${flatId}__door_study`, livingRoom, study1, 900)
+        ?? createConnectingDoor(`${flatId}__door_study`, diningRoom, study1, 900)
+        ?? createConnectingDoor(`${flatId}__door_study`, passage1!, study1, 900);
+      if (dStudy) flatOpenings.push(dStudy);
+    }
+
+    const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, passage1!, masterBed, 900)
+      ?? createConnectingDoor(`${flatId}__door_master_bed`, livingRoom, masterBed, 900);
     if (dMaster) flatOpenings.push(dMaster);
 
-    const dBath = createConnectingDoor(`${flatId}__door_common_bath`, masterBed, commonBath, 750);
+    const dBath = createConnectingDoor(`${flatId}__door_common_bath`, masterBed, commonBath!, 750);
     if (dBath) flatOpenings.push(dBath);
   } else if (unitType === '2BHK') {
     // 2BHK: Strictly 2 Bedrooms (Master Bedroom, Bedroom 02) and 2 Bathrooms (Master Toilet, Common Bathroom)
-    // Parameter-driven proportional allocation: aspect ratios strictly clamped <= 1.85, eliminating fake 10.3m rooms.
+    // Parameter-driven proportional allocation: every bathroom strictly satisfies
+    // minDim >= 1350 mm, maxDim <= 3000 mm, aspectRatio <= 1.85.
+    const rawPassW2 = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
+    const rawBathW2 = bedZoneW - rawPassW2;
+    const useSideBySideBaths2 = rawBathW2 >= 3400 && box.h >= 7800;
+    const bathBlockHTarget2 = useSideBySideBaths2
+      ? snap10(Math.min(2650, Math.max(2350, box.h * 0.21)))
+      : snap10(Math.min(3000, Math.max(2750, box.h * 0.23)));
     const bathH = box.h >= 8200 && box.h < 9000
-      ? snap10(Math.min(1800, Math.max(1200, (box.h - 6000) * 0.58)))
-      : snap10(Math.min(2200, Math.max(1800, box.h * 0.09)));
+      ? snap10(Math.min(1800, Math.max(1350, (box.h - 6000) * 0.58)))
+      : snap10(bathBlockHTarget2 * 0.56);
     const passH = box.h >= 8200 && box.h < 9000
-      ? snap10(Math.max(950, box.h - 6000 - bathH))
-      : snap10(Math.min(1500, Math.max(1200, box.h * 0.06)));
+      ? snap10(Math.max(1350, box.h - 6000 - bathH))
+      : bathBlockHTarget2 - bathH;
     const availBedH = box.h - bathH - passH;
 
     let masterBedH: number;
@@ -1297,6 +1353,85 @@ export function sliceFlatRooms(params: {
     let passage: ApartmentPlanRoom;
     let bed2: ApartmentPlanRoom;
 
+    const createTwoBhkWetCluster = (wetY: number, ownerBedId: string) => {
+      if (bathW >= 3450 && bathBlockH <= 2900) {
+        const minCommonForRatio = Math.max(1400, Math.ceil(bathBlockH / 1.80 / 10) * 10);
+        const minDuctForSide = 700;
+        const maxMasterForSide = Math.min(2500, bathW - minDuctForSide - minCommonForRatio);
+        const bathUnitW = maxMasterForSide >= 1400
+          ? snap10(Math.min(maxMasterForSide, Math.max(minCommonForRatio, 2450, (bathW - minDuctForSide) * 0.55)))
+          : snap10(Math.min(2450, Math.max(minCommonForRatio, 1400, (bathW - 750) * 0.5)));
+        const commonUnitW = snap10(Math.min(2450, Math.max(minCommonForRatio, 1400, bathW - minDuctForSide - bathUnitW)));
+        const ductUnitW = bathW - bathUnitW - commonUnitW;
+        if (ductUnitW >= 0 && Math.max(bathUnitW, bathBlockH) / Math.min(bathUnitW, bathBlockH) <= 1.85 && Math.max(commonUnitW, bathBlockH) / Math.min(commonUnitW, bathBlockH) <= 1.85) {
+          const mBathX = corridorIsEast ? bathX : bathX + commonUnitW + ductUnitW;
+          const ductX = corridorIsEast ? bathX + bathUnitW : bathX + commonUnitW;
+          const cBathX = corridorIsEast ? bathX + bathUnitW + ductUnitW : bathX;
+          const mBath: ApartmentPlanRoom = {
+            id: `${flatId}__master_bath`,
+            name: `${flatLabel} Master Toilet`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: ownerBedId,
+            rect: { x: mBathX, y: wetY, width: bathUnitW, height: bathBlockH },
+          };
+          const cBath: ApartmentPlanRoom = {
+            id: `${flatId}__common_bath`,
+            name: `${flatLabel} Common Bathroom`,
+            type: 'common_toilet',
+            planningZone: 'SERVICE',
+            rect: { x: cBathX, y: wetY, width: commonUnitW, height: bathBlockH },
+          };
+          const wetDuct: ApartmentPlanRoom | undefined = ductUnitW >= 600
+            ? {
+                id: `${flatId}__bath_duct`,
+                name: `${flatLabel} Plumbing DUCT`,
+                type: 'service_shaft',
+                planningZone: 'SERVICE',
+                rect: { x: ductX, y: wetY, width: ductUnitW, height: bathBlockH },
+              }
+            : undefined;
+          return { mBath, cBath, wetDuct };
+        }
+      }
+      // Stacked vertically when bathW < 3450: cap width <= 1.80 * min(bath1H, bath2H) and <= 2550mm
+      const maxStackedForRatio = Math.min(2550, snap10(Math.min(bath1H, bath2H) * 1.80));
+      const stackedBathW = bathW > maxStackedForRatio
+        ? snap10(Math.min(maxStackedForRatio, Math.max(1850, bathW - 700)))
+        : bathW;
+      const sidePocketW = bathW - stackedBathW;
+      const stackedBathX = corridorIsEast
+        ? (sidePocketW >= 650 ? bathX + sidePocketW : bathX)
+        : bathX;
+      const stackedCommonY = arch.invertBedroomOrder ? wetY : wetY + bath1H;
+      const stackedMasterY = arch.invertBedroomOrder ? wetY + bath1H : wetY;
+      const mBath: ApartmentPlanRoom = {
+        id: `${flatId}__master_bath`,
+        name: `${flatLabel} Master Toilet`,
+        type: 'bathroom',
+        planningZone: 'SERVICE',
+        bathroomOwnerRoomId: ownerBedId,
+        rect: { x: stackedBathX, y: stackedMasterY, width: stackedBathW, height: arch.invertBedroomOrder ? bath2H : bath1H },
+      };
+      const cBath: ApartmentPlanRoom = {
+        id: `${flatId}__common_bath`,
+        name: `${flatLabel} Common Bathroom`,
+        type: 'common_toilet',
+        planningZone: 'SERVICE',
+        rect: { x: stackedBathX, y: stackedCommonY, width: stackedBathW, height: arch.invertBedroomOrder ? bath1H : bath2H },
+      };
+      const wetDuct: ApartmentPlanRoom | undefined = sidePocketW >= 600
+        ? {
+            id: `${flatId}__bath_duct`,
+            name: `${flatLabel} Plumbing DUCT`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: corridorIsEast ? bathX : bathX + stackedBathW, y: wetY, width: sidePocketW, height: bathBlockH },
+          }
+        : undefined;
+      return { mBath, cBath, wetDuct };
+    };
+
     if (arch.invertBedroomOrder) {
       bed2 = {
         id: `${flatId}__bed_2`,
@@ -1308,14 +1443,11 @@ export function sliceFlatRooms(params: {
       rooms.push(bed2);
       bY += bed2H;
 
-      commonBath = {
-        id: `${flatId}__common_bath`,
-        name: `${flatLabel} Common Bathroom`,
-        type: 'common_toilet',
-        planningZone: 'SERVICE',
-        rect: { x: bathX, y: bY, width: bathW, height: bath1H },
-      };
-      rooms.push(commonBath);
+      const cluster = createTwoBhkWetCluster(bY, `${flatId}__master_bed`);
+      commonBath = cluster.cBath;
+      masterBath = cluster.mBath;
+      rooms.push(commonBath, masterBath);
+      if (cluster.wetDuct) rooms.push(cluster.wetDuct);
 
       masterBed = {
         id: `${flatId}__master_bed`,
@@ -1324,16 +1456,6 @@ export function sliceFlatRooms(params: {
         planningZone: 'PRIVATE',
         rect: { x: bedZoneX, y: bY + bathBlockH, width: bedZoneW, height: masterBedH },
       };
-
-      masterBath = {
-        id: `${flatId}__master_bath`,
-        name: `${flatLabel} Master Toilet`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bathX, y: bY + bath1H, width: bathW, height: bath2H },
-      };
-      rooms.push(masterBath);
 
       passage = {
         id: `${flatId}__internal_passage`,
@@ -1358,24 +1480,11 @@ export function sliceFlatRooms(params: {
       rooms.push(masterBed);
       bY += masterBedH;
 
-      masterBath = {
-        id: `${flatId}__master_bath`,
-        name: `${flatLabel} Master Toilet`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bathX, y: bY, width: bathW, height: bath1H },
-      };
-      rooms.push(masterBath);
-
-      commonBath = {
-        id: `${flatId}__common_bath`,
-        name: `${flatLabel} Common Bathroom`,
-        type: 'common_toilet',
-        planningZone: 'SERVICE',
-        rect: { x: bathX, y: bY + bath1H, width: bathW, height: bath2H },
-      };
-      rooms.push(commonBath);
+      const cluster = createTwoBhkWetCluster(bY, masterBed.id);
+      masterBath = cluster.mBath;
+      commonBath = cluster.cBath;
+      rooms.push(masterBath, commonBath);
+      if (cluster.wetDuct) rooms.push(cluster.wetDuct);
 
       passage = {
         id: `${flatId}__internal_passage`,
@@ -1472,10 +1581,9 @@ export function sliceFlatRooms(params: {
       const xExt = corridorIsEast ? bedZoneX : bedZoneX + colIntW;
       const xInt = corridorIsEast ? bedZoneX + colExtW : bedZoneX;
 
-      const minBothBedsH = Math.min(6000, snap10(box.h * (isCompactHousePlate ? 0.82 : 0.72)));
       const rawBathBlockH = isCompactHousePlate && box.h < 8400
-        ? Math.max(1300, Math.min(1800, box.h - 6000))
-        : snap10(Math.min(4800, Math.max(2200, Math.min(box.h - minBothBedsH, box.h * 0.24))));
+        ? Math.max(1350, Math.min(1800, box.h - 6000))
+        : snap10(Math.min(3000, Math.max(2750, Math.min(box.h - 6000, box.h * 0.22))));
       const bathBlockH = snap10(rawBathBlockH);
       const availBedH = box.h - bathBlockH;
 
@@ -1490,34 +1598,32 @@ export function sliceFlatRooms(params: {
         : snap10(Math.max(3000, Math.min(remBedH - 3000, remBedH * (arch.invertBedroomOrder ? 0.48 : 0.52))));
       let botBandH = remBedH - topBandH;
 
+      const topBandY = isSouth && extraBandH > 0 ? box.y + extraBandH : box.y;
       const livStart = livingRoom.rect.y;
       const livEnd = livStart + livingRoom.rect.height;
-      const passStart = box.y + topBandH;
+      const passStart = topBandY + topBandH;
       const passEnd = passStart + bathBlockH;
       const overlap = Math.min(passEnd, livEnd) - Math.max(passStart, livStart);
       if (overlap < 1100 && remBedH >= 6000) {
         const minRun = 3000;
         const maxRun = remBedH - 3000;
         const targetTopH = isSouth
-          ? snap10(livEnd - 1100 - box.y)
-          : snap10(livStart + 1100 - bathBlockH - box.y);
+          ? snap10(livEnd - 1100 - topBandY)
+          : snap10(livStart + 1100 - bathBlockH - topBandY);
         topBandH = Math.max(minRun, Math.min(maxRun, targetTopH));
         botBandH = remBedH - topBandH;
       }
 
-      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
-      const bathW = bedZoneW - passW;
-      const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
-      const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
+      const passW = snap10(Math.min(bedZoneW < 6200 ? 1200 : 1300, Math.max(1150, bedZoneW - 2200)));
+      const bandX = (offsetFromInner: number, w: number): number =>
+        corridorIsEast ? bedZoneX + bedZoneW - offsetFromInner - w : bedZoneX + offsetFromInner;
 
-      const useTwoBaths = bathBlockH < 3600;
-      const bath1H = useTwoBaths ? snap10(bathBlockH * 0.50) : snap10(bathBlockH / 3);
-      const bath2H = useTwoBaths ? bathBlockH - bath1H : snap10(bathBlockH / 3);
-      const bath3H = useTwoBaths ? 0 : bathBlockH - bath1H - bath2H;
+      const bath1H = snap10(bathBlockH * 0.50);
+      const bath2H = bathBlockH - bath1H;
 
-      const placeBed3AtTop = !isSouth || extraBandH > 0;
-      const splitBottomBand = !placeBed3AtTop || bedZoneW > botBandH * 1.9 || hasStudyRequested || hasPoojaRequested;
-      const splitTopBand = placeBed3AtTop || bedZoneW > topBandH * 1.9 || hasStudyRequested || hasPoojaRequested;
+      const placeBed3AtTop = !isSouth;
+      const splitBottomBand = !placeBed3AtTop || bedZoneW > botBandH * 1.9 || (extraBandH === 0 && (hasStudyRequested || hasPoojaRequested));
+      const splitTopBand = placeBed3AtTop || bedZoneW > topBandH * 1.9 || (extraBandH === 0 && (hasStudyRequested || hasPoojaRequested));
 
       const masterBed: ApartmentPlanRoom = {
         id: `${flatId}__master_bed`,
@@ -1525,69 +1631,187 @@ export function sliceFlatRooms(params: {
         type: 'bedroom',
         planningZone: 'PRIVATE',
         rect: splitTopBand
-          ? { x: xExt, y: box.y, width: colExtW, height: topBandH }
-          : { x: bedZoneX, y: box.y, width: bedZoneW, height: topBandH },
+          ? { x: xExt, y: topBandY, width: colExtW, height: topBandH }
+          : { x: bedZoneX, y: topBandY, width: bedZoneW, height: topBandH },
       };
       rooms.push(masterBed);
 
-      const midY = box.y + topBandH;
-      const splitDressingRow1 = bathW >= 3400;
-      const masterBathW = splitDressingRow1 ? snap10(Math.min(2600, colExtW)) : bathW;
-      const dressingW = splitDressingRow1 ? bathW - masterBathW : 0;
-      const masterBathX = corridorIsEast ? bathX : bathX + dressingW;
-      const dressingX = corridorIsEast ? bathX + masterBathW : bathX;
-      const masterBath: ApartmentPlanRoom = {
-        id: `${flatId}__master_bath`,
-        name: `${flatLabel} Master Toilet`,
-        type: 'bathroom',
+      const midY = topBandY + topBandH;
+      const passage: ApartmentPlanRoom = {
+        id: `${flatId}__internal_passage`,
+        name: `${flatLabel} Internal Passage`,
+        type: 'corridor',
         planningZone: 'SERVICE',
-        bathroomOwnerRoomId: masterBed.id,
-        rect: { x: masterBathX, y: midY, width: masterBathW, height: bath1H },
+        rect: { x: bandX(0, passW), y: midY, width: passW, height: bathBlockH },
       };
-      rooms.push(masterBath);
+      rooms.push(passage);
 
-      let masterDressing: ApartmentPlanRoom | undefined;
-      if (splitDressingRow1 && dressingW >= 800) {
-        masterDressing = {
-          id: `${flatId}__wardrobe_store`,
-          name: `${flatLabel} Walk-in Wardrobe`,
-          type: 'storage',
-          planningZone: 'SERVICE',
-          rect: { x: dressingX, y: midY, width: dressingW, height: bath1H },
-        };
-        rooms.push(masterDressing);
-      }
+      // Subdivide middle wet/service band horizontally left-to-right (from Inner Living edge -> Exterior Wall)
+      // so every bathroom has minDim >= 1350mm, maxDim <= 3000mm, aspectRatio <= 1.65 (no horizontal tunnels!).
+      const horzCorridorH = Math.min(1200, Math.max(1150, bathBlockH - 1350));
+      const commonBathH = bathBlockH - horzCorridorH;
+      const vertPassW = 1200;
+      const vertPassOffset = Math.min(
+        bedZoneW - 2550,
+        Math.max(passW + 2050, colIntW - 100),
+      );
+      const midInnerW = vertPassOffset - passW;
+      const extRemOffset = vertPassOffset + vertPassW;
+      const extRemW = bedZoneW - extRemOffset;
 
+      const horzPassY = placeBed3AtTop ? midY : midY + commonBathH;
+      const commonRowY = placeBed3AtTop ? midY + horzCorridorH : midY;
+
+      const bedPassage: ApartmentPlanRoom = {
+        id: `${flatId}__bed_passage`,
+        name: `${flatLabel} Bedroom Passage`,
+        type: 'corridor',
+        planningZone: 'SERVICE',
+        rect: { x: bandX(passW, midInnerW), y: horzPassY, width: midInnerW, height: horzCorridorH },
+      };
+      rooms.push(bedPassage);
+
+      const privatePassage: ApartmentPlanRoom = {
+        id: `${flatId}__private_passage`,
+        name: `${flatLabel} Private Passage`,
+        type: 'corridor',
+        planningZone: 'SERVICE',
+        rect: { x: bandX(vertPassOffset, vertPassW), y: midY, width: vertPassW, height: bathBlockH },
+      };
+      rooms.push(privatePassage);
+
+      const maxCommonBathW = Math.min(2450, snap10(commonBathH * 1.60));
+      const minDuct1W = midInnerW >= 2050 ? 650 : 0;
+      const commonBathW = Math.max(1380, Math.min(maxCommonBathW, midInnerW - minDuct1W));
+      const remCommonW = midInnerW - commonBathW;
+      const duct1W = remCommonW >= 1650 ? snap10(Math.min(950, Math.max(700, remCommonW * 0.45))) : remCommonW;
+      const linen1W = remCommonW - duct1W;
       const commonBath: ApartmentPlanRoom = {
         id: `${flatId}__common_bath`,
         name: `${flatLabel} Common Bathroom`,
         type: 'bathroom',
         planningZone: 'SERVICE',
-        rect: { x: bathX, y: midY + bath1H, width: bathW, height: bath2H },
+        rect: { x: bandX(passW, commonBathW), y: commonRowY, width: commonBathW, height: commonBathH },
       };
       rooms.push(commonBath);
 
+      if (duct1W >= 650) {
+        rooms.push({
+          id: `${flatId}__bath_duct`,
+          name: `${flatLabel} Plumbing DUCT`,
+          type: 'service_shaft',
+          planningZone: 'SERVICE',
+          rect: { x: bandX(passW + commonBathW, duct1W), y: commonRowY, width: duct1W, height: commonBathH },
+        });
+      }
+      if (linen1W >= 900) {
+        rooms.push({
+          id: `${flatId}__vanity_alcove`,
+          name: `${flatLabel} Linen Alcove`,
+          type: 'storage',
+          planningZone: 'SERVICE',
+          rect: { x: bandX(passW + commonBathW + duct1W, linen1W), y: commonRowY, width: linen1W, height: commonBathH },
+        });
+      }
+
+      let masterDressing: ApartmentPlanRoom | undefined;
+      let masterBath: ApartmentPlanRoom;
       let bath2: ApartmentPlanRoom | undefined;
-      if (!useTwoBaths) {
+
+      if (extRemW >= 2300 && bath1H >= 1350 && bath2H >= 1350) {
+        const maxMasterBathW = Math.min(2200, snap10(bath1H * 1.60));
+        const masterBathExtW = snap10(Math.min(maxMasterBathW, Math.max(1380, extRemW * 0.52)));
+        const dressingW = extRemW - masterBathExtW;
+        masterDressing = {
+          id: `${flatId}__wardrobe_store`,
+          name: `${flatLabel} Walk-in Wardrobe`,
+          type: 'storage',
+          planningZone: 'SERVICE',
+          rect: { x: bandX(extRemOffset, dressingW), y: midY, width: dressingW, height: bath1H },
+        };
+        masterBath = {
+          id: `${flatId}__master_bath`,
+          name: `${flatLabel} Master Toilet`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          bathroomOwnerRoomId: masterBed.id,
+          rect: { x: bandX(extRemOffset + dressingW, masterBathExtW), y: midY, width: masterBathExtW, height: bath1H },
+        };
+        const maxBath2W = Math.min(2400, snap10(bath2H * 1.60));
+        const rawDuct2W = snap10(Math.min(950, Math.max(700, extRemW - 1400)));
+        const bath2W = snap10(Math.min(maxBath2W, Math.max(1380, extRemW - rawDuct2W)));
+        const remAfterBath2 = extRemW - bath2W;
+        const duct2W = remAfterBath2 >= 1850 ? snap10(Math.min(950, Math.max(700, remAfterBath2 * 0.45))) : remAfterBath2;
+        const lowerStoreW = remAfterBath2 - duct2W;
         bath2 = {
           id: `${flatId}__bath_2`,
           name: `${flatLabel} Toilet 02`,
           type: 'bathroom',
           planningZone: 'SERVICE',
           bathroomOwnerRoomId: `${flatId}__bed_2`,
-          rect: { x: bathX, y: midY + bath1H + bath2H, width: bathW, height: bath3H },
+          rect: { x: bandX(extRemOffset, bath2W), y: midY + bath1H, width: bath2W, height: bath2H },
         };
-        rooms.push(bath2);
+        if (duct2W >= 650) {
+          rooms.push({
+            id: `${flatId}__bath_duct_2`,
+            name: `${flatLabel} Plumbing DUCT 02`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: bandX(extRemOffset + bath2W, duct2W + (lowerStoreW > 0 && lowerStoreW < 900 ? lowerStoreW : 0)), y: midY + bath1H, width: duct2W + (lowerStoreW > 0 && lowerStoreW < 900 ? lowerStoreW : 0), height: bath2H },
+          });
+        }
+        if (lowerStoreW >= 900) {
+          rooms.push({
+            id: `${flatId}__linen_store`,
+            name: `${flatLabel} Linen Store`,
+            type: 'storage',
+            planningZone: 'SERVICE',
+            rect: { x: bandX(extRemOffset + bath2W + duct2W, lowerStoreW), y: midY + bath1H, width: lowerStoreW, height: bath2H },
+          });
+        }
+        rooms.push(masterDressing, masterBath, bath2);
+      } else if (bath1H >= 1350 && bath2H >= 1350) {
+        const maxBathExtW = Math.min(2200, snap10(Math.min(bath1H, bath2H) * 1.60));
+        const bathExtW = Math.min(maxBathExtW, extRemW);
+        const dressStripW = extRemW - bathExtW;
+        if (dressStripW >= 650) {
+          rooms.push({
+            id: `${flatId}__bath_duct_2`,
+            name: `${flatLabel} Plumbing DUCT 02`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: bandX(extRemOffset, dressStripW), y: midY, width: dressStripW, height: bathBlockH },
+          });
+        }
+        masterBath = {
+          id: `${flatId}__master_bath`,
+          name: `${flatLabel} Master Toilet`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          bathroomOwnerRoomId: masterBed.id,
+          rect: { x: bandX(extRemOffset + dressStripW, bathExtW), y: midY, width: bathExtW, height: bath1H },
+        };
+        bath2 = {
+          id: `${flatId}__bath_2`,
+          name: `${flatLabel} Toilet 02`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          bathroomOwnerRoomId: `${flatId}__bed_2`,
+          rect: { x: bandX(extRemOffset + dressStripW, bathExtW), y: midY + bath1H, width: bathExtW, height: bath2H },
+        };
+        rooms.push(masterBath, bath2);
+      } else {
+        const singleW = Math.min(2600, extRemW);
+        masterBath = {
+          id: `${flatId}__master_bath`,
+          name: `${flatLabel} Master Toilet`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          bathroomOwnerRoomId: masterBed.id,
+          rect: { x: bandX(extRemOffset, singleW), y: midY, width: singleW, height: bathBlockH },
+        };
+        rooms.push(masterBath);
       }
-
-      const passage: ApartmentPlanRoom = {
-        id: `${flatId}__internal_passage`,
-        name: `${flatLabel} Internal Passage`,
-        type: 'corridor',
-        planningZone: 'SERVICE',
-        rect: { x: passX, y: midY, width: passW, height: bathBlockH },
-      };
-      rooms.push(passage);
 
       const botY = midY + bathBlockH;
       const bed2: ApartmentPlanRoom = {
@@ -1607,7 +1831,7 @@ export function sliceFlatRooms(params: {
         type: 'bedroom',
         planningZone: 'PRIVATE',
         rect: placeBed3AtTop
-          ? { x: xInt, y: box.y, width: colIntW, height: topBandH }
+          ? { x: xInt, y: topBandY, width: colIntW, height: topBandH }
           : { x: xInt, y: botY, width: colIntW, height: botBandH },
       };
       rooms.push(bed3);
@@ -1634,7 +1858,7 @@ export function sliceFlatRooms(params: {
           name: usePoojaCell ? `${flatLabel} Pooja & Meditation Room` : `${flatLabel} Study & Home Office`,
           type: usePoojaCell ? 'pooja' : 'study',
           planningZone: 'PRIVATE',
-          rect: { x: xInt, y: box.y, width: colIntW, height: topBandH },
+          rect: { x: xInt, y: topBandY, width: colIntW, height: topBandH },
         };
         rooms.push(cellRoom);
         if (usePoojaCell) pooja = cellRoom;
@@ -1642,7 +1866,7 @@ export function sliceFlatRooms(params: {
       }
 
       if (extraBandH > 0) {
-        const extraY = botY + botBandH;
+        const extraY = isSouth ? box.y : botY + botBandH;
         const extraRoom: ApartmentPlanRoom = {
           id: pooja ? `${flatId}__study` : `${flatId}__pooja`,
           name: pooja ? `${flatLabel} Study & Home Office` : `${flatLabel} Pooja & Family Lounge`,
@@ -1659,38 +1883,50 @@ export function sliceFlatRooms(params: {
         ?? createConnectingDoor(`${flatId}__door_passage`, diningRoom, passage, 900, { doorType: 'open_passage' });
       if (dPass) flatOpenings.push(dPass);
 
+      const dBedPass = createConnectingDoor(`${flatId}__door_bed_passage`, passage, bedPassage, 900, { doorType: 'open_passage' });
+      if (dBedPass) flatOpenings.push(dBedPass);
+
+      const dPrivPass = createConnectingDoor(`${flatId}__door_priv_passage`, bedPassage, privatePassage, 900, { doorType: 'open_passage' });
+      if (dPrivPass) flatOpenings.push(dPrivPass);
+
       const dMasterBath = createConnectingDoor(`${flatId}__door_master_bath`, masterBed, masterBath, 750);
       if (dMasterBath) flatOpenings.push(dMasterBath);
 
       if (masterDressing) {
-        const dDress = createConnectingDoor(`${flatId}__door_dressing`, passage, masterDressing, 800)
-          ?? createConnectingDoor(`${flatId}__door_dressing`, masterBed, masterDressing, 800);
+        const dDress = createConnectingDoor(`${flatId}__door_dressing`, masterBed, masterDressing, 800)
+          ?? createConnectingDoor(`${flatId}__door_dressing`, privatePassage, masterDressing, 800);
         if (dDress) flatOpenings.push(dDress);
       }
 
       if (bath2) {
         const dBath2 = createConnectingDoor(`${flatId}__door_bath_2`, bed2, bath2, 750)
-          ?? createConnectingDoor(`${flatId}__door_bath_2`, passage, bath2, 750);
+          ?? createConnectingDoor(`${flatId}__door_bath_2`, privatePassage, bath2, 750);
         if (dBath2) flatOpenings.push(dBath2);
       }
 
-      const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, passage, commonBath, 750);
+      const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, passage, commonBath, 750)
+        ?? createConnectingDoor(`${flatId}__door_common_bath`, bedPassage, commonBath, 750);
       if (dCommonBath) flatOpenings.push(dCommonBath);
 
-      const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900)
+      const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, privatePassage, masterBed, 900)
+        ?? createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900)
         ?? createConnectingDoor(`${flatId}__door_master_bed`, livingRoom, masterBed, 900);
       if (dMaster) flatOpenings.push(dMaster);
 
-      const dBed2 = createConnectingDoor(`${flatId}__door_bed_2`, passage, bed2, 900)
+      const dBed2 = createConnectingDoor(`${flatId}__door_bed_2`, privatePassage, bed2, 900)
+        ?? createConnectingDoor(`${flatId}__door_bed_2`, passage, bed2, 900)
         ?? createConnectingDoor(`${flatId}__door_bed_2`, livingRoom, bed2, 900);
       if (dBed2) flatOpenings.push(dBed2);
 
-      const dBed3 = createConnectingDoor(`${flatId}__door_bed_3`, passage, bed3, 900)
+      const dBed3 = createConnectingDoor(`${flatId}__door_bed_3`, bedPassage, bed3, 900)
+        ?? createConnectingDoor(`${flatId}__door_bed_3`, passage, bed3, 900)
         ?? createConnectingDoor(`${flatId}__door_bed_3`, livingRoom, bed3, 900);
       if (dBed3) flatOpenings.push(dBed3);
 
       if (study) {
         const dStudy = createConnectingDoor(`${flatId}__door_study`, passage, study, 900)
+          ?? createConnectingDoor(`${flatId}__door_study`, bedPassage, study, 900)
+          ?? createConnectingDoor(`${flatId}__door_study`, privatePassage, study, 900)
           ?? createConnectingDoor(`${flatId}__door_study`, livingRoom, study, 900)
           ?? createConnectingDoor(`${flatId}__door_study`, diningRoom, study, 900)
           ?? createConnectingDoor(`${flatId}__door_study`, bed2, study, 900);
@@ -1699,29 +1935,33 @@ export function sliceFlatRooms(params: {
 
       if (pooja) {
         const dPooja = createConnectingDoor(`${flatId}__door_pooja`, passage, pooja, 800)
+          ?? createConnectingDoor(`${flatId}__door_pooja`, bedPassage, pooja, 800)
+          ?? createConnectingDoor(`${flatId}__door_pooja`, privatePassage, pooja, 800)
           ?? createConnectingDoor(`${flatId}__door_pooja`, livingRoom, pooja, 800)
           ?? createConnectingDoor(`${flatId}__door_pooja`, diningRoom, pooja, 800)
           ?? createConnectingDoor(`${flatId}__door_pooja`, bed2, pooja, 800);
         if (dPooja) flatOpenings.push(dPooja);
       }
     } else {
-      // Compact 3BHK fallback for narrow envelopes (< 5800 mm bedZoneW)
-      const bathBlockH = snap10(Math.min(5400, Math.max(box.h >= 12000 ? 4500 : 3400, box.h * 0.20)));
+      // Compact 3BHK fallback for narrow envelopes (< 5800 mm bedZoneW): clamp every bath to <= 1.85:1
+      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2000)));
+      const bathW = bedZoneW - passW;
+      const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
+      const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
+      const useSideBySideCompact = bathW >= 3400;
+      const mWCompact = useSideBySideCompact ? snap10(Math.min(2400, Math.max(1400, (bathW - 700) * 0.5))) : 0;
+      const cWCompact = useSideBySideCompact ? snap10(Math.min(2400, Math.max(1400, bathW - 700 - mWCompact))) : 0;
+      const bathBlockH = useSideBySideCompact
+        ? snap10(Math.min(2650, snap10(Math.min(mWCompact, cWCompact) * 1.80), Math.max(2350, box.h * 0.20)))
+        : snap10(Math.min(3000, Math.max(2750, box.h * 0.20)));
       const availBedH = box.h - bathBlockH;
 
       const masterBedH = snap10(availBedH * 0.36);
       const bed2H = snap10(availBedH * 0.32);
       const bed3H = availBedH - masterBedH - bed2H;
 
-      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2000)));
-      const bathW = bedZoneW - passW;
-      const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
-      const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
-
-      const useTwoBaths = bedZoneW < 3000 || bathBlockH < 4200;
-      const bath1H = useTwoBaths ? snap10(bathBlockH * 0.50) : snap10(bathBlockH / 3);
-      const bath2H = useTwoBaths ? bathBlockH - bath1H : snap10(bathBlockH / 3);
-      const bath3H = useTwoBaths ? 0 : bathBlockH - bath1H - bath2H;
+      const bath1H = snap10(bathBlockH * 0.50);
+      const bath2H = bathBlockH - bath1H;
 
       let bY = box.y;
       const masterBed: ApartmentPlanRoom = {
@@ -1734,37 +1974,72 @@ export function sliceFlatRooms(params: {
       rooms.push(masterBed);
       bY += masterBedH;
 
-      const masterBath: ApartmentPlanRoom = {
-        id: `${flatId}__master_bath`,
-        name: `${flatLabel} Master Toilet`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bathX, y: bY, width: bathW, height: bath1H },
-      };
-      rooms.push(masterBath);
-
-      let bath2: ApartmentPlanRoom | undefined;
-      if (!useTwoBaths) {
-        bath2 = {
-          id: `${flatId}__bath_2`,
-          name: `${flatLabel} Toilet 02`,
+      let masterBath: ApartmentPlanRoom;
+      let commonBath: ApartmentPlanRoom;
+      const bath2: ApartmentPlanRoom | undefined = undefined;
+      if (useSideBySideCompact) {
+        const mW = mWCompact;
+        const cW = cWCompact;
+        const dW = bathW - mW - cW;
+        const mX = corridorIsEast ? bathX : bathX + cW + dW;
+        const dX = corridorIsEast ? bathX + mW : bathX + cW;
+        const cX = corridorIsEast ? bathX + mW + dW : bathX;
+        masterBath = {
+          id: `${flatId}__master_bath`,
+          name: `${flatLabel} Master Toilet`,
           type: 'bathroom',
           planningZone: 'SERVICE',
-          bathroomOwnerRoomId: `${flatId}__bed_2`,
-          rect: { x: bathX, y: bY + bath1H + bath2H, width: bathW, height: bath3H },
+          bathroomOwnerRoomId: masterBed.id,
+          rect: { x: mX, y: bY, width: mW, height: bathBlockH },
         };
-        rooms.push(bath2);
+        commonBath = {
+          id: `${flatId}__common_bath`,
+          name: `${flatLabel} Common Bathroom`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          rect: { x: cX, y: bY, width: cW, height: bathBlockH },
+        };
+        rooms.push(masterBath, commonBath);
+        if (dW >= 600) {
+          rooms.push({
+            id: `${flatId}__bath_duct`,
+            name: `${flatLabel} Plumbing DUCT`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: dX, y: bY, width: dW, height: bathBlockH },
+          });
+        }
+      } else {
+        const maxCompactStackedW = Math.min(2500, snap10(Math.min(bath1H, bath2H) * 1.80));
+        const stackedW = bathW > maxCompactStackedW ? snap10(Math.min(maxCompactStackedW, Math.max(1750, bathW - 650))) : bathW;
+        const pocketW = bathW - stackedW;
+        const stackedX = corridorIsEast && pocketW >= 600 ? bathX + pocketW : bathX;
+        masterBath = {
+          id: `${flatId}__master_bath`,
+          name: `${flatLabel} Master Toilet`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          bathroomOwnerRoomId: masterBed.id,
+          rect: { x: stackedX, y: bY, width: stackedW, height: bath1H },
+        };
+        commonBath = {
+          id: `${flatId}__common_bath`,
+          name: `${flatLabel} Common Bathroom`,
+          type: 'bathroom',
+          planningZone: 'SERVICE',
+          rect: { x: stackedX, y: bY + bath1H, width: stackedW, height: bath2H },
+        };
+        rooms.push(masterBath, commonBath);
+        if (pocketW >= 600) {
+          rooms.push({
+            id: `${flatId}__bath_duct`,
+            name: `${flatLabel} Plumbing DUCT`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: corridorIsEast ? bathX : bathX + stackedW, y: bY, width: pocketW, height: bathBlockH },
+          });
+        }
       }
-
-      const commonBath: ApartmentPlanRoom = {
-        id: `${flatId}__common_bath`,
-        name: `${flatLabel} Common Bathroom`,
-        type: 'bathroom',
-        planningZone: 'SERVICE',
-        rect: { x: bathX, y: bY + bath1H, width: bathW, height: bath2H },
-      };
-      rooms.push(commonBath);
 
       const passage: ApartmentPlanRoom = {
         id: `${flatId}__internal_passage`,
@@ -1849,8 +2124,9 @@ export function sliceFlatRooms(params: {
           : Math.max(3000, Math.min(partyBandRawH, box.h - 6000));
         const remAfterParty = box.h - partyBandH;
         const wantFourBaths = remAfterParty >= 14500;
+        const minBathBlockForThreeStacked = colExtW < 3650 && remAfterParty >= 10100 ? 4100 : 3000;
         const bathBlockH = snap10(
-          Math.min(4800, Math.max(wantFourBaths ? 4400 : 3000, remAfterParty * 0.28)),
+          Math.min(4400, Math.max(wantFourBaths ? 3600 : minBathBlockForThreeStacked, remAfterParty * 0.26)),
         );
         const remBedsH = remAfterParty - bathBlockH;
         const bed2H = snap10(Math.max(3000, Math.min(remBedsH - 3600, remBedsH * 0.42)));
@@ -1864,11 +2140,6 @@ export function sliceFlatRooms(params: {
         const useSideStudy = studyOverflow >= 1500;
         const masterW = useSideStudy ? bedZoneW - studyOverflow : bedZoneW;
         const masterX = corridorIsEast ? bedZoneX : bedZoneX + (bedZoneW - masterW);
-
-        const bath1H = wantFourBaths ? snap10(bathBlockH * 0.25) : snap10(bathBlockH / 3);
-        const bath2H = wantFourBaths ? snap10(bathBlockH * 0.25) : snap10(bathBlockH / 3);
-        const bath3H = wantFourBaths ? snap10(bathBlockH * 0.25) : 0;
-        const bathLastH = bathBlockH - bath1H - bath2H - bath3H;
 
         const masterY = hasNorthPartyWall ? box.y : box.y + box.h - partyBandH;
         const bathTopY = hasNorthPartyWall ? box.y + partyBandH : box.y + bed3H + bed2H;
@@ -1931,56 +2202,149 @@ export function sliceFlatRooms(params: {
           rooms.push(extraStudy);
         }
 
-        const masterBathY = hasNorthPartyWall ? bathTopY : bathTopY + bathBlockH - bath1H;
-        const commonBathY = hasNorthPartyWall ? bathTopY + bath1H : masterBathY - bath2H;
-        const bath3Y = hasNorthPartyWall ? bathTopY + bath1H + bath2H : bathTopY + bathLastH;
-        const bath2Y = hasNorthPartyWall ? bathTopY + bath1H + bath2H + bath3H : bathTopY;
-
-        const masterBath: ApartmentPlanRoom = {
-          id: `${flatId}__master_bath`,
-          name: `${flatLabel} Master Toilet`,
-          type: 'bathroom',
-          planningZone: 'SERVICE',
-          bathroomOwnerRoomId: masterBed.id,
-          rect: { x: xExt, y: masterBathY, width: colExtW, height: bath1H },
-        };
-        const commonBath: ApartmentPlanRoom = {
-          id: `${flatId}__common_bath`,
-          name: `${flatLabel} Common Bathroom`,
-          type: 'common_toilet',
-          planningZone: 'SERVICE',
-          rect: { x: xExt, y: commonBathY, width: colExtW, height: bath2H },
-        };
-        const bath2Room: ApartmentPlanRoom = {
-          id: `${flatId}__bath_2`,
-          name: `${flatLabel} Toilet 02`,
-          type: 'bathroom',
-          planningZone: 'SERVICE',
-          bathroomOwnerRoomId: bed2.id,
-          rect: { x: xExt, y: bath2Y, width: colExtW, height: bathLastH },
-        };
-        rooms.push(masterBath, commonBath, bath2Room);
-
+        // Subdivide wet block (xExt, bathTopY, colExtW, bathBlockH) into <= 1.85:1 bathrooms + Plumbing DUCT
+        let masterBath: ApartmentPlanRoom;
+        let commonBath: ApartmentPlanRoom;
+        let bath2Room: ApartmentPlanRoom;
         let bath3Room: ApartmentPlanRoom | undefined;
-        if (wantFourBaths) {
-          bath3Room = {
-            id: `${flatId}__bath_3`,
-            name: `${flatLabel} Common Toilet 03`,
+        let extPass: ApartmentPlanRoom | undefined;
+        let quadDressing: ApartmentPlanRoom | undefined;
+
+        if (colExtW >= 3650) {
+          const row1H = snap10(bathBlockH * 0.50);
+          const row2H = bathBlockH - row1H;
+          const rowMasterY = hasNorthPartyWall ? bathTopY : bathTopY + row2H;
+          const rowBed2Y = hasNorthPartyWall ? bathTopY + row1H : bathTopY;
+          const maxColW = Math.min(2450, snap10(Math.min(row1H, row2H) * 1.80));
+          const outerW = snap10(Math.min(maxColW, Math.max(1500, colExtW * 0.44)));
+          const innerW = snap10(Math.min(maxColW, Math.max(1450, colExtW - outerW - 750)));
+          const ductW = colExtW - outerW - innerW;
+          const outerX = corridorIsEast ? xExt : xExt + innerW + ductW;
+          const ductX = corridorIsEast ? xExt + outerW : xExt + innerW;
+          const innerX = corridorIsEast ? xExt + outerW + ductW : xExt;
+
+          masterBath = {
+            id: `${flatId}__master_bath`,
+            name: `${flatLabel} Master Toilet`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: masterBed.id,
+            rect: { x: outerX, y: rowMasterY, width: outerW, height: hasNorthPartyWall ? row1H : row2H },
+          };
+          bath2Room = {
+            id: `${flatId}__bath_2`,
+            name: `${flatLabel} Toilet 02`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: bed2.id,
+            rect: { x: outerX, y: rowBed2Y, width: outerW, height: hasNorthPartyWall ? row2H : row1H },
+          };
+          commonBath = {
+            id: `${flatId}__common_bath`,
+            name: `${flatLabel} Common Bathroom`,
             type: 'common_toilet',
             planningZone: 'SERVICE',
-            rect: { x: xExt, y: bath3Y, width: colExtW, height: bath3H },
+            rect: { x: innerX, y: rowMasterY, width: innerW, height: hasNorthPartyWall ? row1H : row2H },
           };
-          rooms.push(bath3Room);
+          rooms.push(masterBath, bath2Room, commonBath);
+          rooms.push({
+            id: `${flatId}__bath_duct`,
+            name: `${flatLabel} Plumbing DUCT`,
+            type: 'service_shaft',
+            planningZone: 'SERVICE',
+            rect: { x: ductX, y: bathTopY, width: ductW, height: bathBlockH },
+          });
+          if (wantFourBaths) {
+            bath3Room = {
+              id: `${flatId}__bath_3`,
+              name: `${flatLabel} Common Toilet 03`,
+              type: 'common_toilet',
+              planningZone: 'SERVICE',
+              rect: { x: innerX, y: rowBed2Y, width: innerW, height: hasNorthPartyWall ? row2H : row1H },
+            };
+            rooms.push(bath3Room);
+          } else {
+            quadDressing = {
+              id: `${flatId}__wardrobe_store`,
+              name: `${flatLabel} Walk-in Wardrobe`,
+              type: 'storage',
+              planningZone: 'SERVICE',
+              rect: { x: innerX, y: rowBed2Y, width: innerW, height: hasNorthPartyWall ? row2H : row1H },
+            };
+            rooms.push(quadDressing);
+          }
+        } else {
+          const bath1H = snap10(bathBlockH / 3);
+          const bath2H = snap10(bathBlockH / 3);
+          const bath3H = bathBlockH - bath1H - bath2H;
+          const outerW = snap10(Math.min(2200, Math.min(snap10(Math.min(bath1H, bath2H, bath3H) * 1.80), Math.max(1450, colExtW * 0.54))));
+          const innerW = colExtW - outerW;
+          const outerX = corridorIsEast ? xExt : xExt + innerW;
+          const innerX = corridorIsEast ? xExt + outerW : xExt;
+          const masterBathY = hasNorthPartyWall ? bathTopY : bathTopY + bathBlockH - bath1H;
+          const commonBathY = hasNorthPartyWall ? bathTopY + bath1H : bathTopY + bath3H;
+          const bath2Y = hasNorthPartyWall ? bathTopY + bath1H + bath2H : bathTopY;
+          const extPassY = hasNorthPartyWall ? bathTopY + bath1H : bathTopY;
+
+          masterBath = {
+            id: `${flatId}__master_bath`,
+            name: `${flatLabel} Master Toilet`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: masterBed.id,
+            rect: { x: outerX, y: masterBathY, width: outerW, height: bath1H },
+          };
+          commonBath = {
+            id: `${flatId}__common_bath`,
+            name: `${flatLabel} Common Bathroom`,
+            type: 'common_toilet',
+            planningZone: 'SERVICE',
+            rect: { x: outerX, y: commonBathY, width: outerW, height: bath2H },
+          };
+          bath2Room = {
+            id: `${flatId}__bath_2`,
+            name: `${flatLabel} Toilet 02`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: bed2.id,
+            rect: { x: outerX, y: bath2Y, width: outerW, height: bath3H },
+          };
+          quadDressing = {
+            id: `${flatId}__wardrobe_store`,
+            name: `${flatLabel} Walk-in Wardrobe`,
+            type: 'storage',
+            planningZone: 'SERVICE',
+            rect: { x: innerX, y: masterBathY, width: innerW, height: bath1H },
+          };
+          extPass = {
+            id: `${flatId}__bed_passage`,
+            name: `${flatLabel} Bedroom Passage`,
+            type: 'corridor',
+            planningZone: 'SERVICE',
+            rect: { x: innerX, y: extPassY, width: innerW, height: bath2H + bath3H },
+          };
+          rooms.push(masterBath, commonBath, bath2Room, quadDressing, extPass);
         }
 
         const dPass = createConnectingDoor(`${flatId}__door_passage`, livingRoom, passage, 900, { doorType: 'open_passage' })
           ?? createConnectingDoor(`${flatId}__door_passage`, diningRoom, passage, 900, { doorType: 'open_passage' });
         if (dPass) flatOpenings.push(dPass);
 
+        if (extPass) {
+          const dExtPass = createConnectingDoor(`${flatId}__door_bed_passage`, passage, extPass, 900, { doorType: 'open_passage' });
+          if (dExtPass) flatOpenings.push(dExtPass);
+        }
+
+        if (quadDressing) {
+          const dDress = createConnectingDoor(`${flatId}__door_dressing`, passage, quadDressing, 750)
+            ?? createConnectingDoor(`${flatId}__door_dressing`, masterBed, quadDressing, 750);
+          if (dDress) flatOpenings.push(dDress);
+        }
+
         const dMasterBath = createConnectingDoor(`${flatId}__door_master_bath`, masterBed, masterBath, 750);
         if (dMasterBath) flatOpenings.push(dMasterBath);
 
-        const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, passage, commonBath, 750);
+        const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, extPass ?? passage, commonBath, 750);
         if (dCommonBath) flatOpenings.push(dCommonBath);
 
         if (bath3Room) {
@@ -1989,7 +2353,7 @@ export function sliceFlatRooms(params: {
         }
 
         const dBath2 = createConnectingDoor(`${flatId}__door_bath_2`, bed2, bath2Room, 750)
-          ?? createConnectingDoor(`${flatId}__door_bath_2`, passage, bath2Room, 750);
+          ?? createConnectingDoor(`${flatId}__door_bath_2`, extPass ?? passage, bath2Room, 750);
         if (dBath2) flatOpenings.push(dBath2);
 
         const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900)
@@ -2017,7 +2381,7 @@ export function sliceFlatRooms(params: {
       } else {
         const minBothBedsH = Math.min(6000, snap10(box.h * 0.72));
         const wantFourBaths = (box.h - minBothBedsH) >= 3800;
-        const bathBlockH = snap10(Math.min(5200, Math.max(wantFourBaths ? 3800 : 2800, Math.min(box.h - minBothBedsH, box.h * 0.26))));
+        const bathBlockH = snap10(Math.min(3400, Math.max(2800, Math.min(box.h - minBothBedsH, box.h * 0.24))));
         const availBedH = box.h - bathBlockH;
 
         const maxTwoBandH = snap10(Math.min(colExtW, colIntW) * 3.6);
@@ -2042,10 +2406,9 @@ export function sliceFlatRooms(params: {
           botBandH = remBedH - topBandH;
         }
 
-        const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
-        const bathW = bedZoneW - passW;
-        const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
-        const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
+        const passW = snap10(Math.min(bedZoneW < 6200 ? 1200 : 1300, Math.max(1150, bedZoneW - 2200)));
+        const bandX = (offsetFromInner: number, w: number): number =>
+          corridorIsEast ? bedZoneX + bedZoneW - offsetFromInner - w : bedZoneX + offsetFromInner;
 
         // Top Band: Master Bedroom (exterior column) + Bedroom 02 (interior column)
         const masterBed: ApartmentPlanRoom = {
@@ -2064,40 +2427,73 @@ export function sliceFlatRooms(params: {
         };
         rooms.push(masterBed, bed2);
 
-        // Middle Band: Exterior Bathroom Stack + Single Central Internal Passage
+        // Middle Band: Horizontal Left-to-Right Wet Subdivision (<= 1.85:1 bathrooms + Plumbing DUCT)
         const midY = box.y + topBandH;
-        const bath1H = wantFourBaths ? snap10(bathBlockH * 0.25) : snap10(bathBlockH / 3);
-        const bath2H = wantFourBaths ? snap10(bathBlockH * 0.25) : snap10(bathBlockH / 3);
-        const bath3H = wantFourBaths ? snap10(bathBlockH * 0.25) : 0;
-        const bathLastH = bathBlockH - bath1H - bath2H - bath3H;
+        const bath1H = snap10(bathBlockH * 0.50);
+        const bath2H = bathBlockH - bath1H;
+        const horzCorridorH = Math.min(1200, Math.max(1150, bathBlockH - 1400));
+        const commonBathH = bathBlockH - horzCorridorH;
+        const vertPassW = 1200;
+        const vertPassOffset = Math.min(bedZoneW - 2550, Math.max(passW + 2050, colIntW - 100));
+        const midInnerW = vertPassOffset - passW;
+        const extRemOffset = vertPassOffset + vertPassW;
+        const extRemW = bedZoneW - extRemOffset;
 
-        const masterBath: ApartmentPlanRoom = {
-          id: `${flatId}__master_bath`,
-          name: `${flatLabel} Master Toilet`,
-          type: 'bathroom',
+        const passage: ApartmentPlanRoom = {
+          id: `${flatId}__internal_passage`,
+          name: `${flatLabel} Internal Passage`,
+          type: 'corridor',
           planningZone: 'SERVICE',
-          bathroomOwnerRoomId: masterBed.id,
-          rect: { x: bathX, y: midY, width: bathW, height: bath1H },
+          rect: { x: bandX(0, passW), y: midY, width: passW, height: bathBlockH },
         };
+        const bedPassage: ApartmentPlanRoom = {
+          id: `${flatId}__bed_passage`,
+          name: `${flatLabel} Bedroom Passage`,
+          type: 'corridor',
+          planningZone: 'SERVICE',
+          rect: { x: bandX(passW, midInnerW), y: midY, width: midInnerW, height: horzCorridorH },
+        };
+        const privatePassage: ApartmentPlanRoom = {
+          id: `${flatId}__private_passage`,
+          name: `${flatLabel} Private Passage`,
+          type: 'corridor',
+          planningZone: 'SERVICE',
+          rect: { x: bandX(vertPassOffset, vertPassW), y: midY, width: vertPassW, height: bathBlockH },
+        };
+        rooms.push(passage, bedPassage, privatePassage);
+
+        const maxCommonW4 = Math.min(2450, snap10(commonBathH * 1.65));
+        const minDuct4 = midInnerW >= 2050 ? 650 : 0;
+        const commonBathW4 = Math.max(1380, Math.min(maxCommonW4, midInnerW - minDuct4));
+        const remCommonW4 = midInnerW - commonBathW4;
+        const duct1W4 = remCommonW4 >= 1650 ? snap10(Math.min(950, Math.max(700, remCommonW4 * 0.45))) : remCommonW4;
+        const linenW4 = remCommonW4 - duct1W4;
+
         const commonBath: ApartmentPlanRoom = {
           id: `${flatId}__common_bath`,
           name: `${flatLabel} Common Bathroom`,
           type: 'common_toilet',
           planningZone: 'SERVICE',
-          rect: { x: bathX, y: midY + bath1H, width: bathW, height: bath2H },
+          rect: { x: bandX(passW, commonBathW4), y: midY + horzCorridorH, width: commonBathW4, height: commonBathH },
         };
-        rooms.push(masterBath, commonBath);
-
-        let bath3Room: ApartmentPlanRoom | undefined;
-        if (wantFourBaths) {
-          bath3Room = {
-            id: `${flatId}__bath_3`,
-            name: `${flatLabel} Common Toilet 03`,
-            type: 'common_toilet',
+        rooms.push(commonBath);
+        if (duct1W4 >= 650) {
+          rooms.push({
+            id: `${flatId}__bath_duct`,
+            name: `${flatLabel} Plumbing DUCT`,
+            type: 'service_shaft',
             planningZone: 'SERVICE',
-            rect: { x: bathX, y: midY + bath1H + bath2H, width: bathW, height: bath3H },
-          };
-          rooms.push(bath3Room);
+            rect: { x: bandX(passW + commonBathW4, duct1W4), y: midY + horzCorridorH, width: duct1W4, height: commonBathH },
+          });
+        }
+        if (linenW4 >= 900) {
+          rooms.push({
+            id: `${flatId}__vanity_alcove`,
+            name: `${flatLabel} Linen Alcove`,
+            type: 'storage',
+            planningZone: 'SERVICE',
+            rect: { x: bandX(passW + commonBathW4 + duct1W4, linenW4), y: midY + horzCorridorH, width: linenW4, height: commonBathH },
+          });
         }
 
         // Keep Study + Lower Passage in middle band when extraBandH > 0 so Bed 3 & Bed 4
@@ -2117,30 +2513,113 @@ export function sliceFlatRooms(params: {
           planningZone: 'PRIVATE',
           rect: { x: xInt, y: botY, width: colIntW, height: botBandH },
         };
+        rooms.push(bed3, bed4);
 
-        const bath2Room: ApartmentPlanRoom = {
-          id: `${flatId}__bath_2`,
-          name: `${flatLabel} Toilet 02`,
-          type: extraBandH > 0 ? 'common_toilet' : 'bathroom',
-          planningZone: 'SERVICE',
-          ...(extraBandH === 0 ? { bathroomOwnerRoomId: bed3.id } : {}),
-          rect: { x: bathX, y: midY + bath1H + bath2H + bath3H, width: bathW, height: bathLastH },
-        };
-        rooms.push(bath2Room);
+        let masterBath: ApartmentPlanRoom;
+        let bath2Room: ApartmentPlanRoom;
+        let bath3Room: ApartmentPlanRoom | undefined;
+        let dress4: ApartmentPlanRoom | undefined;
 
-        const passage: ApartmentPlanRoom = {
-          id: `${flatId}__internal_passage`,
-          name: `${flatLabel} Internal Passage`,
-          type: 'corridor',
-          planningZone: 'SERVICE',
-          rect: { x: passX, y: midY, width: passW, height: bathBlockH },
-        };
-        rooms.push(passage, bed3, bed4);
+        if (extRemW >= 2300) {
+          const maxM4 = Math.min(2400, snap10(bath1H * 1.65));
+          const mW4 = snap10(Math.min(maxM4, Math.max(1380, extRemW * 0.52)));
+          const innerTopW4 = extRemW - mW4;
+          masterBath = {
+            id: `${flatId}__master_bath`,
+            name: `${flatLabel} Master Toilet`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: masterBed.id,
+            rect: { x: bandX(extRemOffset + innerTopW4, mW4), y: midY, width: mW4, height: bath1H },
+          };
+          if (wantFourBaths && innerTopW4 >= 1350 && Math.max(innerTopW4, bath1H) / Math.min(innerTopW4, bath1H) <= 1.85) {
+            bath3Room = {
+              id: `${flatId}__bath_3`,
+              name: `${flatLabel} Common Toilet 03`,
+              type: 'common_toilet',
+              planningZone: 'SERVICE',
+              rect: { x: bandX(extRemOffset, innerTopW4), y: midY, width: innerTopW4, height: bath1H },
+            };
+            rooms.push(bath3Room);
+          } else {
+            dress4 = {
+              id: `${flatId}__wardrobe_store`,
+              name: `${flatLabel} Walk-in Wardrobe`,
+              type: 'storage',
+              planningZone: 'SERVICE',
+              rect: { x: bandX(extRemOffset, innerTopW4), y: midY, width: innerTopW4, height: bath1H },
+            };
+            rooms.push(dress4);
+          }
+          const maxB2_4 = Math.min(2400, snap10(bath2H * 1.65));
+          const rawD2_4 = snap10(Math.min(950, Math.max(650, extRemW - 1400)));
+          const b2W4 = snap10(Math.min(maxB2_4, Math.max(1380, extRemW - rawD2_4)));
+          const remB2_4 = extRemW - b2W4;
+          const d2W4 = remB2_4 >= 1850 ? snap10(Math.min(950, Math.max(700, remB2_4 * 0.45))) : remB2_4;
+          const store2W4 = remB2_4 - d2W4;
+          if (store2W4 >= 900) {
+            rooms.push({
+              id: `${flatId}__linen_store`,
+              name: `${flatLabel} Linen Store`,
+              type: 'storage',
+              planningZone: 'SERVICE',
+              rect: { x: bandX(extRemOffset, store2W4), y: midY + bath1H, width: store2W4, height: bath2H },
+            });
+          }
+          if (d2W4 >= 650) {
+            rooms.push({
+              id: `${flatId}__bath_duct_2`,
+              name: `${flatLabel} Plumbing DUCT 02`,
+              type: 'service_shaft',
+              planningZone: 'SERVICE',
+              rect: { x: bandX(extRemOffset + (store2W4 >= 900 ? store2W4 : 0), d2W4 + (store2W4 > 0 && store2W4 < 900 ? store2W4 : 0)), y: midY + bath1H, width: d2W4 + (store2W4 > 0 && store2W4 < 900 ? store2W4 : 0), height: bath2H },
+            });
+          }
+          bath2Room = {
+            id: `${flatId}__bath_2`,
+            name: `${flatLabel} Toilet 02`,
+            type: extraBandH > 0 ? 'common_toilet' : 'bathroom',
+            planningZone: 'SERVICE',
+            ...(extraBandH === 0 ? { bathroomOwnerRoomId: bed3.id } : {}),
+            rect: { x: bandX(extRemOffset + remB2_4, b2W4), y: midY + bath1H, width: b2W4, height: bath2H },
+          };
+          rooms.push(masterBath, bath2Room);
+        } else {
+          const maxExtW4 = Math.min(2200, snap10(Math.min(bath1H, bath2H) * 1.65));
+          const bExtW4 = Math.min(maxExtW4, extRemW);
+          const dStripW4 = extRemW - bExtW4;
+          if (dStripW4 >= 650) {
+            rooms.push({
+              id: `${flatId}__bath_duct_2`,
+              name: `${flatLabel} Plumbing DUCT 02`,
+              type: 'service_shaft',
+              planningZone: 'SERVICE',
+              rect: { x: bandX(extRemOffset, dStripW4), y: midY, width: dStripW4, height: bathBlockH },
+            });
+          }
+          masterBath = {
+            id: `${flatId}__master_bath`,
+            name: `${flatLabel} Master Toilet`,
+            type: 'bathroom',
+            planningZone: 'SERVICE',
+            bathroomOwnerRoomId: masterBed.id,
+            rect: { x: bandX(extRemOffset + dStripW4, bExtW4), y: midY, width: bExtW4, height: bath1H },
+          };
+          bath2Room = {
+            id: `${flatId}__bath_2`,
+            name: `${flatLabel} Toilet 02`,
+            type: extraBandH > 0 ? 'common_toilet' : 'bathroom',
+            planningZone: 'SERVICE',
+            ...(extraBandH === 0 ? { bathroomOwnerRoomId: bed3.id } : {}),
+            rect: { x: bandX(extRemOffset + dStripW4, bExtW4), y: midY + bath1H, width: bExtW4, height: bath2H },
+          };
+          rooms.push(masterBath, bath2Room);
+        }
 
         let extraStudy: ApartmentPlanRoom | undefined;
         let lowerPassage: ApartmentPlanRoom | undefined;
         if (extraBandH > 0) {
-          const studyW = Math.max(bathW, Math.min(colExtW - 1100, snap10(bedZoneW * 0.40)));
+          const studyW = Math.max(2400, Math.min(colExtW - 1100, snap10(bedZoneW * 0.40)));
           const lowerPassW = bedZoneW - studyW;
           const studyX = corridorIsEast ? bedZoneX : bedZoneX + lowerPassW;
           const lowerPassX = corridorIsEast ? bedZoneX + studyW : bedZoneX;
@@ -2166,8 +2645,15 @@ export function sliceFlatRooms(params: {
           ?? createConnectingDoor(`${flatId}__door_passage`, diningRoom, passage, 900, { doorType: 'open_passage' });
         if (dPass) flatOpenings.push(dPass);
 
+        const dBedPass4 = createConnectingDoor(`${flatId}__door_bed_passage`, passage, bedPassage, 900, { doorType: 'open_passage' });
+        if (dBedPass4) flatOpenings.push(dBedPass4);
+
+        const dPrivPass4 = createConnectingDoor(`${flatId}__door_priv_passage`, bedPassage, privatePassage, 900, { doorType: 'open_passage' });
+        if (dPrivPass4) flatOpenings.push(dPrivPass4);
+
         if (lowerPassage) {
-          const dLowerPass = createConnectingDoor(`${flatId}__door_lower_passage`, passage, lowerPassage, 1200, { doorType: 'open_passage' });
+          const dLowerPass = createConnectingDoor(`${flatId}__door_lower_passage`, privatePassage, lowerPassage, 1200, { doorType: 'open_passage' })
+            ?? createConnectingDoor(`${flatId}__door_lower_passage`, passage, lowerPassage, 1200, { doorType: 'open_passage' });
           if (dLowerPass) flatOpenings.push(dLowerPass);
           const dLowerLiv = createConnectingDoor(`${flatId}__door_lower_passage_living`, livingRoom, lowerPassage, 900, { doorType: 'open_passage' })
             ?? createConnectingDoor(`${flatId}__door_lower_passage_dining`, diningRoom, lowerPassage, 900, { doorType: 'open_passage' });
@@ -2177,47 +2663,57 @@ export function sliceFlatRooms(params: {
         const dMasterBath = createConnectingDoor(`${flatId}__door_master_bath`, masterBed, masterBath, 750);
         if (dMasterBath) flatOpenings.push(dMasterBath);
 
-        const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, passage, commonBath, 750);
+        if (dress4) {
+          const dDress4 = createConnectingDoor(`${flatId}__door_dressing`, masterBed, dress4, 750)
+            ?? createConnectingDoor(`${flatId}__door_dressing`, privatePassage, dress4, 750);
+          if (dDress4) flatOpenings.push(dDress4);
+        }
+
+        const dCommonBath = createConnectingDoor(`${flatId}__door_common_bath`, passage, commonBath, 750)
+          ?? createConnectingDoor(`${flatId}__door_common_bath`, bedPassage, commonBath, 750);
         if (dCommonBath) flatOpenings.push(dCommonBath);
 
         if (bath3Room) {
-          const dBath3 = createConnectingDoor(`${flatId}__door_bath_3`, passage, bath3Room, 750);
+          const dBath3 = createConnectingDoor(`${flatId}__door_bath_3`, privatePassage, bath3Room, 750);
           if (dBath3) flatOpenings.push(dBath3);
         }
 
         const dBath2 = extraBandH > 0
-          ? createConnectingDoor(`${flatId}__door_bath_2`, passage, bath2Room, 750)
+          ? createConnectingDoor(`${flatId}__door_bath_2`, privatePassage, bath2Room, 750)
           : (createConnectingDoor(`${flatId}__door_bath_2`, bed3, bath2Room, 750)
-            ?? createConnectingDoor(`${flatId}__door_bath_2`, passage, bath2Room, 750));
+            ?? createConnectingDoor(`${flatId}__door_bath_2`, privatePassage, bath2Room, 750));
         if (dBath2) flatOpenings.push(dBath2);
 
-        const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900)
+        const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, privatePassage, masterBed, 900)
+          ?? createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900)
           ?? createConnectingDoor(`${flatId}__door_master_bed`, livingRoom, masterBed, 900);
         if (dMaster) flatOpenings.push(dMaster);
 
-        const dBed2 = createConnectingDoor(`${flatId}__door_bed_2`, passage, bed2, 900)
+        const dBed2 = createConnectingDoor(`${flatId}__door_bed_2`, bedPassage, bed2, 900)
+          ?? createConnectingDoor(`${flatId}__door_bed_2`, passage, bed2, 900)
           ?? createConnectingDoor(`${flatId}__door_bed_2`, livingRoom, bed2, 900);
         if (dBed2) flatOpenings.push(dBed2);
 
-        const southPassTarget = lowerPassage ?? passage;
+        const southPassTarget = lowerPassage ?? privatePassage;
         const dBed3 = createConnectingDoor(`${flatId}__door_bed_3`, southPassTarget, bed3, 900)
           ?? createConnectingDoor(`${flatId}__door_bed_3`, livingRoom, bed3, 900);
         if (dBed3) flatOpenings.push(dBed3);
 
-        const dBed4 = createConnectingDoor(`${flatId}__door_bed_4`, southPassTarget, bed4, 900)
+        const dBed4 = createConnectingDoor(`${flatId}__door_bed_4`, lowerPassage ?? bedPassage, bed4, 900)
+          ?? createConnectingDoor(`${flatId}__door_bed_4`, passage, bed4, 900)
           ?? createConnectingDoor(`${flatId}__door_bed_4`, livingRoom, bed4, 900);
         if (dBed4) flatOpenings.push(dBed4);
 
         if (extraStudy) {
-          const dExtra = createConnectingDoor(`${flatId}__door_study`, lowerPassage ?? passage, extraStudy, 900)
+          const dExtra = createConnectingDoor(`${flatId}__door_study`, lowerPassage ?? privatePassage, extraStudy, 900)
             ?? createConnectingDoor(`${flatId}__door_study`, livingRoom, extraStudy, 900)
             ?? createConnectingDoor(`${flatId}__door_study`, diningRoom, extraStudy, 900);
           if (dExtra) flatOpenings.push(dExtra);
         }
       }
     } else {
-      // Compact 4BHK fallback when bedZoneW < 5800 mm: single unified Internal Passage (never two disconnected passages)
-      const bathBlockH = snap10(Math.min(4800, Math.max(3200, box.h * 0.24)));
+      // Compact 4BHK fallback when bedZoneW < 5800 mm: clamp every bath <= 1.85:1 with >= 1350mm minDim
+      const bathBlockH = snap10(Math.min(4800, Math.max(4100, box.h * 0.24)));
       const availBedH = box.h - bathBlockH;
       const masterBedH = snap10(availBedH * 0.28);
       const bed2H = snap10(availBedH * 0.25);
@@ -2243,6 +2739,10 @@ export function sliceFlatRooms(params: {
       const bath1H = snap10(bathBlockH / 3);
       const bath2H = snap10(bathBlockH / 3);
       const bath3H = bathBlockH - bath1H - bath2H;
+      const maxStackedW4 = Math.min(2450, snap10(Math.min(bath1H, bath2H, bath3H) * 1.80));
+      const stackedBathW4 = bathW > maxStackedW4 ? snap10(Math.min(maxStackedW4, Math.max(1750, bathW - 650))) : bathW;
+      const ductW4 = bathW - stackedBathW4;
+      const stackedBathX4 = corridorIsEast && ductW4 >= 600 ? bathX + ductW4 : bathX;
 
       const masterBath: ApartmentPlanRoom = {
         id: `${flatId}__master_bath`,
@@ -2250,14 +2750,14 @@ export function sliceFlatRooms(params: {
         type: 'bathroom',
         planningZone: 'SERVICE',
         bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bathX, y: bY, width: bathW, height: bath1H },
+        rect: { x: stackedBathX4, y: bY, width: stackedBathW4, height: bath1H },
       };
       const commonBath: ApartmentPlanRoom = {
         id: `${flatId}__common_bath`,
         name: `${flatLabel} Common Bathroom`,
         type: 'common_toilet',
         planningZone: 'SERVICE',
-        rect: { x: bathX, y: bY + bath1H, width: bathW, height: bath2H },
+        rect: { x: stackedBathX4, y: bY + bath1H, width: stackedBathW4, height: bath2H },
       };
       const bath2: ApartmentPlanRoom = {
         id: `${flatId}__bath_2`,
@@ -2265,8 +2765,17 @@ export function sliceFlatRooms(params: {
         type: 'bathroom',
         planningZone: 'SERVICE',
         bathroomOwnerRoomId: `${flatId}__bed_2`,
-        rect: { x: bathX, y: bY + bath1H + bath2H, width: bathW, height: bath3H },
+        rect: { x: stackedBathX4, y: bY + bath1H + bath2H, width: stackedBathW4, height: bath3H },
       };
+      if (ductW4 >= 600) {
+        rooms.push({
+          id: `${flatId}__bath_duct`,
+          name: `${flatLabel} Plumbing DUCT`,
+          type: 'service_shaft',
+          planningZone: 'SERVICE',
+          rect: { x: corridorIsEast ? bathX : bathX + stackedBathW4, y: bY, width: ductW4, height: bathBlockH },
+        });
+      }
       const passage: ApartmentPlanRoom = {
         id: `${flatId}__internal_passage`,
         name: `${flatLabel} Internal Passage`,
@@ -2372,13 +2881,13 @@ export function sliceFlatRooms(params: {
       if (!isPreferredBay && (alreadyCarved || origIdx === 0)) continue;
     }
     const r = bedroom.rect;
-    const minRemW = 3000;
-    const minRemH = 3000;
+    const minRemW = r.width >= 4400 && r.width < 4500 ? 2950 : 3000;
+    const minRemH = r.height >= 4400 && r.height < 4500 ? 2950 : 3000;
     const forceBedBalc =
       placement?.bedroomBalconies === 'ALL_BEDROOMS' &&
       ((r.width < 4500 && r.width >= 4200) || (r.height < 4500 && r.height >= 4200));
-    const depthX = forceBedBalc && r.width < 4500 ? Math.max(1200, r.width - minRemW) : 1500;
-    const depthY = forceBedBalc && r.height < 4500 ? Math.max(1200, r.height - minRemH) : 1500;
+    const depthX = forceBedBalc && r.width < 4500 ? Math.max(r.width >= 4400 ? 1450 : 1200, r.width - minRemW) : 1500;
+    const depthY = forceBedBalc && r.height < 4500 ? Math.max(r.height >= 4400 ? 1450 : 1200, r.height - minRemH) : 1500;
     const west = Math.abs(r.x - envelope.x) < 0.001;
     const east = Math.abs(r.x + r.width - envelope.x - envelope.w) < 0.001;
     const north = Math.abs(r.y - envelope.y) < 0.001;
@@ -2419,10 +2928,16 @@ export function sliceFlatRooms(params: {
       if (!access) continue;
       const affected = flatOpenings.filter(d => d.connects?.includes(bedroom.id));
       const replacements = affected.map(d => {
+        const origW = Math.max(d.rect.width, d.rect.height);
         const otherId = d.connects!.find(id => id !== bedroom.id)!;
         const other = rooms.find(room => room.id === otherId);
-        return other ? createConnectingDoor(d.id, trimmed, other, Math.max(d.rect.width, d.rect.height),
+        const rep = other ? createConnectingDoor(d.id, trimmed, other, origW,
           { doorType: d.doorType, isFlatEntrance: d.isFlatEntrance, swingDirection: d.swingDirection }) : null;
+        if (!rep) return null;
+        const repW = Math.max(rep.rect.width, rep.rect.height);
+        // Never shrink a statutory bedroom/service door width when carving a bedroom balcony
+        if (repW < origW) return null;
+        return rep;
       });
       // Keep the original room if carving would sever an existing connection.
       if (replacements.some(d => !d)) continue;

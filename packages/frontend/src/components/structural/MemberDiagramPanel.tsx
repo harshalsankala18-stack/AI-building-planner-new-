@@ -72,11 +72,10 @@ export function MemberDiagramPanel({
     setError('');
     const load = async () => {
       try {
-        const token = authService.getSession()?.token;
-        if (!token) throw new Error('Sign in to view the analysis.');
         const query = new URLSearchParams({ case: loadCaseId, member: activeMember });
         const response = await fetch(endpoint + 'member-diagram?' + query, {
-          headers: { Authorization: 'Bearer ' + token },
+          credentials: 'include',
+          headers: authService.getAuthHeaders(),
           signal: controller.signal,
         });
         if (!response.ok) throw new Error('The member response is unavailable for the current revision.');

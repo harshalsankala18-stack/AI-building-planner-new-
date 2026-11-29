@@ -19,7 +19,7 @@ const LIVE_STAGES: PipelineStageId[] = [
 async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
   if (typeof fetch !== 'function') return null;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), 60_000) : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 120_000) : null;
   const emitter = new PipelineProgressEmitter();
   emitter.subscribe(progress => self.postMessage({ type: 'progress', progress }));
   let stageIdx = 0;

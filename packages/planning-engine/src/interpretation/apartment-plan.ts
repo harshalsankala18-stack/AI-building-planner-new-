@@ -30,7 +30,7 @@ import {
   type LotAllotmentMode,
   type DynamicApartmentManifest,
 } from '@ai-floor-planner/core';
-import { apartmentFloorRegions, generateApartmentWalls, openingFitsApartmentWall, roomSpaceUse, containsPolygon, detectRoomCollisions } from '@ai-floor-planner/geometry-engine';
+import { apartmentFloorRegions, generateApartmentWalls, openingFitsApartmentWall, roomSpaceUse, containsPolygon, detectRoomCollisions, polygonSignedArea } from '@ai-floor-planner/geometry-engine';
 import { evaluateDesign } from '../diagnostics/design-evaluator';
 import { SitePlanner } from '../site/site-planner';
 import type { DiagnosticFragment, ExtractedCoreElement, ExtractedPlan } from './extraction';
@@ -778,6 +778,10 @@ export function apartmentStructureToBuilding(
   for (const flat of structure.flats) {
     const unitTag = `unit-type:${normalizeApartmentUnitType(flat.unitType)}`;
     for (const room of flat.rooms) {
+      if (room.type === 'service_shaft') {
+        add(room.id, room.name, RoomType.ServiceShaft, room.rect, ['core:shaft', 'shaft:plumbing', 'shaft:interflat'], true);
+        continue;
+      }
       const type = ROLE_ROOM_TYPE[roomRoles(room)[0] ?? 'other'];
       add(room.id, room.name, type, room.rect, [`flat:${flat.id}`, unitTag], false);
     }
@@ -789,7 +793,7 @@ export function apartmentStructureToBuilding(
   for (const el of structure.stairs) add(el.id, el.name, RoomType.Staircase, el.rect, ['core:stair'], true);
   for (const el of structure.lobbies) add(el.id, el.name, RoomType.Corridor, el.rect, ['core:lobby'], true);
   for (const el of structure.corridors) add(el.id, el.name, RoomType.Corridor, el.rect, ['core:corridor'], true);
-  for (const el of structure.shafts) add(el.id, el.name, RoomType.ServiceShaft, el.rect, ['core:shaft'], true);
+  for (const el of structure.shafts) add(el.id, el.name, RoomType.ServiceShaft, el.rect, ['core:shaft', ...(el.tags ?? [])], true);
 
   for(const flat of structure.flats) for(const source of flat.rooms) {
     const i=rooms.findIndex(r=>r.id===`apt-room:${source.id}`);
@@ -939,25 +943,32 @@ export function apartmentStructureToBuilding(
     }
     if (edges.length < 3) return { id: f.id, unitType: f.unitType, boundary: rectBoundary };
     const remaining = [...edges];
-    const points = [remaining[0]!.a];
-    let next = remaining[0]!.b;
-    remaining.shift();
     const equal = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y) <= 2;
-    while (!equal(next, points[0]!) && remaining.length > 0) {
-      points.push(next);
-      const i = remaining.findIndex(e => equal(e.a, next));
-      if (i < 0) {
-        const rev = remaining.findIndex(e => equal(e.b, next));
-        if (rev >= 0) {
-          const edge = remaining.splice(rev, 1)[0]!;
-          next = edge.a;
-          continue;
+    const closedRings: { points: { x: number; y: number }[] }[] = [];
+    while (remaining.length > 0) {
+      const startEdge = remaining.shift()!;
+      const points = [startEdge.a];
+      let next = startEdge.b;
+      while (!equal(next, points[0]!) && remaining.length > 0) {
+        points.push(next);
+        const i = remaining.findIndex(e => equal(e.a, next));
+        if (i < 0) {
+          const rev = remaining.findIndex(e => equal(e.b, next));
+          if (rev >= 0) {
+            const edge = remaining.splice(rev, 1)[0]!;
+            next = edge.a;
+            continue;
+          }
+          break;
         }
-        break;
+        next = remaining.splice(i, 1)[0]!.b;
       }
-      next = remaining.splice(i, 1)[0]!.b;
+      if (points.length >= 3 && equal(next, points[0]!)) {
+        closedRings.push({ points });
+      }
     }
-    const boundary = points.length >= 3 && equal(next, points[0]!) ? { points } : rectBoundary;
+    closedRings.sort((a, b) => Math.abs(polygonSignedArea(b)) - Math.abs(polygonSignedArea(a)));
+    const boundary = closedRings[0] ?? rectBoundary;
     return { id: f.id, unitType: f.unitType, boundary };
   });
 
