@@ -73,7 +73,7 @@ export function macroFromTopology(partition: TopologyPartition): MacroPartition 
 
   return {
     coreBox,
-    flatBoxes: partition.flatBoxes.map(toSnapper),
+    flatBoxes: (partition.flatRegions?.flat() ?? partition.flatBoxes).map(toSnapper),
     corridorBox: primaryCorridor,
     lobbyBox: primaryLobby,
     liftBoxes: partition.liftBoxes.map(toSnapper),

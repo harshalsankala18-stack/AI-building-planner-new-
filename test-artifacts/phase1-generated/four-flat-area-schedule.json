@@ -304,21 +304,21 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 101 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 101 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__internal_passage",
         "flatId": "flat_01",
         "type": "corridor",
         "name": "Flat 101 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__bed_2",
@@ -388,21 +388,21 @@
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 102 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 102 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__internal_passage",
         "flatId": "flat_02",
         "type": "corridor",
         "name": "Flat 102 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__bed_2",
@@ -472,21 +472,21 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 103 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 103 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__internal_passage",
         "flatId": "flat_03",
         "type": "corridor",
         "name": "Flat 103 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__bed_2",
@@ -556,21 +556,21 @@
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 104 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 104 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__internal_passage",
         "flatId": "flat_04",
         "type": "corridor",
         "name": "Flat 104 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__bed_2",
@@ -1041,21 +1041,21 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 201 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 201 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_01__internal_passage",
         "flatId": "flat_01",
         "type": "corridor",
         "name": "Flat 201 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_02::apt-room:flat_01__bed_2",
@@ -1125,21 +1125,21 @@
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 202 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 202 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_02__internal_passage",
         "flatId": "flat_02",
         "type": "corridor",
         "name": "Flat 202 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_02::apt-room:flat_02__bed_2",
@@ -1209,21 +1209,21 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 203 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 203 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_03__internal_passage",
         "flatId": "flat_03",
         "type": "corridor",
         "name": "Flat 203 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_02::apt-room:flat_03__bed_2",
@@ -1293,21 +1293,21 @@
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 204 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 204 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_02::apt-room:flat_04__internal_passage",
         "flatId": "flat_04",
         "type": "corridor",
         "name": "Flat 204 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_02::apt-room:flat_04__bed_2",
@@ -1778,21 +1778,21 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 301 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 301 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_01__internal_passage",
         "flatId": "flat_01",
         "type": "corridor",
         "name": "Flat 301 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_03::apt-room:flat_01__bed_2",
@@ -1862,21 +1862,21 @@
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 302 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 302 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_02__internal_passage",
         "flatId": "flat_02",
         "type": "corridor",
         "name": "Flat 302 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_03::apt-room:flat_02__bed_2",
@@ -1946,21 +1946,21 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 303 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 303 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_03__internal_passage",
         "flatId": "flat_03",
         "type": "corridor",
         "name": "Flat 303 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_03::apt-room:flat_03__bed_2",
@@ -2030,21 +2030,21 @@
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 304 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 304 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_03::apt-room:flat_04__internal_passage",
         "flatId": "flat_04",
         "type": "corridor",
         "name": "Flat 304 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_03::apt-room:flat_04__bed_2",
@@ -2515,21 +2515,21 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 401 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 401 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_01__internal_passage",
         "flatId": "flat_01",
         "type": "corridor",
         "name": "Flat 401 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_04::apt-room:flat_01__bed_2",
@@ -2599,21 +2599,21 @@
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 402 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 402 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_02__internal_passage",
         "flatId": "flat_02",
         "type": "corridor",
         "name": "Flat 402 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_04::apt-room:flat_02__bed_2",
@@ -2683,21 +2683,21 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 403 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 403 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_03__internal_passage",
         "flatId": "flat_03",
         "type": "corridor",
         "name": "Flat 403 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_04::apt-room:flat_03__bed_2",
@@ -2767,21 +2767,21 @@
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 404 Master Toilet",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 404 Common Bathroom",
-        "areaM2": 5.85
+        "areaM2": 6.975
       },
       {
         "id": "floor_level_04::apt-room:flat_04__internal_passage",
         "flatId": "flat_04",
         "type": "corridor",
         "name": "Flat 404 Internal Passage",
-        "areaM2": 6.3
+        "areaM2": 4.05
       },
       {
         "id": "floor_level_04::apt-room:flat_04__bed_2",

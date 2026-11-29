@@ -42,6 +42,7 @@ import {
 } from './rect-frame';
 import type { BuildingMassingShape } from '@ai-floor-planner/core';
 import type { ArchitecturalProgram } from './architectural-intent';
+import { buildCruciformPartition, type CruciformDwelling } from './cruciform-partition';
 
 export type { BuildingMassingShape };
 
@@ -145,6 +146,9 @@ export interface TopologyPartition {
    */
   readonly builtOutline: Box2D;
   readonly flatBoxes: readonly Box2D[];
+  /** Exact physical regions for dwellings with a recessed corner. */
+  readonly flatRegions?: readonly (readonly Box2D[])[];
+  readonly cruciformDwellings?: readonly CruciformDwelling[];
   /** Which edge of each flat the occupant enters through, in world terms. */
   readonly accessEdgeForFlat: readonly AccessEdge[];
   readonly corridorBoxes: readonly Box2D[];
@@ -166,6 +170,7 @@ export interface TopologyContext {
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly program: ArchitecturalProgram;
   readonly enableMacroShapes?: boolean;
+  readonly preferCruciform?: boolean;
 }
 
 export interface TopologyCandidate {
@@ -1117,7 +1122,7 @@ export function partitionDefects(partition: TopologyPartition, program?: Archite
   const { envelope, flatBoxes, accessEdgeForFlat } = partition;
 
   const pieces = [
-    ...flatBoxes,
+    ...(partition.flatRegions?.flat() ?? flatBoxes),
     ...partition.corridorBoxes,
     ...partition.lobbyBoxes,
     ...partition.liftBoxes,
@@ -1191,7 +1196,8 @@ export function partitionDefects(partition: TopologyPartition, program?: Archite
     const edge = accessEdgeForFlat[i]!;
     const label = `flat ${i + 1}`;
 
-    const best = circulation.reduce((max, c) => Math.max(max, sharedEdgeLength(flat, c)), 0);
+    const regions = partition.flatRegions?.[i] ?? [flat];
+    const best = Math.max(0, ...regions.flatMap(region => circulation.map(c => sharedEdgeLength(region, c))));
     if (best < ENTRANCE_WALL_MIN) {
       reasons.push(`${label} shares only ${Math.round(best)} mm with common circulation; an entrance needs ${ENTRANCE_WALL_MIN} mm`);
     }
@@ -1248,13 +1254,13 @@ export function partitionDefects(partition: TopologyPartition, program?: Archite
     const runLimit = fullFill
       ? Math.max(FLAT_BOUNDS.maxRunMm * OVERSIZE_TOLERANCE, maxEnvelopeDim)
       : FLAT_BOUNDS.maxRunMm * OVERSIZE_TOLERANCE;
-    if (spanMm > spanLimit) {
+    if (!partition.flatRegions && spanMm > spanLimit) {
       reasons.push(
         `${label} span ${Math.round(spanMm)} mm is far beyond the ${FLAT_BOUNDS.maxSpanMm} mm a dwelling of this ` +
         `type can use; its rooms would be stretched rather than more numerous`,
       );
     }
-    if (runMm > runLimit) {
+    if (!partition.flatRegions && runMm > runLimit) {
       reasons.push(
         `${label} run ${Math.round(runMm)} mm is far beyond the ${FLAT_BOUNDS.maxRunMm} mm a dwelling of this ` +
         `type can use; its rooms would be stretched rather than more numerous`,
@@ -2587,6 +2593,15 @@ const lShapeCorner: FamilyBuilder = ctx => {
  */
 const cruciformPlus: FamilyBuilder = ctx => {
   const { envelope: env, flatsPerFloor, program } = ctx;
+  if (ctx.preferCruciform) {
+    const cross = buildCruciformPartition(ctx);
+    if (cross) return [{
+      variantId: cross.variantId,
+      label: 'Four flats around a central core with four open-to-sky arms',
+      rationale: 'Four 1650 mm ventilation gaps extend from the common core to the perimeter.',
+      partition: cross,
+    }];
+  }
   const variantId = 'massing:cruciform-plus';
   const label = 'Cruciform (+) four-arm corner-recessed massing';
   if (flatsPerFloor < 4) {
@@ -2931,7 +2946,7 @@ export function generateTopologyCandidates(ctx: TopologyContext): TopologyGenera
       // its BHK weight (2BHK : 3BHK : 4BHK = 1.0 : 1.35 : 1.70). The rebalanced
       // dissection is only kept when it passes every partition defect check.
       const unweighted = withTightBuiltOutline(partition);
-      const weightedPartition = rebalanceFlatRowsByBhkWeight(partition, ctx.program.mandatory.unitTypes);
+      const weightedPartition = partition.flatRegions ? partition : rebalanceFlatRowsByBhkWeight(partition, ctx.program.mandatory.unitTypes);
       const weighted = weightedPartition !== partition ? withTightBuiltOutline(weightedPartition) : undefined;
       const tightened = weighted && partitionDefects(weighted, ctx.program).length === 0 ? weighted : unweighted;
       const defects = partitionDefects(tightened, ctx.program);

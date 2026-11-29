@@ -1010,17 +1010,14 @@ export function sliceFlatRooms(params: {
     },
   };
 
-  // Living Room: spans full livingZoneW behind the service band, touching the common corridor!
+  // Living Room: spans full livingZoneW behind the service band, touching the common corridor.
+  // Apartments enter directly into Living Room (`hasFoyer = false`); only standalone compact
+  // houses may carve a strictly compact Entrance Foyer (<= 3.9 sq m) opening directly to Living.
   const remLivH = box.h - serviceDepth;
-  // Keep any optional entrance foyer strictly compact (<= 11.5 sq m) and opening only to Living Room.
-  const kitchArea = kitchW * Math.max(1000, serviceDepth - utilDepth);
-  const maxLivHForRatio = snap10((3.35 * kitchArea) / Math.max(1, livingZoneW));
-  const targetLivH = Math.min(8500, maxLivHForRatio);
-  const maxFoyerH = Math.min(2200, snap10(Math.floor(11_500_000 / Math.max(1, livingZoneW))));
+  const maxFoyerH = Math.min(1800, snap10(Math.floor(3_900_000 / Math.max(1, livingZoneW))));
   const minHouseFoyerH = isCompactHousePlate && remLivH >= 4200 ? Math.min(maxFoyerH, Math.max(1200, remLivH - 3000)) : 0;
-  const rawFoyerH = Math.max(remLivH > targetLivH ? Math.min(maxFoyerH, remLivH - targetLivH) : 0, minHouseFoyerH);
-  const hasFoyer = rawFoyerH >= 1200 && (remLivH - rawFoyerH) >= (isCompactHousePlate ? 3000 : 3600) && (isCompactHousePlate || (unitType !== '3BHK' && unitType !== '4BHK'));
-  const foyerH = hasFoyer ? rawFoyerH : 0;
+  const hasFoyer = isCompactHousePlate && minHouseFoyerH >= 1200 && (remLivH - minHouseFoyerH) >= 3000;
+  const foyerH = hasFoyer ? minHouseFoyerH : 0;
   const livingH = remLivH - foyerH;
 
   const livingY = isSouth
@@ -1287,8 +1284,8 @@ export function sliceFlatRooms(params: {
     const bath1H = snap10(bathBlockH / 2);
     const bath2H = bathBlockH - bath1H;
 
-    const bathW = snap10(Math.max(2600, Math.min(bedZoneW - 1200, bedZoneW * 0.65)));
-    const passW = bedZoneW - bathW;
+    const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
+    const bathW = bedZoneW - passW;
 
     const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
     const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
@@ -1508,8 +1505,8 @@ export function sliceFlatRooms(params: {
         botBandH = remBedH - topBandH;
       }
 
-      const bathW = snap10(Math.max(1800, Math.min(2600, colExtW - 1100)));
-      const passW = bedZoneW - bathW;
+      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
+      const bathW = bedZoneW - passW;
       const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
       const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
 
@@ -1534,15 +1531,32 @@ export function sliceFlatRooms(params: {
       rooms.push(masterBed);
 
       const midY = box.y + topBandH;
+      const splitDressingRow1 = bathW >= 3400;
+      const masterBathW = splitDressingRow1 ? snap10(Math.min(2600, colExtW)) : bathW;
+      const dressingW = splitDressingRow1 ? bathW - masterBathW : 0;
+      const masterBathX = corridorIsEast ? bathX : bathX + dressingW;
+      const dressingX = corridorIsEast ? bathX + masterBathW : bathX;
       const masterBath: ApartmentPlanRoom = {
         id: `${flatId}__master_bath`,
         name: `${flatLabel} Master Toilet`,
         type: 'bathroom',
         planningZone: 'SERVICE',
         bathroomOwnerRoomId: masterBed.id,
-        rect: { x: bathX, y: midY, width: bathW, height: bath1H },
+        rect: { x: masterBathX, y: midY, width: masterBathW, height: bath1H },
       };
       rooms.push(masterBath);
+
+      let masterDressing: ApartmentPlanRoom | undefined;
+      if (splitDressingRow1 && dressingW >= 800) {
+        masterDressing = {
+          id: `${flatId}__wardrobe_store`,
+          name: `${flatLabel} Walk-in Wardrobe`,
+          type: 'storage',
+          planningZone: 'SERVICE',
+          rect: { x: dressingX, y: midY, width: dressingW, height: bath1H },
+        };
+        rooms.push(masterDressing);
+      }
 
       const commonBath: ApartmentPlanRoom = {
         id: `${flatId}__common_bath`,
@@ -1648,6 +1662,12 @@ export function sliceFlatRooms(params: {
       const dMasterBath = createConnectingDoor(`${flatId}__door_master_bath`, masterBed, masterBath, 750);
       if (dMasterBath) flatOpenings.push(dMasterBath);
 
+      if (masterDressing) {
+        const dDress = createConnectingDoor(`${flatId}__door_dressing`, passage, masterDressing, 800)
+          ?? createConnectingDoor(`${flatId}__door_dressing`, masterBed, masterDressing, 800);
+        if (dDress) flatOpenings.push(dDress);
+      }
+
       if (bath2) {
         const dBath2 = createConnectingDoor(`${flatId}__door_bath_2`, bed2, bath2, 750)
           ?? createConnectingDoor(`${flatId}__door_bath_2`, passage, bath2, 750);
@@ -1693,8 +1713,8 @@ export function sliceFlatRooms(params: {
       const bed2H = snap10(availBedH * 0.32);
       const bed3H = availBedH - masterBedH - bed2H;
 
-      const bathW = snap10(Math.max(2000, Math.min(bedZoneW - 1100, bedZoneW * 0.62)));
-      const passW = bedZoneW - bathW;
+      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2000)));
+      const bathW = bedZoneW - passW;
       const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
       const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
 
@@ -2022,8 +2042,8 @@ export function sliceFlatRooms(params: {
           botBandH = remBedH - topBandH;
         }
 
-        const bathW = snap10(Math.max(1800, Math.min(2600, colExtW - 1100)));
-        const passW = bedZoneW - bathW;
+        const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2200)));
+        const bathW = bedZoneW - passW;
         const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
         const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
 
@@ -2204,8 +2224,8 @@ export function sliceFlatRooms(params: {
       const bed3H = snap10(availBedH * 0.24);
       const bed4H = availBedH - masterBedH - bed2H - bed3H;
 
-      const bathW = snap10(Math.max(2000, Math.min(bedZoneW - 1100, bedZoneW * 0.62)));
-      const passW = bedZoneW - bathW;
+      const passW = snap10(Math.min(1350, Math.max(1150, bedZoneW - 2000)));
+      const bathW = bedZoneW - passW;
       const bathX = corridorIsEast ? bedZoneX : bedZoneX + passW;
       const passX = corridorIsEast ? bedZoneX + bathW : bedZoneX;
 

@@ -255,5 +255,8 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     });
     expect(pdfRes.status).toBe(200);
     expect(Number(pdfRes.headers.get('X-CAD-Pages'))).toBeGreaterThanOrEqual(5);
-  }, 60_000);
+  // This integration test generates the complete tower and exports four
+  // artifacts. The isolated run took 47 s and worker contention pushed the
+  // full-suite run beyond one minute.
+  }, 180_000);
 });

@@ -13,9 +13,11 @@ import {
 } from '@ai-floor-planner/ai-orchestration';
 import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
 import {
+  CRUCIFORM_VARIANT,
   evaluateArchitecturalComplianceScore,
   executeAuditedPlanningPipeline,
   generateApartmentOutcome,
+  scoreArchitecturalPlan,
 } from '@ai-floor-planner/planning-engine';
 import type { RouteResponse } from './evaluation-routes.js';
 
@@ -93,7 +95,8 @@ export async function handleProjectGeneration(
 
     const initialTelemetry = proposalResult.telemetry;
     // If compliance < 85 after deterministic solver loop, escalate deterministically without extra Gemini calls (1-call rule)
-    for (let retryIdx = 1; !complianceReport.passed && retryIdx <= 3; retryIdx++) {
+    const fixedCruciform = pipelineResult.building.metadata.generationReport?.selectedVariant === CRUCIFORM_VARIANT;
+    for (let retryIdx = 1; !fixedCruciform && !complianceReport.passed && retryIdx <= 1; retryIdx++) {
       const priorHash = (pipelineResult.building.metadata as unknown as Record<string, unknown>)?.topologyHash;
       const updatedRejected = typeof priorHash === 'string' && priorHash.length > 0
         ? [...new Set([...parsed.rejectedTopologyHashes, priorHash])]
@@ -122,13 +125,19 @@ export async function handleProjectGeneration(
       }
     }
 
-    const synthesizedBuilding = synthesizeCanonicalBuilding(pipelineResult.building);
+    const synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
+    const qualityScore = scoreArchitecturalPlan(synthesizedBase);
+    const synthesizedBuilding = {
+      ...synthesizedBase,
+      qualityScore,
+    };
     return {
       status: 200,
       json: {
         ...pipelineResult,
         building: synthesizedBuilding,
         complianceReport,
+        qualityScore,
         proposal: proposalResult.proposal,
         telemetry: initialTelemetry,
       },

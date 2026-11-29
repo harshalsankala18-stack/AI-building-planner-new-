@@ -126,6 +126,12 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
 
   const assignedUnitTypes = assignUnitTypesToBoxes(partition.flatBoxes, unitTypes);
   for (let i = 0; i < partition.flatBoxes.length; i++) {
+    const planned = partition.cruciformDwellings?.[i];
+    if (planned) {
+      flats.push(planned.flat);
+      openings.push(...planned.openings);
+      continue;
+    }
     const worldBox = partition.flatBoxes[i]!;
     const accessEdge = partition.accessEdgeForFlat[i]!;
     const flatId = `flat_0${i + 1}`;
@@ -492,10 +498,12 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     const role: ShaftRole = partition.shaftRoles[i] ?? 'SERVICE_SHAFT';
     const tags = partition.shaftTags?.[i];
     const isPerimeterRecess = tags?.includes('recess:perimeter');
+    const arm = tags?.find(tag => tag.startsWith('ots-arm:'))?.slice('ots-arm:'.length);
     return {
       id: `core_shaft_${i + 1}`,
       architecturalRole: role,
-      name: isPerimeterRecess
+      name: arm ? 'O.T.S. ' + arm.toUpperCase() + ' (5′-5″ WIDE)'
+        : isPerimeterRecess
         ? 'Perimeter Courtyard Setback Recess'
         : role === 'OPEN_TO_SKY_VOID'
           ? 'Open-to-Sky Court / Light and Air Void'

@@ -457,7 +457,15 @@ export const ProjectHubPage: React.FC<ProjectHubPageProps> = ({
                     <h3 className="font-bold text-sm text-[#181D23] line-clamp-1 group-hover:text-[#B45309] transition">
                       {p.name}
                     </h3>
-                    <span className="shrink-0 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 flex items-center gap-1">
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold flex items-center gap-1 ${
+                        p.complianceScore >= 85
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
+                          : p.complianceScore >= 65
+                          ? 'border-amber-500/50 bg-amber-50 text-amber-800'
+                          : 'border-red-500/50 bg-red-50 text-red-700'
+                      }`}
+                    >
                       <ShieldCheck className="h-3 w-3" />
                       <span>{p.complianceScore}/100</span>
                     </span>

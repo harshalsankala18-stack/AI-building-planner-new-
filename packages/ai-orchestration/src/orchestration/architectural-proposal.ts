@@ -297,7 +297,7 @@ function defaultProposalForConfig(
     /\bh[- ]?shape\b|\bh[- ]?wing\b/.test(prompt) ? 'H_SHAPE_WING'
     : /\bu[- ]?shape\b|\bu[- ]?courtyard\b/.test(prompt) ? 'U_SHAPE_COURTYARD'
     : /\bl[- ]?shape\b|\bl[- ]?wing\b/.test(prompt) ? 'L_SHAPE_CORNER'
-    : /\bcruciform\b|\bplus[- ]?shape\b/.test(prompt) ? 'CRUCIFORM_PLUS'
+    : /\bcruciform\b|(?:\bplus|\+)[-\s]*shape\b/.test(prompt) ? 'CRUCIFORM_PLUS'
     : /\bpinwheel\b/.test(prompt) ? 'PINWHEEL_CLUSTER'
     : /\bstepped\b|\boffset\s+block\b/.test(prompt) ? 'STEPPED_OFFSET_BLOCK'
     : undefined;

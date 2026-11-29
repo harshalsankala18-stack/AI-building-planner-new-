@@ -227,7 +227,7 @@ export function interpretArchitecturalIntent(input: InterpretIntentInput): Archi
   if (/\bh[\s-]?shape|h[\s-]?wing\b/.test(fullLower)) preferredMassingShape = 'H_SHAPE_WING';
   else if (/\bu[\s-]?shape\b/.test(fullLower)) preferredMassingShape = 'U_SHAPE_COURTYARD';
   else if (/\bl[\s-]?shape|corner[\s-]?wing\b/.test(fullLower)) preferredMassingShape = 'L_SHAPE_CORNER';
-  else if (/\bcruciform|plus[\s-]?shape\b/.test(fullLower)) preferredMassingShape = 'CRUCIFORM_PLUS';
+  else if (/\bcruciform\b|(?:\bplus|\+)[\s-]*shape\b/.test(fullLower)) preferredMassingShape = 'CRUCIFORM_PLUS';
   else if (/\bpinwheel\b/.test(fullLower)) preferredMassingShape = 'PINWHEEL_CLUSTER';
   else if (/\bstepped(?:\s+offset)?\b/.test(fullLower)) preferredMassingShape = 'STEPPED_OFFSET_BLOCK';
   else if (/\bcompact\s+(?:double[\s-]loaded\s+)?block\b/.test(fullLower)) preferredMassingShape = 'COMPACT_DOUBLE_LOADED';

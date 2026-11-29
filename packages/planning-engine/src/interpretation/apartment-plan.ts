@@ -70,6 +70,7 @@ export interface ApartmentPlanFlat {
   readonly label: string;
   readonly unitType: string;
   readonly rect: ApartmentRectMm;
+  readonly boundary?: readonly { x: number; y: number }[];
   readonly rooms: readonly ApartmentPlanRoom[];
 }
 

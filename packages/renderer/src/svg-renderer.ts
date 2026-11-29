@@ -29,38 +29,39 @@ import { renderRoadAccessOverlay, renderMepOverlays } from './mep-svg-layer';
 // ─── Room Colors ────────────────────────────────────────────────────────────
 
 const ROOM_COLORS: Record<string, string> = {
-  [RoomType.Bedroom]: '#E3F2FD',
-  [RoomType.Bathroom]: '#E8F5E9',
-  [RoomType.Kitchen]: '#FFF3E0',
-  [RoomType.Living]: '#F3E5F5',
-  [RoomType.Dining]: '#FFFDE7',
-  [RoomType.Corridor]: '#ECEFF1',
-  [RoomType.Staircase]: '#EFEBE9',
-  [RoomType.Lift]: '#E1F5FE',
-  [RoomType.Balcony]: '#E0F7FA',
-  [RoomType.Parking]: '#F5F5F5',
-  [RoomType.Pooja]: '#FCE4EC',
-  [RoomType.Utility]: '#FAFAFA',
-  [RoomType.Foyer]: '#E8EAF6',
-  [RoomType.Study]: '#E0F2F1',
-  [RoomType.Storage]: '#F5F5F5',
-  [RoomType.ServantQuarter]: '#FBE9E7',
-  [RoomType.Drawing]: '#EDE7F6',
-  [RoomType.FamilyLiving]: '#F3E5F5',
-  [RoomType.Terrace]: '#E0F7FA',
-  [RoomType.Garden]: '#E8F5E9',
-  [RoomType.OTS]: '#E0F7FA',
-  [RoomType.Porch]: '#EDE7F6',
-  [RoomType.Dressing]: '#FCE4EC',
-  [RoomType.Custom]: '#F5F5F5',
+  [RoomType.Bedroom]: '#F3EAE0',
+  [RoomType.Bathroom]: '#E5EFF4',
+  [RoomType.Kitchen]: '#F5F0E6',
+  [RoomType.Living]: '#FAF5EE',
+  [RoomType.Dining]: '#F8F2E8',
+  [RoomType.Corridor]: '#F3EFEA',
+  [RoomType.Staircase]: '#EFEBE6',
+  [RoomType.Lift]: '#E2E8F0',
+  [RoomType.Balcony]: '#E4EEDB',
+  [RoomType.Parking]: '#F1F5F9',
+  [RoomType.Pooja]: '#FDF2F8',
+  [RoomType.Utility]: '#EFF6EE',
+  [RoomType.Foyer]: '#FAF5EE',
+  [RoomType.Study]: '#EFF5F1',
+  [RoomType.Storage]: '#F1EFEA',
+  [RoomType.ServantQuarter]: '#F6ECE6',
+  [RoomType.Drawing]: '#FAF5EE',
+  [RoomType.FamilyLiving]: '#FAF5EE',
+  [RoomType.Terrace]: '#DCE8CC',
+  [RoomType.Garden]: '#DCE8CC',
+  [RoomType.OTS]: '#FFFFFF',
+  [RoomType.ServiceShaft]: '#FFFFFF',
+  [RoomType.Porch]: '#EFEBE6',
+  [RoomType.Dressing]: '#F3EAE0',
+  [RoomType.Custom]: '#F8FAFC',
 };
 
 // ─── Wall Styles ────────────────────────────────────────────────────────────
 
 const WALL_STYLES: Record<string, { fill: string }> = {
-  [WallType.External]: { fill: '#956b3e' },
-  [WallType.Internal]: { fill: '#aa8256' },
-  [WallType.Partition]: { fill: '#c1a07a' },
+  [WallType.External]: { fill: '#2E343B' },
+  [WallType.Internal]: { fill: '#475569' },
+  [WallType.Partition]: { fill: '#64748B' },
 };
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -310,17 +311,17 @@ function renderRooms(
 
   for (const room of floor.rooms) {
     if (room.tags?.includes('recess:perimeter')) continue;
-    const color = ROOM_COLORS[room.type] ?? '#F5F5F5';
+    const color = ROOM_COLORS[room.type] ?? '#FAF5EE';
     const points = polygonToSvgPoints(room.boundary, transform);
+    const areaSqM = ((room.width * room.height) / 1_000_000).toFixed(1);
 
-    // Room fill
+    // Clean Brochure Architectural Fills + accessible <title> preserving exact room name & sq m
     if (!labelsOnly) elements.push(
-      `<polygon points="${points}" fill="${color}" fill-opacity="0.35" stroke="none" data-entity-type="room" data-entity-id="${room.id}" data-architectural-role="${architecturalSpaceRole(room)}"/>`,
+      `<polygon points="${points}" fill="${color}" fill-opacity="0.72" stroke="none" data-entity-type="room" data-entity-id="${room.id}" data-architectural-role="${architecturalSpaceRole(room)}"><title>${escapeXml(room.name)} (${areaSqM} sq m)</title></polygon>`,
     );
-    const hatch = room.type === RoomType.Bathroom ? 'wet-hatch'
-      : room.type === RoomType.ServiceShaft || room.type === RoomType.OTS ? 'outdoor-hatch'
-        : [RoomType.Balcony, RoomType.Terrace, RoomType.Utility].includes(room.type) ? 'outdoor-hatch' : 'tile-hatch';
-    if (!labelsOnly && ![RoomType.Staircase, RoomType.Lift].includes(room.type)) elements.push(`<polygon points="${points}" fill="url(#${hatch})" pointer-events="none"/>`);
+    if (!labelsOnly && room.type === RoomType.Bathroom) {
+      elements.push(`<polygon points="${points}" fill="url(#wet-hatch)" opacity="0.28" pointer-events="none"/>`);
+    }
 
     const isOts = room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID';
     const isServiceShaft = room.type === RoomType.ServiceShaft;
@@ -404,7 +405,7 @@ function renderRooms(
       const inset = Math.max(3, scaleToScreen(150, transform));
       if (rw > inset * 2 && rh > inset * 2) {
         elements.push(
-          `<rect x="${(rTopLeft.x + inset).toFixed(1)}" y="${(rTopLeft.y + inset).toFixed(1)}" width="${(rw - inset * 2).toFixed(1)}" height="${(rh - inset * 2).toFixed(1)}" fill="#f1f5f9" stroke="#94a3b8" stroke-width="0.75"/>`,
+          `<rect x="${(rTopLeft.x + inset).toFixed(1)}" y="${(rTopLeft.y + inset).toFixed(1)}" width="${(rw - inset * 2).toFixed(1)}" height="${(rh - inset * 2).toFixed(1)}" fill="#f8fafc" stroke="#475569" stroke-width="0.95"/>`,
         );
       }
     }
@@ -413,7 +414,7 @@ function renderRooms(
       const annotation = roomAnnotation(room);
       let labelCenter = { x: annotation.center.x, y: annotation.center.y };
       const roomFurn = (floor.furniture ?? []).filter(
-        f => f.roomId === room.id && ['bed', 'king_bed', 'queen_bed', 'single_bed', 'sectional_sofa', 'l_sofa', 'sofa', 'dining_table'].includes(f.type),
+        f => f.roomId === room.id && (f.kind === 'ceiling_fan' || ['bed', 'king_bed', 'queen_bed', 'single_bed', 'sectional_sofa', 'l_sofa', 'sofa', 'dining_table', 'table'].includes(f.type)),
       );
       if (roomFurn.length > 0 && room.width >= 2600 && room.height >= 2600) {
         const labelHalfW = Math.min(room.width * 0.35, 950);
@@ -443,21 +444,85 @@ function renderRooms(
           if (clearCand) labelCenter = clearCand;
         }
       }
-      annotation.lines.forEach((line, i) => {
-        if ((i === 0 && !showLabels) || (i === 2 && !showAreas)) return;
-        const displayLine =
-          i === 0 && (room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID')
-            ? 'O.T.S. (OPEN TO SKY)'
-            : line;
-        const point = worldToScreen(
-          { x: labelCenter.x, y: labelCenter.y + (i - (annotation.lines.length - 1) / 2) * 1.65 * annotation.height },
-          transform,
-        );
-        const height = scaleToScreen(annotation.height, transform);
+      const cleanRawName = room.name.replace(/^Flat\s+0?\d+\s+/i, '').trim().toUpperCase();
+      const displayName =
+        room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID'
+          ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? cleanRawName : 'O.T.S.')
+          : room.type === RoomType.ServiceShaft
+            ? 'DUCT'
+            : cleanRawName;
+      const dimText = `${mmToFeetInches(room.width)} × ${mmToFeetInches(room.height)}`;
+      const roomScreenW = scaleToScreen(room.width, transform);
+      const roomScreenH = scaleToScreen(room.height, transform);
+      if (roomScreenW >= 24 && roomScreenH >= 16) {
+        const fontSize = Math.max(5.8, Math.min(8.6, scaleToScreen(annotation.height, transform)));
+        const dimFontSize = Math.max(5.2, fontSize - 1.1);
+        const showDimLine = roomScreenW >= 42 && roomScreenH >= 28;
+        const sc = worldToScreen(labelCenter, transform);
+        if (showLabels) {
+          elements.push(
+            `<text x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
+          );
+        }
+        if (showDimLine) {
+          elements.push(
+            `<text data-room-dimension="${escapeXml(room.id)}" x="${sc.x.toFixed(1)}" y="${(showLabels ? sc.y + fontSize * 0.72 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${dimFontSize.toFixed(1)}" font-weight="500" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="2.1" stroke-opacity="0.9" stroke-linejoin="round">${escapeXml(dimText)}</text>`,
+          );
+        }
+      }
+      if (isStair && roomScreenW >= 42 && roomScreenH >= 32) {
+        const exitPt = worldToScreen({ x: room.x + room.width * 0.5, y: room.y + room.height * 0.14 }, transform);
         elements.push(
-          `<text x="${point.x}" y="${point.y}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${height}" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.2" stroke-opacity="0.88" stroke-linejoin="round" data-room-name="${escapeXml(room.name)}">${escapeXml(displayLine)}</text>`,
+          `<g class="fire-escape-badge" transform="translate(${exitPt.x.toFixed(1)} ${exitPt.y.toFixed(1)})">` +
+          `<rect x="-18" y="-6" width="36" height="12" rx="3" fill="#15803d"/>` +
+          `<text x="0" y="2.5" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="6.5" font-weight="700" fill="#ffffff">EXIT</text>` +
+          `</g>`,
         );
-      });
+      }
+    }
+  }
+
+  // Flat Entry directional red arrow + circled unit badge (101, 102, 103...)
+  if (labelsOnly && (floor.apartmentUnits?.length ?? 0) >= 1) {
+    const unitRoomIds = new Map<string, string>();
+    floor.rooms.forEach(r => { if (r.unitId) unitRoomIds.set(r.id, r.unitId); });
+    const coreRoomIds = new Set(
+      floor.rooms.filter(r => !r.unitId && [RoomType.Corridor, RoomType.Foyer].includes(r.type)).map(r => r.id),
+    );
+    const drawnUnits = new Set<string>();
+    for (const d of floor.doors) {
+      const aCore = coreRoomIds.has(d.connectsRooms[0]);
+      const bCore = coreRoomIds.has(d.connectsRooms[1]);
+      const unitRoomId = aCore ? d.connectsRooms[1] : bCore ? d.connectsRooms[0] : undefined;
+      const coreRoomId = aCore ? d.connectsRooms[0] : bCore ? d.connectsRooms[1] : undefined;
+      if (!unitRoomId || !coreRoomId) continue;
+      const unitId = unitRoomIds.get(unitRoomId);
+      if (!unitId || drawnUnits.has(unitId)) continue;
+      drawnUnits.add(unitId);
+      const unitRoom = floor.rooms.find(r => r.id === unitRoomId);
+      const coreRoom = floor.rooms.find(r => r.id === coreRoomId);
+      if (!unitRoom || !coreRoom) continue;
+      const cPt = worldToScreen(d.position, transform);
+      const dx = (unitRoom.x + unitRoom.width / 2) - (coreRoom.x + coreRoom.width / 2);
+      const dy = (unitRoom.y + unitRoom.height / 2) - (coreRoom.y + coreRoom.height / 2);
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      const numMatch = /\d+/.exec(unitId);
+      const flatNum = numMatch ? String(100 + Number(numMatch[0])) : String(drawnUnits.size + 100);
+      const ax1 = cPt.x - ux * 16;
+      const ay1 = cPt.y - uy * 16;
+      const ax2 = cPt.x - ux * 2;
+      const ay2 = cPt.y - uy * 2;
+      const bx = cPt.x - ux * 26;
+      const by = cPt.y - uy * 26;
+      elements.push(
+        `<g class="flat-entry-badge">` +
+        `<line x1="${ax1.toFixed(1)}" y1="${ay1.toFixed(1)}" x2="${ax2.toFixed(1)}" y2="${ay2.toFixed(1)}" stroke="#dc2626" stroke-width="1.6"/>` +
+        `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="7.5" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>` +
+        `<text x="${bx.toFixed(1)}" y="${(by + 2.4).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="6.2" font-weight="700" fill="#dc2626">${flatNum}</text>` +
+        `</g>`,
+      );
     }
   }
 
@@ -495,7 +560,7 @@ function renderWalls(floor: Floor, transform: ViewTransform): string {
         x: wall.startPoint.x + frame.ux * distance! - frame.uy * side! * wall.thickness / 2,
         y: wall.startPoint.y + frame.uy * distance! + frame.ux * side! * wall.thickness / 2,
       }));
-      return `<polygon class="wall-solid" data-start-mm="${low.toFixed(3)}" data-end-mm="${high.toFixed(3)}" points="${polygonToSvgPoints({ points: corners }, transform)}" fill="${style.fill}" stroke="#30251a" stroke-width="0.45" pointer-events="none"/>`;
+      return `<polygon class="wall-solid" data-start-mm="${low.toFixed(3)}" data-end-mm="${high.toFixed(3)}" points="${polygonToSvgPoints({ points: corners }, transform)}" fill="${style.fill}" stroke="${style.fill}" stroke-width="0.45" pointer-events="none"/>`;
     }).join('\n');
 
     elements.push(
@@ -624,23 +689,20 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
 
     const tag = getDoorTag(door);
 
+    const stroke = door.id.includes('entrance') ? '#b45309' : '#334155';
     if (door.type === DoorType.OpenPassage) {
       elements.push(
         `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="open_passage" data-door-tag="${tag}" transform="${tr}">
   <title>Open passage - no door leaf (${tag})</title>
-  <line x1="${(-halfW).toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="0" stroke="#94a3b8" stroke-width="0.75" stroke-dasharray="3,3"/>
-  <text data-fixed-annotation="true" x="0" y="-4" font-size="7" fill="#64748b" font-weight="bold" text-anchor="middle">${tag}</text>
+  <line x1="${(-halfW).toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="0" stroke="#94a3b8" stroke-width="0.7" stroke-dasharray="3,3"/>
 </g>`,
       );
     } else if (door.type === DoorType.Sliding) {
       elements.push(
         `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="sliding" data-door-tag="${tag}" transform="${tr}" class="door-group" style="cursor: pointer;">
   <title>Sliding Door ${door.id} (${tag})</title>
-  <line x1="${(-halfW).toFixed(1)}" y1="-2" x2="0" y2="-2" stroke="#0066cc" stroke-width="1.2"/>
-  <line x1="0" y1="2" x2="${halfW.toFixed(1)}" y2="2" stroke="#0066cc" stroke-width="1.2"/>
-  <polygon points="-6,-3 -2,-1 -6,1" fill="#0066cc"/>
-  <polygon points="6,1 2,3 6,5" fill="#0066cc"/>
-  <text data-fixed-annotation="true" x="0" y="-5" font-size="7" fill="#0284c7" font-weight="bold" text-anchor="middle">${tag}</text>
+  <line x1="${(-halfW).toFixed(1)}" y1="-1.8" x2="0" y2="-1.8" stroke="#0284c7" stroke-width="1.3"/>
+  <line x1="0" y1="1.8" x2="${halfW.toFixed(1)}" y2="1.8" stroke="#0284c7" stroke-width="1.3"/>
 </g>`,
       );
     } else if (door.type === DoorType.Double) {
@@ -648,19 +710,17 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
       elements.push(
         `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="${door.type}" data-door-tag="${tag}" transform="${tr}" class="door-group" style="--hinge-x: ${(-halfW).toFixed(1)}px; --hinge-y: 0px; --swing-sign: ${swingSign}; cursor: pointer;">
   <title>Double Door ${door.id} (${tag})</title>
-  <line class="door-leaf" x1="${(-halfW).toFixed(1)}" y1="0" x2="${(-halfW).toFixed(1)}" y2="${(swingSign * leafW).toFixed(1)}" stroke="#0066cc" stroke-width="0.8"/>
-  <line class="door-leaf" x1="${halfW.toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="${(swingSign * leafW).toFixed(1)}" stroke="#0066cc" stroke-width="0.8"/>
-  <path class="door-swing-arc" d="M ${(-halfW).toFixed(1)} ${(swingSign * leafW).toFixed(1)} A ${leafW.toFixed(1)} ${leafW.toFixed(1)} 0 0 ${swingSign > 0 ? 0 : 1} 0 0" fill="none" stroke="#0066cc" stroke-width="0.5" stroke-dasharray="2,2"/>
-  <path class="door-swing-arc" d="M ${halfW.toFixed(1)} ${(swingSign * leafW).toFixed(1)} A ${leafW.toFixed(1)} ${leafW.toFixed(1)} 0 0 ${swingSign > 0 ? 1 : 0} 0 0" fill="none" stroke="#0066cc" stroke-width="0.5" stroke-dasharray="2,2"/>
-  <text data-fixed-annotation="true" x="0" y="${(swingSign * (leafW + 7)).toFixed(1)}" font-size="7" fill="#0284c7" font-weight="bold" text-anchor="middle">${tag}</text>
+  <line class="door-leaf" x1="${(-halfW).toFixed(1)}" y1="0" x2="${(-halfW).toFixed(1)}" y2="${(swingSign * leafW).toFixed(1)}" stroke="${stroke}" stroke-width="1.05"/>
+  <line class="door-leaf" x1="${halfW.toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="${(swingSign * leafW).toFixed(1)}" stroke="${stroke}" stroke-width="1.05"/>
+  <path class="door-swing-arc" d="M ${(-halfW).toFixed(1)} ${(swingSign * leafW).toFixed(1)} A ${leafW.toFixed(1)} ${leafW.toFixed(1)} 0 0 ${swingSign > 0 ? 0 : 1} 0 0" fill="none" stroke="${stroke}" stroke-width="0.55" stroke-dasharray="2,2"/>
+  <path class="door-swing-arc" d="M ${halfW.toFixed(1)} ${(swingSign * leafW).toFixed(1)} A ${leafW.toFixed(1)} ${leafW.toFixed(1)} 0 0 ${swingSign > 0 ? 1 : 0} 0 0" fill="none" stroke="${stroke}" stroke-width="0.55" stroke-dasharray="2,2"/>
 </g>`,
       );
     } else if (door.type === DoorType.Folding) {
       elements.push(
         `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="${door.type}" data-door-tag="${tag}" transform="${tr}" class="door-group" style="cursor: pointer;">
   <title>Folding Door ${door.id} (${tag})</title>
-  <polyline points="${(-halfW).toFixed(1)},0 ${(-halfW / 2).toFixed(1)},${(swingSign * 6).toFixed(1)} 0,0 ${(halfW / 2).toFixed(1)},${(swingSign * 6).toFixed(1)} ${halfW.toFixed(1)},0" fill="none" stroke="#0066cc" stroke-width="0.8"/>
-  <text data-fixed-annotation="true" x="0" y="${(swingSign * 10).toFixed(1)}" font-size="7" fill="#0284c7" font-weight="bold" text-anchor="middle">${tag}</text>
+  <polyline points="${(-halfW).toFixed(1)},0 ${(-halfW / 2).toFixed(1)},${(swingSign * 6).toFixed(1)} 0,0 ${(halfW / 2).toFixed(1)},${(swingSign * 6).toFixed(1)} ${halfW.toFixed(1)},0" fill="none" stroke="${stroke}" stroke-width="0.9"/>
 </g>`,
       );
     } else {
@@ -668,9 +728,8 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
       elements.push(
         `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="${door.type}" data-door-tag="${tag}" transform="${tr}" class="door-group" style="--hinge-x: ${(-halfW).toFixed(1)}px; --hinge-y: 0px; --swing-sign: ${swingSign}; cursor: pointer;">
   <title>Single Door ${door.id} (${tag})</title>
-  <path class="door-leaf" d="M ${(-halfW).toFixed(0)} 0 L ${(-halfW).toFixed(0)} ${(swingSign * scaledWidth).toFixed(0)}" stroke="#0066cc" stroke-width="0.8"/>
-  <path class="door-swing-arc" d="M ${(-halfW).toFixed(1)} ${(swingSign * scaledWidth).toFixed(1)} A ${scaledWidth.toFixed(1)} ${scaledWidth.toFixed(1)} 0 0 ${swingSign > 0 ? 0 : 1} ${halfW.toFixed(1)} 0" fill="none" stroke="#0066cc" stroke-width="0.5" stroke-dasharray="2,2"/>
-  <text data-fixed-annotation="true" x="${(-halfW / 2).toFixed(1)}" y="${(swingSign * (scaledWidth * 0.4 + 4)).toFixed(1)}" font-size="7" fill="#0284c7" font-weight="bold" text-anchor="middle">${tag}</text>
+  <path class="door-leaf" d="M ${(-halfW).toFixed(0)} 0 L ${(-halfW).toFixed(0)} ${(swingSign * scaledWidth).toFixed(0)}" stroke="${stroke}" stroke-width="1.0"/>
+  <path class="door-swing-arc" d="M ${(-halfW).toFixed(1)} ${(swingSign * scaledWidth).toFixed(1)} A ${scaledWidth.toFixed(1)} ${scaledWidth.toFixed(1)} 0 0 ${swingSign > 0 ? 0 : 1} ${halfW.toFixed(1)} 0" fill="none" stroke="${stroke}" stroke-width="0.55" stroke-dasharray="2,2"/>
 </g>`,
       );
     }
@@ -681,6 +740,13 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
 
 function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = true): string {
   const elements: string[] = [];
+  const occupied = floor.rooms.flatMap(room => {
+    const dimension = roomDimensionLabel(room, transform);
+    if (!dimension) return [];
+    const { x, y, font, text } = dimension;
+    const width = text.length * font * 0.36 + 2;
+    return [{ left: x - width, right: x + width, top: y - font - 2, bottom: y + 3 }];
+  });
 
   for (const win of floor.windows) {
     let wall = floor.walls.find(w => w.id === win.wallId);
@@ -714,55 +780,46 @@ function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = 
       continue;
     }
 
-    if (includeChajjas) {
-      const dx = win.position.x - wall.startPoint.x;
-      const dy = win.position.y - wall.startPoint.y;
-      const t = dx * frame.ux + dy * frame.uy;
-      let centerT = (t >= -25 && t + win.width <= frame.length + 25) ? t + win.width / 2 : t;
-      centerT = Math.max(win.width / 2, Math.min(frame.length - win.width / 2, centerT));
-      const cx = wall.startPoint.x + frame.ux * centerT;
-      const cy = wall.startPoint.y + frame.uy * centerT;
-      const wallThick = wall.thickness || 150;
-      const probeDist = wallThick / 2 + 120;
-      const nA = { x: -frame.uy, y: frame.ux };
-      const nB = { x: frame.uy, y: -frame.ux };
-      const isOutsideBuilt = (pt: Point) =>
-        !floor.rooms.some((r) => architecturalSpaceRole(r) !== 'OPEN_TO_SKY_VOID' && !r.tags?.includes('recess:perimeter') && pointInPolygon(pt, r.boundary));
-      const probeA = { x: cx + nA.x * probeDist, y: cy + nA.y * probeDist };
-      const probeB = { x: cx + nB.x * probeDist, y: cy + nB.y * probeDist };
-      const outA = isOutsideBuilt(probeA) || !pointInPolygon(probeA, floor.boundary);
-      const outB = isOutsideBuilt(probeB) || !pointInPolygon(probeB, floor.boundary);
-      const isExtOrShaft =
-        wall.wallUse === 'EXTERNAL' ||
-        wall.wallUse === 'SHAFT' ||
-        wall.type === WallType.External ||
-        wall.roomIds.length <= 1 ||
-        outA !== outB;
-      if (isExtOrShaft && (outA || outB)) {
-        const outN = !pointInPolygon(probeA, floor.boundary)
-          ? nA
-          : !pointInPolygon(probeB, floor.boundary)
-            ? nB
-            : outA && !outB
-              ? nA
-              : nB;
-        const halfChajjaW = win.width / 2 + 150;
-        const innerOff = wallThick / 2;
-        const outerOff = innerOff + 600;
-        const t0 = centerT - halfChajjaW;
-        const t1 = centerT + halfChajjaW;
-        const chajjaWorld: Polygon = {
-          points: [
-            { x: wall.startPoint.x + frame.ux * t0 + outN.x * innerOff, y: wall.startPoint.y + frame.uy * t0 + outN.y * innerOff },
-            { x: wall.startPoint.x + frame.ux * t1 + outN.x * innerOff, y: wall.startPoint.y + frame.uy * t1 + outN.y * innerOff },
-            { x: wall.startPoint.x + frame.ux * t1 + outN.x * outerOff, y: wall.startPoint.y + frame.uy * t1 + outN.y * outerOff },
-            { x: wall.startPoint.x + frame.ux * t0 + outN.x * outerOff, y: wall.startPoint.y + frame.uy * t0 + outN.y * outerOff },
-          ],
-        };
-        elements.push(
-          `<polygon class="window-chajja" data-cad-layer="A-CHAJJA" data-entity-id="${win.id}-chajja" points="${polygonToSvgPoints(chajjaWorld, transform)}" fill="#94a3b8" fill-opacity="0.12" stroke="#475569" stroke-width="0.7" stroke-dasharray="4,2"/>`,
-        );
-      }
+    const centerT = (interval[0] + interval[1]) / 2;
+    const center = { x: wall.startPoint.x + frame.ux * centerT, y: wall.startPoint.y + frame.uy * centerT };
+    const wallThick = wall.thickness || 150;
+    const normal = { x: -frame.uy, y: frame.ux };
+    const probeDist = wallThick / 2 + 120;
+    const atNormalOffset = (offset: number) => ({ x: center.x + normal.x * offset, y: center.y + normal.y * offset });
+    const probeA = atNormalOffset(probeDist);
+    const probeB = atNormalOffset(-probeDist);
+    const outsideBuilt = (point: Point) =>
+      !floor.rooms.some(room => architecturalSpaceRole(room) !== 'OPEN_TO_SKY_VOID'
+        && !room.tags?.includes('recess:perimeter') && pointInPolygon(point, room.boundary));
+    const owner = floor.rooms.find(room => room.id === win.roomId);
+    const aInsideOwner = owner && pointInPolygon(probeA, owner.boundary);
+    const bInsideOwner = owner && pointInPolygon(probeB, owner.boundary);
+    const aOutside = outsideBuilt(probeA);
+    const bOutside = outsideBuilt(probeB);
+    const outsideSign = aOutside !== bOutside ? (aOutside ? 1 : -1)
+      : aInsideOwner !== bInsideOwner ? (aInsideOwner ? -1 : 1)
+        : !pointInPolygon(probeA, floor.boundary) ? 1 : -1;
+
+    if (includeChajjas && (aOutside || bOutside)
+      && (wall.wallUse === 'EXTERNAL' || wall.wallUse === 'SHAFT'
+        || wall.type === WallType.External || aOutside !== bOutside)) {
+      const outN = { x: normal.x * outsideSign, y: normal.y * outsideSign };
+      const halfChajjaW = win.width / 2 + 150;
+      const innerOff = wallThick / 2;
+      const outerOff = innerOff + 600;
+      const t0 = centerT - halfChajjaW;
+      const t1 = centerT + halfChajjaW;
+      const chajjaWorld: Polygon = {
+        points: [
+          { x: wall.startPoint.x + frame.ux * t0 + outN.x * innerOff, y: wall.startPoint.y + frame.uy * t0 + outN.y * innerOff },
+          { x: wall.startPoint.x + frame.ux * t1 + outN.x * innerOff, y: wall.startPoint.y + frame.uy * t1 + outN.y * innerOff },
+          { x: wall.startPoint.x + frame.ux * t1 + outN.x * outerOff, y: wall.startPoint.y + frame.uy * t1 + outN.y * outerOff },
+          { x: wall.startPoint.x + frame.ux * t0 + outN.x * outerOff, y: wall.startPoint.y + frame.uy * t0 + outN.y * outerOff },
+        ],
+      };
+      elements.push(
+        `<polygon class="window-chajja" data-cad-layer="A-CHAJJA" data-entity-id="${win.id}-chajja" points="${polygonToSvgPoints(chajjaWorld, transform)}" fill="#94a3b8" fill-opacity="0.12" stroke="#475569" stroke-width="0.7" stroke-dasharray="4,2"/>`,
+      );
     }
 
     const tr = openingTransform(wall, win.position, win.width, transform);
@@ -772,18 +829,36 @@ function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = 
     const glassOffset = Math.max(1, halfThick * 0.45);
 
     const winTag = getWindowTag(win);
+    // Keep lettering upright and at least 350 mm clear of the outside face.
+    // The minimum pixel distance leaves room for fixed-size text at fit scale.
+    const labelDistance = Math.max(wallThick / 2 + 350, 7 / transform.scale);
+    const anchor = worldToScreen(atNormalOffset(outsideSign * labelDistance), transform);
+    const halfLabelW = winTag.length * 2.6 + 2;
+    const halfLabelH = 5.5;
+    let tag = '';
+    for (const along of [0, -14, 14, -28, 28]) {
+      const x = anchor.x + along * frame.ux;
+      const y = anchor.y + along * frame.uy;
+      const box = { left: x - halfLabelW, top: y - halfLabelH, right: x + halfLabelW, bottom: y + halfLabelH };
+      const overlapsTag = occupied.some(other => box.left < other.right && box.right > other.left
+        && box.top < other.bottom && box.bottom > other.top);
+      if (overlapsTag) continue;
+      occupied.push(box);
+      tag = `<text data-fixed-annotation="true" data-window-annotation="${escapeXml(win.id)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" dominant-baseline="central" font-size="7" fill="#0369a1" font-weight="bold" text-anchor="middle">${winTag}</text>`;
+      break;
+    }
     elements.push(
       `<g data-entity-type="window" data-entity-id="${win.id}" data-window-tag="${winTag}" transform="${tr}">
+  <title>${winTag}</title>
   <!-- Plancraft End Jamb Frame Lines -->
   <line x1="${(-halfW).toFixed(1)}" y1="${(-halfThick).toFixed(1)}" x2="${(-halfW).toFixed(1)}" y2="${halfThick.toFixed(1)}" stroke="#1e293b" stroke-width="0.8"/>
   <line x1="${halfW.toFixed(1)}" y1="${(-halfThick).toFixed(1)}" x2="${halfW.toFixed(1)}" y2="${halfThick.toFixed(1)}" stroke="#1e293b" stroke-width="0.8"/>
   <!-- Plancraft Multi-Line Glazing Panes -->
   <line x1="${(-halfW).toFixed(1)}" y1="${(-glassOffset).toFixed(1)}" x2="${halfW.toFixed(1)}" y2="${(-glassOffset).toFixed(1)}" stroke="#38bdf8" stroke-width="0.9"/>
-  <line x1="${(-halfW).toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="0" stroke="#0284c7" stroke-width="0.65" stroke-dasharray="3,2"/>
+  <line x1="${(-halfW).toFixed(1)}" y1="0" x2="${halfW.toFixed(1)}" y2="0" stroke="#0EA5E9" stroke-width="0.65" stroke-dasharray="3,2"/>
   <line x1="${(-halfW).toFixed(1)}" y1="${glassOffset.toFixed(1)}" x2="${halfW.toFixed(1)}" y2="${glassOffset.toFixed(1)}" stroke="#38bdf8" stroke-width="0.9"/>
-  <!-- Schedule Tag -->
-  <text data-fixed-annotation="true" x="0" y="${(-halfThick - 4).toFixed(1)}" font-size="7" fill="#0284c7" font-weight="bold" text-anchor="middle">${winTag}</text>
-</g>`,
+</g>
+${tag}`,
     );
   }
 
@@ -1052,6 +1127,16 @@ function renderBeams(floor: Floor, transform: ViewTransform, viewportWidth: numb
   return `<g class="layer-beams" data-layer="beams">\n${elements.join('\n')}\n</g>`;
 }
 
+function roomDimensionLabel(room: Floor['rooms'][number], transform: ViewTransform) {
+  const width = scaleToScreen(room.width, transform);
+  const depth = scaleToScreen(room.height, transform);
+  if (room.tags?.includes('recess:perimeter') || width < 56 || depth < 48) return undefined;
+  const point = worldToScreen({ x: room.x + room.width / 2, y: room.y + room.height }, transform);
+  const text = mmToFeetInches(room.width) + ' × ' + mmToFeetInches(room.height);
+  const font = Math.max(6, Math.min(8.5, scaleToScreen(220, transform)));
+  return { x: point.x, y: point.y - Math.max(5, scaleToScreen(220, transform)), font, text };
+}
+
 function renderDimensions(floor: Floor, building: Building, transform: ViewTransform): string {
   const elements: string[] = [];
   const dimOffset = 38; // px offset from the edge into dedicated margin track
@@ -1077,26 +1162,54 @@ function renderDimensions(floor: Floor, building: Building, transform: ViewTrans
     'vertical',
   ));
 
-  // Room dimensions (placed inside each room near its lower inner margin so they never spill into adjacent rooms)
-  for (const room of floor.rooms) {
-    if (room.tags?.includes('recess:perimeter')) continue;
-    const sWidth = scaleToScreen(room.width, transform);
-    const sHeight = scaleToScreen(room.height, transform);
-    if (sWidth < 56 || sHeight < 48) continue;
-
-    const roomBottomLeft = worldToScreen({ x: room.x, y: room.y + room.height }, transform);
-    const roomBottomRight = worldToScreen({ x: room.x + room.width, y: room.y + room.height }, transform);
-
-    const fontSize = Math.max(6, Math.min(8.5, scaleToScreen(220, transform)));
-    const midX = (roomBottomLeft.x + roomBottomRight.x) / 2;
-    const dimY = roomBottomLeft.y - Math.max(5, scaleToScreen(220, transform));
-
-    elements.push(
-      `<text x="${midX.toFixed(1)}" y="${dimY.toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" fill="#0066cc" paint-order="stroke" stroke="#ffffff" stroke-width="2" stroke-opacity="0.85">${mmToFtDisplay(room.width)}' × ${mmToFtDisplay(room.height)}'</text>`,
-    );
-  }
+  if (floor.apartmentUnits?.length) elements.push(renderBuildingDimensionChains(floor, transform));
 
   return `<g class="layer-annotations" data-layer="${RenderLayer.Annotations}">\n${elements.join('\n')}\n</g>`;
+}
+
+function renderBuildingDimensionChains(floor: Floor, transform: ViewTransform): string {
+  const bounds = polygonBoundingBox(floor.boundary);
+  const horizontal = bounds.width;
+  const vertical = bounds.height;
+  if (horizontal <= 0 || vertical <= 0) return '';
+
+  const exterior = floor.walls.filter(wall => wall.type === WallType.External || wall.wallUse === 'EXTERNAL');
+  const sides = [
+    { axis: 'x', coordinate: bounds.y, start: bounds.x, span: horizontal, sign: -1 },
+    { axis: 'x', coordinate: bounds.y + vertical, start: bounds.x, span: horizontal, sign: 1 },
+    { axis: 'y', coordinate: bounds.x, start: bounds.y, span: vertical, sign: -1 },
+    { axis: 'y', coordinate: bounds.x + horizontal, start: bounds.y, span: vertical, sign: 1 },
+  ] as const;
+
+  return sides.map(side => {
+    const across = side.axis === 'x' ? 'y' : 'x';
+    const orientation = side.axis === 'x' ? 'horizontal' : 'vertical';
+    const finish = side.start + side.span;
+    const positions = new Set([side.start, finish]);
+    for (const wall of exterior) {
+      if (Math.abs(wall.startPoint[across] - side.coordinate) > 5
+        || Math.abs(wall.endPoint[across] - side.coordinate) > 5) continue;
+      for (const point of [wall.startPoint, wall.endPoint]) {
+        if (point[side.axis] > side.start && point[side.axis] < finish) positions.add(point[side.axis]);
+      }
+    }
+    const stops = [...positions].sort((a, b) => a - b);
+    const project = (run: number, offset: number) => {
+      const point = side.axis === 'x' ? { x: run, y: side.coordinate } : { x: side.coordinate, y: run };
+      const screen = worldToScreen(point, transform);
+      return { ...screen, [across]: screen[across] + side.sign * offset };
+    };
+    const draw = (from: number, to: number, offset: number, showText = true) => {
+      const a = project(from, offset);
+      const b = project(to, offset);
+      return renderDimensionLine(a.x, a.y, b.x, b.y, showText ? mmToFeetInches(to - from) : '', orientation);
+    };
+    const bays = stops.slice(1).map((stop, i) => {
+      const from = stops[i]!;
+      return draw(from, stop, 23, (stop - from) * transform.scale >= 58);
+    });
+    return `<g data-building-dimension-chain="${side.axis}:${side.coordinate}">${bays.join('')}${draw(side.start, finish, 44)}</g>`;
+  }).join('');
 }
 
 function renderDimensionLine(
@@ -1122,8 +1235,8 @@ function renderDimensionLine(
     // Label with halo pill background
     const mx = (x1 + x2) / 2;
     const labelW = Math.max(30, label.length * 5.8 + 8);
-    lines.push(`<rect x="${(mx - labelW / 2).toFixed(1)}" y="${(y1 - 13).toFixed(1)}" width="${labelW.toFixed(1)}" height="13" rx="2" fill="#ffffff" fill-opacity="0.92" stroke="#bae6fd" stroke-width="0.5"/>`);
-    lines.push(`<text x="${mx.toFixed(1)}" y="${(y1 - 3).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="9" fill="#0066cc" font-weight="600">${escapeXml(label)}</text>`);
+    if (label) lines.push(`<rect x="${(mx - labelW / 2).toFixed(1)}" y="${(y1 - 13).toFixed(1)}" width="${labelW.toFixed(1)}" height="13" rx="2" fill="#ffffff" fill-opacity="0.92" stroke="#bae6fd" stroke-width="0.5"/>`);
+    if (label) lines.push(`<text x="${mx.toFixed(1)}" y="${(y1 - 3).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="9" fill="#0066cc" font-weight="600">${escapeXml(label)}</text>`);
   } else {
     // Stepped extension overshoot lines
     lines.push(`<line x1="${(x1 - overshoot).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x1 + overshoot).toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#0066cc" stroke-width="0.5"/>`);
@@ -1133,8 +1246,8 @@ function renderDimensionLine(
     lines.push(`<line x1="${(x2 - tickSize).toFixed(1)}" y1="${(y2 + tickSize).toFixed(1)}" x2="${(x2 + tickSize).toFixed(1)}" y2="${(y2 - tickSize).toFixed(1)}" stroke="#0066cc" stroke-width="0.9"/>`);
     const my = (y1 + y2) / 2;
     const labelW = Math.max(30, label.length * 5.8 + 8);
-    lines.push(`<rect x="${(x1 - 15).toFixed(1)}" y="${(my - labelW / 2).toFixed(1)}" width="14" height="${labelW.toFixed(1)}" rx="2" fill="#ffffff" fill-opacity="0.92" stroke="#bae6fd" stroke-width="0.5"/>`);
-    lines.push(`<text x="${(x1 - 5).toFixed(1)}" y="${my.toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="9" fill="#0066cc" font-weight="600" transform="rotate(-90 ${(x1 - 5).toFixed(1)} ${my.toFixed(1)})">${escapeXml(label)}</text>`);
+    if (label) lines.push(`<rect x="${(x1 - 15).toFixed(1)}" y="${(my - labelW / 2).toFixed(1)}" width="14" height="${labelW.toFixed(1)}" rx="2" fill="#ffffff" fill-opacity="0.92" stroke="#bae6fd" stroke-width="0.5"/>`);
+    if (label) lines.push(`<text x="${(x1 - 5).toFixed(1)}" y="${my.toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="9" fill="#0066cc" font-weight="600" transform="rotate(-90 ${(x1 - 5).toFixed(1)} ${my.toFixed(1)})">${escapeXml(label)}</text>`);
   }
 
   return lines.join('\n');
@@ -1142,6 +1255,19 @@ function renderDimensionLine(
 
 const FURNITURE_KIND_MAP: Record<string, string> = {
   sofa_3seater: 'sofa',
+  sofa_2seater: 'sofa',
+  sofa_l_sectional: 'l_sofa',
+  armchair: 'chair',
+  bed_single: 'bed',
+  side_table: 'nightstand',
+  study_desk: 'desk',
+  dining_chair: 'chair',
+  kitchen_counter: 'counter',
+  refrigerator: 'fridge',
+  wc_toilet: 'toilet',
+  wash_basin: 'sink',
+  shower_tray: 'shower',
+  ceiling_light_recessed: 'downlight',
   sofa_l_shape: 'l_sofa',
   coffee_table: 'coffee_table',
   tv_unit: 'tv_console',
@@ -1157,6 +1283,11 @@ const FURNITURE_KIND_MAP: Record<string, string> = {
   shower_enclosure: 'shower',
   ceiling_fan_modern: 'ceiling_fan',
   downlight_recessed: 'downlight',
+  washing_machine: 'washing_machine',
+  bistro_table: 'bistro_table',
+  patio_chair: 'patio_chair',
+  indoor_plant: 'indoor_plant',
+  area_rug: 'area_rug',
 };
 
 /**
@@ -1330,7 +1461,7 @@ export function renderFloor(
 
   return resolveSvgAnnotations(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewportWidth} ${viewportHeight}" class="floor-plan" width="${viewportWidth}" height="${viewportHeight}">
   <defs>
-    <pattern id="tile-hatch" width="${scaleToScreen(600, transform)}" height="${scaleToScreen(600, transform)}" patternUnits="userSpaceOnUse"><path d="M ${scaleToScreen(600, transform)} 0 H 0 V ${scaleToScreen(600, transform)}" fill="none" stroke="#bd9d76" stroke-width="0.4"/></pattern>
+    <pattern id="tile-hatch" width="${scaleToScreen(600, transform)}" height="${scaleToScreen(600, transform)}" patternUnits="userSpaceOnUse"><path d="M ${scaleToScreen(600, transform)} 0 H 0 V ${scaleToScreen(600, transform)}" fill="none" stroke="#94a3b8" stroke-opacity="0.16" stroke-width="0.4"/></pattern>
     <pattern id="wet-hatch" width="${scaleToScreen(300, transform)}" height="${scaleToScreen(300, transform)}" patternUnits="userSpaceOnUse"><path d="M0 0V${scaleToScreen(220, transform)}H${scaleToScreen(220, transform)}" fill="none" stroke="#6f86c0" stroke-width="0.55"/></pattern>
     <pattern id="outdoor-hatch" width="${scaleToScreen(400, transform)}" height="${scaleToScreen(400, transform)}" patternUnits="userSpaceOnUse"><path d="M0 0L${scaleToScreen(400, transform)} ${scaleToScreen(400, transform)} M${scaleToScreen(200, transform)} 0L${scaleToScreen(400, transform)} ${scaleToScreen(200, transform)}" fill="none" stroke="#b2b5b5" stroke-width="0.5"/></pattern>
     <pattern id="quilt-hatch" width="140" height="140" patternUnits="userSpaceOnUse"><rect width="140" height="140" fill="#f5f2eb"/><path d="M0 0L140 140M140 0L0 140" stroke="#a29382" stroke-width="10"/></pattern>

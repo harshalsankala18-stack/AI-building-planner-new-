@@ -129,15 +129,15 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   onUndoParametric,
   canUndoParametric = true,
 }) => {
-  if (activeTab === 'export') {
+  if (activeTab === 'export' || activeTab === 'structural') {
     return (
       <div
         data-testid="studio-contextbar-export"
         className="studio-context-bar argon-contextbar h-10 max-h-10 bg-[#FFFFFF] border-b border-[#E2DDD5] px-4 flex items-center justify-between text-xs text-[#181D23] z-40 shrink-0 select-none whitespace-nowrap overflow-hidden"
       >
         <div className="flex items-center gap-2">
-          <span className="font-bold text-[#181D23]">Export Center</span>
-          <span className="text-[11px] text-[#5C6672]">· CAD/BIM Packages, ArchLang Drawings & Structural Reports</span>
+          <span className="font-bold text-[#181D23]">{activeTab === 'export' ? 'Export Center' : 'Structural Analysis'}</span>
+          <span className="text-[11px] text-[#5C6672]">{activeTab === 'export' ? '· CAD/BIM Packages, ArchLang Drawings & Structural Reports' : '· Reviewed 3D frame model'}</span>
         </div>
       </div>
     );

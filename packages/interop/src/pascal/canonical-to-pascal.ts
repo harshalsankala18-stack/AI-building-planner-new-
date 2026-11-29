@@ -30,6 +30,29 @@ export interface PascalScene {
   rootNodeIds: string[];
 }
 
+/** Open arms touch the edge of the slab and belong in its perimeter polygon. */
+function cruciformSlabPerimeter(floor: Building['floors'][number]): [number, number][] | undefined {
+  const arm = (direction: string) => floor.rooms.find(room => room.tags?.includes('ots-arm:' + direction));
+  const north = arm('north'), south = arm('south'), west = arm('west'), east = arm('east');
+  const boundary = floor.boundary?.points;
+  if (!north || !south || !west || !east || boundary?.length !== 4) return undefined;
+  const x0 = Math.min(...boundary.map(point => point.x));
+  const x1 = Math.max(...boundary.map(point => point.x));
+  const y0 = Math.min(...boundary.map(point => point.y));
+  const y1 = Math.max(...boundary.map(point => point.y));
+  if (north.y !== y0 || east.x + east.width !== x1 || south.y + south.height !== y1 || west.x !== x0) {
+    return undefined;
+  }
+  const points: [number, number][] = [
+    [x0, y0], [north.x, y0], [north.x, north.y + north.height],
+    [north.x + north.width, north.y + north.height], [north.x + north.width, y0], [x1, y0],
+    [x1, east.y], [east.x, east.y], [east.x, east.y + east.height], [x1, east.y + east.height], [x1, y1],
+    [south.x + south.width, y1], [south.x + south.width, south.y], [south.x, south.y], [south.x, y1], [x0, y1],
+    [x0, west.y + west.height], [west.x + west.width, west.y + west.height], [west.x + west.width, west.y], [x0, west.y],
+  ];
+  return points.map(([x, y]) => [x / 1000, y / 1000]);
+}
+
 export interface CanonicalToPascalResult {
   scene: PascalScene;
   warnings: string[];
@@ -115,6 +138,9 @@ const LEGACY_FURNITURE_KIND_ALIASES: Record<string, string> = {
   oven: 'kitchen_counter',
   cooktop: 'kitchen_counter',
   fridge: 'refrigerator',
+  washing_machine: 'kitchen_counter',
+  bistro_table: 'coffee_table',
+  patio_chair: 'armchair',
   toilet: 'wc_toilet',
   water_closet: 'wc_toilet',
   commode: 'wc_toilet',
@@ -284,6 +310,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       slabPoints = sitePoints;
     }
 
+    const cruciformPerimeter = cruciformSlabPerimeter(floor);
+    if (cruciformPerimeter) slabPoints = cruciformPerimeter;
     const slabId = toPascalId('slab', floor.id);
 
     // Carve matching stairwell & O.T.S. cutout holes in upper floor slab
@@ -310,6 +338,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         }
       }
       for (const rm of floor.rooms) {
+        if (cruciformPerimeter && rm.tags?.some(tag => tag.startsWith('ots-arm:'))) continue;
         if (rm.type === RoomType.OTS || rm.tags?.includes('shaft:ots')) {
           if (rm.boundary?.points && rm.boundary.points.length >= 3) {
             slabHoles.push(
@@ -710,12 +739,20 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       }
     }
 
+    // Open-to-sky room walls are part of the exterior shell in the stacked viewer.
+    const openCourtIds = new Set(floor.rooms.filter(room => room.tags?.some(tag => tag.startsWith('ots-arm:'))).map(room => room.id));
+    const openCourtFacades = new Set((floor.walls ?? []).filter(wall =>
+      wall.boundaryRole === 'FULL_HEIGHT_WALL'
+      && wall.roomIds?.some(id => openCourtIds.has(id))
+      && wall.roomIds?.some(id => !openCourtIds.has(id)),
+    ).map(wall => wall.id));
     // Walls node creation
     for (const wall of synthesizedWalls) {
       const wallId = toPascalId('wall', wall.id);
       const children = wallChildrenMap.get(wallId) ?? [];
 
-      const wallUseStr = wall.wallUse as string;
+      const wallUseStr: string = wall.canonicalWallId && openCourtFacades.has(wall.canonicalWallId)
+        ? 'EXTERNAL' : wall.wallUse;
       const isBalconyWall =
         wallUseStr === 'BALCONY' ||
         wallUseStr === 'PARAPET' ||
@@ -764,7 +801,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         children,
         metadata: {
           canonicalId: wall.canonicalWallId ?? wall.id,
-          wallUse: wall.wallUse,
+          wallUse: wallUseStr,
           roomIds: wall.roomIds,
           isSynthesized: wall.isSynthesized,
           isBalconyRailing: isBalconyWall,

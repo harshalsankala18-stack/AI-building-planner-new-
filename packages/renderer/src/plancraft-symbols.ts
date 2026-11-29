@@ -1,6 +1,7 @@
 /**
- * 27+ Standard Plancraft Architectural CAD SVG Symbols.
- * Generated from @plancraft/furniture elements/default.
+ * Brochure & CAD Architectural Furniture Symbols (Stage J Overhaul).
+ * Crisp high-contrast architectural CAD linework (#334155) + warm fills (#FFFFFF / #F8FAFC)
+ * with complete Living, Dining, Bedroom, Kitchen, Utility, Bath & Balcony fixtures.
  */
 
 export interface PlancraftSymbolDefinition {
@@ -10,217 +11,347 @@ export interface PlancraftSymbolDefinition {
   readonly inner: string;
 }
 
+const S = '#334155';
+const SD = '#1e293b';
+const F1 = '#ffffff';
+const F2 = '#f1f5f9';
+const F3 = '#e2e8f0';
+
 export const PLANCRAFT_SVG_SYMBOLS: Record<string, PlancraftSymbolDefinition> = {
-  "bathtub": {
-    viewBox: "0 0 700 1700",
+  bathtub: {
+    viewBox: '0 0 700 1700',
     viewBoxWidth: 700,
     viewBoxHeight: 1700,
-    inner: "<!-- Outer shell -->\n  <rect x=\"0\" y=\"0\" width=\"700\" height=\"1700\" rx=\"60\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Inner basin -->\n  <rect x=\"50\" y=\"50\" width=\"600\" height=\"1600\" rx=\"50\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Drain -->\n  <circle cx=\"350\" cy=\"1500\" r=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Faucet area -->\n  <circle cx=\"350\" cy=\"120\" r=\"35\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>\n  <circle cx=\"280\" cy=\"120\" r=\"18\" fill=\"#b0b0b0\" stroke=\"black\" stroke-width=\"2\"/>\n  <circle cx=\"420\" cy=\"120\" r=\"18\" fill=\"#b0b0b0\" stroke=\"black\" stroke-width=\"2\"/>",
+    inner: `<rect x="0" y="0" width="700" height="1700" rx="60" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <rect x="65" y="75" width="570" height="1550" rx="55" fill="${F2}" stroke="${S}" stroke-width="12"/>
+  <circle cx="350" cy="1480" r="32" fill="${F3}" stroke="${S}" stroke-width="8"/>
+  <circle cx="350" cy="140" r="32" fill="${S}"/>`,
   },
-  "bed": {
-    viewBox: "0 0 1400 2000",
+  bed: {
+    viewBox: '0 0 1400 2000',
     viewBoxWidth: 1400,
     viewBoxHeight: 2000,
-    inner: "<!-- Frame -->\n  <rect x=\"0\" y=\"0\" width=\"1400\" height=\"2000\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Headboard -->\n  <rect x=\"0\" y=\"0\" width=\"1400\" height=\"120\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Left pillow -->\n  <rect x=\"80\" y=\"200\" width=\"540\" height=\"360\" rx=\"40\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Right pillow -->\n  <rect x=\"780\" y=\"200\" width=\"540\" height=\"360\" rx=\"40\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Blanket fold line -->\n  <line x1=\"80\" y1=\"900\" x2=\"1320\" y2=\"900\" stroke=\"black\" stroke-width=\"4\" stroke-dasharray=\"20,10\"/>",
+    inner: `<rect x="0" y="0" width="1400" height="2000" rx="28" fill="${F1}" stroke="${S}" stroke-width="20"/>
+  <rect x="0" y="0" width="1400" height="145" rx="18" fill="${F3}" stroke="${S}" stroke-width="20"/>
+  <rect x="95" y="210" width="550" height="350" rx="55" fill="${F2}" stroke="${S}" stroke-width="14"/>
+  <rect x="755" y="210" width="550" height="350" rx="55" fill="${F2}" stroke="${S}" stroke-width="14"/>
+  <path d="M 30 680 L 1370 680 L 1370 1970 L 30 1970 Z" fill="#f8fafc" stroke="${S}" stroke-width="12"/>
+  <path d="M 30 680 Q 340 830 700 720 T 1370 700" fill="none" stroke="${S}" stroke-width="14"/>`,
   },
-  "bookshelf": {
-    viewBox: "0 0 800 350",
+  bookshelf: {
+    viewBox: '0 0 800 350',
     viewBoxWidth: 800,
     viewBoxHeight: 350,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"800\" height=\"350\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Shelf dividers (horizontal) -->\n  <line x1=\"0\" y1=\"88\" x2=\"800\" y2=\"88\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"175\" x2=\"800\" y2=\"175\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"263\" x2=\"800\" y2=\"263\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Vertical divider -->\n  <line x1=\"400\" y1=\"0\" x2=\"400\" y2=\"350\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="800" height="350" fill="${F1}" stroke="${S}" stroke-width="14"/>
+  <line x1="0" y1="175" x2="800" y2="175" stroke="${S}" stroke-width="10"/>
+  <line x1="400" y1="0" x2="400" y2="350" stroke="${S}" stroke-width="10"/>`,
   },
-  "car": {
-    viewBox: "0 0 1800 4200",
+  car: {
+    viewBox: '0 0 1800 4200',
     viewBoxWidth: 1800,
     viewBoxHeight: 4200,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"1800\" height=\"4200\" rx=\"300\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"10\"/>\n  <!-- Windshield -->\n  <rect x=\"150\" y=\"600\" width=\"1500\" height=\"500\" rx=\"40\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Rear window -->\n  <rect x=\"200\" y=\"3100\" width=\"1400\" height=\"400\" rx=\"40\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Front left wheel -->\n  <rect x=\"-30\" y=\"400\" width=\"120\" height=\"350\" rx=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Front right wheel -->\n  <rect x=\"1710\" y=\"400\" width=\"120\" height=\"350\" rx=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Rear left wheel -->\n  <rect x=\"-30\" y=\"3200\" width=\"120\" height=\"350\" rx=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Rear right wheel -->\n  <rect x=\"1710\" y=\"3200\" width=\"120\" height=\"350\" rx=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Hood line -->\n  <line x1=\"200\" y1=\"350\" x2=\"1600\" y2=\"350\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Trunk line -->\n  <line x1=\"200\" y1=\"3700\" x2=\"1600\" y2=\"3700\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="1800" height="4200" rx="300" fill="${F2}" stroke="${SD}" stroke-width="22"/>
+  <rect x="160" y="650" width="1480" height="520" rx="60" fill="${F3}" stroke="${S}" stroke-width="14"/>
+  <rect x="200" y="3050" width="1400" height="420" rx="50" fill="${F3}" stroke="${S}" stroke-width="14"/>`,
   },
-  "chair": {
-    viewBox: "0 0 450 450",
+  chair: {
+    viewBox: '0 0 450 450',
     viewBoxWidth: 450,
     viewBoxHeight: 450,
-    inner: "<!-- Seat -->\n  <rect x=\"25\" y=\"80\" width=\"400\" height=\"370\" rx=\"20\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Backrest -->\n  <rect x=\"25\" y=\"0\" width=\"400\" height=\"100\" rx=\"20\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"6\"/>",
+    inner: `<rect x="35" y="95" width="380" height="335" rx="45" fill="${F1}" stroke="${S}" stroke-width="14"/>
+  <path d="M 55 95 C 55 15 395 15 395 95 Z" fill="${F3}" stroke="${S}" stroke-width="14"/>`,
   },
-  "coffee_table": {
-    viewBox: "0 0 1200 600",
-    viewBoxWidth: 1200,
-    viewBoxHeight: 600,
-    inner: "<!-- Table top -->\n  <rect x=\"0\" y=\"0\" width=\"1200\" height=\"600\" rx=\"30\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Lower shelf -->\n  <rect x=\"80\" y=\"80\" width=\"1040\" height=\"440\" rx=\"20\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"3\"/>",
-  },
-  "conference_table": {
-    viewBox: "0 0 2400 1200",
-    viewBoxWidth: 2400,
-    viewBoxHeight: 1200,
-    inner: "<!-- Table top -->\n  <rect x=\"0\" y=\"0\" width=\"2400\" height=\"1200\" rx=\"80\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Legs -->\n  <rect x=\"100\" y=\"100\" width=\"80\" height=\"80\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"2220\" y=\"100\" width=\"80\" height=\"80\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"100\" y=\"1020\" width=\"80\" height=\"80\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"2220\" y=\"1020\" width=\"80\" height=\"80\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Center support -->\n  <rect x=\"1100\" y=\"400\" width=\"200\" height=\"400\" rx=\"20\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"4\"/>",
-  },
-  "counter": {
-    viewBox: "0 0 3000 600",
-    viewBoxWidth: 3000,
-    viewBoxHeight: 600,
-    inner: "<!-- Counter body -->\n  <rect x=\"0\" y=\"0\" width=\"3000\" height=\"600\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Sink basin -->\n  <rect x=\"1200\" y=\"100\" width=\"600\" height=\"400\" rx=\"30\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Faucet -->\n  <circle cx=\"1500\" cy=\"150\" r=\"25\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Cabinet dividers -->\n  <line x1=\"750\" y1=\"20\" x2=\"750\" y2=\"580\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"2250\" y1=\"20\" x2=\"2250\" y2=\"580\" stroke=\"black\" stroke-width=\"3\"/>",
-  },
-  "desk": {
-    viewBox: "0 0 1200 600",
-    viewBoxWidth: 1200,
-    viewBoxHeight: 600,
-    inner: "<!-- Desktop -->\n  <rect x=\"0\" y=\"0\" width=\"1200\" height=\"600\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Drawer unit (right) -->\n  <rect x=\"800\" y=\"60\" width=\"340\" height=\"480\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Drawer lines -->\n  <line x1=\"820\" y1=\"220\" x2=\"1120\" y2=\"220\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"820\" y1=\"380\" x2=\"1120\" y2=\"380\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Drawer handles -->\n  <line x1=\"950\" y1=\"140\" x2=\"990\" y2=\"140\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"950\" y1=\"300\" x2=\"990\" y2=\"300\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"950\" y1=\"460\" x2=\"990\" y2=\"460\" stroke=\"black\" stroke-width=\"4\"/>",
-  },
-  "executive_desk": {
-    viewBox: "0 0 1800 900",
-    viewBoxWidth: 1800,
-    viewBoxHeight: 900,
-    inner: "<!-- Desktop -->\n  <rect x=\"0\" y=\"0\" width=\"1800\" height=\"900\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Left drawer unit -->\n  <rect x=\"60\" y=\"60\" width=\"450\" height=\"780\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <line x1=\"80\" y1=\"320\" x2=\"490\" y2=\"320\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"80\" y1=\"580\" x2=\"490\" y2=\"580\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Right drawer unit -->\n  <rect x=\"1290\" y=\"60\" width=\"450\" height=\"780\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <line x1=\"1310\" y1=\"320\" x2=\"1720\" y2=\"320\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"1310\" y1=\"580\" x2=\"1720\" y2=\"580\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Drawer handles -->\n  <line x1=\"265\" y1=\"190\" x2=\"305\" y2=\"190\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"265\" y1=\"450\" x2=\"305\" y2=\"450\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"265\" y1=\"710\" x2=\"305\" y2=\"710\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"1495\" y1=\"190\" x2=\"1535\" y2=\"190\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"1495\" y1=\"450\" x2=\"1535\" y2=\"450\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"1495\" y1=\"710\" x2=\"1535\" y2=\"710\" stroke=\"black\" stroke-width=\"4\"/>",
-  },
-  "filing_cabinet": {
-    viewBox: "0 0 400 600",
-    viewBoxWidth: 400,
-    viewBoxHeight: 600,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"600\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Drawer 1 -->\n  <rect x=\"20\" y=\"20\" width=\"360\" height=\"170\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"180\" y1=\"95\" x2=\"220\" y2=\"95\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Drawer 2 -->\n  <rect x=\"20\" y=\"210\" width=\"360\" height=\"170\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"180\" y1=\"285\" x2=\"220\" y2=\"285\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Drawer 3 -->\n  <rect x=\"20\" y=\"400\" width=\"360\" height=\"170\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"180\" y1=\"475\" x2=\"220\" y2=\"475\" stroke=\"black\" stroke-width=\"5\"/>",
-  },
-  "floor_lamp": {
-    viewBox: "0 0 300 300",
-    viewBoxWidth: 300,
-    viewBoxHeight: 300,
-    inner: "<!-- Base -->\n  <circle cx=\"150\" cy=\"150\" r=\"130\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Shade outline -->\n  <circle cx=\"150\" cy=\"150\" r=\"90\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Pole -->\n  <circle cx=\"150\" cy=\"150\" r=\"20\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>",
-  },
-  "fridge": {
-    viewBox: "0 0 700 700",
-    viewBoxWidth: 700,
-    viewBoxHeight: 700,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"700\" height=\"700\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Door divider (freezer/fridge) -->\n  <line x1=\"0\" y1=\"220\" x2=\"700\" y2=\"220\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Top handle (freezer) -->\n  <line x1=\"620\" y1=\"80\" x2=\"620\" y2=\"180\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Bottom handle (fridge) -->\n  <line x1=\"620\" y1=\"280\" x2=\"620\" y2=\"420\" stroke=\"black\" stroke-width=\"5\"/>",
-  },
-  "l_sofa": {
-    viewBox: "0 0 2400 2000",
-    viewBoxWidth: 2400,
-    viewBoxHeight: 2000,
-    inner: "<!-- Horizontal section back -->\n  <rect x=\"0\" y=\"0\" width=\"2400\" height=\"200\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Horizontal section seat -->\n  <rect x=\"0\" y=\"200\" width=\"2400\" height=\"700\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Vertical section back (right side) -->\n  <rect x=\"2200\" y=\"200\" width=\"200\" height=\"1800\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Vertical section seat -->\n  <rect x=\"1500\" y=\"900\" width=\"700\" height=\"1100\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Cushion dividers horizontal -->\n  <line x1=\"200\" y1=\"250\" x2=\"200\" y2=\"850\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"850\" y1=\"250\" x2=\"850\" y2=\"850\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Cushion dividers vertical -->\n  <line x1=\"1550\" y1=\"950\" x2=\"2150\" y2=\"950\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"1550\" y1=\"1500\" x2=\"2150\" y2=\"1500\" stroke=\"black\" stroke-width=\"4\"/>",
-  },
-  "office_chair": {
-    viewBox: "0 0 550 550",
+  patio_chair: {
+    viewBox: '0 0 550 550',
     viewBoxWidth: 550,
     viewBoxHeight: 550,
-    inner: "<!-- Seat -->\n  <circle cx=\"275\" cy=\"295\" r=\"220\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Backrest -->\n  <rect x=\"75\" y=\"0\" width=\"400\" height=\"140\" rx=\"40\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Armrests -->\n  <rect x=\"30\" y=\"120\" width=\"60\" height=\"250\" rx=\"15\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"460\" y=\"120\" width=\"60\" height=\"250\" rx=\"15\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Casters (5-star base) -->\n  <circle cx=\"275\" cy=\"295\" r=\"30\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>",
+    inner: `<circle cx="275" cy="295" r="215" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <path d="M 75 265 A 210 210 0 0 1 475 265" fill="none" stroke="${SD}" stroke-width="28" stroke-linecap="round"/>`,
   },
-  "oven": {
-    viewBox: "0 0 600 600",
+  bistro_table: {
+    viewBox: '0 0 700 700',
+    viewBoxWidth: 700,
+    viewBoxHeight: 700,
+    inner: `<circle cx="350" cy="350" r="320" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <circle cx="350" cy="350" r="245" fill="none" stroke="${S}" stroke-width="8" stroke-dasharray="20,16"/>
+  <circle cx="350" cy="350" r="50" fill="${F3}" stroke="${S}" stroke-width="10"/>`,
+  },
+  coffee_table: {
+    viewBox: '0 0 1200 600',
+    viewBoxWidth: 1200,
+    viewBoxHeight: 600,
+    inner: `<rect x="0" y="0" width="1200" height="600" rx="48" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <rect x="90" y="90" width="1020" height="420" rx="28" fill="none" stroke="${S}" stroke-width="8"/>`,
+  },
+  conference_table: {
+    viewBox: '0 0 2400 1200',
+    viewBoxWidth: 2400,
+    viewBoxHeight: 1200,
+    inner: `<rect x="0" y="0" width="2400" height="1200" rx="100" fill="${F1}" stroke="${S}" stroke-width="18"/>`,
+  },
+  counter: {
+    viewBox: '0 0 3000 600',
+    viewBoxWidth: 3000,
+    viewBoxHeight: 600,
+    inner: `<rect x="0" y="0" width="3000" height="600" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <rect x="220" y="90" width="760" height="420" rx="30" fill="${F2}" stroke="${S}" stroke-width="12"/>
+  <circle cx="420" cy="210" r="68" fill="none" stroke="${SD}" stroke-width="12"/>
+  <circle cx="780" cy="210" r="68" fill="none" stroke="${SD}" stroke-width="12"/>
+  <circle cx="420" cy="395" r="55" fill="none" stroke="${SD}" stroke-width="12"/>
+  <circle cx="780" cy="395" r="55" fill="none" stroke="${SD}" stroke-width="12"/>
+  <rect x="1950" y="100" width="680" height="400" rx="35" fill="${F2}" stroke="${S}" stroke-width="12"/>
+  <rect x="2000" y="140" width="580" height="320" rx="22" fill="${F1}" stroke="${S}" stroke-width="8"/>
+  <circle cx="2290" cy="300" r="24" fill="${SD}"/>`,
+  },
+  desk: {
+    viewBox: '0 0 1200 600',
+    viewBoxWidth: 1200,
+    viewBoxHeight: 600,
+    inner: `<rect x="0" y="0" width="1200" height="600" rx="18" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <rect x="780" y="55" width="365" height="490" fill="${F2}" stroke="${S}" stroke-width="10"/>
+  <rect x="280" y="130" width="360" height="220" rx="14" fill="${F3}" stroke="${S}" stroke-width="10"/>`,
+  },
+  executive_desk: {
+    viewBox: '0 0 1800 900',
+    viewBoxWidth: 1800,
+    viewBoxHeight: 900,
+    inner: `<rect x="0" y="0" width="1800" height="900" rx="24" fill="${F1}" stroke="${S}" stroke-width="18"/>`,
+  },
+  filing_cabinet: {
+    viewBox: '0 0 400 600',
+    viewBoxWidth: 400,
+    viewBoxHeight: 600,
+    inner: `<rect x="0" y="0" width="400" height="600" fill="${F1}" stroke="${S}" stroke-width="14"/>`,
+  },
+  floor_lamp: {
+    viewBox: '0 0 300 300',
+    viewBoxWidth: 300,
+    viewBoxHeight: 300,
+    inner: `<circle cx="150" cy="150" r="130" fill="${F1}" stroke="${S}" stroke-width="14"/>
+  <circle cx="150" cy="150" r="65" fill="#fef08a" stroke="${S}" stroke-width="10"/>`,
+  },
+  indoor_plant: {
+    viewBox: '0 0 450 450',
+    viewBoxWidth: 450,
+    viewBoxHeight: 450,
+    inner: `<circle cx="225" cy="225" r="195" fill="#dcfce7" stroke="#15803d" stroke-width="14"/>
+  <circle cx="225" cy="225" r="115" fill="#86efac" stroke="#166534" stroke-width="10"/>
+  <path d="M 225 40 L 250 185 L 395 150 L 265 235 L 350 380 L 225 265 L 100 380 L 185 235 L 55 150 L 200 185 Z" fill="#22c55e" fill-opacity="0.7" stroke="#166534" stroke-width="10"/>`,
+  },
+  area_rug: {
+    viewBox: '0 0 2400 1600',
+    viewBoxWidth: 2400,
+    viewBoxHeight: 1600,
+    inner: `<rect x="0" y="0" width="2400" height="1600" rx="24" fill="#f5efe6" fill-opacity="0.55" stroke="#94a3b8" stroke-width="16" stroke-dasharray="32,18"/>
+  <rect x="110" y="110" width="2180" height="1380" rx="16" fill="none" stroke="#cbd5e1" stroke-width="10"/>`,
+  },
+  fridge: {
+    viewBox: '0 0 700 700',
+    viewBoxWidth: 700,
+    viewBoxHeight: 700,
+    inner: `<rect x="0" y="0" width="700" height="700" rx="30" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <line x1="0" y1="220" x2="700" y2="220" stroke="${S}" stroke-width="12"/>
+  <line x1="590" y1="75" x2="590" y2="175" stroke="${SD}" stroke-width="14" stroke-linecap="round"/>
+  <line x1="590" y1="275" x2="590" y2="440" stroke="${SD}" stroke-width="14" stroke-linecap="round"/>`,
+  },
+  washing_machine: {
+    viewBox: '0 0 600 600',
     viewBoxWidth: 600,
     viewBoxHeight: 600,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"600\" height=\"600\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Oven door -->\n  <rect x=\"40\" y=\"100\" width=\"520\" height=\"460\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Door window -->\n  <rect x=\"120\" y=\"160\" width=\"360\" height=\"200\" rx=\"10\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Handle -->\n  <line x1=\"160\" y1=\"60\" x2=\"440\" y2=\"60\" stroke=\"black\" stroke-width=\"6\"/>",
+    inner: `<rect x="0" y="0" width="600" height="600" rx="24" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <line x1="0" y1="130" x2="600" y2="130" stroke="${S}" stroke-width="10"/>
+  <circle cx="300" cy="365" r="165" fill="${F2}" stroke="${S}" stroke-width="14"/>
+  <circle cx="300" cy="365" r="105" fill="#e0f2fe" stroke="${S}" stroke-width="10"/>
+  <circle cx="110" cy="65" r="24" fill="${S}"/>
+  <circle cx="480" cy="65" r="20" fill="${S}"/>`,
   },
-  "round_table": {
-    viewBox: "0 0 1000 1000",
+  l_sofa: {
+    viewBox: '0 0 2400 2000',
+    viewBoxWidth: 2400,
+    viewBoxHeight: 2000,
+    inner: `<path d="M 0 0 H 2400 V 2000 H 1480 V 920 H 0 Z" fill="${F1}" stroke="${S}" stroke-width="22" stroke-linejoin="round"/>
+  <rect x="0" y="0" width="2400" height="220" rx="24" fill="${F3}" stroke="${S}" stroke-width="18"/>
+  <rect x="2180" y="220" width="220" height="1780" rx="24" fill="${F3}" stroke="${S}" stroke-width="18"/>
+  <line x1="740" y1="220" x2="740" y2="920" stroke="${S}" stroke-width="12"/>
+  <line x1="1480" y1="220" x2="1480" y2="920" stroke="${S}" stroke-width="12"/>
+  <line x1="1480" y1="1460" x2="2180" y2="1460" stroke="${S}" stroke-width="12"/>`,
+  },
+  office_chair: {
+    viewBox: '0 0 550 550',
+    viewBoxWidth: 550,
+    viewBoxHeight: 550,
+    inner: `<circle cx="275" cy="295" r="215" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <rect x="75" y="0" width="400" height="140" rx="40" fill="${F3}" stroke="${S}" stroke-width="16"/>`,
+  },
+  oven: {
+    viewBox: '0 0 600 600',
+    viewBoxWidth: 600,
+    viewBoxHeight: 600,
+    inner: `<rect x="0" y="0" width="600" height="600" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <rect x="45" y="110" width="510" height="445" fill="${F2}" stroke="${S}" stroke-width="12"/>`,
+  },
+  round_table: {
+    viewBox: '0 0 1000 1000',
     viewBoxWidth: 1000,
     viewBoxHeight: 1000,
-    inner: "<!-- Table top -->\n  <circle cx=\"500\" cy=\"500\" r=\"480\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Center pedestal -->\n  <circle cx=\"500\" cy=\"500\" r=\"80\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<circle cx="500" cy="500" r="475" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <circle cx="500" cy="500" r="75" fill="${F3}" stroke="${S}" stroke-width="10"/>`,
   },
-  "sectional_sofa": {
-    viewBox: "0 0 3000 2200",
+  sectional_sofa: {
+    viewBox: '0 0 3000 2200',
     viewBoxWidth: 3000,
     viewBoxHeight: 2200,
-    inner: "<!-- Horizontal section back -->\n  <rect x=\"0\" y=\"0\" width=\"3000\" height=\"220\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Horizontal section seat -->\n  <rect x=\"0\" y=\"220\" width=\"3000\" height=\"800\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Right arm -->\n  <rect x=\"2800\" y=\"220\" width=\"200\" height=\"800\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Chaise back (left) -->\n  <rect x=\"0\" y=\"220\" width=\"220\" height=\"2000\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Chaise seat -->\n  <rect x=\"220\" y=\"1020\" width=\"1000\" height=\"1180\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Cushion dividers (horizontal section) -->\n  <line x1=\"1220\" y1=\"270\" x2=\"1220\" y2=\"970\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"2000\" y1=\"270\" x2=\"2000\" y2=\"970\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Chaise cushion divider -->\n  <line x1=\"270\" y1=\"1600\" x2=\"1170\" y2=\"1600\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<path d="M 0 0 H 3000 V 1020 H 1220 V 2200 H 0 Z" fill="${F1}" stroke="${S}" stroke-width="24" stroke-linejoin="round"/>
+  <rect x="0" y="0" width="3000" height="230" rx="28" fill="${F3}" stroke="${S}" stroke-width="18"/>
+  <rect x="0" y="230" width="230" height="1970" rx="28" fill="${F3}" stroke="${S}" stroke-width="18"/>
+  <rect x="2780" y="230" width="220" height="790" rx="24" fill="${F3}" stroke="${S}" stroke-width="16"/>
+  <line x1="1220" y1="230" x2="1220" y2="1020" stroke="${S}" stroke-width="14"/>
+  <line x1="2000" y1="230" x2="2000" y2="1020" stroke="${S}" stroke-width="14"/>
+  <line x1="230" y1="1600" x2="1220" y2="1600" stroke="${S}" stroke-width="14"/>`,
   },
-  "shower": {
-    viewBox: "0 0 900 900",
+  shower: {
+    viewBox: '0 0 900 900',
     viewBoxWidth: 900,
     viewBoxHeight: 900,
-    inner: "<!-- Shower tray -->\n  <rect x=\"0\" y=\"0\" width=\"900\" height=\"900\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Drain -->\n  <circle cx=\"450\" cy=\"450\" r=\"40\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Drain grate pattern -->\n  <line x1=\"420\" y1=\"450\" x2=\"480\" y2=\"450\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"450\" y1=\"420\" x2=\"450\" y2=\"480\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Shower head position -->\n  <circle cx=\"150\" cy=\"150\" r=\"60\" fill=\"none\" stroke=\"black\" stroke-width=\"4\" stroke-dasharray=\"12,8\"/>\n  <!-- Glass door arc -->\n  <path d=\"M 0 900 A 900 900 0 0 1 900 0\" fill=\"none\" stroke=\"black\" stroke-width=\"4\" stroke-dasharray=\"15,10\"/>",
+    inner: `<rect x="0" y="0" width="900" height="900" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <line x1="0" y1="0" x2="900" y2="900" stroke="${S}" stroke-width="8" stroke-dasharray="18,14"/>
+  <line x1="900" y1="0" x2="0" y2="900" stroke="${S}" stroke-width="8" stroke-dasharray="18,14"/>
+  <circle cx="450" cy="450" r="55" fill="${F3}" stroke="${S}" stroke-width="12"/>`,
   },
-  "sink": {
-    viewBox: "0 0 500 400",
+  sink: {
+    viewBox: '0 0 500 400',
     viewBoxWidth: 500,
     viewBoxHeight: 400,
-    inner: "<!-- Counter/vanity -->\n  <rect x=\"0\" y=\"0\" width=\"500\" height=\"400\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Basin -->\n  <ellipse cx=\"250\" cy=\"220\" rx=\"170\" ry=\"130\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Drain -->\n  <circle cx=\"250\" cy=\"240\" r=\"20\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Faucet -->\n  <circle cx=\"250\" cy=\"60\" r=\"22\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"3\"/>\n  <line x1=\"250\" y1=\"82\" x2=\"250\" y2=\"120\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="500" height="400" rx="28" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <ellipse cx="250" cy="220" rx="165" ry="125" fill="${F2}" stroke="${S}" stroke-width="12"/>
+  <circle cx="250" cy="240" r="22" fill="${SD}"/>
+  <circle cx="250" cy="58" r="24" fill="${SD}"/>`,
   },
-  "sofa": {
-    viewBox: "0 0 2000 900",
+  sofa: {
+    viewBox: '0 0 2000 900',
     viewBoxWidth: 2000,
     viewBoxHeight: 900,
-    inner: "<!-- Back -->\n  <rect x=\"0\" y=\"0\" width=\"2000\" height=\"200\" fill=\"#c0c0c0\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Seat -->\n  <rect x=\"0\" y=\"200\" width=\"2000\" height=\"700\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Left arm -->\n  <rect x=\"0\" y=\"200\" width=\"150\" height=\"700\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Right arm -->\n  <rect x=\"1850\" y=\"200\" width=\"150\" height=\"700\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Cushion dividers -->\n  <line x1=\"667\" y1=\"250\" x2=\"667\" y2=\"850\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"1333\" y1=\"250\" x2=\"1333\" y2=\"850\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="2000" height="900" rx="45" fill="${F1}" stroke="${S}" stroke-width="20"/>
+  <rect x="0" y="0" width="2000" height="210" rx="35" fill="${F3}" stroke="${S}" stroke-width="18"/>
+  <rect x="0" y="210" width="160" height="690" rx="25" fill="${F3}" stroke="${S}" stroke-width="16"/>
+  <rect x="1840" y="210" width="160" height="690" rx="25" fill="${F3}" stroke="${S}" stroke-width="16"/>
+  <line x1="680" y1="210" x2="680" y2="900" stroke="${S}" stroke-width="12"/>
+  <line x1="1320" y1="210" x2="1320" y2="900" stroke="${S}" stroke-width="12"/>`,
   },
-  "spiral_staircase": {
-    viewBox: "0 0 1500 1500",
+  spiral_staircase: {
+    viewBox: '0 0 1500 1500',
     viewBoxWidth: 1500,
     viewBoxHeight: 1500,
-    inner: "<!-- Outer circle -->\n  <circle cx=\"750\" cy=\"750\" r=\"720\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Center pole -->\n  <circle cx=\"750\" cy=\"750\" r=\"60\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Radial step lines -->\n  <line x1=\"750\" y1=\"750\" x2=\"750\" y2=\"30\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"1259\" y2=\"240\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"1470\" y2=\"750\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"1259\" y2=\"1259\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"750\" y2=\"1470\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"240\" y2=\"1259\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"30\" y2=\"750\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"750\" y1=\"750\" x2=\"240\" y2=\"240\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Direction arrow arc -->\n  <path d=\"M 750 80 A 670 670 0 0 1 1370 750\" fill=\"none\" stroke=\"black\" stroke-width=\"5\"/>\n  <polygon points=\"1370,750 1320,690 1320,810\" fill=\"black\"/>",
+    inner: `<circle cx="750" cy="750" r="720" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <circle cx="750" cy="750" r="75" fill="${F3}" stroke="${S}" stroke-width="14"/>`,
   },
-  "staircase": {
-    viewBox: "0 0 900 2500",
+  staircase: {
+    viewBox: '0 0 900 2500',
     viewBoxWidth: 900,
     viewBoxHeight: 2500,
-    inner: "<!-- Outline -->\n  <rect x=\"0\" y=\"0\" width=\"900\" height=\"2500\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Steps (10 treads) -->\n  <line x1=\"0\" y1=\"250\" x2=\"900\" y2=\"250\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"500\" x2=\"900\" y2=\"500\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"750\" x2=\"900\" y2=\"750\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"1000\" x2=\"900\" y2=\"1000\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"1250\" x2=\"900\" y2=\"1250\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"1500\" x2=\"900\" y2=\"1500\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"1750\" x2=\"900\" y2=\"1750\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"2000\" x2=\"900\" y2=\"2000\" stroke=\"black\" stroke-width=\"4\"/>\n  <line x1=\"0\" y1=\"2250\" x2=\"900\" y2=\"2250\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Direction arrow -->\n  <line x1=\"450\" y1=\"2300\" x2=\"450\" y2=\"200\" stroke=\"black\" stroke-width=\"5\"/>\n  <polygon points=\"450,150 400,300 500,300\" fill=\"black\"/>",
+    inner: `<rect x="0" y="0" width="900" height="2500" fill="${F1}" stroke="${S}" stroke-width="18"/>`,
   },
-  "stove": {
-    viewBox: "0 0 600 600",
+  stove: {
+    viewBox: '0 0 600 600',
     viewBoxWidth: 600,
     viewBoxHeight: 600,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"600\" height=\"600\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Top-left burner -->\n  <circle cx=\"180\" cy=\"180\" r=\"80\" fill=\"none\" stroke=\"black\" stroke-width=\"5\"/>\n  <circle cx=\"180\" cy=\"180\" r=\"40\" fill=\"none\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Top-right burner -->\n  <circle cx=\"420\" cy=\"180\" r=\"80\" fill=\"none\" stroke=\"black\" stroke-width=\"5\"/>\n  <circle cx=\"420\" cy=\"180\" r=\"40\" fill=\"none\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Bottom-left burner -->\n  <circle cx=\"180\" cy=\"420\" r=\"80\" fill=\"none\" stroke=\"black\" stroke-width=\"5\"/>\n  <circle cx=\"180\" cy=\"420\" r=\"40\" fill=\"none\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Bottom-right burner -->\n  <circle cx=\"420\" cy=\"420\" r=\"80\" fill=\"none\" stroke=\"black\" stroke-width=\"5\"/>\n  <circle cx=\"420\" cy=\"420\" r=\"40\" fill=\"none\" stroke=\"black\" stroke-width=\"3\"/>",
+    inner: `<rect x="0" y="0" width="600" height="600" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <circle cx="180" cy="180" r="85" fill="none" stroke="${SD}" stroke-width="14"/>
+  <circle cx="420" cy="180" r="85" fill="none" stroke="${SD}" stroke-width="14"/>
+  <circle cx="180" cy="420" r="85" fill="none" stroke="${SD}" stroke-width="14"/>
+  <circle cx="420" cy="420" r="85" fill="none" stroke="${SD}" stroke-width="14"/>`,
   },
-  "table": {
-    viewBox: "0 0 1200 800",
+  table: {
+    viewBox: '0 0 1200 800',
     viewBoxWidth: 1200,
     viewBoxHeight: 800,
-    inner: "<!-- Table top -->\n  <rect x=\"0\" y=\"0\" width=\"1200\" height=\"800\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Legs -->\n  <rect x=\"40\" y=\"40\" width=\"60\" height=\"60\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"1100\" y=\"40\" width=\"60\" height=\"60\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"40\" y=\"700\" width=\"60\" height=\"60\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>\n  <rect x=\"1100\" y=\"700\" width=\"60\" height=\"60\" fill=\"#a0a0a0\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="1200" height="800" rx="35" fill="${F1}" stroke="${S}" stroke-width="18"/>`,
   },
-  "toilet": {
-    viewBox: "0 0 400 700",
+  toilet: {
+    viewBox: '0 0 400 700',
     viewBoxWidth: 400,
     viewBoxHeight: 700,
-    inner: "<!-- Tank -->\n  <rect x=\"50\" y=\"0\" width=\"300\" height=\"180\" rx=\"20\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Bowl -->\n  <ellipse cx=\"200\" cy=\"450\" rx=\"180\" ry=\"230\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Seat opening -->\n  <ellipse cx=\"200\" cy=\"480\" rx=\"120\" ry=\"160\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="40" y="0" width="320" height="190" rx="32" fill="${F3}" stroke="${S}" stroke-width="16"/>
+  <ellipse cx="200" cy="455" rx="175" ry="225" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <ellipse cx="200" cy="480" rx="115" ry="155" fill="${F2}" stroke="${S}" stroke-width="10"/>`,
   },
-  "tv_console": {
-    viewBox: "0 0 1800 450",
+  tv_console: {
+    viewBox: '0 0 1800 450',
     viewBoxWidth: 1800,
     viewBoxHeight: 450,
-    inner: "<!-- Console body -->\n  <rect x=\"0\" y=\"0\" width=\"1800\" height=\"450\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Left cabinet -->\n  <rect x=\"20\" y=\"20\" width=\"500\" height=\"410\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Center open shelf -->\n  <rect x=\"560\" y=\"20\" width=\"680\" height=\"410\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"4\"/>\n  <!-- Shelf divider -->\n  <line x1=\"560\" y1=\"225\" x2=\"1240\" y2=\"225\" stroke=\"black\" stroke-width=\"3\"/>\n  <!-- Right cabinet -->\n  <rect x=\"1280\" y=\"20\" width=\"500\" height=\"410\" fill=\"#d8d8d8\" stroke=\"black\" stroke-width=\"4\"/>",
+    inner: `<rect x="0" y="0" width="1800" height="450" rx="18" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <rect x="280" y="95" width="1240" height="80" rx="20" fill="${SD}"/>
+  <line x1="600" y1="0" x2="600" y2="450" stroke="${S}" stroke-width="10"/>
+  <line x1="1200" y1="0" x2="1200" y2="450" stroke="${S}" stroke-width="10"/>`,
   },
-  "wardrobe": {
-    viewBox: "0 0 1000 500",
+  wardrobe: {
+    viewBox: '0 0 1000 500',
     viewBoxWidth: 1000,
     viewBoxHeight: 500,
-    inner: "<!-- Body -->\n  <rect x=\"0\" y=\"0\" width=\"1000\" height=\"500\" fill=\"#e8e8e8\" stroke=\"black\" stroke-width=\"8\"/>\n  <!-- Door divider -->\n  <line x1=\"500\" y1=\"0\" x2=\"500\" y2=\"500\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Left door handle -->\n  <line x1=\"460\" y1=\"220\" x2=\"460\" y2=\"280\" stroke=\"black\" stroke-width=\"5\"/>\n  <!-- Right door handle -->\n  <line x1=\"540\" y1=\"220\" x2=\"540\" y2=\"280\" stroke=\"black\" stroke-width=\"5\"/>",
+    inner: `<rect x="0" y="0" width="1000" height="500" fill="${F1}" stroke="${S}" stroke-width="18"/>
+  <line x1="0" y1="0" x2="1000" y2="500" stroke="${S}" stroke-width="12"/>
+  <line x1="1000" y1="0" x2="0" y2="500" stroke="${S}" stroke-width="12"/>
+  <line x1="500" y1="0" x2="500" y2="500" stroke="${S}" stroke-width="14"/>`,
   },
-  "whiteboard": {
-    viewBox: "0 0 1800 100",
+  whiteboard: {
+    viewBox: '0 0 1800 100',
     viewBoxWidth: 1800,
     viewBoxHeight: 100,
-    inner: "<!-- Board body -->\n  <rect x=\"0\" y=\"0\" width=\"1800\" height=\"100\" fill=\"#f0f0f0\" stroke=\"black\" stroke-width=\"6\"/>\n  <!-- Frame -->\n  <rect x=\"5\" y=\"5\" width=\"1790\" height=\"90\" fill=\"none\" stroke=\"#a0a0a0\" stroke-width=\"3\"/>\n  <!-- Tray -->\n  <rect x=\"200\" y=\"80\" width=\"1400\" height=\"20\" fill=\"#d0d0d0\" stroke=\"black\" stroke-width=\"3\"/>",
+    inner: `<rect x="0" y="0" width="1800" height="100" fill="${F1}" stroke="${S}" stroke-width="14"/>`,
   },
-  "ceiling_fan": {
-    viewBox: "0 0 1200 1200",
+  ceiling_fan: {
+    viewBox: '0 0 1200 1200',
     viewBoxWidth: 1200,
     viewBoxHeight: 1200,
-    inner: `<!-- Outer swept circle -->
-  <circle cx="600" cy="600" r="580" fill="none" stroke="#94a3b8" stroke-width="6" stroke-dasharray="24,16"/>
-  <!-- 3 Blades -->
-  <g stroke="#475569" stroke-width="8" fill="#e2e8f0">
+    inner: `<circle cx="600" cy="600" r="570" fill="none" stroke="#94a3b8" stroke-width="12" stroke-dasharray="28,20"/>
+  <g stroke="#475569" stroke-width="14" fill="#e2e8f0">
     <path d="M 570 480 C 560 300 540 100 600 60 C 660 100 640 300 630 480 Z" />
     <path d="M 570 480 C 560 300 540 100 600 60 C 660 100 640 300 630 480 Z" transform="rotate(120 600 600)"/>
     <path d="M 570 480 C 560 300 540 100 600 60 C 660 100 640 300 630 480 Z" transform="rotate(240 600 600)"/>
   </g>
-  <!-- Motor hub -->
-  <circle cx="600" cy="600" r="140" fill="#cbd5e1" stroke="#334155" stroke-width="10"/>
-  <circle cx="600" cy="600" r="50" fill="#64748b" stroke="#0f172a" stroke-width="6"/>`,
+  <circle cx="600" cy="600" r="135" fill="#cbd5e1" stroke="${S}" stroke-width="16"/>`,
   },
-  "downlight": {
-    viewBox: "0 0 300 300",
+  downlight: {
+    viewBox: '0 0 300 300',
     viewBoxWidth: 300,
     viewBoxHeight: 300,
-    inner: `<!-- Recessed luminaire housing -->
-  <circle cx="150" cy="150" r="130" fill="#fef9c3" stroke="#eab308" stroke-width="8"/>
-  <circle cx="150" cy="150" r="70" fill="#fef08a" stroke="#ca8a04" stroke-width="6"/>
-  <!-- Crosshairs -->
-  <line x1="150" y1="40" x2="150" y2="260" stroke="#ca8a04" stroke-width="6"/>
-  <line x1="40" y1="150" x2="260" y2="150" stroke="#ca8a04" stroke-width="6"/>`,
+    inner: `<circle cx="150" cy="150" r="125" fill="#fef9c3" stroke="#eab308" stroke-width="14"/>
+  <circle cx="150" cy="150" r="65" fill="#fef08a" stroke="#ca8a04" stroke-width="10"/>`,
   },
-  "nightstand": {
-    viewBox: "0 0 500 450",
+  nightstand: {
+    viewBox: '0 0 500 450',
     viewBoxWidth: 500,
     viewBoxHeight: 450,
-    inner: `<!-- Table top -->
-  <rect x="0" y="0" width="500" height="450" rx="20" fill="#e8e8e8" stroke="black" stroke-width="8"/>
-  <!-- Drawer outline -->
-  <rect x="40" y="50" width="420" height="350" rx="10" fill="#f0f0f0" stroke="black" stroke-width="5"/>
-  <!-- Drawer handle -->
-  <line x1="200" y1="225" x2="300" y2="225" stroke="black" stroke-width="8" stroke-linecap="round"/>`,
+    inner: `<rect x="0" y="0" width="500" height="450" rx="28" fill="${F1}" stroke="${S}" stroke-width="16"/>
+  <circle cx="250" cy="225" r="95" fill="#fef9c3" stroke="${S}" stroke-width="10"/>
+  <circle cx="250" cy="225" r="32" fill="${F3}" stroke="${S}" stroke-width="8"/>`,
   },
 };
+
+function diningSetSymbol(seats: 4 | 6): PlancraftSymbolDefinition {
+  const tableWidth = seats === 6 ? 1800 : 1200;
+  const tableDepth = seats === 6 ? 950 : 850;
+  const width = seats === 6 ? 2720 : tableWidth;
+  const depth = seats === 6 ? 1870 : 1750;
+  const chair = PLANCRAFT_SVG_SYMBOLS.chair!;
+  const table = PLANCRAFT_SVG_SYMBOLS.table!;
+  const chairOffset = seats === 6 ? 450 : 300;
+  const chairDepth = depth / 2 - 210;
+  const chairs = [
+    [-chairOffset, -chairDepth, 0], [chairOffset, -chairDepth, 0],
+    [-chairOffset, chairDepth, 180], [chairOffset, chairDepth, 180],
+  ];
+  if (seats === 6) chairs.push([-1150, 0, -90], [1150, 0, 90]);
+  const tabletop = `<g transform="translate(${-tableWidth / 2} ${-tableDepth / 2}) scale(${tableWidth / table.viewBoxWidth} ${tableDepth / table.viewBoxHeight})">${table.inner}</g>`;
+  const seating = chairs.map(([x, y, angle]) =>
+    `<g transform="translate(${x} ${y}) rotate(${angle}) scale(0.93333) translate(-225 -225)">${chair.inner}</g>`).join('');
+  return {
+    viewBox: `0 0 ${width} ${depth}`,
+    viewBoxWidth: width,
+    viewBoxHeight: depth,
+    inner: `<g transform="translate(${width / 2} ${depth / 2})">${seating}${tabletop}</g>`,
+  };
+}
+
+PLANCRAFT_SVG_SYMBOLS.dining_table_4 = diningSetSymbol(4);
+PLANCRAFT_SVG_SYMBOLS.dining_table_6 = diningSetSymbol(6);

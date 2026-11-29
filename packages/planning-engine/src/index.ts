@@ -248,3 +248,5 @@ export {
   SPRINKLER_SPACING_MM,
   SWITCH_OFFSET_FROM_FRAME_MM,
 } from './mep/mep-synthesizer';
+export { CRUCIFORM_VARIANT } from './topology/cruciform-partition';
+export { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';

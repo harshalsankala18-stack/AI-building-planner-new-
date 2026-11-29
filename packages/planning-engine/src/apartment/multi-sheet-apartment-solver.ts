@@ -5,6 +5,7 @@ import { bedroomBalconySchedule } from './bedroom-balcony-audit.js';
 import { createGenerationReport } from './generation-report';
 import type { GenerateConceptsResult } from '../topology/generative-topology-engine';
 import { architecturalSpaceRole, withArchitecturalElements, parseMixedUnitProgram, mixedUnitSpecs } from '@ai-floor-planner/core';
+import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
 /**
  * Multi-Sheet Apartment Project Engine (Phase 1C).
  *
@@ -78,6 +79,7 @@ import {
   type RoomSlicingArchetypeId,
 } from '../interpretation/space-filling-snapper';
 import { selectProductionTopology, type SelectedTopology } from '../topology/production-bridge';
+import { allowsCruciformArms, sizeCruciformPlate } from '../topology/cruciform-partition';
 import { assembleStructureFromPartition } from '../topology/plan-assembler';
 import type { ApartmentPlanStructure } from '../interpretation/apartment-plan';
 import { GeometryValidator, validateAndRepairBuildingGeometry } from '../validator/geometry-validator';
@@ -1561,7 +1563,7 @@ export function solveTypicalFloorSheet(
     ),
     apartmentUnits: structure.flats.map((f, idx) => ({
       id: f.id,
-      boundary: rectPolygon(f.rect.x, f.rect.y, f.rect.width, f.rect.height),
+      boundary: f.boundary ? { points: f.boundary } : rectPolygon(f.rect.x, f.rect.y, f.rect.width, f.rect.height),
       unitType: f.unitType,
       unitIndex: idx + 1,
     })),
@@ -2234,6 +2236,45 @@ function namespaceFloorEntities(floor: Floor): Floor {
   };
 }
 
+const FLAT_BUILT_UP_LIMITS_SQM = {
+  '1BHK': [50, 68],
+  '2BHK': [85, 118],
+  '3BHK': [125, 170],
+  '4BHK': [175, 235],
+} as const;
+
+function sizeOversizedApartmentEnvelope(envelope: Box2D, config: MultiSheetApartmentConfig): Box2D {
+  if (config.flatsPerFloor < 2 || !config.units?.length) return envelope;
+
+  // The intake area is net carpet. Use a planning allowance for partitions,
+  // circulation within the dwelling and balconies, bounded by the unit type.
+  const apartmentArea = config.units.reduce((area, unit) => {
+    const [min, max] = FLAT_BUILT_UP_LIMITS_SQM[unit.bhkType];
+    const carpetSqFt = unit.targetCarpetSqFt;
+    const target = carpetSqFt && carpetSqFt > 0 ? carpetSqFt * 0.09290304 / 0.76 : (min + max) / 2;
+    return area + Math.min(max, Math.max(min, target));
+  }, 0);
+  const sharedCoreAndCorridorArea = 38 + config.flatsPerFloor * 4;
+  const targetArea = (apartmentArea + sharedCoreAndCorridorArea) * 1_000_000;
+
+  // On constrained and elongated sites, the full envelope gives the topology
+  // search room to fit the brief. Only trim substantial surplus on both axes.
+  const targetWidth = snap10(Math.sqrt(targetArea));
+  const targetDepth = snap10(targetArea / targetWidth);
+  const widthSurplus = envelope.w / targetWidth;
+  const depthSurplus = envelope.h / targetDepth;
+  if (Math.min(widthSurplus, depthSurplus) < 1.65 || Math.max(widthSurplus, depthSurplus) < 2.5) return envelope;
+
+  const xMargin = snap10((envelope.w - targetWidth) / 2);
+  const yMargin = snap10((envelope.h - targetDepth) / 2);
+  return {
+    x: envelope.x + xMargin,
+    y: envelope.y + yMargin,
+    w: envelope.w - 2 * xMargin,
+    h: envelope.h - 2 * yMargin,
+  };
+}
+
 // ─── Master Engine: solveMultiSheetApartmentProject ──────────────────────────
 
 export function solveMultiSheetApartmentProject(
@@ -2320,6 +2361,16 @@ export function solveMultiSheetApartmentProject(
     }
   })();
 
+  const requestedCruciform = promptIntent?.preferences.preferredMassingShape === 'CRUCIFORM_PLUS'
+    || config.buildingMassingShape === 'CRUCIFORM_PLUS'
+    || /\binter[ -]flat\b[^.\n]*\bgaps?\b/i.test(config.aiPrompt ?? '');
+  const cruciformPlate = requestedCruciform && config.flatsPerFloor === 4 && !recovery?.legacyOnly
+    && config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT'
+    && (config.units?.length === 4 && config.units.every(unit => unit.bhkType === '2BHK' || unit.bhkType === '3BHK'))
+    && promptIntent?.mandatory.ventilationStrategy !== 'PERIMETER_ONLY'
+    && allowsCruciformArms(config.aiPrompt)
+    ? sizeCruciformPlate(permissibleEnvelope)
+    : undefined;
   const effectiveTargetSqFt = config.targetAreaSqFt ?? promptIntent?.mandatory.targetAreaSqFt;
   const effectiveAreaScope: AreaTargetScope | undefined =
     config.areaTargetScope ??
@@ -2331,7 +2382,9 @@ export function solveMultiSheetApartmentProject(
     effectiveTargetSqFt !== undefined,
   );
 
-  if (effectiveTargetSqFt !== undefined && effectiveTargetSqFt > 0 && effectiveAreaScope) {
+  if (cruciformPlate) {
+    envelope = cruciformPlate;
+  } else if (effectiveTargetSqFt !== undefined && effectiveTargetSqFt > 0 && effectiveAreaScope) {
     const coreW = 7800;
     const minHabitableW = 20400;
     const minHabitableH = 15200;
@@ -2385,13 +2438,9 @@ export function solveMultiSheetApartmentProject(
     } else {
       envelope = { ...permissibleEnvelope, w: builtW, h: builtH };
     }
-  } else if (shouldCenterBuilding) {
-    envelope = {
-      x: permissibleEnvelope.x,
-      y: permissibleEnvelope.y,
-      w: permissibleEnvelope.w,
-      h: permissibleEnvelope.h,
-    };
+  } else if (config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT'
+    && !config.buildingMassingShape && !promptIntent?.preferences.requestsDifferentShape) {
+    envelope = sizeOversizedApartmentEnvelope(permissibleEnvelope, config);
   }
 
   const minSpanReq = (config.flatsPerFloor as number) === 1 ? 7000 : 8500;
@@ -2434,8 +2483,8 @@ export function solveMultiSheetApartmentProject(
     aiPrompt: effectiveAiPrompt,
     seed: config.generationSeed,
     preferredArchetype: config.preferredArchetype as RoomSlicingArchetypeId | undefined,
-    preferredMassingShape: config.buildingMassingShape,
-    rejectedTopologyHashes: config.rejectedTopologyHashes,
+    preferredMassingShape: cruciformPlate ? 'CRUCIFORM_PLUS' : config.buildingMassingShape,
+    rejectedTopologyHashes: cruciformPlate ? [] : config.rejectedTopologyHashes,
   });
 
   const macro = topology
@@ -2771,14 +2820,17 @@ export function solveMultiSheetApartmentProject(
       permissibleEnvelopeMm: permissibleEnvelope,
       attemptCount: attemptNum,
     });
+    const qualityScore = scoreArchitecturalPlan(res.building);
     const nextBuilding: Building = {
       ...res.building,
+      qualityScore,
       complianceRating: compliance,
       metadata: {
         ...res.building.metadata,
         complianceScore: compliance.score,
         complianceReport: compliance,
         complianceRating: compliance,
+        qualityScore,
       } as Building['metadata'],
     } as Building;
     return {
@@ -2800,8 +2852,18 @@ export function solveMultiSheetApartmentProject(
   // Bounded Auto-Regeneration Quality Gate Loop (up to 12 total attempts):
   // If complianceScore < 85 or redConflictCount > 0, automatically reject the candidate,
   // append its topology hash to rejectedTopologyHashes, mutate the seed, and regenerate.
+  // Pre-synthesis check: furnishable coverage is finalized downstream by `synthesizeCanonicalBuilding`;
+  // require architectural spatial+proportion+daylight+code score >= 70/85 (>= 82%) when furniture isn't full yet.
+  const scoreWithoutFurn = (q?: { totalScore: number; pillars: readonly { id: string; score: number }[] }) => {
+    if (!q) return 100;
+    const furnP = q.pillars.find(p => p.id === 'furnishing_alignment')?.score ?? 0;
+    const archOnly = q.totalScore - furnP;
+    return furnP >= 12 ? q.totalScore : Math.round((archOnly / 85) * 100);
+  };
+  const qualityMeetsGate = scoreWithoutFurn(finalResult.building.qualityScore) >= 82;
   if (
-    !finalCompliance.passed &&
+    (!finalCompliance.passed || !qualityMeetsGate) &&
+    !topology?.chosen.partition.cruciformDwellings &&
     !recovery?.legacyOnly &&
     !recovery?.skipComplianceGate &&
     (recovery?.complianceAttempt ?? 0) === 0
@@ -2828,9 +2890,11 @@ export function solveMultiSheetApartmentProject(
       'LINEAR_TANDEM_DEEP_PLATE',
       'MIRRORED_WET_CORE_STACK',
     ];
-    for (let attempt = 1; attempt < 16; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       try {
-        const altArchetype = attempt >= 4 ? archetypeRotation[attempt % archetypeRotation.length] : (rawConfig.preferredArchetype as RoomSlicingArchetypeId | undefined);
+        const altArchetype = rawConfig.preferredArchetype
+          ? (rawConfig.preferredArchetype as RoomSlicingArchetypeId)
+          : (attempt >= 4 ? archetypeRotation[attempt % archetypeRotation.length] : undefined);
         const nextRaw = solveMultiSheetApartmentProject(
           {
             ...rawConfig,
@@ -2863,15 +2927,18 @@ export function solveMultiSheetApartmentProject(
           rejectedHashes.add(nextVariant);
         }
 
+        const nextQuality = scoreWithoutFurn(nextEvaluated.building.qualityScore);
+        const curQuality = scoreWithoutFurn(finalResult.building.qualityScore);
         const isBetter =
           nextCompliance.score > finalCompliance.score ||
           (nextCompliance.score === finalCompliance.score &&
-            nextCompliance.redConflictCount < finalCompliance.redConflictCount);
+            (nextQuality > curQuality ||
+              nextCompliance.redConflictCount < finalCompliance.redConflictCount));
         if (isBetter) {
           finalResult = nextEvaluated;
           finalCompliance = nextCompliance;
         }
-        if (nextCompliance.passed) {
+        if (nextCompliance.passed && nextQuality >= 82) {
           return finalizeWithMep(nextEvaluated);
         }
       } catch {

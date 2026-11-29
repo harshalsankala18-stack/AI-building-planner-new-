@@ -78,6 +78,9 @@ importers:
       '@ai-floor-planner/renderer':
         specifier: workspace:^
         version: link:../renderer
+      '@ai-floor-planner/structural-engine':
+        specifier: workspace:*
+        version: link:../structural-engine
       '@aws-sdk/client-s3':
         specifier: ^3.750.0
         version: 3.1175.0
@@ -409,6 +412,12 @@ importers:
       vitest:
         specifier: 2.0.5
         version: 2.0.5(@types/node@20.19.43)(jsdom@26.1.0)(lightningcss@1.33.0)
+
+  packages/structural-engine:
+    dependencies:
+      '@ai-floor-planner/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

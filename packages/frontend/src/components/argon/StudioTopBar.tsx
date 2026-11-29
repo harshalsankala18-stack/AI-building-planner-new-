@@ -7,6 +7,7 @@ import {
   Box,
   Split,
   Download,
+  Grid3X3,
   FolderOpen,
   Plus,
   Check,
@@ -15,11 +16,14 @@ import {
   Bell,
   Settings,
   ShieldCheck,
+  AlertTriangle,
+  X,
   LogOut,
 } from 'lucide-react';
+import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import { type AuthUser } from '../../services/auth-service';
 
-export type StudioTabId = '2d-plan' | '2d-sheet' | '3d-studio' | 'split-view' | 'export';
+export type StudioTabId = '2d-plan' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'export';
 
 export interface StudioTopBarProps {
   projectName: string;
@@ -32,6 +36,7 @@ export interface StudioTopBarProps {
   onTabChange: (tab: StudioTabId) => void;
   showTabs?: boolean;
   complianceScore: number;
+  qualityScorecard?: ArchitecturalQualityScorecard;
   syncStatus?: 'synced' | 'syncing' | 'unsaved';
   isRefreshing?: boolean;
   onRefresh: () => void;
@@ -53,6 +58,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   onTabChange,
   showTabs = true,
   complianceScore,
+  qualityScorecard,
   syncStatus = 'synced',
   isRefreshing = false,
   onRefresh,
@@ -64,6 +70,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 }) => {
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
+  const [isScorePopoverOpen, setIsScorePopoverOpen] = useState(false);
 
   // Strict deduplication of projects by ID
   const uniqueProjects = React.useMemo(() => {
@@ -77,7 +84,15 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
     return Array.from(map.values());
   }, [projectList]);
 
+  const badgeToneClass =
+    complianceScore >= 85
+      ? 'border-emerald-500/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
+      : complianceScore >= 65
+      ? 'border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100/80'
+      : 'border-red-500/50 bg-red-50 text-red-700 hover:bg-red-100/80';
+
   return (
+    <>
     <header
       data-testid="studio-topbar"
       className="studio-top-bar argon-topbar h-[52px] max-h-[52px] bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between px-3 md:px-4 z-50 shrink-0 shadow-2xs select-none whitespace-nowrap overflow-hidden"
@@ -183,7 +198,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         </div>
       </div>
 
-      {/* ── CENTER ZONE: ONE SEGMENTED 5-TAB SWITCHER ── */}
+      {/* ── CENTER ZONE: STUDIO VIEW SWITCHER ── */}
       {showTabs ? (
         <nav
           aria-label="Studio View Modes"
@@ -195,14 +210,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="2d-plan"
             data-testid="tab-2d-plan"
             onClick={() => onTabChange('2d-plan')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
               activeTab === '2d-plan'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
             <DraftingCompass className="h-3.5 w-3.5" />
-            <span>2D Plan</span>
+            <span className="max-lg:sr-only">2D Plan</span>
           </button>
 
           <button
@@ -210,14 +225,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="2d-sheet"
             data-testid="tab-2d-sheet"
             onClick={() => onTabChange('2d-sheet')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
               activeTab === '2d-sheet'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
             <Layers className="h-3.5 w-3.5 text-emerald-600" />
-            <span>2D Sheet</span>
+            <span className="max-lg:sr-only">2D Sheet</span>
           </button>
 
           <button
@@ -225,14 +240,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="3d-studio"
             data-testid="tab-3d-studio"
             onClick={() => onTabChange('3d-studio')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
               activeTab === '3d-studio'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
             <Box className="h-3.5 w-3.5 text-sky-600" />
-            <span>3D Studio</span>
+            <span className="max-lg:sr-only">3D Studio</span>
           </button>
 
           <button
@@ -240,14 +255,29 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="split-view"
             data-testid="tab-split-view"
             onClick={() => onTabChange('split-view')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
               activeTab === 'split-view'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
             <Split className="h-3.5 w-3.5 text-indigo-600" />
-            <span>Split View</span>
+            <span className="max-lg:sr-only">Split View</span>
+          </button>
+
+          <button
+            type="button"
+            data-tab="structural"
+            data-testid="tab-structural"
+            onClick={() => onTabChange('structural')}
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+              activeTab === 'structural'
+                ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
+                : 'text-[#5C6672] hover:text-[#181D23]'
+            }`}
+          >
+            <Grid3X3 className="h-3.5 w-3.5 text-slate-600" />
+            <span className="max-lg:sr-only">Structural Analysis</span>
           </button>
 
           <button
@@ -255,14 +285,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="export"
             data-testid="tab-export"
             onClick={() => onTabChange('export')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
               activeTab === 'export'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
             <Download className="h-3.5 w-3.5 text-amber-600" />
-            <span>Export Center</span>
+            <span className="max-lg:sr-only">Export Center</span>
           </button>
         </nav>
       ) : (
@@ -275,19 +305,29 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
       {/* ── RIGHT ZONE: COMPLIANCE, SYNC & STUDIO ACTIONS ── */}
       <div className="flex items-center gap-2.5 shrink-0">
-        {/* Compliance Score Pill (ONLY ONCE ON THE WHOLE PAGE) */}
-        <div
+        {/* Honest Architectural Quality Score Pill (ONLY ONCE ON THE WHOLE PAGE) */}
+        <button
+          type="button"
           data-testid="topbar-compliance-pill"
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/40 bg-emerald-50 text-emerald-800 text-xs font-bold shadow-2xs"
-          title="Architectural & UDCPR / NBC Code Compliance"
+          data-score-tier={complianceScore >= 85 ? 'emerald' : complianceScore >= 65 ? 'amber' : 'crimson'}
+          onClick={() => setIsScorePopoverOpen((o) => !o)}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold shadow-2xs transition cursor-pointer ${badgeToneClass}`}
+          title="Click for 5-Pillar Architectural Quality Scorecard"
         >
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+          {complianceScore >= 85 ? (
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+          ) : complianceScore >= 65 ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+          ) : (
+            <AlertTriangle className="h-3.5 w-3.5 text-red-600" />
+          )}
           <span>{complianceScore}/100</span>
-        </div>
+        </button>
 
         {/* 2D ⇄ 3D Live Sync Status */}
         <div
           data-testid="topbar-sync-status"
+          title={syncStatus === "synced" ? "2D and 3D synced" : syncStatus === "syncing" ? "Syncing" : "Modified"}
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#E2DDD5] bg-[#F7F5F0] text-[11px] font-mono text-[#5C6672]"
         >
           <span
@@ -299,7 +339,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 : 'bg-sky-500'
             }`}
           />
-          <span>{syncStatus === 'synced' ? '2D ⇄ 3D Synced' : syncStatus === 'syncing' ? 'Syncing...' : 'Modified'}</span>
+          <span className="max-[1499px]:sr-only">{syncStatus === 'synced' ? '2D ⇄ 3D Synced' : syncStatus === 'syncing' ? 'Syncing...' : 'Modified'}</span>
         </div>
 
         <div className="h-4 w-px bg-[#E2DDD5]" />
@@ -404,5 +444,99 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         </div>
       </div>
     </header>
+
+    {isScorePopoverOpen && (
+      <div
+        data-testid="scorecard-popover"
+        className="fixed top-[56px] right-4 z-[90] w-[390px] max-w-[calc(100vw-2rem)] rounded-xl border border-[#E2DDD5] bg-white shadow-2xl p-4 text-[#181D23]"
+      >
+        <div className="flex items-center justify-between border-b border-[#E2DDD5] pb-2.5 mb-3">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C6672]">
+              Architectural Quality Scorecard
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-lg font-black font-mono">{complianceScore}/100</span>
+              {qualityScorecard && (
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                    complianceScore >= 85
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : complianceScore >= 65
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-red-100 text-red-700'
+                  }`}
+                >
+                  Grade {qualityScorecard.grade}
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsScorePopoverOpen(false)}
+            className="p-1 rounded-lg text-[#5C6672] hover:bg-[#F7F5F0]"
+            aria-label="Close Scorecard"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {qualityScorecard && (
+          <div className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+            {qualityScorecard.pillars.map((pillar) => {
+              const pct = Math.round((pillar.score / Math.max(1, pillar.maxScore)) * 100);
+              const barColor =
+                pct >= 85 ? 'bg-emerald-500' : pct >= 65 ? 'bg-amber-500' : 'bg-red-500';
+              return (
+                <div key={pillar.id} className="rounded-lg bg-[#F7F5F0] p-2.5 border border-[#E2DDD5]/70">
+                  <div className="flex items-center justify-between text-xs font-semibold mb-1">
+                    <span>{pillar.label}</span>
+                    <span className="font-mono font-bold">
+                      {pillar.score}/{pillar.maxScore}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#E2DDD5] overflow-hidden mb-1">
+                    <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
+                  </div>
+                  {pillar.details.length > 0 && (
+                    <div className="text-[11px] text-[#5C6672] leading-snug">
+                      {pillar.details.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {qualityScorecard.issues.length > 0 && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-2.5">
+                <div className="text-[11px] font-bold uppercase text-red-700 mb-1">
+                  Architectural Deductions ({qualityScorecard.issues.length})
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-red-800">
+                  {qualityScorecard.issues.slice(0, 6).map((iss, idx) => (
+                    <li key={idx}>{iss}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {qualityScorecard.strengths.length > 0 && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                <div className="text-[11px] font-bold uppercase text-emerald-700 mb-1">
+                  Verified Strengths
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-emerald-800">
+                  {qualityScorecard.strengths.slice(0, 4).map((str, idx) => (
+                    <li key={idx}>{str}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )}
+    </>
   );
 };

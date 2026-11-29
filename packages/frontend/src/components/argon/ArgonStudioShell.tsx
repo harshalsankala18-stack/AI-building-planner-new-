@@ -10,12 +10,15 @@ import { ExportCenterWorkspace } from './ExportCenterWorkspace';
 import { GenerationProgressModal } from './GenerationProgressModal';
 import { projectStorage, createCanonical30x50_2BHK } from '../../services/storage';
 import { authService, type AuthUser } from '../../services/auth-service';
+import { StructuralAnalysisWorkspace } from '../structural/StructuralAnalysisWorkspace';
 import { StudioTopBar, type StudioTabId } from './StudioTopBar';
 import { StudioContextBar } from './StudioContextBar';
 import { CommandPaletteModal } from '../common/CommandPaletteModal';
 import { SettingsModal, type StudioSettings } from '../common/SettingsModal';
 import { JobActivityDrawer, activityLogger } from '../common/JobActivityDrawer';
 import { evaluateArchitecturalComplianceScore } from '@ai-floor-planner/planning-engine';
+import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
+import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import {
   type executeAuditedPlanningPipeline,
   type PipelineStageProgressEvent,
@@ -117,8 +120,17 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     };
   }, [editor.building.projectId]);
 
-  // Compute live compliance score once for top bar
+  // Honest 5-Pillar Architectural Quality Scorecard & Score Badge for top bar
+  const qualityScorecard = useMemo<ArchitecturalQualityScorecard | undefined>(() => {
+    try {
+      return editor.building.qualityScore ?? scoreArchitecturalPlan(editor.building);
+    } catch {
+      return undefined;
+    }
+  }, [editor.building]);
+
   const complianceScore = useMemo(() => {
+    if (qualityScorecard) return qualityScorecard.totalScore;
     try {
       const metadata = editor.building.metadata as any;
       if (metadata?.complianceReport?.score !== undefined) {
@@ -127,9 +139,9 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       const evalReport = evaluateArchitecturalComplianceScore(editor.building);
       return evalReport.score;
     } catch {
-      return 94;
+      return 75;
     }
-  }, [editor.building]);
+  }, [editor.building, qualityScorecard]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -378,6 +390,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           setActiveTab(tab);
         }}
         complianceScore={complianceScore}
+        qualityScorecard={qualityScorecard}
         syncStatus="synced"
         isRefreshing={isRefreshing}
         onRefresh={handleRefreshWorkspace}
@@ -591,6 +604,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         )}
 
         {/* 5. EXPORT CENTER */}
+        {workspaceMode === 'studio' && activeTab === 'structural' && (
+          <StructuralAnalysisWorkspace key={editor.projectId + ':' + editor.building.version} projectId={editor.projectId} />
+        )}
+
         {workspaceMode === 'studio' && activeTab === 'export' && (
           <ExportCenterWorkspace editor={editor} />
         )}

@@ -1,19 +1,47 @@
 import React, { useState } from 'react';
 import { Sparkles, Upload, FileText, X, Check, Lightbulb } from 'lucide-react';
 import { useStudioStore } from '../../../stores/useStudioStore';
-import { ArgonCard, ArgonBadge } from '../ui';
+import { ARCHITECTURAL_CLAUSES, composeArchitecturalBrief } from '../../../services/architectural-brief';
+import { ArgonCard, ArgonButton } from '../ui';
 
 export const Stage4PromptAndUpload: React.FC = () => {
-  const { wizard, updateWizard } = useStudioStore();
+  const { wizard, updateWizard, applyEnhancedBrief } = useStudioStore();
   const [uploadError, setUploadError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
 
-  const promptSuggestions = [
-    'Vastu-compliant residential tower with East/North living balconies and Southeast kitchens.',
-    'High-end luxury apartments with generous corner balconies, double-height lobby, and dual stair cores.',
-    'Compact high-efficiency investor housing with maximized carpet efficiency and centralized plumbing shafts.',
-    'Modern urban facade with continuous cantilevered balconies, sun-shaded UPVC fenestrations, and cross ventilation.',
-  ];
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhanceMessage, setEnhanceMessage] = useState('');
+
+  const enhanceBrief = async () => {
+    setEnhancing(true);
+    setEnhanceMessage('');
+    try {
+      const response = await fetch('/api/ai/enhance-brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief: wizard.aiPrompt, intakeBrief: composeArchitecturalBrief(wizard) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error('Brief enhancement failed.');
+      const result: { brief?: unknown; source?: unknown } = await response.json();
+      if (typeof result.brief !== 'string' || !result.brief.trim()) throw new Error('Missing brief.');
+      if (applyEnhancedBrief(wizard, result.brief)) {
+        setEnhanceMessage(result.source === 'gemini' ? 'Enhanced with Gemini.' : 'Enhanced using the intake details.');
+      }
+    } catch {
+      setEnhanceMessage('Enhancement is unavailable. Your current brief is still ready to edit.');
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
+  const promptLines = wizard.aiPrompt.split('\n');
+  const toggleClause = (clause: string) => {
+    const aiPrompt = promptLines.includes(clause)
+      ? promptLines.filter(line => line !== clause).join('\n').trim()
+      : [wizard.aiPrompt.trim(), clause].filter(Boolean).join('\n');
+    updateWizard({ aiPrompt });
+  };
 
   const handleFileUpload = (file?: File) => {
     setUploadError('');
@@ -61,14 +89,22 @@ export const Stage4PromptAndUpload: React.FC = () => {
     <div className="space-y-6 animate-fadeIn">
       {/* AI Architectural Guidance Prompt */}
       <ArgonCard className="space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-argon-border/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-argon-border/70">
           <h3 className="text-sm font-bold text-argon-text flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-argon-accent" />
             <span>AI Architectural Prompt & Guidance</span>
           </h3>
-          <ArgonBadge variant="leather" size="sm">
-            Design Intent
-          </ArgonBadge>
+          <ArgonButton
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="auto-enhance-prompt-btn"
+            loading={enhancing}
+            leftIcon={<Sparkles className="h-4 w-4" />}
+            onClick={() => void enhanceBrief()}
+          >
+            Auto-Enhance Prompt
+          </ArgonButton>
         </div>
 
         <p className="text-xs text-argon-muted leading-relaxed">
@@ -76,28 +112,32 @@ export const Stage4PromptAndUpload: React.FC = () => {
         </p>
 
         <textarea
-          rows={4}
+          rows={7}
+          aria-label="Architectural prompt"
+          data-testid="architectural-prompt"
+          style={{ backgroundColor: "var(--argon-card)", color: "var(--argon-text)" }}
           value={wizard.aiPrompt}
           onChange={(e) => updateWizard({ aiPrompt: e.target.value })}
           placeholder="Describe room layout preferences, orientation priorities, circulation requirements, or architectural style..."
           className="w-full bg-argon-card text-argon-text border border-argon-border rounded-xl p-4 text-sm font-sans focus:outline-none focus:border-argon-btn focus:ring-1 focus:ring-argon-btn transition-colors placeholder:text-argon-muted/50 leading-relaxed"
         />
 
-        {/* Prompt Suggestions Chips */}
+        {enhanceMessage && <p role="status" className="text-xs text-argon-muted">{enhanceMessage}</p>}
         <div className="space-y-2 pt-1">
           <div className="text-[11px] font-mono text-argon-muted flex items-center gap-1.5 font-semibold uppercase">
             <Lightbulb className="w-3.5 h-3.5 text-argon-warn" />
-            <span>Click to Apply Inspiration Prompts:</span>
+            <span>Architectural preferences</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {promptSuggestions.map((prompt, i) => (
+            {ARCHITECTURAL_CLAUSES.map(([label, clause]) => (
               <button
-                key={i}
+                key={label}
                 type="button"
-                onClick={() => updateWizard({ aiPrompt: prompt })}
-                className="text-left text-xs bg-argon-surface/70 hover:bg-argon-surface text-argon-text border border-argon-border rounded-lg px-3 py-1.5 transition-colors line-clamp-1 max-w-full"
+                aria-pressed={promptLines.includes(clause)}
+                onClick={() => toggleClause(clause)}
+                className="text-left text-xs bg-argon-surface/70 hover:bg-argon-surface text-argon-text border border-argon-border rounded-lg px-3 py-1.5 transition-colors aria-pressed:bg-argon-accent/20"
               >
-                &ldquo;{prompt}&rdquo;
+                {label}
               </button>
             ))}
           </div>

@@ -104,11 +104,11 @@ describe('floor and suite intent', () => {
       console.log('JSON SNIPPET:', JSON.stringify(result.candidates[0]!.building.floors).slice(0, 300));
       expect(preserved).toEqual([
         { id: 'candidate_compact_zoning_1', strategy: 'compact_zoning', rank: 1,
-          geometryHash: '7db16e5d537930914ec28c0f4bc6fe7d39f9dccd92eaab9a8bfbccfa58330f43', score: 78, oldWet: 100, wet: 55, required: 8, direct: 4 },
+          geometryHash: '5f23d7566143a71d3b77a57537ede3f2732ad824a3ec62fd72d71f6c98da7a65', score: 78, oldWet: 100, wet: 55, required: 8, direct: 4 },
         { id: 'candidate_linear_split_3', strategy: 'linear_split', rank: 2,
-          geometryHash: '7475f3bba8a7784eb6f7e9eb888ac3fb010733d22196f9b54dfb61ec9e82dde9', score: 78, oldWet: 98, wet: 55, required: 8, direct: 4 },
+          geometryHash: '0fcbc21b872dd5493b82736278b0698acc1bd7e092cb79c0970bbd5489950076', score: 78, oldWet: 98, wet: 55, required: 8, direct: 4 },
         { id: 'candidate_open_circulation_2', strategy: 'open_circulation', rank: 3,
-          geometryHash: '02d1eaaecdc949a2fe51244f52ea6533003ff5613a802d534f3f878174bddb80', score: 77, oldWet: 100, wet: 33, required: 8, direct: 4 },
+          geometryHash: '54a84e4507d448fcf8f8b300f623cb9787fd3c8f8c73fcefc605eb2c9e4fcdd3', score: 77, oldWet: 100, wet: 33, required: 8, direct: 4 },
       ]);
       for (const candidate of result.candidates) {
         const evidence = candidate.architecturalEvidence!;

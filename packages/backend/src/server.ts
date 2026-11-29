@@ -32,6 +32,8 @@ import { createJobQueueFromEnv, type JobQueueAdapter } from './jobs/job-queue.js
 import { GeminiProvider, type BaseAIProvider } from '@ai-floor-planner/ai-orchestration';
 import { resolveServiceConfig, type ServiceConfig } from './env.js';
 import { handleArchitecturalEvaluation } from './api/evaluation-routes.js';
+import { createStructuralAnalysisRoutes } from './api/structural-analysis-routes.js';
+import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 
 // Auto-load .env file if available in process.env or common locations
@@ -205,8 +207,9 @@ export interface ServerDeps {
 export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function createBackendServer(deps: ServerDeps): Server {
+  const structuralRoute = createStructuralAnalysisRoutes();
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void route(request, response, deps);
+    void route(request, response, deps, structuralRoute);
   });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   return server;
@@ -339,7 +342,12 @@ function readBody(request: IncomingMessage, maxBytes = 1 * 1024 * 1024): Promise
   });
 }
 
-async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps): Promise<void> {
+async function route(
+  request: IncomingMessage,
+  response: ServerResponse,
+  deps: ServerDeps,
+  structuralRoute: ReturnType<typeof createStructuralAnalysisRoutes>,
+): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const method = request.method ?? 'GET';
 
@@ -393,6 +401,20 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
     if (method === 'GET' && (url.pathname === '/api/health' || url.pathname === '/api/v1/health')) {
       const config = deps.config ?? resolveServiceConfig();
       sendJson(response, 200, await checkProviderHealth(config, deps));
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/ai/enhance-brief') {
+      const raw = await readBody(request, 128 * 1024);
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        sendJson(response, 400, { error: { code: 'INVALID_JSON', message: 'Provide a valid JSON body.' } });
+        return;
+      }
+      const result = await handleEnhanceBrief(body, deps.gemini);
+      sendJson(response, result.status, result.json);
       return;
     }
 
@@ -463,6 +485,8 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
       sendJson(response, res.status, res.json);
       return;
     }
+
+    if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository)) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
 

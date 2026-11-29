@@ -79,6 +79,8 @@ export type {
   Column,
   Floor,
   BuildingMetadata,
+  ArchitecturalQualityPillar,
+  ArchitecturalQualityScorecard,
   Building,
   Project,
   PlanVersion,

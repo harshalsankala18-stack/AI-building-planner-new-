@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
+import { composeArchitecturalBrief } from '../services/architectural-brief';
 import type { ProjectSetupWizardData } from '../components/argon/ProjectSetupWizard';
 
 export type ArgonWorkspaceId =
@@ -33,6 +34,7 @@ export interface WizardState {
   includeWindowChajjas: boolean;
   staggeredBalconies: boolean;
   aiPrompt: string;
+  aiPromptEdited?: boolean;
   referenceSketchName?: string;
   referenceImage?: { name: string; mimeType: string; dataUrl: string };
 }
@@ -89,6 +91,7 @@ function loadPersistedWizard(): WizardState {
     return {
       ...DEFAULT_WIZARD_STATE,
       ...parsed,
+      aiPromptEdited: parsed.aiPromptEdited ?? (typeof parsed.aiPrompt === 'string' && parsed.aiPrompt !== DEFAULT_WIZARD_STATE.aiPrompt),
       bhkCounts: { ...DEFAULT_WIZARD_STATE.bhkCounts, ...(parsed.bhkCounts ?? {}) },
       bhkCarpetAreas: { ...DEFAULT_WIZARD_STATE.bhkCarpetAreas, ...(parsed.bhkCarpetAreas ?? {}) },
     };
@@ -131,15 +134,21 @@ function emitChange() {
 export const studioStoreActions = {
   setStep(step: 1 | 2 | 3 | 4) {
     if (storeState.currentStep !== step) {
-      storeState = { ...storeState, currentStep: step };
+      const wizard = storeState.wizard;
+      storeState = {
+        ...storeState,
+        currentStep: step,
+        wizard: step === 4 && !wizard.aiPromptEdited
+          ? { ...wizard, aiPrompt: composeArchitecturalBrief(wizard), aiPromptEdited: false }
+          : wizard,
+      };
       emitChange();
     }
   },
 
   nextStep() {
     if (storeState.currentStep < 4) {
-      storeState = { ...storeState, currentStep: (storeState.currentStep + 1) as 1 | 2 | 3 | 4 };
-      emitChange();
+      studioStoreActions.setStep((storeState.currentStep + 1) as 2 | 3 | 4);
     }
   },
 
@@ -153,9 +162,19 @@ export const studioStoreActions = {
   updateWizard(patch: Partial<WizardState>) {
     storeState = {
       ...storeState,
-      wizard: { ...storeState.wizard, ...patch },
+      wizard: {
+        ...storeState.wizard,
+        ...patch,
+        aiPromptEdited: patch.aiPrompt === undefined ? storeState.wizard.aiPromptEdited : true,
+      },
     };
     emitChange();
+  },
+
+  applyEnhancedBrief(source: WizardState, brief: string): boolean {
+    if (storeState.currentStep !== 4 || storeState.wizard !== source) return false;
+    studioStoreActions.updateWizard({ aiPrompt: brief });
+    return true;
   },
 
   setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4) {

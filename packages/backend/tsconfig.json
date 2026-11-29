@@ -13,6 +13,7 @@
     { "path": "../geometry-engine" },
     { "path": "../planning-engine" },
     { "path": "../renderer" },
-    { "path": "../projection-3d" }
+    { "path": "../projection-3d" },
+    { "path": "../structural-engine" }
   ]
 }

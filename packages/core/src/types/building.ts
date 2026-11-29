@@ -338,6 +338,22 @@ export interface BuildingMetadata {
   readonly tags?: readonly string[];
 }
 
+export interface ArchitecturalQualityPillar {
+  readonly id: 'spatial_logic' | 'proportions' | 'ventilation_ducts' | 'code_structure_egress' | 'furnishing_alignment';
+  readonly label: string;
+  readonly score: number;
+  readonly maxScore: number;
+  readonly details: readonly string[];
+}
+
+export interface ArchitecturalQualityScorecard {
+  readonly totalScore: number;
+  readonly grade: 'A+' | 'A' | 'B' | 'C' | 'F';
+  readonly pillars: readonly ArchitecturalQualityPillar[];
+  readonly issues: readonly string[];
+  readonly strengths: readonly string[];
+}
+
 /** The root building entity — source of truth for all plan data. */
 export interface Building {
   readonly mep?: CanonicalMepSystems;
@@ -350,6 +366,7 @@ export interface Building {
     readonly hardRejected?: boolean;
     readonly attemptCount?: number;
   };
+  readonly qualityScore?: ArchitecturalQualityScorecard;
   readonly regulatoryContext?: RegulatoryContextInput;
   readonly id: string;
   readonly projectId: string;

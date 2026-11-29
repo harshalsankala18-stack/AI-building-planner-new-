@@ -280,6 +280,11 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
     if (fitRequest > 0) fitPlanToView();
   }, [fitPlanToView, fitRequest]);
 
+  // Reset per-floor cached cameras whenever a different building/project loads.
+  useEffect(() => {
+    cameraByFloorRef.current.clear();
+  }, [editor.building.projectId]);
+
   // Keep each floor's camera independent.
   useEffect(() => {
     if (viewportSize.width <= 100 || viewportSize.height <= 100) return;
@@ -300,7 +305,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
     setTransform(next);
     if (onZoomChange) onZoomChange(next.scale);
     previousFloorIdRef.current = editor.activeFloor.id;
-  }, [editor.activeFloor.id, viewportSize.width, viewportSize.height, onZoomChange]);
+  }, [editor.building.projectId, editor.activeFloor.id, viewportSize.width, viewportSize.height, onZoomChange]);
 
   useEffect(() => {
     transformRef.current = transform;

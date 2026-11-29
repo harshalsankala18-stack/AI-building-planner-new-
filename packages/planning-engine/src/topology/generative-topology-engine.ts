@@ -41,6 +41,7 @@ import {
   type TopologyPartition,
   type TopologyRejection,
 } from './topology-families';
+import { allowsCruciformArms } from './cruciform-partition';
 import { assembleStructureFromPartition } from './plan-assembler';
 import {
   ROOM_SLICING_ARCHETYPES,
@@ -187,6 +188,8 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
     flatsPerFloor: input.flatsPerFloor,
     program,
     enableMacroShapes: Boolean(effectiveMassingShape && effectiveMassingShape !== 'COMPACT_DOUBLE_LOADED'),
+    preferCruciform: (input.preferredMassingShape ?? program.preferences.preferredMassingShape) === 'CRUCIFORM_PLUS'
+      && allowsCruciformArms(input.aiPrompt),
   });
 
   const rejected: RejectedCandidate[] = rejections.map((r: TopologyRejection) => ({
