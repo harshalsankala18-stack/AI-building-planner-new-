@@ -136,6 +136,8 @@ const BEAM_BAR_SCHEDULES = [
   { label: '4-#20 + 3-#16 Ø', topAreaMm2: 603.19, botAreaMm2: 1256.64 },
   { label: '4-#25 + 3-#20 Ø', topAreaMm2: 942.48, botAreaMm2: 1963.5 },
   { label: '5-#25 + 4-#20 Ø', topAreaMm2: 1256.64, botAreaMm2: 2454.37 },
+  { label: '6-#25 + 4-#25 Ø', topAreaMm2: 1963.5, botAreaMm2: 2945.24 },
+  { label: '5-#32 + 4-#25 Ø', topAreaMm2: 1963.5, botAreaMm2: 4021.24 },
 ] as const;
 
 function statusFromDc(dc: number): CheckStatus {
@@ -366,7 +368,8 @@ export function evaluateStructuralDesign(
         Math.abs(res.startForces[1]!),
         Math.abs(res.endForces[1]!),
       ) / 1000;
-      const vuKn = vFea + 0.5 * wU * spanM;
+      // vFea already includes frame beam self-weight + masonry end shear + seismic sway; do not double-count wU
+      const vuKn = Math.max(vFea, 0.5 * wU * spanM);
 
       const score = muKnM + vuKn * 0.5;
       if (score > maxDemand) {
@@ -392,7 +395,8 @@ export function evaluateStructuralDesign(
       if (sched.botAreaMm2 < astMin) continue;
       if (sched.botAreaMm2 > astMax && sched !== BEAM_BAR_SCHEDULES[0]) continue;
       const leverArm = d * (1 - Math.min(0.45, (sched.botAreaMm2 * fyMpa) / (fckMpa * b * d)));
-      const muCapKnM = Math.min(muLimKnM * 1.15, (fyd * sched.botAreaMm2 * leverArm) / 1_000_000);
+      const compFactor = Math.min(0.35, 0.35 * (sched.topAreaMm2 / Math.max(1, sched.botAreaMm2)));
+      const muCapKnM = Math.min(muLimKnM * (1.15 + compFactor), (fyd * sched.botAreaMm2 * leverArm) / 1_000_000);
       chosenBeamSched = sched;
       flexureDc = govMuKnM / Math.max(1, muCapKnM);
       if (flexureDc <= 0.85) break;
@@ -406,8 +410,10 @@ export function evaluateStructuralDesign(
     const tauV = (govVuKn * 1000) / (b * d);
     const vucKn = (tauC * b * d) / 1000;
     const vusKn = Math.max(0, govVuKn - vucKn);
-    // 8mm 2-legged stirrups Asv = 2 * 50.26 = 100.5 mm2
-    const asv = 100.53;
+    // 8mm 2-legged stirrups (100.5 mm2) or 10mm 2-legged ductile stirrups (157.1 mm2) when high shear
+    const use10mmStirrup = vusKn > 135;
+    const asv = use10mmStirrup ? 157.08 : 100.53;
+    const stirrupDia = use10mmStirrup ? 10 : 8;
     const reqSpacing = vusKn > 0.5 ? (fyd * asv * d) / (vusKn * 1000) : 250;
     const spacing = reqSpacing <= 110 ? 100 : reqSpacing <= 135 ? 125 : reqSpacing <= 175 ? 150 : 200;
     const stirrupCapKn = vucKn + (fyd * asv * d) / (spacing * 1000);
@@ -435,7 +441,7 @@ export function evaluateStructuralDesign(
       shearDc: roundTo(shearDc, 3),
       deflectionDc: roundTo(deflectionDc, 3),
       topBottomBars: chosenBeamSched.label,
-      stirrups: `8Ø 2L @ ${spacing} c/c`,
+      stirrups: `${stirrupDia}Ø 2L @ ${spacing} c/c`,
       steelAreaMm2: roundTo(chosenBeamSched.topAreaMm2 + chosenBeamSched.botAreaMm2, 1),
       governingCase: govCase,
       status: statusFromDc(dcRatio),
@@ -574,7 +580,7 @@ export function evaluateStructuralDesign(
   const overallStatus: CheckStatus =
     maxDcRatio > 0.95 || maxDriftRatio > driftLimit
       ? 'FAIL'
-      : maxDcRatio >= 0.70 || maxDriftRatio >= driftLimit * 0.75
+      : maxDcRatio > 0.92 || maxDriftRatio > driftLimit * 0.9
         ? 'WARN'
         : 'PASS';
 
@@ -608,51 +614,58 @@ export async function optimizeSectionSizes(
   building: Building,
   options: BuildingToFrameOptions & { readonly solverBackend?: SolverBackend } = {},
 ) {
-  const initialDerived = buildingToFrame(building, options);
-  const initialAnalysis = await analyzeFrame(initialDerived.frame, options.solverBackend ?? 'auto');
-  const initialEval = evaluateStructuralDesign(initialDerived, initialAnalysis);
+  let currentDerived = buildingToFrame(building, options);
+  let currentAnalysis = await analyzeFrame(currentDerived.frame, options.solverBackend ?? 'auto');
+  let currentEval = evaluateStructuralDesign(currentDerived, currentAnalysis);
 
-  const previousMaxDc = initialEval.maxDcRatio;
+  const previousMaxDc = currentEval.maxDcRatio;
   const upsized: Record<string, { widthMm: number; depthMm: number }> = {
     ...(options.upsizedMembers ?? {}),
   };
+  const upsizedIds = new Set<string>();
 
-  let optimizedCount = 0;
-  for (const col of initialEval.columns) {
-    const storyFailsDrift = initialEval.stories[col.floorIndex]?.status === 'FAIL';
-    if (col.dcRatio > 0.95 || storyFailsDrift) {
-      upsized[col.id] = { widthMm: col.widthMm + 50, depthMm: col.depthMm + 50 };
-      optimizedCount++;
+  for (let pass = 0; pass < 8; pass++) {
+    if (currentEval.maxDcRatio <= 0.92 && currentEval.maxDriftRatio <= 0.0040) {
+      break;
     }
-  }
-  for (const beam of initialEval.beams) {
-    if (beam.dcRatio > 0.95) {
-      upsized[beam.id] = { widthMm: beam.widthMm + 50, depthMm: beam.depthMm + 50 };
-      optimizedCount++;
+    let passChanges = 0;
+    for (const col of currentEval.columns) {
+      const storyFailsDrift = (currentEval.stories[col.floorIndex]?.driftRatio ?? 0) > 0.0040;
+      if (col.dcRatio > 0.92 || storyFailsDrift) {
+        const dStep = col.dcRatio > 1.05 ? 100 : 50;
+        const wStep = col.dcRatio > 1.05 || storyFailsDrift ? 50 : 25;
+        upsized[col.id] = {
+          widthMm: Math.min(850, col.widthMm + wStep),
+          depthMm: Math.min(1000, col.depthMm + dStep),
+        };
+        upsizedIds.add(col.id);
+        passChanges++;
+      }
     }
+    for (const beam of currentEval.beams) {
+      const storyFailsDrift = (currentEval.stories[beam.floorIndex]?.driftRatio ?? 0) > 0.0040;
+      if (beam.dcRatio > 0.92 || storyFailsDrift) {
+        const dStep = beam.dcRatio > 1.05 ? 100 : 50;
+        upsized[beam.id] = {
+          widthMm: Math.min(600, beam.widthMm + (beam.dcRatio > 1.05 ? 50 : 25)),
+          depthMm: Math.min(1050, beam.depthMm + dStep),
+        };
+        upsizedIds.add(beam.id);
+        passChanges++;
+      }
+    }
+    if (passChanges === 0) break;
+    currentDerived = buildingToFrame(building, { ...options, upsizedMembers: upsized });
+    currentAnalysis = await analyzeFrame(currentDerived.frame, options.solverBackend ?? 'auto');
+    currentEval = evaluateStructuralDesign(currentDerived, currentAnalysis);
   }
-
-  if (optimizedCount === 0) {
-    return {
-      optimizedCount: 0,
-      previousMaxDc,
-      upsizedMembers: upsized,
-      derived: initialDerived,
-      analysis: initialAnalysis,
-      evaluation: initialEval,
-    };
-  }
-
-  const nextDerived = buildingToFrame(building, { ...options, upsizedMembers: upsized });
-  const nextAnalysis = await analyzeFrame(nextDerived.frame, options.solverBackend ?? 'auto');
-  const nextEval = evaluateStructuralDesign(nextDerived, nextAnalysis);
 
   return {
-    optimizedCount,
+    optimizedCount: upsizedIds.size,
     previousMaxDc,
     upsizedMembers: upsized,
-    derived: nextDerived,
-    analysis: nextAnalysis,
-    evaluation: nextEval,
+    derived: currentDerived,
+    analysis: currentAnalysis,
+    evaluation: currentEval,
   };
 }

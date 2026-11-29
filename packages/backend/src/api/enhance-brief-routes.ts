@@ -10,6 +10,39 @@ const GUIDANCE = [
   'Draw the plot, setbacks, circulation and any open-to-sky gaps in the canonical plan and coordinate the same openings across the building.',
 ].join('\n');
 
+const CUSTOM_NOTES_MARKER = '\n\nCustom Design Notes:\n';
+
+function sanitizeEnhancedInput(brief: string, intake: string): string {
+  let cleaned = brief.replace(/\r\n/g, '\n').trim();
+  // Strip repeated guidance / detailing / intake wrapper sections so multiple clicks stay strictly idempotent
+  cleaned = cleaned.replace(/(?:^|\n)Design notes \(take precedence\)\s*\n+/gi, '\n').trim();
+  const intakeSectionIdx = cleaned.indexOf('\n\nIntake details\n');
+  if (intakeSectionIdx !== -1) {
+    cleaned = cleaned.slice(0, intakeSectionIdx).trim();
+  }
+  const detailingIdx = cleaned.indexOf('\n\nSuggested detailing\n');
+  if (detailingIdx !== -1) {
+    cleaned = cleaned.slice(0, detailingIdx).trim();
+  }
+  const guidanceIdx = cleaned.indexOf('\n\nDesign checks\n');
+  if (guidanceIdx !== -1) {
+    cleaned = cleaned.slice(0, guidanceIdx).trim();
+  }
+
+  // If the wizard appended Custom Design Notes below the auto-synced spec, extract only the custom note
+  const customMarkerIdx = cleaned.indexOf(CUSTOM_NOTES_MARKER.trim());
+  if (customMarkerIdx !== -1) {
+    cleaned = cleaned.slice(customMarkerIdx + CUSTOM_NOTES_MARKER.trim().length).trim();
+  }
+
+  // Remove exact intake text or identical paragraphs if user didn't add extra notes
+  if (!cleaned || cleaned === intake) return '';
+  if (cleaned.includes(intake)) {
+    cleaned = cleaned.replace(intake, '').trim();
+  }
+  return cleaned;
+}
+
 export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider | null): Promise<RouteResponse> {
   const { brief, intakeBrief } = (body ?? {}) as { brief?: unknown; intakeBrief?: unknown };
   if (typeof brief !== 'string' || typeof intakeBrief !== 'string' || !intakeBrief.trim()
@@ -17,11 +50,11 @@ export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider
     return { status: 400, json: { error: { code: 'INVALID_BRIEF', message: 'Provide the brief and intake details as text.' } } };
   }
 
-  const notes = brief.trim();
   const intake = intakeBrief.trim();
-  const original = notes && notes !== intake && !notes.includes(intake)
-    ? 'Design notes (take precedence)\n' + notes + '\n\nIntake details\n' + intake
-    : notes || intake;
+  const customNotes = sanitizeEnhancedInput(brief, intake);
+  const original = customNotes
+    ? 'Design notes (take precedence)\n' + customNotes + '\n\nIntake details\n' + intake
+    : intake;
   const fallback = original.includes(GUIDANCE) ? original : original + '\n\n' + GUIDANCE;
   if (!provider) return { status: 200, json: { brief: fallback, source: 'deterministic' } };
 

@@ -1,4 +1,28 @@
-import type { Floor, Point, Wall } from '@ai-floor-planner/core';
+import type { Door, Floor, Point, Room, Wall } from '@ai-floor-planner/core';
+
+const PASSAGE_WALL_ROOM_RE = /\b(passage|corridor|lobby|common_circulation|private\s*suite\s*access)\b/i;
+const OPEN_WALL_ROOM_RE = /\b(passage|corridor|foyer|dining|living|lobby|common_circulation|private\s*suite\s*access)\b/i;
+
+function isPassageRoomForWalls(room?: Room): boolean {
+  if (!room) return false;
+  if (room.type === 'corridor') return true;
+  return PASSAGE_WALL_ROOM_RE.test(room.name ?? '') || PASSAGE_WALL_ROOM_RE.test(room.id ?? '');
+}
+
+function isOpenCircRoomForWalls(room?: Room): boolean {
+  if (!room) return false;
+  if (room.type === 'corridor' || room.type === 'foyer' || room.type === 'dining' || room.type === 'living') {
+    return true;
+  }
+  return OPEN_WALL_ROOM_RE.test(room.name ?? '') || OPEN_WALL_ROOM_RE.test(room.id ?? '');
+}
+
+function isOpenPortalDoor(door: Door, roomMap: Map<string, Room>): boolean {
+  if (String(door.type) === 'open_passage' || door.category === 'cased_archway') return true;
+  const r1 = door.connectsRooms?.[0] ? roomMap.get(door.connectsRooms[0]) : undefined;
+  const r2 = door.connectsRooms?.[1] ? roomMap.get(door.connectsRooms[1]) : undefined;
+  return Boolean(r1 && r2 && isOpenCircRoomForWalls(r1) && isOpenCircRoomForWalls(r2));
+}
 
 export interface SynthesizedWall {
   id: string;
@@ -41,11 +65,14 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
   const floorHeightMm = floor.floorHeight ?? 3000;
   const rawSegments: SegmentInput[] = [];
 
-  // 1. Incorporate existing walls
+  const roomById = new Map<string, Room>((floor.rooms ?? []).map((r) => [r.id, r]));
+
+  // 1. Incorporate existing walls (excluding OPEN_BOUNDARY walls)
   const existingWallMap = new Map<string, Wall>();
   if (Array.isArray(floor.walls)) {
     for (const wall of floor.walls) {
       if (!wall.startPoint || !wall.endPoint) continue;
+      if (wall.boundaryRole === 'OPEN_BOUNDARY') continue;
       existingWallMap.set(wall.id, wall);
       const len = pointDist(wall.startPoint.x, wall.startPoint.y, wall.endPoint.x, wall.endPoint.y);
       if (len < 50) continue;
@@ -254,6 +281,23 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
     let currentSpan = { ...atomicSegments[0]! };
 
     const flushSpan = (span: AtomicSegment) => {
+      const spanRoomIds = Array.from(span.roomIds);
+      const spanRooms = spanRoomIds.map((rid) => roomById.get(rid)).filter((r): r is Room => Boolean(r));
+      // Merge contiguous passage zones cleanly (NO partition wall between Passage <-> Passage or Living <-> Dining)
+      if (spanRooms.length >= 2) {
+        if (spanRooms.every((r) => isPassageRoomForWalls(r))) {
+          return;
+        }
+        const onlyLivingDining = spanRooms.every((r) => {
+          const t = (r.type ?? '').toLowerCase();
+          const n = (r.name ?? '').toLowerCase();
+          return t === 'living' || t === 'dining' || /\b(living|dining)\b/i.test(n);
+        });
+        if (onlyLivingDining) {
+          return;
+        }
+      }
+
       const isSharedPartition = span.roomIds.size >= 2;
       const finalWallUse = span.wallUse ?? (isSharedPartition ? 'INTERNAL_PARTITION' : 'EXTERNAL');
       const finalThickness = span.thickness ?? (finalWallUse === 'EXTERNAL' ? 230 : 115);
@@ -282,18 +326,69 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
 
       const id = span.wallId ?? `syn_wall_${floor.id}_${group.orientation}_${++synIndex}`;
 
-      synthesizedWalls.push({
-        id,
-        floorId: floor.id,
-        startPoint: pStart,
-        endPoint: pEnd,
-        thickness: finalThickness,
-        heightMm: floorHeightMm,
-        wallUse: finalWallUse,
-        roomIds: Array.from(span.roomIds),
-        canonicalWallId: span.wallId,
-        isSynthesized: !span.wallId,
-      });
+      // Split open-portal gaps out of synthesized interior walls so 3D has real walkthrough openings (NO door spam)
+      const wdx = pEnd.x - pStart.x;
+      const wdy = pEnd.y - pStart.y;
+      const wLen = Math.hypot(wdx, wdy);
+      if (wLen < 50) return;
+
+      const ux = wdx / wLen;
+      const uy = wdy / wLen;
+      const portalCuts: Array<[number, number]> = [];
+      for (const door of floor.doors ?? []) {
+        if (!isOpenPortalDoor(door, roomById)) continue;
+        if (!door.position) continue;
+        const px = door.position.x - pStart.x;
+        const py = door.position.y - pStart.y;
+        const perp = Math.abs(px * -uy + py * ux);
+        if (perp > 180) continue;
+        const along = px * ux + py * uy;
+        if (along < -250 || along > wLen + 250) continue;
+        const halfOpen = Math.max(550, (door.width || 1100) / 2);
+        portalCuts.push([Math.max(0, along - halfOpen), Math.min(wLen, along + halfOpen)]);
+      }
+
+      if (portalCuts.length === 0) {
+        synthesizedWalls.push({
+          id,
+          floorId: floor.id,
+          startPoint: pStart,
+          endPoint: pEnd,
+          thickness: finalThickness,
+          heightMm: floorHeightMm,
+          wallUse: finalWallUse,
+          roomIds: spanRoomIds,
+          canonicalWallId: span.wallId,
+          isSynthesized: !span.wallId,
+        });
+        return;
+      }
+
+      portalCuts.sort((a, b) => a[0] - b[0]);
+      let cursor = 0;
+      let pieceIdx = 0;
+      const pushSegment = (s0: number, s1: number) => {
+        if (s1 - s0 < 150) return;
+        const segId = pieceIdx === 0 ? id : `${id}_p${pieceIdx}`;
+        pieceIdx++;
+        synthesizedWalls.push({
+          id: segId,
+          floorId: floor.id,
+          startPoint: { x: snap(pStart.x + ux * s0), y: snap(pStart.y + uy * s0) },
+          endPoint: { x: snap(pStart.x + ux * s1), y: snap(pStart.y + uy * s1) },
+          thickness: finalThickness,
+          heightMm: floorHeightMm,
+          wallUse: finalWallUse,
+          roomIds: spanRoomIds,
+          canonicalWallId: pieceIdx === 1 ? span.wallId : undefined,
+          isSynthesized: !span.wallId || pieceIdx > 1,
+        });
+      };
+      for (const [c0, c1] of portalCuts) {
+        if (c0 > cursor) pushSegment(cursor, c0);
+        cursor = Math.max(cursor, c1);
+      }
+      if (cursor < wLen) pushSegment(cursor, wLen);
     };
 
     for (let j = 1; j < atomicSegments.length; j++) {

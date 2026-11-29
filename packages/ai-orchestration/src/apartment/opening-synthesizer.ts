@@ -41,6 +41,95 @@ interface OpeningInterval {
   id: string;
 }
 
+const PASSAGE_NAME_RE = /\b(passage|corridor|lobby|common_circulation|private\s*suite\s*access)\b/i;
+const OPEN_CIRC_NAME_RE = /\b(passage|foyer|dining|living|private\s*suite\s*access)\b/i;
+const isOpenBoundaryWall = (w?: Wall) => (w?.wallUse as string | undefined) === 'OPEN_BOUNDARY';
+
+const VOID_OR_SHAFT_RE = /\b(ots|shaft|duct|void)\b|open[-_\s]*to[-_\s]*sky|light\s*and\s*air|plumbing\s*duct/i;
+const COMMON_CORE_RE = /\b(common\s*circulation|lift|stair|corridor)\b/i;
+
+function isVoidOrShaftRoom(room?: Room): boolean {
+  if (!room) return false;
+  if (room.type === RoomType.ServiceShaft) return true;
+  return VOID_OR_SHAFT_RE.test(`${room.name ?? ''} ${room.id ?? ''}`);
+}
+
+function isPassageRoom(room?: Room): boolean {
+  if (!room || isVoidOrShaftRoom(room)) return false;
+  if (room.type === RoomType.Corridor) return true;
+  return PASSAGE_NAME_RE.test(room.name ?? '') || PASSAGE_NAME_RE.test(room.id ?? '');
+}
+
+function isOpenCirculationRoom(room?: Room): boolean {
+  if (!room || isVoidOrShaftRoom(room)) return false;
+  if (!room.unitId && COMMON_CORE_RE.test(`${room.name ?? ''} ${room.id ?? ''}`)) {
+    return false;
+  }
+  if (
+    room.type === RoomType.Corridor ||
+    room.type === RoomType.Foyer ||
+    room.type === RoomType.Dining ||
+    room.type === RoomType.Living
+  ) {
+    return true;
+  }
+  return OPEN_CIRC_NAME_RE.test(room.name ?? '') || OPEN_CIRC_NAME_RE.test(room.id ?? '');
+}
+
+function isAttachedBathroomRoom(room: Room): boolean {
+  if (room.type !== RoomType.Bathroom) return false;
+  return (
+    room.bathroomAccessClass === 'ATTACHED' ||
+    Boolean(room.bathroomOwnerRoomId) ||
+    /\b(master\s*toilet|toilet\s*0?2|attached|ensuite)\b/i.test(`${room.name ?? ''} ${room.id ?? ''}`)
+  );
+}
+
+function extractBedroomKey(room: Room): string | null {
+  const txt = `${room.id ?? ''} ${room.name ?? ''}`.toLowerCase();
+  if (/master[_\s]*bed/.test(txt)) return 'master_bed';
+  if (/bed[_\s]*0?2/.test(txt)) return 'bed_2';
+  if (/bed[_\s]*0?3/.test(txt)) return 'bed_3';
+  if (/bed[_\s]*0?4/.test(txt)) return 'bed_4';
+  return null;
+}
+
+function isAllowedInteriorDoorPair(rA?: Room, rB?: Room): boolean {
+  if (!rA || !rB) return false;
+  if (isVoidOrShaftRoom(rA) || isVoidOrShaftRoom(rB)) return false;
+  // Never connect two separate bedrooms directly together
+  if (rA.type === RoomType.Bedroom && rB.type === RoomType.Bedroom) return false;
+  // Never connect wardrobe/store directly to bathroom/toilet
+  const isWardrobe = (r: Room) => /\b(wardrobe|dressing|store)\b/i.test(`${r.name ?? ''} ${r.id ?? ''}`);
+  if ((isWardrobe(rA) && rB.type === RoomType.Bathroom) || (isWardrobe(rB) && rA.type === RoomType.Bathroom)) {
+    return false;
+  }
+  // Attached bathrooms only connect to their owner bedroom
+  for (const [bath, other] of [[rA, rB], [rB, rA]] as const) {
+    if (isAttachedBathroomRoom(bath)) {
+      if (bath.bathroomOwnerRoomId) {
+        if (bath.bathroomOwnerRoomId !== other.id) return false;
+      } else if (other.type !== RoomType.Bedroom) {
+        return false;
+      }
+    }
+    if (bath.type === RoomType.Balcony) {
+      if (other.type !== RoomType.Living && other.type !== RoomType.Dining && other.type !== RoomType.Bedroom) {
+        return false;
+      }
+      const balconyKey = extractBedroomKey(bath);
+      const otherKey = extractBedroomKey(other);
+      if (balconyKey && other.type === RoomType.Bedroom && otherKey && balconyKey !== otherKey) {
+        return false;
+      }
+      if (balconyKey && other.type !== RoomType.Bedroom) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * Checks if an opening of width `widthMm` can fit on a wall of length `wallLength`
  * at offset `centerOffset` without overlapping existing openings or violating 150mm corner clearance.
@@ -52,6 +141,7 @@ function canFitOpening(
   existingIntervals: OpeningInterval[],
   cornerClearance = 150,
   minSpacing = 200,
+  openingKind: 'door' | 'window' = 'door',
 ): boolean {
   const half = widthMm / 2;
   const start = centerOffset - half;
@@ -62,7 +152,8 @@ function canFitOpening(
   }
 
   for (const iv of existingIntervals) {
-    if (start < iv.end + minSpacing && end > iv.start - minSpacing) {
+    const reqSpacing = openingKind === 'door' && iv.type === 'door' ? Math.max(minSpacing, 950) : minSpacing;
+    if (start < iv.end + reqSpacing && end > iv.start - reqSpacing) {
       return false;
     }
   }
@@ -78,12 +169,13 @@ function findOpeningOffset(
   widthMm: number,
   existingIntervals: OpeningInterval[],
   preferredRatio = 0.5,
+  openingKind: 'door' | 'window' = 'door',
 ): number | null {
   if (wallLength < widthMm + 300) return null;
 
   // Try preferred position first (e.g. center)
   const preferredOffset = snap(wallLength * preferredRatio);
-  if (canFitOpening(wallLength, preferredOffset, widthMm, existingIntervals)) {
+  if (canFitOpening(wallLength, preferredOffset, widthMm, existingIntervals, 150, 200, openingKind)) {
     return preferredOffset;
   }
 
@@ -91,11 +183,11 @@ function findOpeningOffset(
   const step = 100;
   for (let delta = step; delta < wallLength / 2; delta += step) {
     const offPlus = snap(preferredOffset + delta);
-    if (canFitOpening(wallLength, offPlus, widthMm, existingIntervals)) {
+    if (canFitOpening(wallLength, offPlus, widthMm, existingIntervals, 150, 200, openingKind)) {
       return offPlus;
     }
     const offMinus = snap(preferredOffset - delta);
-    if (canFitOpening(wallLength, offMinus, widthMm, existingIntervals)) {
+    if (canFitOpening(wallLength, offMinus, widthMm, existingIntervals, 150, 200, openingKind)) {
       return offMinus;
     }
   }
@@ -171,24 +263,41 @@ export function synthesizeFloorOpenings(floor: Floor): {
   const doors: Door[] = [];
   const windows: Window[] = [];
 
-  // Helper to record existing openings
+  const roomById = new Map<string, Room>(rooms.map(r => [r.id, r]));
+
+  // Helper to record existing openings (prune passage-to-passage swinging doors and < 950mm same-wall duplicates)
   for (const d of floor.doors ?? []) {
-    const hw = wallMap.get(d.wallId);
+    const rA = d.connectsRooms?.[0] ? roomById.get(d.connectsRooms[0]) : undefined;
+    const rB = d.connectsRooms?.[1] ? roomById.get(d.connectsRooms[1]) : undefined;
+    if (isPassageRoom(rA) && isPassageRoom(rB)) {
+      continue; // Merge contiguous passages cleanly without any door
+    }
+    const isSameUnit = Boolean(rA?.unitId && rB?.unitId && rA.unitId === rB.unitId);
+    const normalizedDoor: Door =
+      isSameUnit && isOpenCirculationRoom(rA) && isOpenCirculationRoom(rB) && d.type !== DoorType.OpenPassage
+        ? { ...d, type: DoorType.OpenPassage, category: 'cased_archway', leafCount: 0 }
+        : d;
+    const hw = wallMap.get(normalizedDoor.wallId);
     if (hw) {
       const len = dist(hw.startPoint, hw.endPoint);
       const dx = (hw.endPoint.x - hw.startPoint.x) / (len || 1);
       const dy = (hw.endPoint.y - hw.startPoint.y) / (len || 1);
-      const dpx = d.position?.x ?? hw.startPoint.x;
-      const dpy = d.position?.y ?? hw.startPoint.y;
+      const dpx = normalizedDoor.position?.x ?? hw.startPoint.x;
+      const dpy = normalizedDoor.position?.y ?? hw.startPoint.y;
       const s = (dpx - hw.startPoint.x) * dx + (dpy - hw.startPoint.y) * dy;
-      const wMm = d.width || 900;
-      wallIntervals.get(hw.id)?.push({
+      const wMm = normalizedDoor.width || 900;
+      const ivs = wallIntervals.get(hw.id) ?? [];
+      const tooCloseSameWall = ivs.some(
+        iv => iv.type === 'door' && Math.abs((iv.start + iv.end) / 2 - s) < 950,
+      );
+      if (tooCloseSameWall) continue;
+      ivs.push({
         start: s - wMm / 2,
         end: s + wMm / 2,
         type: 'door',
-        id: d.id,
+        id: normalizedDoor.id,
       });
-      doors.push(d);
+      doors.push(normalizedDoor);
     }
   }
 
@@ -292,17 +401,50 @@ export function synthesizeFloorOpenings(floor: Floor): {
       }
     }
 
-    // B. Build Reachability Graph via BFS to ensure 100% reachable rooms
+    // B. Build Reachability Graph via fixed-point transitive closure + BFS to ensure 100% reachable rooms
+    const unitRoomIdSet = new Set(unitRooms.map(r => r.id));
     const connectedRoomIds = new Set<string>();
     connectedRoomIds.add(entranceRoom.id);
 
-    // Seed with existing internal doors
-    for (const d of doors) {
-      if (d.connectsRooms && d.connectsRooms.length >= 2) {
-        const [r1, r2] = d.connectsRooms;
-        if (unitRooms.some(r => r.id === r1) && unitRooms.some(r => r.id === r2)) {
-          if (connectedRoomIds.has(r1)) connectedRoomIds.add(r2);
-          if (connectedRoomIds.has(r2)) connectedRoomIds.add(r1);
+    // Transitive fixed-point seed over existing unit doors & open-boundary / merged-passage walls
+    let seededChanged = true;
+    while (seededChanged) {
+      seededChanged = false;
+      for (const d of doors) {
+        if (d.connectsRooms && d.connectsRooms.length >= 2) {
+          const [r1, r2] = d.connectsRooms;
+          if (unitRoomIdSet.has(r1) && unitRoomIdSet.has(r2)) {
+            if (connectedRoomIds.has(r1) && !connectedRoomIds.has(r2)) {
+              connectedRoomIds.add(r2);
+              seededChanged = true;
+            } else if (connectedRoomIds.has(r2) && !connectedRoomIds.has(r1)) {
+              connectedRoomIds.add(r1);
+              seededChanged = true;
+            }
+          }
+        }
+      }
+      for (const w of walls) {
+        if (!w.roomIds || w.roomIds.length < 2) continue;
+        for (let i = 0; i < w.roomIds.length; i++) {
+          for (let j = i + 1; j < w.roomIds.length; j++) {
+            const r1 = w.roomIds[i]!;
+            const r2 = w.roomIds[j]!;
+            if (!unitRoomIdSet.has(r1) || !unitRoomIdSet.has(r2)) continue;
+            const rm1 = roomById.get(r1);
+            const rm2 = roomById.get(r2);
+            const isImplicitlyOpen =
+              isOpenBoundaryWall(w) ||
+              (isPassageRoom(rm1) && isPassageRoom(rm2));
+            if (!isImplicitlyOpen) continue;
+            if (connectedRoomIds.has(r1) && !connectedRoomIds.has(r2)) {
+              connectedRoomIds.add(r2);
+              seededChanged = true;
+            } else if (connectedRoomIds.has(r2) && !connectedRoomIds.has(r1)) {
+              connectedRoomIds.add(r1);
+              seededChanged = true;
+            }
+          }
         }
       }
     }
@@ -314,36 +456,32 @@ export function synthesizeFloorOpenings(floor: Floor): {
     while (queueIdx < queue.length) {
       const currentRoomId = queue[queueIdx++]!;
       const currentRoom = unitRooms.find(r => r.id === currentRoomId);
-      if (!currentRoom) continue;
+      if (!currentRoom || isVoidOrShaftRoom(currentRoom)) continue;
 
       for (const targetRoom of unitRooms) {
-        if (connectedRoomIds.has(targetRoom.id)) continue;
+        if (connectedRoomIds.has(targetRoom.id) || isVoidOrShaftRoom(targetRoom)) continue;
 
-        // Connectivity Rules:
-        // Attached bathroom must only connect to its owner bedroom
-        if (targetRoom.type === RoomType.Bathroom) {
-          const isAttached = targetRoom.bathroomAccessClass === 'ATTACHED' ||
-            targetRoom.name.toLowerCase().includes('attached') ||
-            targetRoom.name.toLowerCase().includes('ensuite');
-          if (isAttached && targetRoom.bathroomOwnerRoomId && targetRoom.bathroomOwnerRoomId !== currentRoom.id) {
-            continue;
-          }
-        }
-        // Balcony connects to host room (Living or Bedroom)
-        if (targetRoom.type === RoomType.Balcony) {
-          if (currentRoom.type !== RoomType.Living && currentRoom.type !== RoomType.Bedroom) {
-            continue;
-          }
+        // Strict architectural privacy & connectivity rules
+        if (!isAllowedInteriorDoorPair(currentRoom, targetRoom)) {
+          continue;
         }
 
-        // Check if currentRoom and targetRoom share a wall with length >= 950mm
+        // Check if currentRoom and targetRoom share a wall (400mm+ if open passage merge, else >= 950mm)
+        const isPassageMerge = isPassageRoom(currentRoom) && isPassageRoom(targetRoom);
         const sharedWall = walls.find(w =>
           w.roomIds.includes(currentRoom.id) &&
           w.roomIds.includes(targetRoom.id) &&
-          dist(w.startPoint, w.endPoint) >= 950
+          dist(w.startPoint, w.endPoint) >= (isPassageMerge || isOpenBoundaryWall(w) ? 400 : 950)
         );
 
         if (sharedWall) {
+          // Contiguous passages or explicit OPEN_BOUNDARY merge cleanly with NO wall and NO door
+          if (isPassageMerge || isOpenBoundaryWall(sharedWall)) {
+            connectedRoomIds.add(targetRoom.id);
+            queue.push(targetRoom.id);
+            continue;
+          }
+
           const wallLen = dist(sharedWall.startPoint, sharedWall.endPoint);
           const intervals = wallIntervals.get(sharedWall.id) ?? [];
 
@@ -354,7 +492,17 @@ export function synthesizeFloorOpenings(floor: Floor): {
           let leafCount = 1;
           let styleId: any = 'FLUSH_TIMBER';
 
-          if (targetRoom.type === RoomType.Bathroom) {
+          if (
+            currentRoom.unitId &&
+            currentRoom.unitId === targetRoom.unitId &&
+            isOpenCirculationRoom(currentRoom) &&
+            isOpenCirculationRoom(targetRoom)
+          ) {
+            category = 'cased_archway';
+            doorWidth = Math.min(1800, Math.max(1200, Math.round(wallLen - 300)));
+            doorType = DoorType.OpenPassage;
+            leafCount = 0;
+          } else if (targetRoom.type === RoomType.Bathroom) {
             category = 'bathroom_flush';
             doorWidth = 750;
           } else if (targetRoom.type === RoomType.Balcony) {
@@ -370,7 +518,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
             leafCount = wallLen >= 1600 ? 0 : 1;
           }
 
-          const offset = findOpeningOffset(wallLen, doorWidth, intervals, 0.5);
+          const offset = findOpeningOffset(wallLen, doorWidth, intervals, 0.5, 'door');
           if (offset !== null) {
             const dx = (sharedWall.endPoint.x - sharedWall.startPoint.x) / wallLen;
             const dy = (sharedWall.endPoint.y - sharedWall.startPoint.y) / wallLen;
@@ -410,23 +558,40 @@ export function synthesizeFloorOpenings(floor: Floor): {
       }
     }
 
-    // Safety sweep: connect any remaining unconnected rooms to any adjacent room
+    // Safety sweep: connect any remaining unconnected habitable rooms while respecting privacy guards
     for (const r of unitRooms) {
-      if (connectedRoomIds.has(r.id) || r.type === RoomType.ServiceShaft) continue;
+      if (connectedRoomIds.has(r.id) || isVoidOrShaftRoom(r)) continue;
 
-      // Find any wall belonging to this room that connects to ANY room in unit
       const candidateSharedWall = walls.find(w =>
         w.roomIds.includes(r.id) &&
-        w.roomIds.some(otherId => otherId !== r.id && connectedRoomIds.has(otherId)) &&
+        w.roomIds.some(otherId => {
+          if (otherId === r.id || !connectedRoomIds.has(otherId)) return false;
+          const otherRoom = roomById.get(otherId);
+          return isAllowedInteriorDoorPair(r, otherRoom);
+        }) &&
         dist(w.startPoint, w.endPoint) >= 900
       );
 
       if (candidateSharedWall) {
         const wallLen = dist(candidateSharedWall.startPoint, candidateSharedWall.endPoint);
         const intervals = wallIntervals.get(candidateSharedWall.id) ?? [];
-        const otherRoomId = candidateSharedWall.roomIds.find(id => id !== r.id && connectedRoomIds.has(id))!;
-        const doorWidth = r.type === RoomType.Bathroom ? 750 : 900;
-        const offset = findOpeningOffset(wallLen, doorWidth, intervals, 0.5);
+        const otherRoomId = candidateSharedWall.roomIds.find(id => {
+          if (id === r.id || !connectedRoomIds.has(id)) return false;
+          return isAllowedInteriorDoorPair(r, roomById.get(id));
+        })!;
+        const otherRoom = roomById.get(otherRoomId);
+        if ((isPassageRoom(r) && isPassageRoom(otherRoom)) || isOpenBoundaryWall(candidateSharedWall)) {
+          connectedRoomIds.add(r.id);
+          continue;
+        }
+        const openBetween =
+          Boolean(r.unitId && r.unitId === otherRoom?.unitId) &&
+          isOpenCirculationRoom(r) &&
+          isOpenCirculationRoom(otherRoom);
+        const doorWidth = openBetween
+          ? Math.min(1800, Math.max(1200, Math.round(wallLen - 300)))
+          : r.type === RoomType.Bathroom ? 750 : 900;
+        const offset = findOpeningOffset(wallLen, doorWidth, intervals, 0.5, 'door');
 
         if (offset !== null) {
           const dx = (candidateSharedWall.endPoint.x - candidateSharedWall.startPoint.x) / wallLen;
@@ -441,12 +606,12 @@ export function synthesizeFloorOpenings(floor: Floor): {
             position: { x: posX, y: posY },
             width: doorWidth,
             height: 2100,
-            type: DoorType.Single,
+            type: openBetween ? DoorType.OpenPassage : DoorType.Single,
             swingDirection: SwingDirection.Inward,
             connectsRooms: [otherRoomId, r.id],
-            category: r.type === RoomType.Bathroom ? 'bathroom_flush' : 'bedroom_hinged',
+            category: openBetween ? 'cased_archway' : (r.type === RoomType.Bathroom ? 'bathroom_flush' : 'bedroom_hinged'),
             placement: 'interior',
-            leafCount: 1,
+            leafCount: openBetween ? 0 : 1,
             styleId: 'FLUSH_TIMBER',
           };
 
@@ -575,7 +740,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
   let unventilatedRoomCount = 0;
 
   for (const r of rooms) {
-    if (r.type === RoomType.ServiceShaft) continue;
+    if (isVoidOrShaftRoom(r) || isPassageRoom(r)) continue;
     const hasDoor = doors.some(d => d.connectsRooms?.includes(r.id));
     if (!hasDoor) doorlessRoomCount++;
 

@@ -5,7 +5,7 @@ import { ARCHITECTURAL_CLAUSES, composeArchitecturalBrief } from '../../../servi
 import { ArgonCard, ArgonButton } from '../ui';
 
 export const Stage4PromptAndUpload: React.FC = () => {
-  const { wizard, updateWizard, applyEnhancedBrief } = useStudioStore();
+  const { wizard, updateWizard, applyEnhancedBrief, syncPromptFromSteps } = useStudioStore();
   const [uploadError, setUploadError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
 
@@ -37,10 +37,16 @@ export const Stage4PromptAndUpload: React.FC = () => {
 
   const promptLines = wizard.aiPrompt.split('\n');
   const toggleClause = (clause: string) => {
-    const aiPrompt = promptLines.includes(clause)
-      ? promptLines.filter(line => line !== clause).join('\n').trim()
-      : [wizard.aiPrompt.trim(), clause].filter(Boolean).join('\n');
-    updateWizard({ aiPrompt });
+    const selected = wizard.selectedClauses ?? [];
+    const nextClauses = selected.includes(clause) || promptLines.includes(clause)
+      ? selected.filter((c) => c !== clause)
+      : [...selected, clause];
+    const nextWizard = { ...wizard, selectedClauses: nextClauses };
+    updateWizard({
+      selectedClauses: nextClauses,
+      aiPrompt: composeArchitecturalBrief(nextWizard),
+      aiPromptEdited: wizard.aiPromptEdited,
+    });
   };
 
   const handleFileUpload = (file?: File) => {
@@ -94,17 +100,29 @@ export const Stage4PromptAndUpload: React.FC = () => {
             <Sparkles className="w-4 h-4 text-argon-accent" />
             <span>AI Architectural Prompt & Guidance</span>
           </h3>
-          <ArgonButton
-            type="button"
-            size="sm"
-            variant="secondary"
-            data-testid="auto-enhance-prompt-btn"
-            loading={enhancing}
-            leftIcon={<Sparkles className="h-4 w-4" />}
-            onClick={() => void enhanceBrief()}
-          >
-            Auto-Enhance Prompt
-          </ArgonButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {wizard.aiPromptEdited && (
+              <button
+                type="button"
+                data-testid="sync-prompt-from-steps-btn"
+                onClick={syncPromptFromSteps}
+                className="text-xs font-semibold text-amber-700 hover:text-amber-900 underline underline-offset-2 px-2 py-1"
+              >
+                Sync from Steps 1–3
+              </button>
+            )}
+            <ArgonButton
+              type="button"
+              size="sm"
+              variant="secondary"
+              data-testid="auto-enhance-prompt-btn"
+              loading={enhancing}
+              leftIcon={<Sparkles className="h-4 w-4" />}
+              onClick={() => void enhanceBrief()}
+            >
+              Auto-Enhance Prompt
+            </ArgonButton>
+          </div>
         </div>
 
         <p className="text-xs text-argon-muted leading-relaxed">

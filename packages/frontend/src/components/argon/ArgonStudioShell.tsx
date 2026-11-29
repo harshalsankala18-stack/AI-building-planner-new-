@@ -68,10 +68,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const buildingFrom3dRef = useRef<unknown>(null);
 
   useEffect(() => {
-    if (activeTab === '3d-studio') {
+    if (workspaceMode === 'studio' && activeTab === '3d-studio') {
       setHasActivated3d(true);
     }
-  }, [activeTab]);
+  }, [workspaceMode, activeTab]);
 
   // Split View contextual states
   const [splitLeftMode, setSplitLeftMode] = useState<'engineering' | 'archlang'>('engineering');

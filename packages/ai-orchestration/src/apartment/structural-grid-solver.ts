@@ -75,10 +75,31 @@ function isColumnClashingWithOpenings(
   return false;
 }
 
+/** Consolidates sorted structural axis coordinates so adjacent gridlines stay >= minSpacingMm (1400mm). */
+function consolidateGridAxes(coords: readonly number[], minSpacingMm = 1400): number[] {
+  if (coords.length <= 1) return [...coords];
+  const sorted = [...coords].sort((a, b) => a - b);
+  const out: number[] = [sorted[0]!];
+  for (let i = 1; i < sorted.length; i++) {
+    const c = sorted[i]!;
+    const prev = out[out.length - 1]!;
+    if (c - prev >= minSpacingMm) {
+      out.push(c);
+    } else if (i === sorted.length - 1 && out.length > 1) {
+      // Preserve perimeter end coordinate by replacing penultimate inner line if too close (< 1400mm)
+      const prev2 = out[out.length - 2]!;
+      if (c - prev2 >= minSpacingMm) {
+        out[out.length - 1] = c;
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Solves an aligned structural column grid for a typical/reference floor.
  */
-export function solveFloorStructuralColumns(floor: Floor): Column[] {
+export function solveFloorStructuralColumns(floor: Floor, totalFloors = 5): Column[] {
   const columns: Column[] = [];
   const candidatePoints: Point[] = [];
 
@@ -97,9 +118,9 @@ export function solveFloorStructuralColumns(floor: Floor): Column[] {
     candidatePoints.push({ x: snap(r.x), y: snap(r.y + r.height) });
   }
 
-  // 3. Extract unique X and Y grid lines
-  const uniqueX = Array.from(new Set(candidatePoints.map(p => p.x))).sort((a, b) => a - b);
-  const uniqueY = Array.from(new Set(candidatePoints.map(p => p.y))).sort((a, b) => a - b);
+  // 3. Extract unique X and Y grid lines and consolidate lines closer than 1400mm
+  const uniqueX = consolidateGridAxes(Array.from(new Set(candidatePoints.map(p => p.x))), 1400);
+  const uniqueY = consolidateGridAxes(Array.from(new Set(candidatePoints.map(p => p.y))), 1400);
 
   // Filter grid coordinates to maintain 2.4m - 6.2m spans, subdividing spans > 6.2m
   const filterAndSubdivide = (coords: number[]): number[] => {
@@ -109,8 +130,16 @@ export function solveFloorStructuralColumns(floor: Floor): Column[] {
         base.push(c);
       }
     }
-    if (coords.length > 0 && coords[coords.length - 1]! !== base[base.length - 1]!) {
-      base.push(coords[coords.length - 1]!);
+    if (coords.length > 0) {
+      const last = coords[coords.length - 1]!;
+      const prev = base[base.length - 1];
+      if (prev !== undefined && last !== prev) {
+        if (last - prev >= 1400) {
+          base.push(last);
+        } else if (base.length >= 2 && last - base[base.length - 2]! >= 1400) {
+          base[base.length - 1] = last;
+        }
+      }
     }
     if (base.length < 2) return base;
     const out: number[] = [base[0]!];
@@ -130,7 +159,7 @@ export function solveFloorStructuralColumns(floor: Floor): Column[] {
       }
       out.push(curr);
     }
-    return out;
+    return consolidateGridAxes(out, 1400);
   };
 
   const filteredX = filterAndSubdivide(uniqueX);
@@ -139,6 +168,7 @@ export function solveFloorStructuralColumns(floor: Floor): Column[] {
   // 4. Place columns at grid intersections that coincide with walls or perimeter
   const placedLocations: Point[] = [];
   let colIndex = 1;
+  const isMidRise = totalFloors >= 4;
 
   for (let xi = 0; xi < filteredX.length; xi++) {
     const x = filteredX[xi]!;
@@ -160,8 +190,9 @@ export function solveFloorStructuralColumns(floor: Floor): Column[] {
       const tooClose = placedLocations.some(p => pointDist(p, { x, y }) < 2000);
       if (tooClose) continue;
 
-      const colW = 300;
-      const colD = (xi === 0 || xi === filteredX.length - 1 || yi === 0 || yi === filteredY.length - 1) ? 300 : 450;
+      const isPerimeter = xi === 0 || xi === filteredX.length - 1 || yi === 0 || yi === filteredY.length - 1;
+      const colW = isMidRise ? (isPerimeter ? 300 : 350) : 300;
+      const colD = isMidRise ? (isPerimeter ? 500 : 600) : (isPerimeter ? 350 : 400);
 
       // Verify no clash with openings
       if (isColumnClashingWithOpenings({ x, y }, colW, colD, floor, 150)) {
@@ -211,9 +242,12 @@ function segmentCrossesVoid(p1: Point, p2: Point, floor: Floor): boolean {
 export function synthesizeStructuralFrameForFloor(
   floor: Floor,
   columns: readonly Column[],
+  totalFloors = 5,
 ): { structuralGrid: StructuralGrid; beams: StructuralBeam[] } {
-  const uniqueX = Array.from(new Set(columns.map((c) => Math.round(c.position.x / 50) * 50))).sort((a, b) => a - b);
-  const uniqueY = Array.from(new Set(columns.map((c) => Math.round(c.position.y / 50) * 50))).sort((a, b) => a - b);
+  const rawX = Array.from(new Set(columns.map((c) => Math.round(c.position.x / 50) * 50))).sort((a, b) => a - b);
+  const rawY = Array.from(new Set(columns.map((c) => Math.round(c.position.y / 50) * 50))).sort((a, b) => a - b);
+  const uniqueX = consolidateGridAxes(rawX, 1400);
+  const uniqueY = consolidateGridAxes(rawY, 1400);
 
   const xAxes: StructuralGridAxis[] = uniqueX.map((coord, idx) => ({
     id: `grid_x_${idx + 1}`,
@@ -231,6 +265,7 @@ export function synthesizeStructuralFrameForFloor(
 
   const beams: StructuralBeam[] = [];
   const isGroundOrStilt = floor.level === 0 || floor.floorUse === 'STILT_PARKING';
+  const isMidRise = totalFloors >= 4;
   let primaryIdx = 1;
   let secondaryIdx = 1;
   let cantileverIdx = 1;
@@ -240,7 +275,7 @@ export function synthesizeStructuralFrameForFloor(
 
   const addBeam = (beam: Omit<StructuralBeam, 'id' | 'spanMm'>) => {
     const spanMm = Math.round(pointDist(beam.startPoint, beam.endPoint));
-    if (spanMm < 600) return;
+    if (spanMm < 1350) return; // Zero short stub beams (< 1.35m) in moment frame
     if (beam.type !== 'CANTILEVER' && segmentCrossesVoid(beam.startPoint, beam.endPoint, floor)) return;
     const k1 = `${Math.round(beam.startPoint.x)},${Math.round(beam.startPoint.y)}-${Math.round(beam.endPoint.x)},${Math.round(beam.endPoint.y)}`;
     const k2 = `${Math.round(beam.endPoint.x)},${Math.round(beam.endPoint.y)}-${Math.round(beam.startPoint.x)},${Math.round(beam.startPoint.y)}`;
@@ -256,12 +291,13 @@ export function synthesizeStructuralFrameForFloor(
   // 1. Primary (or Plinth on Level 0) Frame Beams along Y rows (horizontal beams)
   for (const y of uniqueY) {
     const rowCols = columns
-      .filter((c) => Math.abs(c.position.y - y) <= 120)
+      .filter((c) => Math.abs(c.position.y - y) <= 700)
       .sort((a, b) => a.position.x - b.position.x);
     for (let i = 0; i < rowCols.length - 1; i++) {
       const a = rowCols[i]!;
       const b = rowCols[i + 1]!;
-      if (pointDist(a.position, b.position) > 7800) continue;
+      const spanDist = pointDist(a.position, b.position);
+      if (spanDist < 1350 || spanDist > 7800) continue;
       const type = isGroundOrStilt ? 'PLINTH' : 'PRIMARY';
       const tag = isGroundOrStilt ? `PB${plinthIdx++}` : `B${primaryIdx++}`;
       addBeam({
@@ -272,8 +308,8 @@ export function synthesizeStructuralFrameForFloor(
         connectedColumnIds: [a.id, b.id],
         startPoint: a.position,
         endPoint: b.position,
-        widthMm: 230,
-        depthMm: isGroundOrStilt ? 380 : 450,
+        widthMm: isMidRise && spanDist >= 4800 ? 300 : 230,
+        depthMm: isGroundOrStilt ? 450 : isMidRise ? (spanDist >= 4800 ? 550 : 500) : 400,
         type,
       });
     }
@@ -282,12 +318,13 @@ export function synthesizeStructuralFrameForFloor(
   // 2. Primary (or Plinth on Level 0) Frame Beams along X columns (vertical beams)
   for (const x of uniqueX) {
     const colChain = columns
-      .filter((c) => Math.abs(c.position.x - x) <= 120)
+      .filter((c) => Math.abs(c.position.x - x) <= 700)
       .sort((a, b) => a.position.y - b.position.y);
     for (let i = 0; i < colChain.length - 1; i++) {
       const a = colChain[i]!;
       const b = colChain[i + 1]!;
-      if (pointDist(a.position, b.position) > 7800) continue;
+      const spanDist = pointDist(a.position, b.position);
+      if (spanDist < 1350 || spanDist > 7800) continue;
       const type = isGroundOrStilt ? 'PLINTH' : 'PRIMARY';
       const tag = isGroundOrStilt ? `PB${plinthIdx++}` : `B${primaryIdx++}`;
       addBeam({
@@ -298,8 +335,8 @@ export function synthesizeStructuralFrameForFloor(
         connectedColumnIds: [a.id, b.id],
         startPoint: a.position,
         endPoint: b.position,
-        widthMm: 230,
-        depthMm: isGroundOrStilt ? 380 : 450,
+        widthMm: isMidRise && spanDist >= 4800 ? 300 : 230,
+        depthMm: isGroundOrStilt ? 450 : isMidRise ? (spanDist >= 4800 ? 550 : 500) : 400,
         type,
       });
     }
@@ -430,11 +467,35 @@ export function solveBuildingStructuralGrid(building: Building): {
     return { building, columnCount: 0, columnCollisions: 0 };
   }
 
-  // 1. Solve primary column layout from typical floor or ground floor
+  // 1. Solve primary column layout from typical floor or ground floor (consolidating close axes < 1400mm)
+  const totalFloors = building.floors.length;
   const refFloor = building.floors.find(f => f.level === 1) ?? building.floors[0]!;
-  const baseColumns = refFloor.columns && refFloor.columns.length >= 4
+  const rawBaseColumns = refFloor.columns && refFloor.columns.length >= 4
     ? refFloor.columns
-    : solveFloorStructuralColumns(refFloor);
+    : solveFloorStructuralColumns(refFloor, totalFloors);
+  const consolidatedX = consolidateGridAxes(
+    Array.from(new Set(rawBaseColumns.map(c => Math.round(c.position.x / 50) * 50))),
+    1400,
+  );
+  const consolidatedY = consolidateGridAxes(
+    Array.from(new Set(rawBaseColumns.map(c => Math.round(c.position.y / 50) * 50))),
+    1400,
+  );
+  const snapNearestAxis = (val: number, axes: number[]) =>
+    axes.reduce((best, a) => (Math.abs(a - val) < Math.abs(best - val) ? a : best), axes[0] ?? val);
+  const baseColumns: Column[] = [];
+  const seenGridCells = new Set<string>();
+  for (const col of rawBaseColumns) {
+    const sx = snapNearestAxis(col.position.x, consolidatedX);
+    const sy = snapNearestAxis(col.position.y, consolidatedY);
+    const key = `${sx}_${sy}`;
+    if (seenGridCells.has(key)) continue;
+    seenGridCells.add(key);
+    baseColumns.push({
+      ...col,
+      position: { x: sx, y: sy },
+    });
+  }
 
   let totalColumns = 0;
   let totalCollisions = 0;
@@ -499,7 +560,7 @@ export function solveBuildingStructuralGrid(building: Building): {
     }
 
     const floorWithStairs: Floor = { ...floor, columns: floorColumns, stairs };
-    const { structuralGrid, beams } = synthesizeStructuralFrameForFloor(floorWithStairs, floorColumns);
+    const { structuralGrid, beams } = synthesizeStructuralFrameForFloor(floorWithStairs, floorColumns, totalFloors);
 
     return {
       ...floorWithStairs,

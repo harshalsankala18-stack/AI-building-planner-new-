@@ -81,6 +81,16 @@ export function pascalToCanonicalPatch(
         const metaWallId = typeof wn.metadata?.canonicalId === 'string' ? wn.metadata.canonicalId : undefined;
         const rawWallId = fromPascalId(wn.id, 'wall');
         const existingWall = (metaWallId ? updatedWallsMap.get(metaWallId) : undefined) ?? updatedWallsMap.get(rawWallId);
+        // Never re-inject synthesized parapet/mumty or split open-portal sub-segments as extra 2D walls
+        if (
+          !existingWall &&
+          (wn.metadata?.isSynthesized === true ||
+            wn.id.includes('_parapet_') ||
+            wn.id.includes('_mumty_') ||
+            /_seg\d+$|_split\d+$/i.test(wn.id))
+        ) {
+          continue;
+        }
 
         const startX = Math.round((wn.start?.[0] ?? 0) * 1000);
         const startY = Math.round((wn.start?.[1] ?? 0) * 1000);
@@ -326,6 +336,23 @@ export function pascalToCanonicalPatch(
         const metaRoomId = typeof zn.metadata?.canonicalRoomId === 'string' ? zn.metadata.canonicalRoomId : undefined;
         const rawRoomId = fromPascalId(zn.id, 'zone');
         const existingRoom = (metaRoomId ? updatedRoomsMap.get(metaRoomId) : undefined) ?? updatedRoomsMap.get(rawRoomId);
+        // Never inject @pascal-app/editor's auto-detected closed-loop mega zones (e.g. "Room 1" spanning existing rooms)
+        if (!existingRoom && !metaRoomId) {
+          const zName = String(zn.name || zn.label || '');
+          const pts = Array.isArray(zn.polygon)
+            ? zn.polygon.map((p: [number, number]) => ({ x: Math.round(p[0] * 1000), y: Math.round(p[1] * 1000) }))
+            : [];
+          const zx1 = pts.length ? Math.min(...pts.map((p: any) => p.x)) : 0;
+          const zx2 = pts.length ? Math.max(...pts.map((p: any) => p.x)) : 0;
+          const zy1 = pts.length ? Math.min(...pts.map((p: any) => p.y)) : 0;
+          const zy2 = pts.length ? Math.max(...pts.map((p: any) => p.y)) : 0;
+          const overlapsExistingCount = Array.from(updatedRoomsMap.values()).filter(
+            (er) => er.x < zx2 - 150 && er.x + er.width > zx1 + 150 && er.y < zy2 - 150 && er.y + er.height > zy1 + 150,
+          ).length;
+          if (/^Room\s+\d+$/i.test(zName) || overlapsExistingCount >= 2) {
+            continue;
+          }
+        }
 
         let points = existingRoom?.boundary?.points || [];
         if (Array.isArray(zn.polygon) && zn.polygon.length >= 3) {
@@ -342,8 +369,8 @@ export function pascalToCanonicalPatch(
         const minY = ys.length ? Math.min(...ys) : (existingRoom?.y ?? 0);
         const maxY = ys.length ? Math.max(...ys) : (existingRoom?.y ?? 0) + (existingRoom?.height ?? 3000);
 
-        const width = Math.max(1000, maxX - minX);
-        const height = Math.max(1000, maxY - minY);
+        const width = Math.max(300, maxX - minX);
+        const height = Math.max(300, maxY - minY);
         const area = Math.round((zn.area ? zn.area * 1_000_000 : width * height));
 
         const roomId = existingRoom?.id || rawRoomId;

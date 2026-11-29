@@ -384,6 +384,7 @@ export function StructuralAnalysisWorkspace({
                 onChange={e => setConcreteGrade(e.currentTarget.value)}
                 className="mt-1 w-full rounded-lg border border-[#E2DDD5] bg-[#FAF9F5] p-2 text-sm text-[#181D23]"
               >
+                <option value="M20">M20</option>
                 <option value="M25">M25</option>
                 <option value="M30">M30</option>
                 <option value="M35">M35</option>

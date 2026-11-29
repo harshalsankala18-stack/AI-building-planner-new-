@@ -299,6 +299,12 @@ export function cleanRoomDisplayName(name: string): string {
   return clean || name;
 }
 
+function isPassageLikeRoom(room?: Floor['rooms'][number]): boolean {
+  if (!room) return false;
+  if (room.type === RoomType.Corridor) return true;
+  return /\b(passage|corridor|private\s*suite\s*access)\b/i.test(room.name ?? room.id);
+}
+
 function renderRooms(
   floor: Floor,
   transform: ViewTransform,
@@ -308,6 +314,29 @@ function renderRooms(
   _withFurniture = false,
 ): string {
   const elements: string[] = [];
+
+  // Collapse duplicate/overlapping unit passage labels within 2m into a single clean "PASSAGE" label
+  const suppressedPassageIds = new Set<string>();
+  const primaryPassageIds = new Set<string>();
+  if (labelsOnly) {
+    const unitPassages = floor.rooms
+      .filter(r => r.unitId && isPassageLikeRoom(r))
+      .sort((a, b) => b.width * b.height - a.width * a.height);
+    const keptPassages: Floor['rooms'][number][] = [];
+    for (const p of unitPassages) {
+      const pcx = p.x + p.width / 2;
+      const pcy = p.y + p.height / 2;
+      const nearKept = keptPassages.some(
+        k => k.unitId === p.unitId && Math.hypot(k.x + k.width / 2 - pcx, k.y + k.height / 2 - pcy) <= 2200,
+      );
+      if (nearKept) {
+        suppressedPassageIds.add(p.id);
+      } else {
+        keptPassages.push(p);
+        primaryPassageIds.add(p.id);
+      }
+    }
+  }
 
   for (const room of floor.rooms) {
     if (room.tags?.includes('recess:perimeter')) continue;
@@ -410,7 +439,7 @@ function renderRooms(
       }
     }
 
-    if (labelsOnly && (showLabels || showAreas)) {
+    if (labelsOnly && (showLabels || showAreas) && !suppressedPassageIds.has(room.id)) {
       const annotation = roomAnnotation(room);
       const isBalconyOrUtility = room.type === RoomType.Balcony || room.type === RoomType.Utility;
       let labelCenter = isBalconyOrUtility
@@ -449,12 +478,14 @@ function renderRooms(
       }
       const cleanRawName = room.name.replace(/^Flat\s+0?\d+\s+/i, '').trim().toUpperCase();
       const conciseName =
-        isBalconyOrUtility
-          ? cleanRawName
-              .replace(/^MASTER\s+BEDROOM\s+BALCONY$/i, 'MASTER BALCONY')
-              .replace(/^BEDROOM\s+0?(\d+)\s+BALCONY$/i, 'BALCONY $1')
-              .replace(/^KITCHEN\s+UTILITY\s+BALCONY$/i, 'UTILITY BALCONY')
-          : cleanRawName;
+        primaryPassageIds.has(room.id)
+          ? 'PASSAGE'
+          : isBalconyOrUtility
+            ? cleanRawName
+                .replace(/^MASTER\s+BEDROOM\s+BALCONY$/i, 'MASTER BALCONY')
+                .replace(/^BEDROOM\s+0?(\d+)\s+BALCONY$/i, 'BALCONY $1')
+                .replace(/^KITCHEN\s+UTILITY\s+BALCONY$/i, 'UTILITY BALCONY')
+            : cleanRawName;
       const displayName =
         room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID'
           ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? conciseName : 'O.T.S.')
@@ -552,8 +583,16 @@ function renderRooms(
 
 function renderWalls(floor: Floor, transform: ViewTransform): string {
   const elements: string[] = [];
+  const roomMap = new Map(floor.rooms.map(r => [r.id, r]));
 
   for (const wall of floor.walls.filter(isPhysicalBoundary)) {
+    // Merge contiguous passage-to-passage transitions seamlessly without partition walls
+    if (
+      wall.roomIds.length >= 2 &&
+      wall.roomIds.every(rid => isPassageLikeRoom(roomMap.get(rid)))
+    ) {
+      continue;
+    }
     const start = worldToScreen(wall.startPoint, transform);
     if (wall.boundaryRole === 'PARAPET' || wall.boundaryRole === 'GUARDRAIL') {
       const end = worldToScreen(wall.endPoint, transform);
@@ -671,9 +710,19 @@ function getWindowTag(win: Window): string {
 
 function renderDoors(floor: Floor, transform: ViewTransform): string {
   const elements: string[] = [];
+  const roomMap = new Map(floor.rooms.map(r => [r.id, r]));
+  const seenDoorPositionsByWall = new Map<string, number[]>();
 
   for (const door of floor.doors) {
     if (floor.walls.find(w => w.id === door.wallId)?.boundaryRole === 'OPEN_BOUNDARY') continue;
+    if (
+      Array.isArray(door.connectsRooms) &&
+      door.connectsRooms.length >= 2 &&
+      isPassageLikeRoom(roomMap.get(door.connectsRooms[0])) &&
+      isPassageLikeRoom(roomMap.get(door.connectsRooms[1]))
+    ) {
+      continue;
+    }
     let wall = floor.walls.find(w => w.id === door.wallId);
     let frame = wall ? wallFrame(wall) : undefined;
     let interval = wall ? openingInterval(wall, door.position, door.width) : undefined;
@@ -704,6 +753,13 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
       elements.push(`<g data-entity-type="door" data-entity-id="${door.id}" data-invalid-host="true"><circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="3" fill="#0066cc" opacity="0.6"/><title>Opening ${door.id} (${door.width}mm)</title></g>`);
       continue;
     }
+    const centerInterval = (interval[0] + interval[1]) / 2;
+    const prevOnWall = seenDoorPositionsByWall.get(wall.id) ?? [];
+    if (prevOnWall.some(prevT => Math.abs(prevT - centerInterval) < 950)) {
+      continue;
+    }
+    prevOnWall.push(centerInterval);
+    seenDoorPositionsByWall.set(wall.id, prevOnWall);
     const tr = openingTransform(wall, door.position, door.width, transform);
     const swingSign = door.swingDirection === SwingDirection.Outward ? -1 : 1;
     const halfW = scaledWidth / 2;

@@ -532,8 +532,40 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       return null;
     };
 
-    // Doors
+    const floorRoomMap = new Map<string, (typeof floor.rooms)[number]>(floor.rooms.map(r => [r.id, r]));
+    const isPassageRoomNode = (roomId?: string) => {
+      const r = roomId ? floorRoomMap.get(roomId) : undefined;
+      if (!r) return false;
+      return r.type === RoomType.Corridor || /\b(passage|corridor|lobby|common_circulation|private\s*suite\s*access)\b/i.test(r.name ?? r.id);
+    };
+    const isOpenCircNode = (roomId?: string) => {
+      const r = roomId ? floorRoomMap.get(roomId) : undefined;
+      if (!r) return false;
+      return (
+        r.type === RoomType.Corridor ||
+        r.type === RoomType.Foyer ||
+        r.type === RoomType.Dining ||
+        r.type === RoomType.Living ||
+        /\b(passage|corridor|foyer|dining|living|lobby|common_circulation|private\s*suite\s*access)\b/i.test(r.name ?? r.id)
+      );
+    };
+    const placedDoorOffsetsByWall = new Map<string, number[]>();
+
+    // Doors (NEVER emit 3D solid swinging DoorNodes for open passages or duplicate same-wall doors < 0.95m)
     for (const door of floor.doors) {
+      const isExplicitOpenPassage =
+        door.type === DoorType.OpenPassage ||
+        String(door.type) === 'open_passage' ||
+        door.category === 'cased_archway';
+      const connectsPassagePair =
+        Array.isArray(door.connectsRooms) &&
+        door.connectsRooms.length >= 2 &&
+        (isPassageRoomNode(door.connectsRooms[0]) && isPassageRoomNode(door.connectsRooms[1]) ||
+          (isOpenCircNode(door.connectsRooms[0]) && isOpenCircNode(door.connectsRooms[1])));
+      if (isExplicitOpenPassage || connectsPassagePair) {
+        continue;
+      }
+
       const matched = findHostWallForOpening(door.wallId, door.position);
 
       if (matched) {
@@ -556,6 +588,13 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         const doorHeightM = safeNum(door.height, 2100) / 1000;
         const clampedS = wallLen > 0 ? Math.max(0.1, Math.min(Math.max(0.1, wallLen - doorWidthM - 0.1), s)) : 0;
         const centerS = clampedS + doorWidthM / 2;
+
+        const existingOnWall = placedDoorOffsetsByWall.get(pascalWallId) ?? [];
+        if (existingOnWall.some(prevS => Math.abs(prevS - centerS) < 0.95)) {
+          continue;
+        }
+        existingOnWall.push(centerS);
+        placedDoorOffsetsByWall.set(pascalWallId, existingOnWall);
 
         let pascalDoorType: 'hinged' | 'double' | 'sliding' | 'pocket' | 'french' = 'hinged';
         let slidingStyle: 'patio' | 'bypass' | undefined = undefined;

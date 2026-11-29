@@ -257,7 +257,7 @@ try {
   await context.close().catch(() => {});
   await browser.close().catch(() => {});
   await check('3. Wizard /projects/new -> /projects/:id + Structural Analysis 200 OK, 7 KPIs, Heatmap & PDF', async () => {
-    const browser3 = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    const browser3 = await chromium.launch({ headless: true });
     const ctx3 = await browser3.newContext({
       baseURL: base,
       viewport: { width: 1600, height: 1000 },
@@ -332,6 +332,9 @@ try {
       await structPage.waitForFunction(() => Boolean(document.querySelector('p.text-emerald-800')), undefined, { timeout: 25_000 });
       assert.equal(optimizeStatus, 200, 'Expected HTTP 200 on /structural/optimize');
 
+      // Capture screenshot cleanly before blob: download triggers Chromium download shelf
+      await structPage.screenshot({ path: shotPath('04-structural-workbench-live-kpis-heatmap.png'), timeout: 60_000 });
+
       const downloadPromise = structPage.waitForEvent('download', { timeout: 30_000 });
       await structPage.getByRole('button', { name: 'Download Structural PDF' }).click({ force: true, noWaitAfter: true });
       const download = await downloadPromise;
@@ -342,12 +345,6 @@ try {
       console.log('STRUCTURAL PDF BYTES:', pdfBuf.length);
       assert.equal(pdfBuf.subarray(0, 5).toString(), '%PDF-');
       assert.ok(pdfBuf.length > 15_000, `Expected PDF > 15 KB, got ${pdfBuf.length}`);
-
-      // Pause/hide any background iframe so screenshot compositor finishes immediately
-      await structPage.evaluate(() => {
-        document.querySelectorAll('iframe').forEach((f) => { f.style.display = 'none'; });
-      });
-      await structPage.screenshot({ path: shotPath('04-structural-workbench-live-kpis-heatmap.png'), animations: 'disabled', timeout: 30_000 });
     } finally {
       await browser3.close().catch(() => {});
     }

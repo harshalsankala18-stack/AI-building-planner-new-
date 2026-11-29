@@ -392,16 +392,16 @@ export const App: React.FC = () => {
               useScene.getState().setReadOnly(message.readOnly);
             }
 
-            // Stage G: Bright daylight + keep Pascal viewer wallMode='up' so WallCutout NEVER hides interior walls
+            // Stage L: Warm balanced architectural daylight + crisp exposure (no washed-out glare)
             try {
               useViewer.getState().setProjectPresentation({
                 lighting: {
-                  ambient: { color: '#ffffff', intensity: 0.85 },
-                  hemi: { sky: '#ffffff', ground: '#e0e0e0', intensity: 0.75 },
+                  ambient: { color: '#FFFDF8', intensity: 0.52 },
+                  hemi: { sky: '#D8E8FA', ground: '#5C6F52', intensity: 0.55 },
                 },
-                exposure: 1.15,
+                exposure: 1.0,
               } as any);
-              useViewer.setState({ hideLevelsAboveSelection: false } as any);
+              useViewer.setState({ hideLevelsAboveSelection: false, showZones: false } as any);
               useViewer.getState().setWallMode('up');
               if (culled.activeLevelId) {
                 useViewer.getState().setSelection({ levelId: culled.activeLevelId });
@@ -931,6 +931,19 @@ export const App: React.FC = () => {
       }
     });
 
+    // Sync Zone-tool active flag so floating zone pins show ONLY in Pascal's Zone-editing tool
+    const syncZoneToolFlag = () => {
+      try {
+        const ed = useEditor.getState() as any;
+        const isZoneTool = ed?.mode === 'build' && ed?.tool === 'zone';
+        document.documentElement.dataset.zoneToolActive = isZoneTool ? 'true' : 'false';
+      } catch {
+        document.documentElement.dataset.zoneToolActive = 'false';
+      }
+    };
+    syncZoneToolFlag();
+    const unsubscribeZoneTool = useEditor.subscribe(syncZoneToolFlag);
+
     return () => {
       mounted = false;
       window.removeEventListener('message', handleMessage);
@@ -938,6 +951,7 @@ export const App: React.FC = () => {
       window.removeEventListener('keydown', onUserInteraction, { capture: true });
       unsubscribeDirty();
       unsubscribeSelection();
+      unsubscribeZoneTool();
       if (mutationDebounceTimerRef.current) {
         clearTimeout(mutationDebounceTimerRef.current);
       }

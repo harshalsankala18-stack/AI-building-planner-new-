@@ -9,10 +9,31 @@ let cachedGrassMaps: {
   roughnessMap: THREE.CanvasTexture;
 } | null = null;
 
+function tileableValueNoise(x: number, y: number, period: number, seedOffset: number): number {
+  const hash = (ix: number, iy: number) => {
+    const wx = ((ix % period) + period) % period;
+    const wy = ((iy % period) + period) % period;
+    const h = Math.sin(wx * 127.1 + wy * 311.7 + seedOffset * 74.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const gx = x * period;
+  const gy = y * period;
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const fx = gx - x0;
+  const fy = gy - y0;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const n00 = hash(x0, y0);
+  const n10 = hash(x0 + 1, y0);
+  const n01 = hash(x0, y0 + 1);
+  const n11 = hash(x0 + 1, y0 + 1);
+  return (n00 * (1 - u) + n10 * u) * (1 - v) + (n01 * (1 - u) + n11 * u) * v;
+}
+
 /**
- * Procedurally generates a cached PBR Grass texture (512x512 tiled)
- * with multi-tone emerald/meadow turf variations and subtle mowing bands.
- * 100% offline, zero network requests.
+ * Procedurally generates a cached PBR Grass texture (512x512 seamless tiled)
+ * using smooth multi-scale organic value noise (zero horizontal stripes).
  */
 function createProceduralGrassTexture(): {
   colorMap: THREE.CanvasTexture;
@@ -20,74 +41,61 @@ function createProceduralGrassTexture(): {
 } {
   if (cachedGrassMaps) return cachedGrassMaps;
 
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-
-  // 1. Base vibrant meadow green
-  ctx.fillStyle = '#2e7d32';
-  ctx.fillRect(0, 0, size, size);
-
-  // 2. Large organic sunlight & shade patches
-  const gradient = ctx.createRadialGradient(size * 0.35, size * 0.35, 30, size * 0.5, size * 0.5, size * 0.7);
-  gradient.addColorStop(0, 'rgba(76, 175, 80, 0.42)');
-  gradient.addColorStop(0.5, 'rgba(56, 142, 60, 0.25)');
-  gradient.addColorStop(1, 'rgba(27, 94, 32, 0.38)');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, size, size);
-
-  // 3. Subtle architectural lawn striping
-  const stripeWidth = 32;
-  for (let x = 0; x < size; x += stripeWidth * 2) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fillRect(x, 0, stripeWidth, size);
-  }
-
-  // 4. Fine noise & grass blade speckles
-  const imgData = ctx.getImageData(0, 0, size, size);
+  const imgData = ctx.createImageData(size, size);
   const data = imgData.data;
-  let seed = 42;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    return seed / 4294967296;
-  };
 
-  for (let i = 0; i < data.length; i += 4) {
-    const n = (rnd() - 0.5) * 26;
-    data[i] = Math.max(10, Math.min(255, data[i]! + n * 0.7));
-    data[i + 1] = Math.max(40, Math.min(255, data[i + 1]! + n * 1.25));
-    data[i + 2] = Math.max(10, Math.min(255, data[i + 2]! + n * 0.5));
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      // Seamless 3-octave organic meadow value noise (zero linear mowing bands)
+      const nLow = tileableValueNoise(u, v, 4, 1);
+      const nMid = tileableValueNoise(u, v, 10, 2);
+      const nFine = tileableValueNoise(u, v, 24, 3);
+      const blend = nLow * 0.52 + nMid * 0.33 + nFine * 0.15;
+      const idx = (py * size + px) * 4;
+      // Rich natural meadow green palette (#2E6B30 -> #4D8F44 -> #61A151)
+      data[idx] = Math.round(44 + blend * 44);
+      data[idx + 1] = Math.round(104 + blend * 56);
+      data[idx + 2] = Math.round(44 + blend * 36);
+      data[idx + 3] = 255;
+    }
   }
   ctx.putImageData(imgData, 0, 0);
 
   const colorMap = new THREE.CanvasTexture(canvas);
   colorMap.wrapS = THREE.RepeatWrapping;
   colorMap.wrapT = THREE.RepeatWrapping;
-  colorMap.repeat.set(32, 32);
+  colorMap.repeat.set(28, 28);
   colorMap.colorSpace = THREE.SRGBColorSpace;
 
-  const roughSize = 256;
+  const roughSize = 128;
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = roughSize;
   roughCanvas.height = roughSize;
   const rCtx = roughCanvas.getContext('2d')!;
-  rCtx.fillStyle = '#dcdcdc';
-  rCtx.fillRect(0, 0, roughSize, roughSize);
-  const rImg = rCtx.getImageData(0, 0, roughSize, roughSize);
-  for (let i = 0; i < rImg.data.length; i += 4) {
-    const val = 212 + Math.floor(rnd() * 30);
-    rImg.data[i] = val;
-    rImg.data[i + 1] = val;
-    rImg.data[i + 2] = val;
+  const rImg = rCtx.createImageData(roughSize, roughSize);
+  for (let py = 0; py < roughSize; py++) {
+    for (let px = 0; px < roughSize; px++) {
+      const val = Math.round(212 + tileableValueNoise(px / roughSize, py / roughSize, 12, 7) * 32);
+      const idx = (py * roughSize + px) * 4;
+      rImg.data[idx] = val;
+      rImg.data[idx + 1] = val;
+      rImg.data[idx + 2] = val;
+      rImg.data[idx + 3] = 255;
+    }
   }
   rCtx.putImageData(rImg, 0, 0);
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(32, 32);
+  roughnessMap.repeat.set(28, 28);
 
   cachedGrassMaps = { colorMap, roughnessMap };
   return cachedGrassMaps;
@@ -219,7 +227,7 @@ export const RoomFloorPlates: React.FC = () => {
         type.includes('puja') ||
         type.includes('mandir')
       ) {
-        color = '#D8C3A5'; // Warm oak wood finish
+        color = '#C8A97E'; // Warm oak wood finish
         roughness = 0.65;
       } else if (
         type.includes('bath') ||
@@ -230,7 +238,7 @@ export const RoomFloorPlates: React.FC = () => {
         type.includes('wash') ||
         type.includes('store')
       ) {
-        color = '#E2E6EA'; // Ceramic tile finish
+        color = '#D2DCE3'; // Light-grey ceramic tile finish
         roughness = 0.35;
       } else if (
         type.includes('foyer') ||
@@ -240,7 +248,7 @@ export const RoomFloorPlates: React.FC = () => {
         type.includes('lobby') ||
         type.includes('passage')
       ) {
-        color = '#E8E2D8'; // Travertine stone finish
+        color = '#DDD5C7'; // Travertine stone finish
         roughness = 0.55;
       } else if (
         type.includes('balcony') ||
@@ -405,7 +413,7 @@ const ArchitecturalCapsAndFascia: React.FC = () => {
           raycast={() => null}
         >
           <boxGeometry args={[c.len, 0.022, c.thick]} />
-          <meshStandardMaterial color="#2F353D" roughness={0.68} metalness={0.08} />
+          <meshStandardMaterial color="#2E343C" roughness={0.72} metalness={0.08} />
         </mesh>
       ))}
       {slabBands.map((b) => (
@@ -511,7 +519,11 @@ export const ArchitecturalEnvironment: React.FC = () => {
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = THREE.PCFSoftShadowMap;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.15;
+    gl.toneMappingExposure = 1.0;
+    const settleExposure = window.setTimeout(() => {
+      gl.toneMapping = THREE.ACESFilmicToneMapping;
+      gl.toneMappingExposure = 1.0;
+    }, 800);
 
     if (camera instanceof THREE.PerspectiveCamera) {
       if (camera.far < 850) {
@@ -525,6 +537,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
     scene.fog = fog;
 
     return () => {
+      window.clearTimeout(settleExposure);
       scene.fog = null;
     };
   }, [gl, scene, camera]);
@@ -698,15 +711,15 @@ export const ArchitecturalEnvironment: React.FC = () => {
       {/* Suppress Pascal's default horizon fill plane & expand orbit range cleanly */}
       <SceneGroundReplacement />
 
-      {/* 1. Atmospheric Sky & Sun Lighting */}
+      {/* 1. Atmospheric Sky & Warm Daylight Lighting (Balanced Exposure, Zero White Washout) */}
       <hemisphereLight
-        color="#dceeff"
-        groundColor="#4a6b3e"
-        intensity={0.85}
+        color="#D8E8FA"
+        groundColor="#5C6F52"
+        intensity={0.55}
         position={[0, 50, 0]}
       />
       <directionalLight
-        color="#fff8ec"
+        color="#FFF6E8"
         intensity={1.35}
         position={[bounds.centerX + 45, 75, bounds.centerZ + 55]}
         castShadow

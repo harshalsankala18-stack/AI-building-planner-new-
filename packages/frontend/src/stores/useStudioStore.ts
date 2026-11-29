@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
-import { composeArchitecturalBrief } from '../services/architectural-brief';
+import { composeArchitecturalBriefFromWizard } from '../services/architectural-brief';
 import type { ProjectSetupWizardData } from '../components/argon/ProjectSetupWizard';
 
 export type ArgonWorkspaceId =
@@ -35,6 +35,8 @@ export interface WizardState {
   staggeredBalconies: boolean;
   aiPrompt: string;
   aiPromptEdited?: boolean;
+  aiPromptCustomNote?: string;
+  selectedClauses?: string[];
   referenceSketchName?: string;
   referenceImage?: { name: string; mimeType: string; dataUrl: string };
 }
@@ -83,32 +85,76 @@ const DEFAULT_WIZARD_STATE: WizardState = {
 const STORAGE_KEY = 'argon_studio_store_wizard_v1';
 
 function loadPersistedWizard(): WizardState {
-  if (typeof window === 'undefined') return DEFAULT_WIZARD_STATE;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_WIZARD_STATE;
-    const parsed = JSON.parse(raw);
+  if (typeof window === 'undefined') {
     return {
       ...DEFAULT_WIZARD_STATE,
+      aiPrompt: composeArchitecturalBriefFromWizard(DEFAULT_WIZARD_STATE),
+      aiPromptEdited: false,
+      aiPromptCustomNote: '',
+      selectedClauses: [],
+    };
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_WIZARD_STATE,
+        aiPrompt: composeArchitecturalBriefFromWizard(DEFAULT_WIZARD_STATE),
+        aiPromptEdited: false,
+        aiPromptCustomNote: '',
+        selectedClauses: [],
+      };
+    }
+    const parsed = JSON.parse(raw);
+    const merged: WizardState = {
+      ...DEFAULT_WIZARD_STATE,
       ...parsed,
-      aiPromptEdited: parsed.aiPromptEdited ?? (typeof parsed.aiPrompt === 'string' && parsed.aiPrompt !== DEFAULT_WIZARD_STATE.aiPrompt),
+      // Never persist an old project's prompt across fresh sessions
+      aiPromptEdited: false,
+      aiPromptCustomNote: '',
+      selectedClauses: Array.isArray(parsed.selectedClauses) ? parsed.selectedClauses : [],
       bhkCounts: { ...DEFAULT_WIZARD_STATE.bhkCounts, ...(parsed.bhkCounts ?? {}) },
       bhkCarpetAreas: { ...DEFAULT_WIZARD_STATE.bhkCarpetAreas, ...(parsed.bhkCarpetAreas ?? {}) },
     };
+    return {
+      ...merged,
+      aiPrompt: composeArchitecturalBriefFromWizard(merged),
+    };
   } catch {
-    return DEFAULT_WIZARD_STATE;
+    return {
+      ...DEFAULT_WIZARD_STATE,
+      aiPrompt: composeArchitecturalBriefFromWizard(DEFAULT_WIZARD_STATE),
+      aiPromptEdited: false,
+      aiPromptCustomNote: '',
+      selectedClauses: [],
+    };
   }
 }
 
 function savePersistedWizard(wizard: WizardState) {
   if (typeof window === 'undefined') return;
   try {
-    // Avoid saving large base64 image strings into localStorage
-    const toSave = { ...wizard, referenceImage: undefined };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+    // Avoid saving large base64 image strings or stale project prompts into localStorage
+    const { referenceImage: _img, aiPrompt: _prompt, aiPromptEdited: _edited, aiPromptCustomNote: _note, ...rest } = wizard;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
   } catch {
     // quota exceeded or disabled
   }
+}
+
+function syncWizardPrompt(nextWizard: WizardState): WizardState {
+  const baseBrief = composeArchitecturalBriefFromWizard(nextWizard);
+  const customNote = nextWizard.aiPromptCustomNote?.trim();
+  if (nextWizard.aiPromptEdited && customNote) {
+    return {
+      ...nextWizard,
+      aiPrompt: `${baseBrief}\n\nCustom Design Notes:\n${customNote}`,
+    };
+  }
+  return {
+    ...nextWizard,
+    aiPrompt: baseBrief,
+  };
 }
 
 // ─── Module-level Reactive Store ──────────────────────────────────────────────
@@ -138,9 +184,7 @@ export const studioStoreActions = {
       storeState = {
         ...storeState,
         currentStep: step,
-        wizard: step === 4 && !wizard.aiPromptEdited
-          ? { ...wizard, aiPrompt: composeArchitecturalBrief(wizard), aiPromptEdited: false }
-          : wizard,
+        wizard: step === 4 ? syncWizardPrompt(wizard) : wizard,
       };
       emitChange();
     }
@@ -160,27 +204,65 @@ export const studioStoreActions = {
   },
 
   updateWizard(patch: Partial<WizardState>) {
+    const merged: WizardState = {
+      ...storeState.wizard,
+      ...patch,
+    };
+    let nextWizard: WizardState;
+    if (patch.aiPrompt !== undefined && patch.aiPromptEdited === undefined) {
+      const baseBrief = composeArchitecturalBriefFromWizard(merged);
+      const marker = '\n\nCustom Design Notes:\n';
+      const idx = patch.aiPrompt.indexOf(marker);
+      const derivedCustom = idx !== -1
+        ? patch.aiPrompt.slice(idx + marker.length).trim()
+        : patch.aiPrompt.startsWith(baseBrief)
+          ? patch.aiPrompt.slice(baseBrief.length).trim()
+          : patch.aiPrompt.trim();
+      nextWizard = {
+        ...merged,
+        aiPromptEdited: derivedCustom.length > 0 && patch.aiPrompt.trim() !== baseBrief.trim(),
+        aiPromptCustomNote: derivedCustom,
+      };
+    } else if (patch.aiPrompt === undefined) {
+      nextWizard = syncWizardPrompt(merged);
+    } else {
+      nextWizard = merged;
+    }
     storeState = {
       ...storeState,
-      wizard: {
-        ...storeState.wizard,
-        ...patch,
-        aiPromptEdited: patch.aiPrompt === undefined ? storeState.wizard.aiPromptEdited : true,
-      },
+      wizard: nextWizard,
     };
+    emitChange();
+  },
+
+  syncPromptFromSteps() {
+    const nextWizard: WizardState = {
+      ...storeState.wizard,
+      aiPromptEdited: false,
+      aiPromptCustomNote: '',
+      aiPrompt: composeArchitecturalBriefFromWizard(storeState.wizard),
+    };
+    storeState = { ...storeState, wizard: nextWizard };
     emitChange();
   },
 
   applyEnhancedBrief(source: WizardState, brief: string): boolean {
     if (storeState.currentStep !== 4 || storeState.wizard !== source) return false;
-    studioStoreActions.updateWizard({ aiPrompt: brief });
+    storeState = {
+      ...storeState,
+      wizard: {
+        ...storeState.wizard,
+        aiPrompt: brief,
+      },
+    };
+    emitChange();
     return true;
   },
 
   setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4) {
     storeState = {
       ...storeState,
-      wizard: { ...storeState.wizard, flatsPerFloor },
+      wizard: syncWizardPrompt({ ...storeState.wizard, flatsPerFloor }),
     };
     emitChange();
   },
@@ -190,13 +272,13 @@ export const studioStoreActions = {
     const nextVal = Math.max(0, isDelta ? current + deltaOrValue : deltaOrValue);
     storeState = {
       ...storeState,
-      wizard: {
+      wizard: syncWizardPrompt({
         ...storeState.wizard,
         bhkCounts: {
           ...storeState.wizard.bhkCounts,
           [type]: nextVal,
         },
-      },
+      }),
     };
     emitChange();
   },
@@ -204,13 +286,13 @@ export const studioStoreActions = {
   setBhkCarpetArea(type: BhkType, sqFt: number) {
     storeState = {
       ...storeState,
-      wizard: {
+      wizard: syncWizardPrompt({
         ...storeState.wizard,
         bhkCarpetAreas: {
           ...storeState.wizard.bhkCarpetAreas,
           [type]: Math.max(100, sqFt),
         },
-      },
+      }),
     };
     emitChange();
   },
@@ -241,7 +323,13 @@ export const studioStoreActions = {
     storeState = {
       ...storeState,
       currentStep: 1,
-      wizard: DEFAULT_WIZARD_STATE,
+      wizard: {
+        ...DEFAULT_WIZARD_STATE,
+        aiPrompt: composeArchitecturalBriefFromWizard(DEFAULT_WIZARD_STATE),
+        aiPromptEdited: false,
+        aiPromptCustomNote: '',
+        selectedClauses: [],
+      },
       generationError: null,
       generationProgress: null,
     };

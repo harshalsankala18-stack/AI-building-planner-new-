@@ -16,3 +16,12 @@ body,
   overflow: hidden;
   background-color: #0f172a;
 }
+
+/* Stage L: Hide floating blue zone-pin clutter dots across Orbit / Edit / Walkthrough modes unless explicitly in Zone tool */
+html:not([data-zone-tool-active="true"]) .label-pin,
+html:not([data-zone-tool-active="true"]) [data-room-label][data-room-label-view="3d"],
+html:not([data-zone-tool-active="true"]) [data-room-label][data-room-label-tier="dot"] {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

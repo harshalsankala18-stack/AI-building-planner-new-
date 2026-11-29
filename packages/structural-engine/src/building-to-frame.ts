@@ -3,7 +3,7 @@ import type { FrameElement, FrameModel, FrameNode, Vector6 } from './ts-fea-solv
 
 export type DesignCodeId = 'IS_456_1893' | 'ACI_318' | 'EUROCODE_2';
 export type SeismicZone = 'II' | 'III' | 'IV' | 'V';
-export type ConcreteGrade = 'M25' | 'M30' | 'M35';
+export type ConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35';
 export type SteelGrade = 'Fe415' | 'Fe500' | 'Fe550';
 
 export interface BuildingToFrameOptions {
@@ -102,6 +102,7 @@ export function normalizeSeismicZone(raw?: string): SeismicZone {
 
 export function normalizeConcreteGrade(raw?: string): ConcreteGrade {
   const s = (raw ?? '').toUpperCase().trim();
+  if (s === 'M20') return 'M20';
   if (s === 'M25') return 'M25';
   if (s === 'M35') return 'M35';
   return 'M30';
@@ -114,7 +115,7 @@ export function normalizeSteelGrade(raw?: string): SteelGrade {
   return 'Fe500';
 }
 
-const CONCRETE_FCK: Record<ConcreteGrade, number> = { M25: 25, M30: 30, M35: 35 };
+const CONCRETE_FCK: Record<ConcreteGrade, number> = { M20: 20, M25: 25, M30: 30, M35: 35 };
 const STEEL_FY: Record<SteelGrade, number> = { Fe415: 415, Fe500: 500, Fe550: 550 };
 const SEISMIC_ZONE_Z: Record<SeismicZone, number> = { II: 0.10, III: 0.16, IV: 0.24, V: 0.36 };
 
@@ -147,6 +148,22 @@ interface GridColumnPoint {
   depthMm: number;
 }
 
+function consolidateStructuralAxes(coords: readonly number[], minSpacingMm = 1400): number[] {
+  if (coords.length <= 1) return [...coords];
+  const sorted = [...coords].sort((a, b) => a - b);
+  const out: number[] = [sorted[0]!];
+  for (let i = 1; i < sorted.length; i++) {
+    const c = sorted[i]!;
+    const prev = out[out.length - 1]!;
+    if (c - prev >= minSpacingMm) {
+      out.push(c);
+    } else if (i === sorted.length - 1 && out.length > 1 && c - out[out.length - 2]! >= minSpacingMm) {
+      out[out.length - 1] = c;
+    }
+  }
+  return out;
+}
+
 function extractColumnGrid(
   floors: readonly Floor[],
   bounds: { minX: number; maxX: number; minY: number; maxY: number },
@@ -168,29 +185,34 @@ function extractColumnGrid(
     }
   }
 
-  // Snap & cluster columns within 450 mm so ultra-short degenerate beams are never formed
-  const clustered: GridColumnPoint[] = [];
-  for (const col of rawCols) {
-    const existing = clustered.find(c => Math.hypot(c.x - col.x, c.y - col.y) < 450);
-    if (!existing) {
-      clustered.push({ ...col });
-    } else {
-      existing.widthMm = Math.max(existing.widthMm, col.widthMm);
-      existing.depthMm = Math.max(existing.depthMm, col.depthMm);
+  // Consolidate X & Y gridlines strictly >= 1400 mm apart without ever poking mid-grid holes
+  const rawX = Array.from(new Set(rawCols.map(c => Math.round(c.x / 50) * 50))).sort((a, b) => a - b);
+  const rawY = Array.from(new Set(rawCols.map(c => Math.round(c.y / 50) * 50))).sort((a, b) => a - b);
+  const snapAxis = (v: number, axes: number[]) =>
+    axes.reduce((best, a) => (Math.abs(a - v) < Math.abs(best - v) ? a : best), axes[0] ?? v);
+
+  let clustered: GridColumnPoint[] = [];
+  for (const spacingTol of [1400, 1750, 2100, 2500, 3000, 3500]) {
+    const xAxes = consolidateStructuralAxes(rawX, spacingTol);
+    const yAxes = consolidateStructuralAxes(rawY, spacingTol);
+    clustered = [];
+    for (const col of rawCols) {
+      const sx = xAxes.length > 0 ? snapAxis(col.x, xAxes) : col.x;
+      const sy = yAxes.length > 0 ? snapAxis(col.y, yAxes) : col.y;
+      const existing = clustered.find(c => Math.hypot(c.x - sx, c.y - sy) < Math.min(1350, spacingTol - 50));
+      if (!existing) {
+        clustered.push({ ...col, x: sx, y: sy });
+      } else {
+        existing.widthMm = Math.max(existing.widthMm, col.widthMm);
+        existing.depthMm = Math.max(existing.depthMm, col.depthMm);
+      }
     }
+    if (clustered.length <= maxColsPerLevel) break;
   }
 
   if (clustered.length >= 4) {
-    clustered.sort((a, b) => (Math.abs(a.y - b.y) > 450 ? a.y - b.y : a.x - b.x));
-    if (clustered.length <= maxColsPerLevel) return clustered;
-
-    // Downsample while preserving perimeter/corners and uniform spatial coverage
-    const step = clustered.length / maxColsPerLevel;
-    const reduced: GridColumnPoint[] = [];
-    for (let i = 0; i < maxColsPerLevel; i++) {
-      reduced.push(clustered[Math.min(clustered.length - 1, Math.floor(i * step))]!);
-    }
-    return reduced;
+    clustered.sort((a, b) => (Math.abs(a.y - b.y) > 700 ? a.y - b.y : a.x - b.x));
+    return clustered.slice(0, maxColsPerLevel);
   }
 
   // Fallback for older buildings without columns: derive a practical 3.5m - 5.0m rectangular RCC grid
@@ -219,20 +241,53 @@ function extractColumnGrid(
   return generated;
 }
 
+function pointInPolygon(px: number, py: number, poly: readonly Point[]): boolean {
+  if (poly.length < 3) return true;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]!.x;
+    const yi = poly[i]!.y;
+    const xj = poly[j]!.x;
+    const yj = poly[j]!.y;
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function isVoidRoomForSlab(room: { type?: string; name?: string; id?: string }): boolean {
+  if (room.type === 'service_shaft') return true;
+  return /\b(ots|shaft|duct|void)\b|open[-_\s]*to[-_\s]*sky|light\s*and\s*air|plumbing\s*duct/i.test(
+    `${room.name ?? ''} ${room.id ?? ''}`,
+  );
+}
+
 function computeTributaryAreas(
   cols: readonly GridColumnPoint[],
   bounds: { minX: number; maxX: number; minY: number; maxY: number },
-  totalAreaM2: number,
+  fallbackTotalAreaM2: number,
+  floors: readonly Floor[] = [],
+  boundaryPoly: readonly Point[] = [],
 ): number[] {
   const counts = new Float64Array(cols.length);
-  const samples = 24;
+  const samples = 28;
   const spanX = Math.max(1000, bounds.maxX - bounds.minX);
   const spanY = Math.max(1000, bounds.maxY - bounds.minY);
+  const repFloor = floors.find(f => (f.rooms?.length ?? 0) >= 4) ?? floors[0];
+  const solidRooms = (repFloor?.rooms ?? []).filter(r => !isVoidRoomForSlab(r) && r.width > 0 && r.height > 0);
+  const solidRoomAreaM2 = solidRooms.reduce((sum, r) => sum + (r.width * r.height) / 1_000_000, 0);
+  const totalAreaM2 = solidRoomAreaM2 > 40 ? solidRoomAreaM2 : fallbackTotalAreaM2;
 
+  let activeSamples = 0;
   for (let ix = 0; ix < samples; ix++) {
     const px = bounds.minX + ((ix + 0.5) / samples) * spanX;
     for (let iy = 0; iy < samples; iy++) {
       const py = bounds.minY + ((iy + 0.5) / samples) * spanY;
+      const inSlab = solidRooms.length > 0
+        ? solidRooms.some(r => px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height)
+        : (boundaryPoly.length >= 3 ? pointInPolygon(px, py, boundaryPoly) : true);
+      if (!inSlab) continue;
       let best = 0;
       let bestDist = Infinity;
       for (let c = 0; c < cols.length; c++) {
@@ -243,10 +298,11 @@ function computeTributaryAreas(
         }
       }
       counts[best]! += 1;
+      activeSamples += 1;
     }
   }
-  const totalSamples = samples * samples;
-  return Array.from(counts, count => Math.max(4, (count / totalSamples) * totalAreaM2));
+  const denom = Math.max(1, activeSamples);
+  return Array.from(counts, count => Math.min(42, Math.max(4, (count / denom) * totalAreaM2)));
 }
 
 function buildConnectedBeamPairs(
@@ -257,8 +313,12 @@ function buildConnectedBeamPairs(
   const pairs: Array<[number, number]> = [];
   const addPair = (a: number, b: number) => {
     if (a === b) return;
-    const dist = Math.hypot(cols[a]!.x - cols[b]!.x, cols[a]!.y - cols[b]!.y);
-    if (dist < 400) return;
+    const dx = Math.abs(cols[a]!.x - cols[b]!.x);
+    const dy = Math.abs(cols[a]!.y - cols[b]!.y);
+    const dist = Math.hypot(dx, dy);
+    const isOrtho = dx <= 1250 || dy <= 1250;
+    const maxSpan = isOrtho ? 11500 : 8500;
+    if (dist < 1350 || dist > maxSpan) return; // Zero short stub beams (< 1.35m)
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const key = `${lo}_${hi}`;
@@ -268,11 +328,11 @@ function buildConnectedBeamPairs(
     }
   };
 
-  // Map explicit floor beams if available
+  // Map explicit floor beams if available (only along valid grid spans >= 1350mm)
   if (floor.beams && floor.beams.length > 0) {
     const nearestCol = (pt: Point) => {
       let best = -1;
-      let bestDist = 1500;
+      let bestDist = 1100;
       for (let i = 0; i < cols.length; i++) {
         const d = Math.hypot(cols[i]!.x - pt.x, cols[i]!.y - pt.y);
         if (d < bestDist) {
@@ -285,16 +345,19 @@ function buildConnectedBeamPairs(
     for (const beam of floor.beams) {
       const a = nearestCol(beam.startPoint);
       const b = nearestCol(beam.endPoint);
-      if (a >= 0 && b >= 0 && a !== b) addPair(a, b);
+      if (a >= 0 && b >= 0 && a !== b) {
+        const isOrtho = Math.abs(cols[a]!.x - cols[b]!.x) <= 700 || Math.abs(cols[a]!.y - cols[b]!.y) <= 700;
+        if (isOrtho) addPair(a, b);
+      }
     }
   }
 
-  // Group into horizontal (Y-bands) and vertical (X-bands) frame lines (600mm band tolerance)
+  // Group into horizontal (Y-bands) and vertical (X-bands) frame lines (1200mm consolidated band tolerance)
   const bandCluster = (values: number[]) => {
     const sorted = [...values].sort((a, b) => a - b);
     const bands: number[] = [];
     for (const v of sorted) {
-      if (bands.length === 0 || Math.abs(v - bands[bands.length - 1]!) > 600) {
+      if (bands.length === 0 || Math.abs(v - bands[bands.length - 1]!) > 1200) {
         bands.push(v);
       }
     }
@@ -305,7 +368,7 @@ function buildConnectedBeamPairs(
   for (const yb of yBands) {
     const row = cols
       .map((c, idx) => ({ c, idx }))
-      .filter(item => Math.abs(item.c.y - yb) <= 600)
+      .filter(item => Math.abs(item.c.y - yb) <= 1200)
       .sort((a, b) => a.c.x - b.c.x);
     for (let i = 0; i < row.length - 1; i++) {
       addPair(row[i]!.idx, row[i + 1]!.idx);
@@ -316,7 +379,7 @@ function buildConnectedBeamPairs(
   for (const xb of xBands) {
     const colLine = cols
       .map((c, idx) => ({ c, idx }))
-      .filter(item => Math.abs(item.c.x - xb) <= 600)
+      .filter(item => Math.abs(item.c.x - xb) <= 1200)
       .sort((a, b) => a.c.y - b.c.y);
     for (let i = 0; i < colLine.length - 1; i++) {
       addPair(colLine[i]!.idx, colLine[i + 1]!.idx);
@@ -401,14 +464,14 @@ export function buildingToFrame(
 
   const boundsMm = polygonBounds(firstBoundary);
   const levelCount = sortedFloors.length + 1; // base + stories
-  const maxColsPerLevel = Math.max(4, Math.floor(650 / levelCount));
+  const maxColsPerLevel = Math.max(4, Math.floor(680 / levelCount));
   const cols = extractColumnGrid(sortedFloors, boundsMm, maxColsPerLevel);
 
   const defaultFloorArea = Math.max(
     40,
     polygonAreaM2(firstBoundary) || ((boundsMm.maxX - boundsMm.minX) * (boundsMm.maxY - boundsMm.minY)) / 1_000_000,
   );
-  const tribAreas = computeTributaryAreas(cols, boundsMm, defaultFloorArea);
+  const tribAreas = computeTributaryAreas(cols, boundsMm, defaultFloorArea, sortedFloors, firstBoundary);
 
   const fixedRestraints = [true, true, true, true, true, true] as const;
   const freeRestraints = [false, false, false, false, false, false] as const;
@@ -461,6 +524,7 @@ export function buildingToFrame(
     floorAreaM2: number;
     slabThicknessMm: number;
     nodeWeightsKn: number[];
+    colStiffnesses: number[];
   }> = [];
 
   // Build columns & beams per story
@@ -486,14 +550,25 @@ export function buildingToFrame(
 
     const floorNodeIds: string[] = [];
     const nodeWeightsKn: number[] = [];
+    const colStiffnesses: number[] = [];
+    const avgTrib = tribAreas.reduce((a, b) => a + b, 0) / Math.max(1, tribAreas.length);
 
     for (let c = 0; c < cols.length; c++) {
       const col = cols[c]!;
       const colId = `C${c + 1}_L${l}`;
       const baseWidth = floor.columnWidthMm ?? col.widthMm;
       const baseDepth = floor.columnDepthMm ?? col.depthMm;
-      const defaultW = sortedFloors.length >= 4 && isLowerHalf ? Math.max(350, baseWidth) : Math.max(300, baseWidth);
-      const defaultD = sortedFloors.length >= 4 && isLowerHalf ? Math.max(500, baseDepth) : Math.max(450, baseDepth);
+      const isInteriorHeavy = tribAreas[c]! >= avgTrib * 0.95;
+      const defaultW = floor.columnWidthMm
+        ? baseWidth
+        : sortedFloors.length >= 4
+          ? (isInteriorHeavy ? Math.max(350, baseWidth) : Math.max(300, baseWidth))
+          : Math.max(300, baseWidth);
+      const defaultD = floor.columnDepthMm
+        ? baseDepth
+        : sortedFloors.length >= 4
+          ? (isInteriorHeavy ? Math.max(600, baseDepth) : isLowerHalf ? Math.max(550, baseDepth) : Math.max(500, baseDepth))
+          : (isInteriorHeavy ? Math.max(400, baseDepth) : Math.max(350, baseDepth));
       const override = upsized[colId];
       const widthMm = override ? override.widthMm : defaultW;
       const depthMm = override ? override.depthMm : defaultD;
@@ -502,6 +577,7 @@ export function buildingToFrame(
       const endNodeId = nodeId(l, c);
       const baseNodeId = nodeId(0, c);
       floorNodeIds.push(endNodeId);
+      colStiffnesses.push((widthMm * Math.pow(depthMm, 3) + depthMm * Math.pow(widthMm, 3)) / Math.pow(hMm, 3));
 
       elements.push({
         id: colId,
@@ -555,10 +631,14 @@ export function buildingToFrame(
       const spanM = spanMm / 1000;
       const beamId = `B${b + 1}_L${l}`;
       const override = upsized[beamId];
-      const widthMm = override ? override.widthMm : Math.max(230, floor.beamWidthMm ?? 230);
+      const widthMm = override
+        ? override.widthMm
+        : floor.beamWidthMm ?? (sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
       const depthMm = override
         ? override.depthMm
-        : Math.max(350, floor.beamDepthMm ?? (spanMm >= 5000 ? 500 : spanMm <= 3000 ? 400 : 450));
+        : floor.beamDepthMm ?? (sortedFloors.length >= 4
+          ? (spanMm >= 7500 ? 650 : spanMm >= 4800 ? 550 : 500)
+          : (spanMm >= 7500 ? 550 : spanMm >= 4500 ? 450 : 400));
 
       const startN = nodeId(l, c1);
       const endN = nodeId(l, c2);
@@ -575,10 +655,12 @@ export function buildingToFrame(
       totalElements++;
 
       const beamSelfKnPerM = (widthMm / 1000) * (depthMm / 1000) * 25;
-      const wallMasonryKnPerM = isRoof ? 1.5 : 4.5; // external/partition wall line load allowance
-      const tribStripWidthM = Math.min(2.5, Math.max(1.2, spanM * 0.35));
-      const serviceDlKnPerM = beamSelfKnPerM + wallMasonryKnPerM + dlIntensityKpa * tribStripWidthM * 0.45;
-      const serviceLlKnPerM = llIntensityKpa * tribStripWidthM * 0.45;
+      const wallMasonryKnPerM = isRoof ? 1.2 : 3.5; // lightweight AAC/brick infill wall allowance
+      // Two-way slab tributary triangle/trapezoid equivalent uniform line width (w * L / 3)
+      const tribStripWidthM = Math.min(2.2, Math.max(0.9, spanM * 0.34));
+      const slabDlOnBeamKnPerM = dlIntensityKpa * tribStripWidthM * 0.5;
+      const serviceDlKnPerM = beamSelfKnPerM + wallMasonryKnPerM + slabDlOnBeamKnPerM;
+      const serviceLlKnPerM = llIntensityKpa * tribStripWidthM * 0.5;
       const factoredUdlKnPerM = 1.5 * (serviceDlKnPerM + serviceLlKnPerM);
 
       // Apply beam self-weight + masonry wall load vertically and consistent fixed-end moments at end nodes
@@ -628,6 +710,7 @@ export function buildingToFrame(
       floorAreaM2,
       slabThicknessMm,
       nodeWeightsKn,
+      colStiffnesses,
     });
   }
 
@@ -664,8 +747,12 @@ export function buildingToFrame(
     const wh2 = lvl.seismicWeightKn * Math.pow(lvl.levelElevationMm / 1000, 2);
     const qiKn = wh2Sum > 0 ? baseShearKn * (wh2 / wh2Sum) : baseShearKn / levelMetasDraft.length;
     const totalLvlW = Math.max(1e-6, lvl.seismicWeightKn);
+    const totalStiff = Math.max(1e-6, lvl.colStiffnesses.reduce((a, b) => a + b, 0));
     lvl.nodeIds.forEach((nId, idx) => {
-      const share = lvl.nodeWeightsKn[idx]! / totalLvlW;
+      // Rigid diaphragm seismic shear share weighted 70% by column lateral stiffness (EI/h^3) + 30% tributary weight
+      const wShare = lvl.nodeWeightsKn[idx]! / totalLvlW;
+      const kShare = (lvl.colStiffnesses[idx] ?? 0) / totalStiff;
+      const share = 0.7 * kShare + 0.3 * wShare;
       const fN = qiKn * share * 1000;
       addLoad(eqxLoads, nId, [fN, 0, 0, 0, 0, 0]);
       addLoad(eqyLoads, nId, [0, fN, 0, 0, 0, 0]);
