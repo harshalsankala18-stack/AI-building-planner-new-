@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-The AI Orchestration layer manages all interactions with language models. It provides a unified abstraction over multiple AI providers, enforces safety boundaries, and routes tasks to appropriate models.
+The AI Orchestration layer uses Gemini 4 Hydrogen for language-model interactions and enforces safety boundaries around its output.
 
 ---
 
@@ -33,10 +33,7 @@ AI is NEVER allowed to directly:
 │         │                                     │
 │         ▼                                     │
 │  ┌─────────────────────────────────────────┐  │
-│  │         Provider Abstraction             │  │
-│  │  ┌────────┐ ┌────────┐ ┌────────────┐  │  │
-│  │  │ Gemini │ │ OpenAI │ │   Claude   │  │  │
-│  │  └────────┘ └────────┘ └────────────┘  │  │
+│  │       Gemini 4 Hydrogen Provider         │  │
 │  └─────────────────────────────────────────┘  │
 │                                               │
 │  ┌─────────────────────────────────────────┐  │
@@ -94,68 +91,23 @@ interface TokenUsage {
 
 ---
 
-## 5. Provider Implementations
+## 5. Model Configuration
 
-### 5.1 GeminiProvider
+### Gemini 4 Hydrogen
 
-- Model: gemini-2.0-flash / gemini-2.0-pro
-- Best for: requirement extraction, plan explanation, general reasoning
-- Context window: large
-- Cost: moderate
-
-### 5.2 OpenAIProvider
-
-- Model: gpt-4o / gpt-4o-mini
-- Best for: structured output, JSON mode, precise instructions
-- Context window: 128K
-- Cost: varies by model
-
-### 5.3 ClaudeProvider
-
-- Model: claude-sonnet / claude-haiku
-- Best for: complex reasoning, design critique, nuanced analysis
-- Context window: 200K
-- Cost: varies by model
-
----
-
-## 6. AI Router
-
-The router selects the appropriate provider based on task type, availability, and cost.
+- Model ID: `gemini-4-hydrogen`
+- Provider: Google Gemini API
+- This is the only model configured for the backend. No alternate model fallback is configured.
 
 ```typescript
-interface AIRouter {
-  route(task: AITask): Promise<AIProvider>;
-}
-
-enum AITaskType {
-  REQUIREMENT_EXTRACTION = 'requirement_extraction',
-  PLAN_EXPLANATION = 'plan_explanation',
-  DESIGN_CRITIQUE = 'design_critique',
-  NATURAL_LANGUAGE_EDIT = 'natural_language_edit',
-  ROOM_NAMING = 'room_naming',
-  VASTU_ANALYSIS = 'vastu_analysis',
-  IMAGE_UNDERSTANDING = 'image_understanding',
-  COMPLEX_REASONING = 'complex_reasoning',
-}
+const model = 'gemini-4-hydrogen';
 ```
-
-### Default Routing Table
-
-| Task Type | Primary | Fallback |
-|-----------|---------|----------|
-| Requirement Extraction | Gemini Flash | OpenAI Mini |
-| Plan Explanation | Gemini Flash | Claude Haiku |
-| Design Critique | Claude Sonnet | GPT-4o |
-| NL Edit Parsing | GPT-4o | Gemini Pro |
-| Image Understanding | Gemini Pro | GPT-4o |
-| Complex Reasoning | Claude Sonnet | GPT-4o |
 
 ---
 
-## 7. AI Tasks
+## 6. AI Tasks
 
-### 7.1 Requirement Extraction
+### 6.1 Requirement Extraction
 
 **Input**: Natural-language project description from user.
 **Output**: Structured `UserRequirements` object.
@@ -188,7 +140,7 @@ Output: {
 }
 ```
 
-### 7.2 Natural Language Edit Parsing
+### 6.2 Natural Language Edit Parsing
 
 **Input**: User's edit command + current Building Model summary.
 **Output**: Structured edit operations.

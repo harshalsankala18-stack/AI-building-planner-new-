@@ -1,6 +1,7 @@
 import type { ArchitecturalSpaceRole, ArchitecturalBoundaryRole, ArchitecturalFloorModel } from './architectural-elements';
 import type { RegulatoryContextInput } from './udcpr';
 import type { CanonicalMepSystems } from '../mep/mep-contracts';
+import type { BuildingShape } from './multi-sheet-apartment';
 /**
  * Core Building Model interfaces.
  * The Building Model is the canonical source of truth for all floor plan data.
@@ -170,6 +171,9 @@ export interface Wall {
   readonly roomIds: readonly string[];
   readonly hasOpening: boolean;
   readonly loadBearing: boolean;
+  readonly wallCurve?: 'straight' | 'arc_chord';
+  readonly arcGroupId?: string;
+  readonly curveRadiusMm?: number;
 }
 
 // ─── Door ───────────────────────────────────────────────────────────────────
@@ -197,6 +201,7 @@ export interface Door {
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
+  readonly curveGroupId?: string;
 }
 
 // ─── Window ─────────────────────────────────────────────────────────────────
@@ -223,6 +228,7 @@ export interface Window {
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
+  readonly curveGroupId?: string;
 }
 
 // ─── Stair ──────────────────────────────────────────────────────────────────
@@ -274,6 +280,7 @@ export interface Floor {
   readonly elevationMm?: number;
   readonly floorUse?: 'RESIDENTIAL' | 'STILT_PARKING' | 'ROOF';
   readonly slabThicknessMm?: number;
+  readonly buildingShape?: BuildingShape;
   /** Column dimensions (mm) — used for P-M interaction checks in ETABS */
   readonly columnWidthMm?: number;
   readonly columnDepthMm?: number;
@@ -322,6 +329,7 @@ export interface BuildingMetadata {
     readonly generationSeed?: number;
     readonly topologyHash?: string;
     readonly archetype?: string;
+    readonly buildingShape?: BuildingShape;
     readonly buildingMassingShape?: string;
     readonly includeWindowChajjas?: boolean;
     readonly staggeredBalconies?: boolean;
@@ -401,6 +409,7 @@ export interface Project {
     readonly generationSeed?: number;
     readonly topologyHash?: string;
     readonly archetype?: string;
+    readonly buildingShape?: BuildingShape;
     readonly buildingMassingShape?: string;
     readonly includeWindowChajjas?: boolean;
     readonly staggeredBalconies?: boolean;

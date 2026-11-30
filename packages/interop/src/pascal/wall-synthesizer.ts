@@ -2,15 +2,22 @@ import type { Door, Floor, Point, Room, Wall } from '@ai-floor-planner/core';
 
 const PASSAGE_WALL_ROOM_RE = /\b(passage|corridor|lobby|common_circulation|private\s*suite\s*access)\b/i;
 const OPEN_WALL_ROOM_RE = /\b(passage|corridor|foyer|dining|living|lobby|common_circulation|private\s*suite\s*access)\b/i;
+const COMMON_WALL_ROOM_RE = /\b(common\s*circulation|corridor|lobby|lift|stair)\b/i;
+
+function isCommonRoomForWalls(room?: Room): boolean {
+  if (!room) return false;
+  if (room.spaceUse === 'COMMON' || room.spaceUse === 'CORE') return true;
+  return !room.unitId && COMMON_WALL_ROOM_RE.test(room.name ?? '') || (!room.unitId && COMMON_WALL_ROOM_RE.test(room.id ?? ''));
+}
 
 function isPassageRoomForWalls(room?: Room): boolean {
-  if (!room) return false;
+  if (!room || isCommonRoomForWalls(room)) return false;
   if (room.type === 'corridor') return true;
   return PASSAGE_WALL_ROOM_RE.test(room.name ?? '') || PASSAGE_WALL_ROOM_RE.test(room.id ?? '');
 }
 
 function isOpenCircRoomForWalls(room?: Room): boolean {
-  if (!room) return false;
+  if (!room || isCommonRoomForWalls(room)) return false;
   if (room.type === 'corridor' || room.type === 'foyer' || room.type === 'dining' || room.type === 'living') {
     return true;
   }
@@ -18,11 +25,28 @@ function isOpenCircRoomForWalls(room?: Room): boolean {
 }
 
 function isOpenPortalDoor(door: Door, roomMap: Map<string, Room>): boolean {
-  if (String(door.type) === 'open_passage' || door.category === 'cased_archway') return true;
+  const cat = String(door.category ?? '');
+  if (cat === 'main_entry_single' || cat === 'main_entry_double' || cat === 'main_entrance') {
+    return false;
+  }
+  if (String(door.type) === 'open_passage' || cat === 'cased_archway') return true;
   const r1 = door.connectsRooms?.[0] ? roomMap.get(door.connectsRooms[0]) : undefined;
   const r2 = door.connectsRooms?.[1] ? roomMap.get(door.connectsRooms[1]) : undefined;
-  return Boolean(r1 && r2 && isOpenCircRoomForWalls(r1) && isOpenCircRoomForWalls(r2));
+  if (!r1 || !r2) return false;
+  if (isCommonRoomForWalls(r1) || isCommonRoomForWalls(r2)) return false;
+  if (r1.unitId && r2.unitId && r1.unitId !== r2.unitId) return false;
+  return isOpenCircRoomForWalls(r1) && isOpenCircRoomForWalls(r2);
 }
+
+export type SynthesizedWallUse =
+  | 'EXTERNAL'
+  | 'INTERNAL_PARTITION'
+  | 'UNIT_SEPARATION'
+  | 'COMMON_CORRIDOR'
+  | 'BALCONY'
+  | 'PARAPET'
+  | 'SHAFT'
+  | 'CORE';
 
 export interface SynthesizedWall {
   id: string;
@@ -31,10 +55,13 @@ export interface SynthesizedWall {
   endPoint: Point;
   thickness: number; // mm
   heightMm: number;  // mm
-  wallUse: 'EXTERNAL' | 'INTERNAL_PARTITION' | 'UNIT_SEPARATION' | 'COMMON_CORRIDOR';
+  wallUse: SynthesizedWallUse;
   roomIds: string[];
   canonicalWallId?: string;
   isSynthesized: boolean;
+  wallCurve?: 'straight' | 'arc_chord';
+  arcGroupId?: string;
+  curveRadiusMm?: number;
 }
 
 interface SegmentInput {
@@ -44,8 +71,9 @@ interface SegmentInput {
   y2: number;
   roomId?: string;
   wallId?: string;
-  wallUse?: 'EXTERNAL' | 'INTERNAL_PARTITION' | 'UNIT_SEPARATION' | 'COMMON_CORRIDOR';
+  wallUse?: SynthesizedWallUse;
   thickness?: number;
+  heightMm?: number;
 }
 
 function snap(val: number, grid = 10): number {
@@ -67,8 +95,9 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
 
   const roomById = new Map<string, Room>((floor.rooms ?? []).map((r) => [r.id, r]));
 
-  // 1. Incorporate existing walls (excluding OPEN_BOUNDARY walls)
+  // 1. Incorporate existing walls (excluding OPEN_BOUNDARY walls); preserve arc_chord chains verbatim
   const existingWallMap = new Map<string, Wall>();
+  const arcChordWalls: SynthesizedWall[] = [];
   if (Array.isArray(floor.walls)) {
     for (const wall of floor.walls) {
       if (!wall.startPoint || !wall.endPoint) continue;
@@ -76,17 +105,51 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
       existingWallMap.set(wall.id, wall);
       const len = pointDist(wall.startPoint.x, wall.startPoint.y, wall.endPoint.x, wall.endPoint.y);
       if (len < 50) continue;
+
+      const resolvedUse: SynthesizedWallUse =
+        wall.wallUse ?? (wall.type === 'external' ? 'EXTERNAL' : 'INTERNAL_PARTITION');
+      const resolvedThickness = wall.thickness ?? (resolvedUse === 'EXTERNAL' ? 230 : 115);
+
+      if (wall.wallCurve === 'arc_chord') {
+        arcChordWalls.push({
+          id: wall.id,
+          floorId: floor.id,
+          startPoint: { x: wall.startPoint.x, y: wall.startPoint.y },
+          endPoint: { x: wall.endPoint.x, y: wall.endPoint.y },
+          thickness: resolvedThickness,
+          heightMm: wall.heightMm ?? floorHeightMm,
+          wallUse: resolvedUse,
+          roomIds: [...(wall.roomIds ?? [])],
+          canonicalWallId: wall.id,
+          isSynthesized: false,
+          wallCurve: 'arc_chord',
+          arcGroupId: wall.arcGroupId,
+          curveRadiusMm: wall.curveRadiusMm,
+        });
+        continue;
+      }
+
       rawSegments.push({
         x1: snap(wall.startPoint.x),
         y1: snap(wall.startPoint.y),
         x2: snap(wall.endPoint.x),
         y2: snap(wall.endPoint.y),
         wallId: wall.id,
-        wallUse: wall.wallUse === 'EXTERNAL' ? 'EXTERNAL' : 'INTERNAL_PARTITION',
-        thickness: wall.thickness ?? (wall.wallUse === 'EXTERNAL' ? 230 : 115),
+        wallUse: resolvedUse,
+        thickness: resolvedThickness,
+        heightMm: wall.heightMm,
       });
     }
   }
+
+  const matchesArcChordEdge = (p1: Point, p2: Point) =>
+    arcChordWalls.some(aw => {
+      const dSame = pointDist(p1.x, p1.y, aw.startPoint.x, aw.startPoint.y) <= 120 &&
+        pointDist(p2.x, p2.y, aw.endPoint.x, aw.endPoint.y) <= 120;
+      const dRev = pointDist(p1.x, p1.y, aw.endPoint.x, aw.endPoint.y) <= 120 &&
+        pointDist(p2.x, p2.y, aw.startPoint.x, aw.startPoint.y) <= 120;
+      return dSame || dRev;
+    });
 
   // 2. Incorporate room polygon boundaries
   if (Array.isArray(floor.rooms)) {
@@ -110,6 +173,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         const p2 = pts[(i + 1) % pts.length]!;
         const len = pointDist(p1.x, p1.y, p2.x, p2.y);
         if (len < 50) continue;
+        if (matchesArcChordEdge(p1, p2)) continue;
 
         rawSegments.push({
           x1: snap(p1.x),
@@ -191,8 +255,9 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
       t2: number;
       roomId?: string;
       wallId?: string;
-      wallUse?: 'EXTERNAL' | 'INTERNAL_PARTITION' | 'UNIT_SEPARATION' | 'COMMON_CORRIDOR';
+      wallUse?: SynthesizedWallUse;
       thickness?: number;
+      heightMm?: number;
     };
 
     const intervals: Interval[] = [];
@@ -222,6 +287,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         wallId: seg.wallId,
         wallUse: seg.wallUse,
         thickness: seg.thickness,
+        heightMm: seg.heightMm,
       });
       criticalPointsSet.add(minT);
       criticalPointsSet.add(maxT);
@@ -236,8 +302,9 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
       tEnd: number;
       roomIds: Set<string>;
       wallId?: string;
-      wallUse?: 'EXTERNAL' | 'INTERNAL_PARTITION' | 'UNIT_SEPARATION' | 'COMMON_CORRIDOR';
+      wallUse?: SynthesizedWallUse;
       thickness?: number;
+      heightMm?: number;
     };
 
     const atomicSegments: AtomicSegment[] = [];
@@ -253,8 +320,9 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
 
       const roomIds = new Set<string>();
       let wallId: string | undefined;
-      let wallUse: 'EXTERNAL' | 'INTERNAL_PARTITION' | 'UNIT_SEPARATION' | 'COMMON_CORRIDOR' | undefined;
+      let wallUse: SynthesizedWallUse | undefined;
       let thickness: number | undefined;
+      let heightMm: number | undefined;
 
       for (const cov of covering) {
         if (cov.roomId) roomIds.add(cov.roomId);
@@ -262,6 +330,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
           wallId = cov.wallId;
           wallUse = cov.wallUse;
           thickness = cov.thickness;
+          heightMm = cov.heightMm;
         }
       }
 
@@ -272,6 +341,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         wallId,
         wallUse,
         thickness,
+        heightMm,
       });
     }
 
@@ -355,7 +425,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
           startPoint: pStart,
           endPoint: pEnd,
           thickness: finalThickness,
-          heightMm: floorHeightMm,
+          heightMm: span.heightMm ?? floorHeightMm,
           wallUse: finalWallUse,
           roomIds: spanRoomIds,
           canonicalWallId: span.wallId,
@@ -377,7 +447,7 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
           startPoint: { x: snap(pStart.x + ux * s0), y: snap(pStart.y + uy * s0) },
           endPoint: { x: snap(pStart.x + ux * s1), y: snap(pStart.y + uy * s1) },
           thickness: finalThickness,
-          heightMm: floorHeightMm,
+          heightMm: span.heightMm ?? floorHeightMm,
           wallUse: finalWallUse,
           roomIds: spanRoomIds,
           canonicalWallId: pieceIdx === 1 ? span.wallId : undefined,
@@ -408,6 +478,11 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
     flushSpan(currentSpan);
   }
 
+  // Append exact arc_chord curved wall chains without collinear snapping/merging
+  for (const aw of arcChordWalls) {
+    synthesizedWalls.push(aw);
+  }
+
   // Safety fallback: if no walls were synthesized, preserve whatever was in floor.walls
   if (synthesizedWalls.length === 0 && Array.isArray(floor.walls)) {
     for (const w of floor.walls) {
@@ -417,11 +492,14 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         startPoint: w.startPoint,
         endPoint: w.endPoint,
         thickness: w.thickness ?? 230,
-        heightMm: floorHeightMm,
-        wallUse: w.wallUse === 'EXTERNAL' ? 'EXTERNAL' : 'INTERNAL_PARTITION',
+        heightMm: w.heightMm ?? floorHeightMm,
+        wallUse: w.wallUse ?? (w.type === 'external' ? 'EXTERNAL' : 'INTERNAL_PARTITION'),
         roomIds: [...(w.roomIds ?? [])],
         canonicalWallId: w.id,
         isSynthesized: false,
+        wallCurve: w.wallCurve,
+        arcGroupId: w.arcGroupId,
+        curveRadiusMm: w.curveRadiusMm,
       });
     }
   }

@@ -75,7 +75,7 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     const fastFetch: typeof fetch = async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/models?')) {
-        return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash' }] }), {
+        return new Response(JSON.stringify({ models: [{ name: 'models/gemini-4-hydrogen' }] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -83,7 +83,7 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
       const match = url.match(/models\/([^:]+):generateContent/);
       const model = match?.[1] ?? 'unknown';
       modelsTried.push(model);
-      if (model !== 'gemini-3.1-flash-lite') {
+      if (model !== 'mock-fallback-b') {
         return new Response(
           JSON.stringify({ error: { code: 503, message: 'high demand', status: 'UNAVAILABLE' } }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -111,7 +111,7 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
                         masterBedroomQuadrant: 'SW',
                         entranceDirection: 'NORTH',
                       },
-                      designRationale: 'Cascade succeeded on flash-lite after 503.',
+                      designRationale: 'Mock fallback succeeded after 503.',
                     }),
                   },
                 ],
@@ -126,8 +126,8 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     const sleepFn = vi.fn(async () => {});
     const provider = new GeminiProvider({
       apiKey: 'test-gemini-key',
-      model: 'gemini-3.8-flash',
-      fallbackModels: ['gemini-3.7-flash', 'gemini-3.1-flash-lite'],
+      model: 'gemini-4-hydrogen',
+      fallbackModels: ['mock-fallback-a', 'mock-fallback-b'],
       maxRetriesOn503: 1,
       fetchImplementation: fastFetch,
       sleepFn,
@@ -143,10 +143,10 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     expect(elapsedMs).toBeLessThan(4000);
     expect(res.telemetry.geminiInvoked).toBe(true);
     expect(res.telemetry.fallbackTriggered).toBe(true);
-    expect(res.telemetry.modelUsed).toBe('gemini-3.1-flash-lite');
-    expect(modelsTried).toContain('gemini-3.8-flash');
-    expect(modelsTried).toContain('gemini-3.7-flash');
-    expect(modelsTried).toContain('gemini-3.1-flash-lite');
+    expect(res.telemetry.modelUsed).toBe('mock-fallback-b');
+    expect(modelsTried).toContain('gemini-4-hydrogen');
+    expect(modelsTried).toContain('mock-fallback-a');
+    expect(modelsTried).toContain('mock-fallback-b');
   });
 
   it('serves /api/v1/health, /api/v1/projects/generate, .e2k, .glb, blender-script, and multi-sheet-pdf', async () => {
@@ -156,8 +156,7 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
       config: {
         port: 0,
         geminiApiKey: 'configured-key-placeholder',
-        geminiModel: 'gemini-3.8-flash',
-        geminiFallbackModel: 'gemini-3.1-flash-lite',
+        geminiModel: 'gemini-4-hydrogen',
         briefInterpreterKind: 'gemini',
         providerTimeoutMs: 5000,
       },
@@ -173,10 +172,10 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as {
       planGeneration: string;
-      gemini: { fallbackModel?: string };
+      gemini: { model: string };
     };
     expect(health.planGeneration).toBe('hybrid-gemini');
-    expect(health.gemini.fallbackModel).toBe('gemini-3.1-flash-lite');
+    expect(health.gemini.model).toBe('gemini-4-hydrogen');
 
     // 2. Hybrid generation endpoint (falls back gracefully to deterministic with gemini: null)
     const genRes = await fetch(`${base}/api/v1/projects/generate`, {

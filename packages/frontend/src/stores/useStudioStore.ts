@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from 'react';
-import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
+import type { AuthorityType, BuildingShape, CongestionZone } from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
-import { composeArchitecturalBriefFromWizard } from '../services/architectural-brief';
+import {
+  ARCHITECTURAL_CLAUSES,
+  composeArchitecturalBriefFromWizard,
+  normalizeBuildingShape,
+} from '../services/architectural-brief';
 import type { ProjectSetupWizardData } from '../components/argon/ProjectSetupWizard';
 
 export type ArgonWorkspaceId =
@@ -29,6 +33,7 @@ export interface WizardState {
   floorsCount: number;
   hasStiltParking: boolean;
   flatsPerFloor: 2 | 3 | 4;
+  buildingShape: BuildingShape;
   bhkCounts: Record<BhkType, number>;
   bhkCarpetAreas: Record<BhkType, number>;
   includeWindowChajjas: boolean;
@@ -64,6 +69,7 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   floorsCount: 4,
   hasStiltParking: true,
   flatsPerFloor: 4,
+  buildingShape: 'rectangular',
   bhkCounts: {
     '1BHK': 0,
     '2BHK': 2,
@@ -106,13 +112,19 @@ function loadPersistedWizard(): WizardState {
       };
     }
     const parsed = JSON.parse(raw);
+    const buildingShape = normalizeBuildingShape(parsed.buildingShape);
+    const cruciformClause = ARCHITECTURAL_CLAUSES[0][1];
+    const rawClauses = Array.isArray(parsed.selectedClauses) ? parsed.selectedClauses : [];
     const merged: WizardState = {
       ...DEFAULT_WIZARD_STATE,
       ...parsed,
+      buildingShape,
       // Never persist an old project's prompt across fresh sessions
       aiPromptEdited: false,
       aiPromptCustomNote: '',
-      selectedClauses: Array.isArray(parsed.selectedClauses) ? parsed.selectedClauses : [],
+      selectedClauses: buildingShape === 'cruciform_plus'
+        ? rawClauses
+        : rawClauses.filter((c: string) => c !== cruciformClause),
       bhkCounts: { ...DEFAULT_WIZARD_STATE.bhkCounts, ...(parsed.bhkCounts ?? {}) },
       bhkCarpetAreas: { ...DEFAULT_WIZARD_STATE.bhkCarpetAreas, ...(parsed.bhkCarpetAreas ?? {}) },
     };
@@ -140,6 +152,19 @@ function savePersistedWizard(wizard: WizardState) {
   } catch {
     // quota exceeded or disabled
   }
+}
+
+function applyBuildingShapeToWizard(wizard: WizardState, shape: BuildingShape): WizardState {
+  const normalizedShape = normalizeBuildingShape(shape);
+  const cruciformClause = ARCHITECTURAL_CLAUSES[0][1];
+  const nextClauses = normalizedShape === 'cruciform_plus'
+    ? (wizard.selectedClauses ?? [])
+    : (wizard.selectedClauses ?? []).filter((clause) => clause !== cruciformClause);
+  return {
+    ...wizard,
+    buildingShape: normalizedShape,
+    selectedClauses: nextClauses,
+  };
 }
 
 function syncWizardPrompt(nextWizard: WizardState): WizardState {
@@ -204,10 +229,13 @@ export const studioStoreActions = {
   },
 
   updateWizard(patch: Partial<WizardState>) {
-    const merged: WizardState = {
+    const rawMerged: WizardState = {
       ...storeState.wizard,
       ...patch,
     };
+    const merged = patch.buildingShape !== undefined
+      ? applyBuildingShapeToWizard(rawMerged, patch.buildingShape)
+      : rawMerged;
     let nextWizard: WizardState;
     if (patch.aiPrompt !== undefined && patch.aiPromptEdited === undefined) {
       const baseBrief = composeArchitecturalBriefFromWizard(merged);
@@ -257,6 +285,14 @@ export const studioStoreActions = {
     };
     emitChange();
     return true;
+  },
+
+  setBuildingShape(buildingShape: BuildingShape) {
+    storeState = {
+      ...storeState,
+      wizard: syncWizardPrompt(applyBuildingShapeToWizard(storeState.wizard, buildingShape)),
+    };
+    emitChange();
   },
 
   setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4) {
@@ -336,6 +372,10 @@ export const studioStoreActions = {
     emitChange();
   },
 
+  resetIntakeWizard() {
+    studioStoreActions.resetWizard();
+  },
+
   getProjectSetupWizardData(): ProjectSetupWizardData {
     const { wizard } = storeState;
     const bhkMixArray: ProjectSetupWizardData['bhkMix'] = [];
@@ -365,6 +405,7 @@ export const studioStoreActions = {
       floorsCount: wizard.floorsCount,
       hasStiltParking: wizard.hasStiltParking,
       flatsPerFloor: wizard.flatsPerFloor,
+      buildingShape: normalizeBuildingShape(wizard.buildingShape),
       bhkMix: bhkMixArray,
       includeWindowChajjas: wizard.includeWindowChajjas ?? true,
       staggeredBalconies: wizard.staggeredBalconies ?? false,

@@ -261,7 +261,7 @@ function renderFloorBoundary(floor: Floor, transform: ViewTransform): string {
   const points = polygonToSvgPoints(floor.boundary, transform);
 
   return `<g class="layer-floor" data-layer="${RenderLayer.Floor}">
-  <polygon points="${points}" fill="${hasPerimeterRecess ? 'none' : '#ffffff'}" stroke="${hasPerimeterRecess ? 'none' : '#333'}" stroke-width="${hasPerimeterRecess ? '0' : '0.5'}"/>
+  <polygon points="${points}" fill="${hasPerimeterRecess ? 'none' : '#ffffff'}" stroke="${hasPerimeterRecess ? 'none' : '#2E343B'}" stroke-width="${hasPerimeterRecess ? '0' : '0.65'}"/>
 </g>`;
 }
 
@@ -339,7 +339,43 @@ function renderRooms(
   }
 
   for (const room of floor.rooms) {
-    if (room.tags?.includes('recess:perimeter')) continue;
+    if (room.tags?.includes('recess:perimeter')) {
+      const points = polygonToSvgPoints(room.boundary, transform);
+      const areaSqM = ((room.width * room.height) / 1_000_000).toFixed(1);
+      if (!labelsOnly) {
+        elements.push(
+          `<g class="landscaped-courtyard" data-entity-type="courtyard" data-entity-id="${room.id}">`,
+          `<polygon points="${points}" fill="#EBF3E6" fill-opacity="0.62" stroke="#84A970" stroke-width="0.6" stroke-dasharray="3,2"><title>Landscaped Courtyard (${areaSqM} sq m)</title></polygon>`,
+          `<polygon points="${points}" fill="url(#courtyard-paver-hatch)" opacity="0.55" pointer-events="none"/>`,
+        );
+        const sTopLeft = worldToScreen({ x: room.x + 450, y: room.y + 450 }, transform);
+        const sBotRight = worldToScreen({ x: room.x + room.width - 450, y: room.y + room.height - 450 }, transform);
+        const rShrub = Math.max(2.2, Math.min(5.5, scaleToScreen(260, transform)));
+        if (room.width >= 1800 && room.height >= 1800) {
+          for (const pt of [
+            { x: sTopLeft.x, y: sTopLeft.y },
+            { x: sBotRight.x, y: sTopLeft.y },
+            { x: sTopLeft.x, y: sBotRight.y },
+            { x: sBotRight.x, y: sBotRight.y },
+          ]) {
+            elements.push(
+              `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rShrub.toFixed(1)}" fill="#86EFAC" fill-opacity="0.55" stroke="#4D7C0F" stroke-width="0.5" pointer-events="none"/>`,
+            );
+          }
+        }
+        elements.push(`</g>`);
+      } else {
+        const sW = scaleToScreen(room.width, transform);
+        const sH = scaleToScreen(room.height, transform);
+        if (sW >= 34 && sH >= 18) {
+          const c = worldToScreen({ x: room.x + room.width / 2, y: room.y + room.height / 2 }, transform);
+          elements.push(
+            `<text x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="7.5" letter-spacing="0.8" fill="#4B6043" font-weight="600">COURTYARD</text>`,
+          );
+        }
+      }
+      continue;
+    }
     const color = ROOM_COLORS[room.type] ?? '#FAF5EE';
     const points = polygonToSvgPoints(room.boundary, transform);
     const areaSqM = ((room.width * room.height) / 1_000_000).toFixed(1);
@@ -581,11 +617,35 @@ function renderRooms(
   return `<g class="layer-rooms" data-layer="${RenderLayer.Rooms}">\n${elements.join('\n')}\n</g>`;
 }
 
+function buildSmoothBezierSvgPath(pts: readonly { x: number; y: number }[]): string {
+  if (pts.length < 2) return '';
+  if (pts.length === 2) {
+    return `M ${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)} L ${pts[1]!.x.toFixed(1)} ${pts[1]!.y.toFixed(1)}`;
+  }
+  const cmds: string[] = [`M ${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)}`];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i]!;
+    const next = pts[i + 1]!;
+    const midX = (p.x + next.x) / 2;
+    const midY = (p.y + next.y) / 2;
+    cmds.push(`Q ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`);
+  }
+  const last = pts[pts.length - 1]!;
+  cmds.push(`L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`);
+  return cmds.join(' ');
+}
+
 function renderWalls(floor: Floor, transform: ViewTransform): string {
   const elements: string[] = [];
   const roomMap = new Map(floor.rooms.map(r => [r.id, r]));
+  const arcGroups = new Map<string, Wall[]>();
 
   for (const wall of floor.walls.filter(isPhysicalBoundary)) {
+    if (wall.wallCurve === 'arc_chord') {
+      const grp = wall.arcGroupId ?? 'arc_default';
+      arcGroups.set(grp, [...(arcGroups.get(grp) ?? []), wall]);
+      continue;
+    }
     // Merge contiguous passage-to-passage transitions seamlessly without partition walls
     if (
       wall.roomIds.length >= 2 &&
@@ -627,6 +687,26 @@ function renderWalls(floor: Floor, transform: ViewTransform): string {
       `<g data-entity-type="wall" data-entity-id="${wall.id}" data-thickness-mm="${wall.thickness}">
   <line x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="transparent" stroke-width="14" pointer-events="stroke"/>
   ${polygons}
+</g>`,
+    );
+  }
+
+  for (const [arcGroupId, chordWalls] of arcGroups.entries()) {
+    if (!chordWalls.length) continue;
+    const chainPtsWorld: Point[] = [chordWalls[0]!.startPoint];
+    for (const cw of chordWalls) {
+      chainPtsWorld.push(cw.endPoint);
+    }
+    const screenPts = chainPtsWorld.map(pt => worldToScreen(pt, transform));
+    const smoothPath = buildSmoothBezierSvgPath(screenPts);
+    const slabFillPath = `${smoothPath} L ${screenPts[screenPts.length - 1]!.x.toFixed(1)} ${(screenPts[screenPts.length - 1]!.y + 2).toFixed(1)} L ${screenPts[0]!.x.toFixed(1)} ${(screenPts[0]!.y + 2).toFixed(1)} Z`;
+    const innerPts = chainPtsWorld.map(pt => worldToScreen({ x: pt.x, y: pt.y + 80 }, transform));
+    const innerGlazingPath = buildSmoothBezierSvgPath(innerPts);
+    elements.push(
+      `<g class="curved-arc-wall" data-entity-type="wall" data-wall-curve="arc_chord" data-arc-group-id="${escapeXml(arcGroupId)}" data-curve-radius-mm="${chordWalls[0]!.curveRadiusMm ?? 0}">
+  <path d="${slabFillPath}" fill="#E4EEDB" fill-opacity="0.48" stroke="none"/>
+  <path d="${smoothPath}" fill="none" stroke="#2E343B" stroke-width="2.0" stroke-linecap="round"/>
+  <path d="${innerGlazingPath}" fill="none" stroke="#0EA5E9" stroke-width="1.1" stroke-dasharray="4,2"/>
 </g>`,
     );
   }
@@ -924,8 +1004,10 @@ function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = 
       tag = `<text data-fixed-annotation="true" data-window-annotation="${escapeXml(win.id)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" dominant-baseline="central" font-size="7" fill="#0369a1" font-weight="bold" text-anchor="middle">${winTag}</text>`;
       break;
     }
+    const categoryAttr = win.category ? ` data-window-category="${escapeXml(win.category)}"` : '';
+    const curveAttr = win.curveGroupId ? ` data-curve-group-id="${escapeXml(win.curveGroupId)}"` : '';
     elements.push(
-      `<g data-entity-type="window" data-entity-id="${win.id}" data-window-tag="${winTag}" transform="${tr}">
+      `<g data-entity-type="window" data-entity-id="${win.id}" data-window-tag="${winTag}"${categoryAttr}${curveAttr} transform="${tr}">
   <title>${winTag}</title>
   <!-- Plancraft End Jamb Frame Lines -->
   <line x1="${(-halfW).toFixed(1)}" y1="${(-halfThick).toFixed(1)}" x2="${(-halfW).toFixed(1)}" y2="${halfThick.toFixed(1)}" stroke="#1e293b" stroke-width="0.8"/>
@@ -1541,6 +1623,7 @@ export function renderFloor(
     <pattern id="tile-hatch" width="${scaleToScreen(600, transform)}" height="${scaleToScreen(600, transform)}" patternUnits="userSpaceOnUse"><path d="M ${scaleToScreen(600, transform)} 0 H 0 V ${scaleToScreen(600, transform)}" fill="none" stroke="#94a3b8" stroke-opacity="0.16" stroke-width="0.4"/></pattern>
     <pattern id="wet-hatch" width="${scaleToScreen(300, transform)}" height="${scaleToScreen(300, transform)}" patternUnits="userSpaceOnUse"><path d="M0 0V${scaleToScreen(220, transform)}H${scaleToScreen(220, transform)}" fill="none" stroke="#6f86c0" stroke-width="0.55"/></pattern>
     <pattern id="outdoor-hatch" width="${scaleToScreen(400, transform)}" height="${scaleToScreen(400, transform)}" patternUnits="userSpaceOnUse"><path d="M0 0L${scaleToScreen(400, transform)} ${scaleToScreen(400, transform)} M${scaleToScreen(200, transform)} 0L${scaleToScreen(400, transform)} ${scaleToScreen(200, transform)}" fill="none" stroke="#b2b5b5" stroke-width="0.5"/></pattern>
+    <pattern id="courtyard-paver-hatch" width="${scaleToScreen(900, transform)}" height="${scaleToScreen(900, transform)}" patternUnits="userSpaceOnUse"><path d="M ${scaleToScreen(900, transform)} 0 H 0 V ${scaleToScreen(900, transform)}" fill="none" stroke="#94B488" stroke-opacity="0.32" stroke-width="0.5"/></pattern>
     <pattern id="quilt-hatch" width="140" height="140" patternUnits="userSpaceOnUse"><rect width="140" height="140" fill="#f5f2eb"/><path d="M0 0L140 140M140 0L0 140" stroke="#a29382" stroke-width="10"/></pattern>
     <pattern id="site-setback-hatch" width="${scaleToScreen(1000, transform)}" height="${scaleToScreen(1000, transform)}" patternUnits="userSpaceOnUse"><path d="M 0 ${scaleToScreen(1000, transform)} L ${scaleToScreen(1000, transform)} 0" fill="none" stroke="#cbd5e1" stroke-width="0.5" stroke-dasharray="2,2"/></pattern>
     <pattern id="site-garden-pattern" width="${scaleToScreen(800, transform)}" height="${scaleToScreen(800, transform)}" patternUnits="userSpaceOnUse"><circle cx="${scaleToScreen(200, transform)}" cy="${scaleToScreen(200, transform)}" r="1.2" fill="#86efac" opacity="0.6"/><circle cx="${scaleToScreen(600, transform)}" cy="${scaleToScreen(600, transform)}" r="1.5" fill="#4ade80" opacity="0.5"/></pattern>

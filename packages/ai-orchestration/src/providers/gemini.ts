@@ -141,7 +141,7 @@ export class GeminiProvider extends BaseAIProvider {
 
   constructor(options: GeminiProviderOptions) {
     super();
-    const model = options.model ?? 'gemini-3.8-flash';
+    const model = options.model ?? 'gemini-4-hydrogen';
     const endpointBase = options.endpointBase ?? 'https://generativelanguage.googleapis.com/v1beta/models';
     this.endpointBase = endpointBase;
     this.minRequestIntervalMs = options.fetchImplementation ? 0 : 250;

@@ -88,7 +88,7 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const provider = new GeminiProvider({
       apiKey: 'test-key',
-      model: 'gemini-3.6-flash',
+      model: 'test-primary-model',
       fetchImplementation: fakeFetch as any,
       retryPolicy: { maxRetries: 3, initialDelayMs: 10 },
       sleepFn,
@@ -121,7 +121,7 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const provider = new GeminiProvider({
       apiKey: 'test-key',
-      model: 'gemini-3.6-flash',
+      model: 'test-primary-model',
       fetchImplementation: fakeFetch as any,
       retryPolicy: { maxRetries: 2, initialDelayMs: 10 },
       sleepFn,
@@ -143,16 +143,16 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
     const attemptedModels: string[] = [];
     const fakeFetch = vi.fn(async (url: string | URL | Request) => {
       const urlStr = url.toString();
-      if (urlStr.includes('gemini-3.8-flash')) {
-        attemptedModels.push('gemini-3.8-flash');
+      if (urlStr.includes('test-primary-model')) {
+        attemptedModels.push('test-primary-model');
         // Primary model always 503
         return new Response(JSON.stringify({ error: { message: 'High demand', code: 503, status: 'UNAVAILABLE' } }), {
           status: 503,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (urlStr.includes('gemini-3.6-flash')) {
-        attemptedModels.push('gemini-3.6-flash');
+      if (urlStr.includes('test-fallback-model')) {
+        attemptedModels.push('test-fallback-model');
         // Fallback model succeeds
         return new Response(
           JSON.stringify({
@@ -169,8 +169,8 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const provider = new GeminiProvider({
       apiKey: 'test-key',
-      model: 'gemini-3.8-flash',
-      fallbackModel: 'gemini-3.6-flash',
+      model: 'test-primary-model',
+      fallbackModel: 'test-fallback-model',
       fetchImplementation: fakeFetch as any,
       retryPolicy: { maxRetries: 1, initialDelayMs: 5 },
       sleepFn,
@@ -184,9 +184,9 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const res = await provider.complete(req);
     expect(res.content).toBe('{"fallback": "success"}');
-    expect(res.model).toBe('gemini-3.6-flash');
-    expect(attemptedModels).toContain('gemini-3.8-flash');
-    expect(attemptedModels).toContain('gemini-3.6-flash');
+    expect(res.model).toBe('test-fallback-model');
+    expect(attemptedModels).toContain('test-primary-model');
+    expect(attemptedModels).toContain('test-fallback-model');
   });
 
   it('Auth failure: 401 -> no retry, no fallback -> clear error immediately', async () => {
@@ -203,8 +203,8 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const provider = new GeminiProvider({
       apiKey: 'bad-key',
-      model: 'gemini-3.8-flash',
-      fallbackModel: 'gemini-3.6-flash',
+      model: 'test-primary-model',
+      fallbackModel: 'test-fallback-model',
       fetchImplementation: fakeFetch as any,
       retryPolicy: { maxRetries: 3, initialDelayMs: 10 },
       sleepFn,
@@ -235,7 +235,7 @@ describe('Gemini Provider Retry and Model Fallback (503 Resilience)', () => {
 
     const provider = new GeminiProvider({
       apiKey: 'test-key',
-      model: 'gemini-3.6-flash',
+      model: 'test-primary-model',
       fetchImplementation: fakeFetch as any,
       retryPolicy: { maxRetries: 3, initialDelayMs: 10 },
       sleepFn,

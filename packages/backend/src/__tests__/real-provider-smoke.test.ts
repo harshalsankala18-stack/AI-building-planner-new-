@@ -95,23 +95,10 @@ describe('Real Provider Smoke Tests (Live Verification)', () => {
     }
   }, 30000);
 
-  it.runIf(hasGemini)('Gemini fallback model: configured, reachable, and active', async () => {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiFallbackModel)}?key=${encodeURIComponent(config.geminiApiKey)}`,
-      { signal: AbortSignal.timeout(10000) },
-    );
-    expect([200, 503, 429]).toContain(res.status);
-    if (res.ok) {
-      const data = (await res.json()) as { name?: string };
-      expect(data.name).toContain(config.geminiFallbackModel);
-    }
-  }, 30000);
-
-  it.runIf(hasGemini)('Gemini Provider: completion with fallback and retry', async () => {
+  it.runIf(hasGemini)('Gemini Provider: completion and retry', async () => {
     const provider = new GeminiProvider({
       apiKey: config.geminiApiKey,
       model: config.geminiModel,
-      fallbackModel: config.geminiFallbackModel,
       timeoutMs: 25000,
     });
 

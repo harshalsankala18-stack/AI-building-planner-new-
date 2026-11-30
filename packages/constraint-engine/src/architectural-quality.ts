@@ -336,7 +336,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     const shortDim = Math.min(bath.width, bath.height);
     const longDim = Math.max(bath.width, bath.height);
     const ratio = shortDim > 0 ? longDim / shortDim : 99;
-    if (ratio > 1.9 || longDim > 3200 || shortDim < 1200) {
+    if (ratio > 1.8501 || longDim > 3200 || shortDim < 1200) {
       badBathrooms += 1;
       issues.push(
         `Bathroom proportion violation in "${bath.name}" (${Math.round(bath.width)}x${Math.round(bath.height)}mm, ${ratio.toFixed(2)}:1).`,
@@ -351,14 +351,96 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
       : `Proportions ${propSubPts}/10 · Space efficiency ${Math.round(efficiencyRatio * 100)}% (${effSubPts}/10)`,
   );
 
+  // Strict Stage M Anti-Regression Rules:
+  // 1) Any habitable room (living, dining, kitchen, bedroom, bathroom) > 1.85:1 -> -25 pts & hard fail cap (< 65)
+  // 2) Any duct / service shaft > 8 m² -> -25 pts
+  // 3) Common corridor/foyer circulation > 35% of gross floor plate -> -25 pts
+  let antiRegressionPenalty = 0;
+  const habitableAspectCheckRooms = [...habitableRooms, ...wetRooms];
+  let hasHabitableAspectViolation = false;
+  for (const rm of habitableAspectCheckRooms) {
+    const shortDim = Math.min(rm.width, rm.height);
+    const longDim = Math.max(rm.width, rm.height);
+    const ratio = shortDim > 0 ? longDim / shortDim : 99;
+    if (ratio > 1.8501) {
+      hasHabitableAspectViolation = true;
+      if (rm.type !== RoomType.Bathroom) {
+        issues.push(
+          `Habitable room aspect ratio violation (> 1.85:1) in "${rm.name}" (${Math.round(rm.width)}x${Math.round(rm.height)}mm, ${ratio.toFixed(2)}:1).`,
+        );
+      }
+    }
+  }
+  if (hasHabitableAspectViolation) {
+    antiRegressionPenalty += 25;
+  }
+
+  const ductRooms = floor.rooms.filter(
+    r =>
+      !r.tags?.includes('recess:perimeter') &&
+      !r.tags?.includes('shaft:ots') &&
+      !r.openToSky &&
+      r.architecturalRole !== 'OPEN_TO_SKY_VOID' &&
+      r.type !== RoomType.OTS &&
+      !/open[-_\s]*to[-_\s]*sky/i.test(r.name) &&
+      (r.type === RoomType.ServiceShaft ||
+        r.architecturalRole === 'SERVICE_SHAFT' ||
+        /\b(duct|service[\s_]*shaft)\b/i.test(r.name)),
+  );
+  let hasOversizedDuct = false;
+  for (const duct of ductRooms) {
+    const ductAreaSqM = (duct.width * duct.height) / 1_000_000;
+    if (ductAreaSqM > 8.0) {
+      hasOversizedDuct = true;
+      issues.push(
+        `Oversized duct/service shaft "${duct.name}" (${ductAreaSqM.toFixed(1)} m² > 8.0 m² max).`,
+      );
+    }
+  }
+  if (hasOversizedDuct) {
+    antiRegressionPenalty += 25;
+  }
+
+  const builtFloorAreaMm2 = floor.rooms
+    .filter(r => !r.tags?.includes('recess:perimeter'))
+    .reduce((sum, r) => sum + r.width * r.height, 0);
+  const commonCircAreaMm2 = floor.rooms
+    .filter(
+      r =>
+        !r.unitId &&
+        !r.tags?.includes('recess:perimeter') &&
+        (r.type === RoomType.Corridor || r.type === RoomType.Foyer) &&
+        r.spaceUse !== 'OUTDOOR' &&
+        !r.openToSky,
+    )
+    .reduce((sum, r) => sum + r.width * r.height, 0);
+  if (builtFloorAreaMm2 > 0 && commonCircAreaMm2 / builtFloorAreaMm2 > 0.35) {
+    antiRegressionPenalty += 25;
+    issues.push(
+      `Common corridor/foyer circulation occupies ${((commonCircAreaMm2 / builtFloorAreaMm2) * 100).toFixed(1)}% of gross floor plate (> 35% max).`,
+    );
+  }
+
   // ─── 3. Daylight, Cross-Ventilation & Wet Ducts (20 pts) ──────────────────
   const ventDetails: string[] = [];
   const windowByRoomId = new Set(floor.windows.map(w => w.roomId));
+  const outdoorBalconyIds = new Set(
+    floor.rooms
+      .filter(r => r.type === RoomType.Balcony && (r.spaceUse === 'OUTDOOR' || isOnBoundaryOrOts(r, ext, otsVoidRooms)))
+      .map(r => r.id),
+  );
+  const hasBalconyGlassSlider = (roomId: string) =>
+    floor.doors.some(
+      d =>
+        (d.type === 'sliding' || d.category === 'balcony_sliding_glass' || d.category === 'french_double_glass') &&
+        d.connectsRooms.includes(roomId) &&
+        d.connectsRooms.some(otherId => otherId !== roomId && outdoorBalconyIds.has(otherId)),
+    );
   let ventilatedHabitable = 0;
   for (const hr of habitableRooms) {
     const hasDirectWindow = windowByRoomId.has(hr.id);
     const touchesLight = isOnBoundaryOrOts(hr, ext, otsVoidRooms);
-    if (hasDirectWindow || (hr.type === RoomType.Living && touchesLight)) {
+    if (hasDirectWindow || ((hr.type === RoomType.Living || hr.type === RoomType.Dining) && (touchesLight || hasBalconyGlassSlider(hr.id)))) {
       ventilatedHabitable++;
     } else {
       issues.push(`Habitable room "${hr.name}" lacks direct daylight window.`);
@@ -484,9 +566,19 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   const furnScore = Math.max(0, Math.min(15, coveragePts + alignPts));
   furnDetails.push(`${floorFurn.length} fixtures across ${furnishedCount}/${furnishableRooms.length} rooms, ${itemOverlaps} overlaps`);
 
-  // Aggregate final honest score (extra penalty applies when fatal junk-hall, bedroom-entry, or tunnel-bath defects exist)
-  const rawTotalBase = spatialScore + propScore + ventScore + codeScore + furnScore - (spatialHardPenalty >= 15 ? 8 : 0);
-  const rawTotal = badBathrooms > 0 ? Math.min(88, rawTotalBase) : rawTotalBase;
+  // Aggregate final honest score (extra penalty applies when fatal junk-hall, bedroom-entry, or anti-regression defects exist)
+  const rawTotalBase =
+    spatialScore +
+    propScore +
+    ventScore +
+    codeScore +
+    furnScore -
+    (spatialHardPenalty >= 15 ? 8 : 0) -
+    antiRegressionPenalty;
+  let rawTotal = badBathrooms > 0 ? Math.min(88, rawTotalBase) : rawTotalBase;
+  if (hasHabitableAspectViolation) {
+    rawTotal = Math.min(64, rawTotal);
+  }
   const totalScore = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
   const pillars: ArchitecturalQualityPillar[] = [

@@ -1193,7 +1193,10 @@ function repairDoorHostsAndClearance(params: DoorRepairParams): {
     const isService = roomA.type === RoomType.Bathroom || roomB.type === RoomType.Bathroom ||
                       roomA.type === RoomType.Utility || roomB.type === RoomType.Utility;
 
-    const maxStatutoryWidth = isEntrance ? 1050 : (isBedroom || isKitchen) ? 900 : isService ? 750 : 1500;
+    const isBalcony = roomA.type === RoomType.Balcony || roomB.type === RoomType.Balcony;
+    const isLivDin = (roomA.type === RoomType.Living && roomB.type === RoomType.Dining) ||
+                     (roomB.type === RoomType.Living && roomA.type === RoomType.Dining);
+    const maxStatutoryWidth = isBalcony ? 2400 : isLivDin ? 1500 : isEntrance ? 1050 : (isBedroom || isKitchen) ? 900 : isService ? 750 : 900;
     if (doorWidth > maxStatutoryWidth) {
       doorWidth = maxStatutoryWidth;
     }

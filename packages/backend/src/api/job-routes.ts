@@ -6,13 +6,13 @@ import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { resolveAccoreConsole } from '../cad/accoreconsole-runner.js';
 import { resolveBlenderExecutable } from '../blender/blender-runner.js';
 import { detectETABS } from '../services/etabs-connector.js';
+import { ACTIVE_GEMINI_MODEL } from '../env.js';
 
 export interface JobRouteDeps {
   jobQueue: JobQueueAdapter;
   repository: ProjectRepository;
   storage: ObjectStorageAdapter;
   workerRole?: string;
-  getLastFallbackReason?: () => string | null;
 }
 
 export async function handleJobRoutes(
@@ -62,18 +62,7 @@ export async function handleJobRoutes(
       : 'unavailable';
 
     const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
-    const hasOpenAi = Boolean(process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim().length > 0);
-    const configuredAiProvider = (process.env.AI_PROVIDER ?? '').trim().toLowerCase();
-    const aiProvider =
-      hasGemini && (configuredAiProvider === '' || configuredAiProvider === 'gemini')
-        ? 'gemini'
-        : hasOpenAi
-          ? 'openai'
-          : 'rule-based';
-    const activeModel =
-      (process.env.GEMINI_PRIMARY_MODEL ?? process.env.GEMINI_MODEL ?? '').trim() || 'gemini-3.8-flash';
-    const fallbackModel =
-      (process.env.GEMINI_FALLBACK_MODEL ?? '').trim() || 'gemini-3.5-flash-lite';
+    const aiProvider = hasGemini ? 'gemini' : 'rule-based';
 
     sendJson(response, 200, {
       status: 'ok',
@@ -82,11 +71,8 @@ export async function handleJobRoutes(
       queueMode: deps.jobQueue.mode,
       workerRole: deps.workerRole ?? process.env.WORKER_ROLE ?? 'all',
       aiProvider,
-      activeModel,
-      fallbackModel,
-      lastFallbackReason: deps.getLastFallbackReason ? deps.getLastFallbackReason() : null,
+      activeModel: ACTIVE_GEMINI_MODEL,
       geminiConfigured: hasGemini,
-      openaiConfigured: hasOpenAi,
       capabilities: {
         windowsCadRunner: windowsCadStatus,
         etabsRunner: etabsStatus,

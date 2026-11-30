@@ -100,7 +100,7 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
           add('UNIT_OVERLAP', `${u.id}/${units[j]!.id}`);
         }
       }
-      for (const r of rooms.filter(r => !r.unitId && !r.tags?.includes('shaft:interflat'))) {
+      for (const r of rooms.filter(r => !r.unitId && !r.tags?.includes('shaft:interflat') && !r.tags?.includes('shaft:plumbing'))) {
         if (polygonIntersectionArea(u.boundary, r.boundary) > 1) {
           add('UNIT_CORE_CONFLICT', `${u.id}/${r.id}`);
         }

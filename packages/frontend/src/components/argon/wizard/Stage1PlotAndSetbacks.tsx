@@ -8,6 +8,7 @@ import {
   ArgonSelect,
   ArgonBadge,
 } from '../ui';
+import { BuildingShapeSelector } from './BuildingShapeSelector';
 
 export const Stage1PlotAndSetbacks: React.FC = () => {
   const {
@@ -174,6 +175,9 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           </div>
         </ArgonCard>
       </div>
+
+      {/* Building Shape & Massing Selector */}
+      <BuildingShapeSelector />
 
       {/* Statutory Boundary Setbacks */}
       <ArgonCard className="space-y-4">

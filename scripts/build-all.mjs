@@ -27,6 +27,7 @@ try {
   console.log('\n[2/6] Building @ai-floor-planner/ai-orchestration...');
   run('pnpm --filter @ai-floor-planner/ai-orchestration build');
   run('pnpm --filter @ai-floor-planner/structural-engine build');
+  run('pnpm exec tsc -b packages/renderer packages/projection-3d');
 
   // 3. Build @ai-floor-planner/pascal-studio (React 19 Vite Sub-App)
   console.log('\n[3/6] Building @ai-floor-planner/pascal-studio (React 19 Vite app)...');

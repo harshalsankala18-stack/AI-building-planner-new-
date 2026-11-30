@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
+import type { AuthorityType, BuildingShape, CongestionZone } from '@ai-floor-planner/core';
 import {
   Building2,
   Sparkles,
@@ -32,6 +32,7 @@ export interface ProjectSetupWizardData {
   floorsCount: number;
   hasStiltParking: boolean;
   flatsPerFloor: number;
+  buildingShape?: BuildingShape;
   bhkMix: Array<{
     unitType: '1BHK' | '2BHK' | '3BHK' | '4BHK';
     carpetAreaSqFt: number;

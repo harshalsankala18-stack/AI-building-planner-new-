@@ -53,6 +53,213 @@ function cruciformSlabPerimeter(floor: Building['floors'][number]): [number, num
   return points.map(([x, y]) => [x / 1000, y / 1000]);
 }
 
+interface Box2M {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+function pointInPoly2D(x: number, z: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]![0], yi = poly[i]![1];
+    const xj = poly[j]![0], yj = poly[j]![1];
+    const intersect = (yi > z) !== (yj > z) && x < ((xj - xi) * (z - yi)) / ((yj - yi) || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function polyArea2M(poly: [number, number][]): number {
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(s) / 2;
+}
+
+function getPolygonBoxM(pts: [number, number][]): Box2M {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const [x, z] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return { minX, minZ, maxX, maxZ };
+}
+
+/**
+ * Extracts exact concave outer perimeter from union of axis-aligned room boxes
+ * when a non-rectangular floor (H/U/T/L/cruciform) still carries a 4-point bbox.
+ */
+function rectilinearRoomUnionPerimeter(rects: Box2M[]): [number, number][] | undefined {
+  if (rects.length === 0) return undefined;
+  const xs = Array.from(new Set(rects.flatMap(r => [Number(r.minX.toFixed(3)), Number(r.maxX.toFixed(3))]))).sort((a, b) => a - b);
+  const zs = Array.from(new Set(rects.flatMap(r => [Number(r.minZ.toFixed(3)), Number(r.maxZ.toFixed(3))]))).sort((a, b) => a - b);
+  if (xs.length < 2 || zs.length < 2) return undefined;
+
+  const nx = xs.length - 1;
+  const nz = zs.length - 1;
+  const occ: boolean[][] = Array.from({ length: nx }, () => Array(nz).fill(false));
+  for (let ix = 0; ix < nx; ix++) {
+    const cx = (xs[ix]! + xs[ix + 1]!) / 2;
+    for (let iz = 0; iz < nz; iz++) {
+      const cz = (zs[iz]! + zs[iz + 1]!) / 2;
+      if (rects.some(r => cx >= r.minX - 0.02 && cx <= r.maxX + 0.02 && cz >= r.minZ - 0.02 && cz <= r.maxZ + 0.02)) {
+        occ[ix]![iz] = true;
+      }
+    }
+  }
+
+  // Collect directed boundary edges around occupied cells (CCW in X,Z)
+  type Edge = { x1: number; z1: number; x2: number; z2: number };
+  const edges: Edge[] = [];
+  for (let ix = 0; ix < nx; ix++) {
+    for (let iz = 0; iz < nz; iz++) {
+      if (!occ[ix]![iz]) continue;
+      if (iz === 0 || !occ[ix]![iz - 1]) edges.push({ x1: ix, z1: iz, x2: ix + 1, z2: iz });
+      if (ix === nx - 1 || !occ[ix + 1]![iz]) edges.push({ x1: ix + 1, z1: iz, x2: ix + 1, z2: iz + 1 });
+      if (iz === nz - 1 || !occ[ix]![iz + 1]) edges.push({ x1: ix + 1, z1: iz + 1, x2: ix, z2: iz + 1 });
+      if (ix === 0 || !occ[ix - 1]![iz]) edges.push({ x1: ix, z1: iz + 1, x2: ix, z2: iz });
+    }
+  }
+  if (edges.length < 4) return undefined;
+
+  // Trace largest boundary loop
+  const byStart = new Map<string, Edge[]>();
+  for (const e of edges) {
+    const k = `${e.x1},${e.z1}`;
+    if (!byStart.has(k)) byStart.set(k, []);
+    byStart.get(k)!.push(e);
+  }
+  const used = new Set<Edge>();
+  let bestPoly: [number, number][] | undefined;
+  let bestArea = 0;
+
+  for (const startEdge of edges) {
+    if (used.has(startEdge)) continue;
+    const loop: [number, number][] = [];
+    let cur: Edge | undefined = startEdge;
+    let guard = 0;
+    while (cur && guard++ < edges.length + 5) {
+      used.add(cur);
+      loop.push([xs[cur.x1]!, zs[cur.z1]!]);
+      const nextList: Edge[] = byStart.get(`${cur.x2},${cur.z2}`) ?? [];
+      cur = nextList.find((cand: Edge) => !used.has(cand));
+    }
+    if (loop.length >= 4) {
+      // Remove collinear points
+      const simplified: [number, number][] = [];
+      for (let i = 0; i < loop.length; i++) {
+        const prev = loop[(i - 1 + loop.length) % loop.length]!;
+        const curr = loop[i]!;
+        const next = loop[(i + 1) % loop.length]!;
+        const cross = (curr[0] - prev[0]) * (next[1] - curr[1]) - (curr[1] - prev[1]) * (next[0] - curr[0]);
+        if (Math.abs(cross) > 1e-6) simplified.push(curr);
+      }
+      const area = polyArea2M(simplified);
+      if (simplified.length >= 4 && area > bestArea) {
+        bestArea = area;
+        bestPoly = simplified;
+      }
+    }
+  }
+  return bestPoly;
+}
+
+function roomBoundsM(r: Building['floors'][number]['rooms'][number]): Box2M {
+  const pts = r.boundary?.points;
+  if (pts && pts.length >= 3) {
+    return getPolygonBoxM(pts.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000]));
+  }
+  const minX = safeNum(r.x) / 1000;
+  const minZ = safeNum(r.y) / 1000;
+  return {
+    minX,
+    minZ,
+    maxX: minX + safeNum(r.width) / 1000,
+    maxZ: minZ + safeNum(r.height) / 1000,
+  };
+}
+
+function rotateXZStair(x: number, z: number, angle: number): [number, number] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [x * cos + z * sin, -x * sin + z * cos];
+}
+
+function resolveClampedStairBoxM(
+  stair: NonNullable<Building['floors'][number]['stairs']>[number],
+  floor: Building['floors'][number],
+  floorSlabBox: Box2M,
+): { box: Box2M; roomBox: Box2M } {
+  const rawPts = stair.boundary?.points;
+  const rawBox: Box2M = rawPts && rawPts.length >= 3
+    ? getPolygonBoxM(rawPts.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000]))
+    : {
+        minX: safeNum(stair.x, 0) / 1000,
+        minZ: safeNum(stair.y, 0) / 1000,
+        maxX: (safeNum(stair.x, 0) + safeNum(stair.width, 2400)) / 1000,
+        maxZ: (safeNum(stair.y, 0) + safeNum(stair.length, 4800)) / 1000,
+      };
+  const scx = (rawBox.minX + rawBox.maxX) / 2;
+  const scz = (rawBox.minZ + rawBox.maxZ) / 2;
+
+  const stairRooms = (floor.rooms ?? []).filter(
+    r => r.type === RoomType.Staircase || /\bstair/i.test(r.name ?? ''),
+  );
+  let matchedRoom = stairRooms.find(r => {
+    const pts = r.boundary?.points;
+    if (pts && pts.length >= 3) {
+      return pointInPoly2D(scx, scz, pts.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000]));
+    }
+    const rb = roomBoundsM(r);
+    return scx >= rb.minX - 0.1 && scx <= rb.maxX + 0.1 && scz >= rb.minZ - 0.1 && scz <= rb.maxZ + 0.1;
+  });
+  if (!matchedRoom && stairRooms.length > 0) {
+    let bestOverlap = -1;
+    for (const r of stairRooms) {
+      const rb = roomBoundsM(r);
+      const ox = Math.max(0, Math.min(rawBox.maxX, rb.maxX) - Math.max(rawBox.minX, rb.minX));
+      const oz = Math.max(0, Math.min(rawBox.maxZ, rb.maxZ) - Math.max(rawBox.minZ, rb.minZ));
+      if (ox * oz > bestOverlap) {
+        bestOverlap = ox * oz;
+        matchedRoom = r;
+      }
+    }
+  }
+
+  const roomBox: Box2M = matchedRoom ? roomBoundsM(matchedRoom) : floorSlabBox;
+
+  // Clamp strictly inside intersection of roomBox and floorSlabBox (or roomBox if outside)
+  const clampContainer: Box2M = {
+    minX: Math.max(roomBox.minX, floorSlabBox.minX),
+    minZ: Math.max(roomBox.minZ, floorSlabBox.minZ),
+    maxX: Math.min(roomBox.maxX, floorSlabBox.maxX),
+    maxZ: Math.min(roomBox.maxZ, floorSlabBox.maxZ),
+  };
+  const validContainer =
+    clampContainer.maxX - clampContainer.minX >= 0.8 && clampContainer.maxZ - clampContainer.minZ >= 0.8
+      ? clampContainer
+      : roomBox;
+
+  const ixMinX = Math.max(rawBox.minX, validContainer.minX);
+  const ixMaxX = Math.min(rawBox.maxX, validContainer.maxX);
+  const ixMinZ = Math.max(rawBox.minZ, validContainer.minZ);
+  const ixMaxZ = Math.min(rawBox.maxZ, validContainer.maxZ);
+
+  const clamped: Box2M =
+    ixMaxX - ixMinX >= 0.8 && ixMaxZ - ixMinZ >= 0.8
+      ? { minX: ixMinX, minZ: ixMinZ, maxX: ixMaxX, maxZ: ixMaxZ }
+      : validContainer;
+
+  return { box: clamped, roomBox: validContainer };
+}
+
 export interface CanonicalToPascalResult {
   scene: PascalScene;
   warnings: string[];
@@ -273,33 +480,41 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
   const levelIds: string[] = [];
   let runningElevation = 0;
 
+  const residentialEntryCounts: number[] = [];
+  let maxStairOverhangMm = 0;
+  let curvedWallCount = 0;
+  let curvedWindowCount = 0;
+  let courtyardCount = 0;
+
   const groundLevelFloor = building.floors.find(f => f.level === 0) ?? building.floors[0];
   const groundLevelId = groundLevelFloor ? toPascalId('level', groundLevelFloor.id) : undefined;
 
-  for (let floorIdx = 0; floorIdx < building.floors.length; floorIdx++) {
-    const floor = building.floors[floorIdx]!;
+  const orderedFloors = [...building.floors].sort((a, b) => a.level - b.level);
+  for (const floor of orderedFloors) {
     const levelId = toPascalId('level', floor.id);
     levelIds.push(levelId);
 
     const floorHeightM = safeNum(floor.floorHeight, 3000) / 1000;
     const baseElevationM = floor.elevationMm !== undefined ? safeNum(floor.elevationMm) / 1000 : runningElevation;
+    // Pascal adds baseElevation to the previous storey top. Canonical elevations are absolute.
+    const storeyOffsetM = baseElevationM - runningElevation;
     runningElevation = baseElevationM + floorHeightM;
 
     const levelChildren: string[] = [];
+    let levelLivingEntries = 0;
 
-    // 2a. Slab Node
+    // 2a. Slab Node (exact concave / curved boundary contour; never fill across H/U/T/L courtyards)
     let slabPoints: [number, number][];
     if (floor.boundary?.points && floor.boundary.points.length >= 3) {
       slabPoints = floor.boundary.points.map(
         p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]
       );
     } else if (floor.rooms.length > 0) {
-      const xs = floor.rooms.flatMap(r => [r.x, r.x + r.width]);
-      const ys = floor.rooms.flatMap(r => [r.y, r.y + r.height]);
-      const minX = Math.min(...xs) / 1000;
-      const maxX = Math.max(...xs) / 1000;
-      const minY = Math.min(...ys) / 1000;
-      const maxY = Math.max(...ys) / 1000;
+      const rBoxes = floor.rooms.map(r => roomBoundsM(r));
+      const minX = Math.min(...rBoxes.map(b => b.minX));
+      const maxX = Math.max(...rBoxes.map(b => b.maxX));
+      const minY = Math.min(...rBoxes.map(b => b.minZ));
+      const maxY = Math.max(...rBoxes.map(b => b.maxZ));
       slabPoints = [
         [minX, minY],
         [maxX, minY],
@@ -311,46 +526,98 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
     }
 
     const cruciformPerimeter = cruciformSlabPerimeter(floor);
-    if (cruciformPerimeter) slabPoints = cruciformPerimeter;
+    if (cruciformPerimeter) {
+      slabPoints = cruciformPerimeter;
+    } else if (slabPoints.length === 4 && floor.rooms.length > 0) {
+      const floorShape = floor.buildingShape ?? building.metadata?.generationBrief?.buildingShape;
+      const hasVoidRooms = floor.rooms.some(
+        r => r.type === RoomType.OTS || r.openToSky || r.spaceUse === 'VOID' || r.tags?.some(t => t.startsWith('ots-arm:')),
+      );
+      if ((floorShape && floorShape !== 'rectangular' && floorShape !== 'curved_arc') || hasVoidRooms) {
+        const solidRoomRects: Box2M[] = floor.rooms
+          .filter(r => r.type !== RoomType.OTS && !r.openToSky && r.spaceUse !== 'VOID' && !r.tags?.some(t => t.startsWith('ots-arm:')))
+          .filter(r => !r.boundary?.points || r.boundary.points.length === 4)
+          .map(r => roomBoundsM(r));
+        const bboxArea = polyArea2M(slabPoints);
+        const unionContour = rectilinearRoomUnionPerimeter(solidRoomRects);
+        if (unionContour && unionContour.length >= 4 && polyArea2M(unionContour) < bboxArea - 1e-6) {
+          slabPoints = unionContour;
+          courtyardCount++;
+        }
+      }
+    }
+    // Replace the north frontage with its ordered canonical balcony edge.
+    const arcGuard = floor.walls.filter(w => w.wallCurve === 'arc_chord' && w.wallUse === 'PARAPET')
+      .sort((a, b) => a.startPoint.x - b.startPoint.x);
+    if (arcGuard.length) {
+      const arc = [...arcGuard.map(w => w.startPoint), arcGuard[arcGuard.length - 1]!.endPoint]
+        .map(p => [p.x / 1000, p.y / 1000] as [number, number]);
+      const north = Math.min(...slabPoints.map(p => p[1]));
+      const start = slabPoints.findIndex(p => p[0] === arc[0]![0] && p[1] === north);
+      const end = slabPoints.findIndex(p => p[0] === arc[arc.length - 1]![0] && p[1] === north);
+      if (start >= 0 && end >= 0) {
+        const rotated = [...slabPoints.slice(start), ...slabPoints.slice(0, start)];
+        const far = rotated.indexOf(slabPoints[end]!);
+        if (rotated.slice(0, far + 1).every(p => p[1] === north)) {
+          slabPoints = [...arc, ...rotated.slice(far)];
+          slabPoints.push(rotated[0]!);
+        }
+      }
+    }
+    const floorSlabBox = slabPoints.length >= 3 ? getPolygonBoxM(slabPoints) : { minX: 0, minZ: 0, maxX: 30, maxZ: 25 };
     const slabId = toPascalId('slab', floor.id);
 
-    // Carve matching stairwell & O.T.S. cutout holes in upper floor slab
+    // Carve matching stairwell & O.T.S. / inner courtyard cutout holes in slab
     const slabHoles: [number, number][][] = [];
+    const isVoidContainedInSlab = (poly: [number, number][]) => {
+      if (poly.length < 3) return false;
+      const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length;
+      const cz = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+      return pointInPoly2D(cx, cz, slabPoints);
+    };
+
     if (floor.level > 0) {
       const lowerFloor = building.floors.find(f => f.level === floor.level - 1);
       const penetratingStairs = lowerFloor?.stairs ?? [];
       for (const st of penetratingStairs) {
-        if (st.boundary?.points && st.boundary.points.length >= 3) {
-          slabHoles.push(
-            st.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]),
-          );
-        } else {
-          const sx = safeNum(st.x, 0) / 1000;
-          const sy = safeNum(st.y, 0) / 1000;
-          const sw = safeNum(st.width, 2400) / 1000;
-          const sl = safeNum(st.length, 4800) / 1000;
-          slabHoles.push([
-            [sx, sy],
-            [sx + sw, sy],
-            [sx + sw, sy + sl],
-            [sx, sy + sl],
-          ]);
+        const lowerSlabBox = lowerFloor?.boundary?.points?.length
+          ? getPolygonBoxM(lowerFloor.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000]))
+          : floorSlabBox;
+        const { box: stBox } = resolveClampedStairBoxM(st, lowerFloor!, lowerSlabBox);
+        slabHoles.push([
+          [stBox.minX, stBox.minZ],
+          [stBox.maxX, stBox.minZ],
+          [stBox.maxX, stBox.maxZ],
+          [stBox.minX, stBox.maxZ],
+        ]);
+      }
+    }
+    for (const rm of floor.rooms) {
+      if (cruciformPerimeter && rm.tags?.some(tag => tag.startsWith('ots-arm:'))) continue;
+      if (rm.type === RoomType.OTS || rm.tags?.includes('shaft:ots') || rm.openToSky) {
+        let holePoly: [number, number][] | null = null;
+        if (rm.boundary?.points && rm.boundary.points.length >= 3) {
+          holePoly = rm.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]);
+        } else if (rm.width > 100 && rm.height > 100) {
+          const rx = safeNum(rm.x) / 1000;
+          const ry = safeNum(rm.y) / 1000;
+          const rw = safeNum(rm.width) / 1000;
+          const rh = safeNum(rm.height) / 1000;
+          holePoly = [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]];
+        }
+        if (holePoly && isVoidContainedInSlab(holePoly)) {
+          slabHoles.push(holePoly);
+          courtyardCount++;
         }
       }
-      for (const rm of floor.rooms) {
-        if (cruciformPerimeter && rm.tags?.some(tag => tag.startsWith('ots-arm:'))) continue;
-        if (rm.type === RoomType.OTS || rm.tags?.includes('shaft:ots')) {
-          if (rm.boundary?.points && rm.boundary.points.length >= 3) {
-            slabHoles.push(
-              rm.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]),
-            );
-          } else if (rm.width > 100 && rm.height > 100) {
-            const rx = safeNum(rm.x) / 1000;
-            const ry = safeNum(rm.y) / 1000;
-            const rw = safeNum(rm.width) / 1000;
-            const rh = safeNum(rm.height) / 1000;
-            slabHoles.push([[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]]);
-          }
+    }
+    if (Array.isArray(floor.voidBoundaries)) {
+      for (const vb of floor.voidBoundaries) {
+        if (!vb?.points || vb.points.length < 3) continue;
+        const holePoly = vb.points.map((p: Point) => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]);
+        if (isVoidContainedInSlab(holePoly)) {
+          slabHoles.push(holePoly);
+          courtyardCount++;
         }
       }
     }
@@ -365,6 +632,32 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
     });
     nodes[slabId] = slabNode;
     levelChildren.push(slabId);
+
+    // Emit cantilevered balcony slab extensions when a balcony room projects beyond floor.boundary
+    for (const room of floor.rooms) {
+      if (room.type !== RoomType.Balcony) continue;
+      const bPts: [number, number][] = room.boundary?.points && room.boundary.points.length >= 3
+        ? room.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number])
+        : [
+            [safeNum(room.x) / 1000, safeNum(room.y) / 1000],
+            [(safeNum(room.x) + safeNum(room.width)) / 1000, safeNum(room.y) / 1000],
+            [(safeNum(room.x) + safeNum(room.width)) / 1000, (safeNum(room.y) + safeNum(room.height)) / 1000],
+            [safeNum(room.x) / 1000, (safeNum(room.y) + safeNum(room.height)) / 1000],
+          ];
+      const extendsOutside = bPts.some(([px, pz]) => !pointInPoly2D(px, pz, slabPoints));
+      if (extendsOutside && polyArea2M(bPts) > 0.25) {
+        const balSlabId = toPascalId('slab', `${floor.id}_balcony_${room.id}`);
+        nodes[balSlabId] = SlabNode.parse({
+          id: balSlabId,
+          name: `${room.name} Cantilever Slab`,
+          parentId: levelId,
+          polygon: bPts,
+          thickness: 0.16,
+          metadata: { isBalconySlab: true, canonicalRoomId: room.id },
+        });
+        levelChildren.push(balSlabId);
+      }
+    }
 
     // 2b. Apartment Units (groupings)
     if (floor.apartmentUnits && floor.apartmentUnits.length > 0) {
@@ -423,11 +716,14 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         startPoint: w.startPoint,
         endPoint: w.endPoint,
         thickness: w.thickness ?? 230,
-        heightMm: floor.floorHeight ?? 3000,
-        wallUse: w.wallUse === 'EXTERNAL' ? 'EXTERNAL' : 'INTERNAL_PARTITION',
+        heightMm: w.heightMm ?? floor.floorHeight ?? 3000,
+        wallUse: w.wallUse ?? (w.type === 'external' ? 'EXTERNAL' : 'INTERNAL_PARTITION'),
         roomIds: [...(w.roomIds ?? [])],
         canonicalWallId: w.id,
         isSynthesized: false,
+        wallCurve: w.wallCurve,
+        arcGroupId: w.arcGroupId,
+        curveRadiusMm: w.curveRadiusMm,
       }));
 
     // Add 1.05m architectural roof parapet & staircase mumty around Roof / Terrace perimeter when absent
@@ -533,31 +829,52 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
     };
 
     const floorRoomMap = new Map<string, (typeof floor.rooms)[number]>(floor.rooms.map(r => [r.id, r]));
-    const isPassageRoomNode = (roomId?: string) => {
+    const isCommonCircNode = (roomId?: string) => {
       const r = roomId ? floorRoomMap.get(roomId) : undefined;
       if (!r) return false;
+      if (r.spaceUse === 'COMMON' || r.spaceUse === 'CORE') return true;
+      return !r.unitId && /\b(common\s*circulation|corridor|lobby|lift|stair)\b/i.test(r.name ?? r.id);
+    };
+    const isPassageRoomNode = (roomId?: string) => {
+      const r = roomId ? floorRoomMap.get(roomId) : undefined;
+      if (!r || isCommonCircNode(roomId)) return false;
       return r.type === RoomType.Corridor || /\b(passage|corridor|lobby|common_circulation|private\s*suite\s*access)\b/i.test(r.name ?? r.id);
     };
     const isOpenCircNode = (roomId?: string) => {
       const r = roomId ? floorRoomMap.get(roomId) : undefined;
-      if (!r) return false;
+      if (!r || isCommonCircNode(roomId)) return false;
       return (
         r.type === RoomType.Corridor ||
         r.type === RoomType.Foyer ||
         r.type === RoomType.Dining ||
         r.type === RoomType.Living ||
-        /\b(passage|corridor|foyer|dining|living|lobby|common_circulation|private\s*suite\s*access)\b/i.test(r.name ?? r.id)
+        /\b(passage|corridor|foyer|dining|living|lobby|private\s*suite\s*access)\b/i.test(r.name ?? r.id)
       );
     };
     const placedDoorOffsetsByWall = new Map<string, number[]>();
 
-    // Doors (NEVER emit 3D solid swinging DoorNodes for open passages or duplicate same-wall doors < 0.95m)
+    // Doors (NEVER emit 3D solid swinging DoorNodes for open passages or duplicate same-wall doors < 0.95m;
+    // ALWAYS emit explicit CSG-cutting DoorNodes for main_entry_single / main_entry_double!)
     for (const door of floor.doors) {
+      const cat = String(door.category ?? '');
+      const isMainEntry =
+        cat === 'main_entry_single' ||
+        cat === 'main_entry_double' ||
+        cat === 'main_entrance';
       const isExplicitOpenPassage =
-        door.type === DoorType.OpenPassage ||
-        String(door.type) === 'open_passage' ||
-        door.category === 'cased_archway';
+        !isMainEntry &&
+        (door.type === DoorType.OpenPassage ||
+          String(door.type) === 'open_passage' ||
+          cat === 'cased_archway');
+      const r0 = door.connectsRooms?.[0] ? floorRoomMap.get(door.connectsRooms[0]) : undefined;
+      const r1 = door.connectsRooms?.[1] ? floorRoomMap.get(door.connectsRooms[1]) : undefined;
+      const isCrossUnitOrCommon =
+        isCommonCircNode(door.connectsRooms?.[0]) ||
+        isCommonCircNode(door.connectsRooms?.[1]) ||
+        Boolean(r0?.unitId && r1?.unitId && r0.unitId !== r1.unitId);
       const connectsPassagePair =
+        !isMainEntry &&
+        !isCrossUnitOrCommon &&
         Array.isArray(door.connectsRooms) &&
         door.connectsRooms.length >= 2 &&
         (isPassageRoomNode(door.connectsRooms[0]) && isPassageRoomNode(door.connectsRooms[1]) ||
@@ -648,20 +965,28 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           pascalDoorType = 'hinged';
           leafCount = 1;
           handleStyle = 'lever';
-          segments = [
-            { type: 'panel', heightRatio: 1, columnRatios: [1], dividerThickness: 0.03, panelDepth: 0.012, panelInset: 0.04 },
-          ];
+          segments = isMainEntry
+            ? [
+                { type: 'panel', heightRatio: 0.42, columnRatios: [1], dividerThickness: 0.035, panelDepth: 0.014, panelInset: 0.045 },
+                { type: 'panel', heightRatio: 0.58, columnRatios: [1], dividerThickness: 0.035, panelDepth: 0.014, panelInset: 0.045 },
+              ]
+            : [
+                { type: 'panel', heightRatio: 1, columnRatios: [1], dividerThickness: 0.03, panelDepth: 0.012, panelInset: 0.04 },
+              ];
         }
 
         const wallThicknessM = safeNum(hostWall.thickness, 230) / 1000;
 
         const isGlassDoor = cat === 'balcony_sliding_glass' || cat === 'french_double_glass';
-        const isMainTeakDoor = cat === 'main_entrance' || door.width >= 1050;
+        const isMainTeakDoor = isMainEntry || door.width >= 1050;
         const doorSlots = isGlassDoor
-          ? { panel: '#262B31', frame: '#262B31', glass: '#6E94AB', hardware: '#C8A96A' }
+          ? { panel: '#1F242B', frame: '#1F242B', glass: 'library:preset-glass-tinted', hardware: '#C8A96A' }
           : isMainTeakDoor
-            ? { panel: '#7B4B2A', frame: '#3E2723', hardware: '#D4AF37' }
-            : { panel: '#D6C2A8', frame: '#5A4A3A', hardware: '#C8A96A' };
+            ? { panel: '#734427', frame: '#2B1D14', hardware: '#D4AF37' }
+            : { panel: '#DFD2C0', frame: '#4A3F36', hardware: '#C8A96A' };
+
+        const isLivingEntry = isMainEntry && [r0, r1].some(room => room?.type === RoomType.Living);
+        if (isLivingEntry) levelLivingEntries++;
 
         const doorNode = DoorNode.parse({
           id: doorId,
@@ -689,6 +1014,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           segments,
           metadata: {
             canonicalId: door.id,
+            isLivingEntry,
             category: door.category,
             doorType: door.type,
             swingDirection: door.swingDirection,
@@ -729,12 +1055,14 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         const centerS = clampedS + winWidthM / 2;
         const sillM = safeNum(win.sillHeight, 900) / 1000;
 
+        const isCurvedPanoramic = win.category === 'curved_panoramic_glazing';
+        const isFullHeightGlazing = isCurvedPanoramic || win.category === 'full_height_glazing';
         let pascalWinType: 'casement' | 'sliding' | 'fixed' | 'louvered' = 'casement';
         if (win.category === 'sliding_wide' || win.type === WindowType.Sliding) {
           pascalWinType = 'sliding';
         } else if (
           win.category === 'fixed_picture' ||
-          win.category === 'full_height_glazing' ||
+          isFullHeightGlazing ||
           win.type === WindowType.Fixed
         ) {
           pascalWinType = 'fixed';
@@ -742,23 +1070,48 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           pascalWinType = 'louvered';
         }
 
+        if (isCurvedPanoramic) {
+          curvedWindowCount++;
+        }
+
+        const effectiveWinWidthM = isCurvedPanoramic && wallLen > 0.35
+          ? Math.min(winWidthM, Math.max(0.45, wallLen - 0.14))
+          : winWidthM;
+        const effectiveCenterS = isCurvedPanoramic && wallLen > 0.35
+          ? wallLen / 2
+          : centerS;
+        const effectiveSillM = isCurvedPanoramic ? Math.min(sillM, 0.12) : sillM;
+        const effectiveWinHeightM = isFullHeightGlazing
+          ? Math.min(winHeightM, Math.max(1.2, floorHeightM - effectiveSillM - 0.12))
+          : winHeightM;
+
         const winNode = WindowNode.parse({
           id: winId,
           name: `Window ${win.id}`,
           parentId: pascalWallId,
           wallId: pascalWallId,
-          position: [safeNum(centerS, 0), safeNum(sillM + winHeightM / 2, 1.5), 0],
-          width: winWidthM,
-          height: winHeightM,
-          sillHeight: safeNum(sillM, 0.9),
+          position: [safeNum(effectiveCenterS, 0), safeNum(effectiveSillM + effectiveWinHeightM / 2, 1.5), 0],
+          width: effectiveWinWidthM,
+          height: effectiveWinHeightM,
+          sillHeight: safeNum(effectiveSillM, 0.9),
           windowType: pascalWinType,
           slots: {
-            frame: '#262B31',
-            glass: '#6E94AB',
-            sill: '#94A3B8',
-            hardware: '#1E293B',
+            frame: '#1F242B',
+            glass: 'library:preset-glass-tinted',
+            sill: '#363C44',
+            hardware: '#1F242B',
           },
-          sill: true,
+          frameThickness: isFullHeightGlazing ? 0.05 : 0.04,
+          ...(isFullHeightGlazing
+            ? {
+                sashGrid: true,
+                columnRatios: [1, 1],
+                rowRatios: [0.76, 0.24],
+                columnDividerThickness: 0.045,
+                rowDividerThickness: 0.045,
+              }
+            : {}),
+          sill: !isCurvedPanoramic,
           casingFaceA: true,
           casingFaceB: true,
           casingWidth: 0.05,
@@ -768,6 +1121,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             windowType: win.type,
             roomId: win.roomId,
             sillHeightMm: win.sillHeightMm,
+            curveGroupId: win.curveGroupId,
           },
         });
 
@@ -792,35 +1146,48 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
 
       const wallUseStr: string = wall.canonicalWallId && openCourtFacades.has(wall.canonicalWallId)
         ? 'EXTERNAL' : wall.wallUse;
+      const isRoofParapet = wallUseStr === 'PARAPET' || wall.id.includes('_parapet_');
       const isBalconyWall =
         wallUseStr === 'BALCONY' ||
-        wallUseStr === 'PARAPET' ||
-        wall.id.includes('_parapet_') ||
+        isRoofParapet ||
         ((wall.roomIds?.some(rId => {
           const r = floor.rooms?.find(rm => rm.id === rId);
           return r && r.type === RoomType.Balcony;
-        })) && wall.wallUse === 'EXTERNAL');
+        })) && wallUseStr === 'EXTERNAL');
 
-      const wallHeightM = wall.heightMm ? safeNum(wall.heightMm, floorHeightM * 1000) / 1000 : isBalconyWall ? 1.05 : floorHeightM;
-      const wallThicknessM = isBalconyWall ? 0.15 : safeNum(wall.thickness, 230) / 1000;
+      const hasWindowChildren = children.some(cid => nodes[cid]?.type === 'window');
+      const isGlassBalustrade = isBalconyWall && (!isRoofParapet || wall.wallCurve === 'arc_chord') && !hasWindowChildren;
+
+      if (wall.wallCurve === 'arc_chord') {
+        curvedWallCount++;
+      }
+
+      const wallHeightM = isGlassBalustrade
+        ? 1.05
+        : wall.heightMm
+          ? safeNum(wall.heightMm, floorHeightM * 1000) / 1000
+          : isBalconyWall ? 1.05 : floorHeightM;
+      const wallThicknessM = isGlassBalustrade ? 0.08 : isBalconyWall ? 0.18 : safeNum(wall.thickness, 230) / 1000;
       const isStiltFloor = floor.floorUse === 'STILT_PARKING' || /STILT/i.test(floor.name);
       const isExternalWall = wallUseStr === 'EXTERNAL' || wallUseStr === 'PARAPET' || wallUseStr === 'BALCONY';
       const exteriorColor = isBalconyWall
-        ? '#B8CBD8'
+        ? '#EAE4DA'
         : isStiltFloor
           ? '#4B5159'
-          : floor.level % 2 === 1
-            ? '#DFD5C5'
-            : '#D7CCB9';
+          : '#EAE4DA';
       const hasLivingOrMaster = wall.roomIds?.some((rId) => {
         const r = floor.rooms?.find((rm) => rm.id === rId);
         return r && (r.type === RoomType.Living || /master/i.test(r.name));
       });
-      const interiorColor = isExternalWall ? '#F4EFE6' : hasLivingOrMaster ? '#EBE4D8' : '#F4EFE6';
+      const interiorColor = isExternalWall ? '#F4F0E8' : hasLivingOrMaster ? '#EDE7DC' : '#F4F0E8';
 
       const wallNode = WallNode.parse({
         id: wallId,
-        name: isBalconyWall ? `Balcony Railing ${wall.id}` : (wall.isSynthesized ? `Partition ${wall.id}` : `Wall ${wall.id}`),
+        name: isGlassBalustrade
+          ? `Glass Balustrade ${wall.id}`
+          : isBalconyWall
+            ? `Parapet ${wall.id}`
+            : (wall.isSynthesized ? `Partition ${wall.id}` : `Wall ${wall.id}`),
         parentId: levelId,
         start: [safeNum(wall.startPoint.x) / 1000, safeNum(wall.startPoint.y) / 1000],
         end: [safeNum(wall.endPoint.x) / 1000, safeNum(wall.endPoint.y) / 1000],
@@ -828,15 +1195,34 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         height: wallHeightM,
         frontSide: isExternalWall ? 'exterior' : 'interior',
         backSide: 'interior',
-        exteriorMaterial: {
-          properties: { color: exteriorColor, roughness: 0.80, metalness: 0.03 },
-        },
-        interiorMaterial: {
-          properties: { color: interiorColor, roughness: 0.86, metalness: 0.0 },
-        },
-        material: {
-          properties: { color: isExternalWall ? exteriorColor : interiorColor, roughness: 0.82, metalness: 0.02 },
-        },
+        ...(isGlassBalustrade
+          ? {
+              wallType: 'railing' as const,
+              railing: {
+                style: 'glass' as const,
+                postSpacing: 1.4,
+                postSize: 0.035,
+                infillSize: 0.014,
+                infillGap: 0.02,
+                bottomClearance: 0.04,
+                cap: true,
+              },
+              slots: {
+                'railing-frame': '#1F242B',
+                'railing-infill': 'library:preset-glass',
+              },
+            }
+          : {
+              exteriorMaterial: {
+                properties: { color: exteriorColor, roughness: 0.80, metalness: 0.02 },
+              },
+              interiorMaterial: {
+                properties: { color: interiorColor, roughness: 0.86, metalness: 0.0 },
+              },
+              material: {
+                properties: { color: isExternalWall ? exteriorColor : interiorColor, roughness: 0.82, metalness: 0.02 },
+              },
+            }),
         children,
         metadata: {
           canonicalId: wall.canonicalWallId ?? wall.id,
@@ -844,7 +1230,11 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           roomIds: wall.roomIds,
           isSynthesized: wall.isSynthesized,
           isBalconyRailing: isBalconyWall,
+          isGlassBalustrade,
           fullHeightM: wallHeightM,
+          wallCurve: wall.wallCurve,
+          arcGroupId: wall.arcGroupId,
+          curveRadiusMm: wall.curveRadiusMm,
         },
       });
 
@@ -880,81 +1270,208 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       }
     }
 
-    // 2f. Stairs (mapped to real native Pascal StairNode + StairSegmentNode assemblies)
+    // 2f. Stairs (mapped to real native Pascal StairNode + StairSegmentNode assemblies, strictly clamped inside stairRoom)
     if (floor.stairs && floor.stairs.length > 0) {
       for (const stair of floor.stairs) {
         const stairId = toPascalId('stair', stair.id);
-        const sx = safeNum(stair.x, 0) / 1000;
-        const sy = safeNum(stair.y, 0) / 1000;
-        const sw = safeNum(stair.width, 2400) / 1000;
-        const sl = safeNum(stair.length, 4800) / 1000;
-        const riserCount = safeNum(stair.riserCount, 18);
-        const halfRisers = Math.floor(riserCount / 2);
+        const { box: clampedBox, roomBox } = resolveClampedStairBoxM(stair, floor, floorSlabBox);
+        const rawSpanX = clampedBox.maxX - clampedBox.minX;
+        const rawSpanZ = clampedBox.maxZ - clampedBox.minZ;
+        const insetM = Math.min(0.05, Math.max(0.02, Math.min(rawSpanX, rawSpanZ) * 0.03));
+        const cMinX = clampedBox.minX + insetM;
+        const cMaxX = clampedBox.maxX - insetM;
+        const cMinZ = clampedBox.minZ + insetM;
+        const cMaxZ = clampedBox.maxZ - insetM;
+        const spanX = Math.max(0.6, cMaxX - cMinX);
+        const spanZ = Math.max(0.6, cMaxZ - cMinZ);
+
+        // Orient flights along the longer axis of the stairwell
+        const alongZ = spanZ >= spanX;
+        const runSpan = alongZ ? spanZ : spanX;
+        const crossSpan = alongZ ? spanX : spanZ;
+        const stairRot = alongZ ? 0 : Math.PI / 2;
+
+        const riserCount = Math.max(4, Math.round(safeNum(stair.riserCount, 18)));
         const stairChildren: string[] = [];
+        const useDogLeg = stair.type !== 'straight' && crossSpan >= 1.75 && runSpan >= 2.2;
 
-        // Dog-legged / U-shaped / Straight flights
-        const flightWidth = sw / 2;
-        const landingDepth = 1.2;
-        const flightLength = Math.max(1.5, sl - landingDepth);
-        const midHeight = floorHeightM / 2;
+        let stairPosX = cMinX;
+        let stairPosZ = cMinZ;
+        let stairWidthProp = crossSpan;
 
-        const flight1Id = toPascalId('sseg', `${stair.id}_fl1`);
-        const flight1 = StairSegmentNode.parse({
-          id: flight1Id,
-          name: `${stair.id} Flight 1`,
-          parentId: stairId,
-          position: [0, 0, 0],
-          rotation: 0,
-          width: flightWidth,
-          length: flightLength,
-          height: midHeight,
-          stepCount: halfRisers,
-          segmentType: 'stair',
-        });
-        nodes[flight1Id] = flight1;
-        stairChildren.push(flight1Id);
+        interface SegmentSpec {
+          w: number;
+          l: number;
+          rot: number;
+          px: number;
+          pz: number;
+        }
+        const segSpecs: SegmentSpec[] = [];
 
-        const landingId = toPascalId('sseg', `${stair.id}_land`);
-        const landing = StairSegmentNode.parse({
-          id: landingId,
-          name: `${stair.id} Landing`,
-          parentId: stairId,
-          position: [0, midHeight, flightLength],
-          rotation: 0,
-          width: sw,
-          length: landingDepth,
-          height: 0.15,
-          segmentType: 'landing',
-        });
-        nodes[landingId] = landing;
-        stairChildren.push(landingId);
+        if (useDogLeg) {
+          const halfRisers = Math.max(2, Math.floor(riserCount / 2));
+          const maxFlightRisers = Math.max(halfRisers, riserCount - halfRisers);
+          const flightWidth = crossSpan / 2;
+          const landingDepth = Math.min(
+            flightWidth * 1.1,
+            Math.max(0.85, runSpan * 0.28),
+            Math.max(0.6, runSpan - 1.1),
+          );
+          const maxFlightLen = Math.max(0.8, runSpan - landingDepth);
+          const desiredTread = Math.min(0.28, Math.max(0.20, maxFlightLen / maxFlightRisers));
+          const flightLength = Math.min(maxFlightLen, Math.max(0.8, maxFlightRisers * desiredTread));
+          const runOffset = Math.max(0, (runSpan - (flightLength + landingDepth)) / 2);
+          const midHeight = floorHeightM * (halfRisers / riserCount);
 
-        const flight2Id = toPascalId('sseg', `${stair.id}_fl2`);
-        const flight2 = StairSegmentNode.parse({
-          id: flight2Id,
-          name: `${stair.id} Flight 2`,
-          parentId: stairId,
-          position: [flightWidth, midHeight, flightLength],
-          rotation: Math.PI,
-          width: flightWidth,
-          length: flightLength,
-          height: midHeight,
-          stepCount: riserCount - halfRisers,
-          segmentType: 'stair',
-        });
-        nodes[flight2Id] = flight2;
-        stairChildren.push(flight2Id);
+          if (alongZ) {
+            stairPosX = cMinX + flightWidth / 2;
+            stairPosZ = cMinZ + runOffset;
+          } else {
+            stairPosX = cMinX + runOffset;
+            stairPosZ = cMaxZ - flightWidth / 2;
+          }
+          stairWidthProp = flightWidth;
+
+          const flight1Id = toPascalId('sseg', `${stair.id}_fl1`);
+          nodes[flight1Id] = StairSegmentNode.parse({
+            id: flight1Id,
+            name: `${stair.id} Flight 1`,
+            parentId: stairId,
+            position: [0, 0, 0],
+            rotation: 0,
+            attachmentSide: 'front',
+            width: flightWidth,
+            length: flightLength,
+            height: midHeight,
+            stepCount: halfRisers,
+            segmentType: 'stair',
+          });
+          stairChildren.push(flight1Id);
+          segSpecs.push({ w: flightWidth, l: flightLength, rot: 0, px: 0, pz: 0 });
+
+          const land1Id = toPascalId('sseg', `${stair.id}_land1`);
+          nodes[land1Id] = StairSegmentNode.parse({
+            id: land1Id,
+            name: `${stair.id} Landing 1`,
+            parentId: stairId,
+            position: [0, 0, 0],
+            rotation: 0,
+            attachmentSide: 'front',
+            width: flightWidth,
+            length: landingDepth,
+            height: 0,
+            thickness: 0.18,
+            segmentType: 'landing',
+          });
+          stairChildren.push(land1Id);
+          segSpecs.push({ w: flightWidth, l: landingDepth, rot: 0, px: 0, pz: flightLength });
+
+          const land2Id = toPascalId('sseg', `${stair.id}_land2`);
+          nodes[land2Id] = StairSegmentNode.parse({
+            id: land2Id,
+            name: `${stair.id} Landing 2`,
+            parentId: stairId,
+            position: [0, 0, 0],
+            rotation: 0,
+            attachmentSide: 'left',
+            width: landingDepth,
+            length: flightWidth,
+            height: 0,
+            thickness: 0.18,
+            segmentType: 'landing',
+          });
+          stairChildren.push(land2Id);
+          segSpecs.push({ w: landingDepth, l: flightWidth, rot: Math.PI / 2, px: flightWidth / 2, pz: flightLength + landingDepth / 2 });
+
+          const flight2Id = toPascalId('sseg', `${stair.id}_fl2`);
+          nodes[flight2Id] = StairSegmentNode.parse({
+            id: flight2Id,
+            name: `${stair.id} Flight 2`,
+            parentId: stairId,
+            position: [0, 0, 0],
+            rotation: 0,
+            attachmentSide: 'left',
+            width: flightWidth,
+            length: flightLength,
+            height: floorHeightM - midHeight,
+            stepCount: riserCount - halfRisers,
+            segmentType: 'stair',
+          });
+          stairChildren.push(flight2Id);
+          segSpecs.push({ w: flightWidth, l: flightLength, rot: Math.PI, px: flightWidth, pz: flightLength });
+        } else {
+          const treadDepth = Math.min(0.28, Math.max(0.20, runSpan / riserCount));
+          const flightLength = Math.min(runSpan, Math.max(0.8, riserCount * treadDepth));
+          const runOffset = Math.max(0, (runSpan - flightLength) / 2);
+
+          if (alongZ) {
+            stairPosX = cMinX + crossSpan / 2;
+            stairPosZ = cMinZ + runOffset;
+          } else {
+            stairPosX = cMinX + runOffset;
+            stairPosZ = cMinZ + crossSpan / 2;
+          }
+          stairWidthProp = crossSpan;
+
+          const flight1Id = toPascalId('sseg', `${stair.id}_fl1`);
+          nodes[flight1Id] = StairSegmentNode.parse({
+            id: flight1Id,
+            name: `${stair.id} Flight 1`,
+            parentId: stairId,
+            position: [0, 0, 0],
+            rotation: 0,
+            attachmentSide: 'front',
+            width: crossSpan,
+            length: flightLength,
+            height: floorHeightM,
+            stepCount: riserCount,
+            segmentType: 'stair',
+          });
+          stairChildren.push(flight1Id);
+          segSpecs.push({ w: crossSpan, l: flightLength, rot: 0, px: 0, pz: 0 });
+        }
+
+        // Verify analytical world AABB against roomBox (target: 0mm overhang)
+        let wMinX = Infinity, wMaxX = -Infinity, wMinZ = Infinity, wMaxZ = -Infinity;
+        for (const seg of segSpecs) {
+          const hw = seg.w / 2;
+          const corners: [number, number][] = [
+            [-hw, 0], [hw, 0], [hw, seg.l], [-hw, seg.l],
+          ];
+          for (const [cx, cz] of corners) {
+            const [rx, rz] = rotateXZStair(cx, cz, seg.rot);
+            const [wx, wz] = rotateXZStair(seg.px + rx, seg.pz + rz, stairRot);
+            wMinX = Math.min(wMinX, stairPosX + wx);
+            wMaxX = Math.max(wMaxX, stairPosX + wx);
+            wMinZ = Math.min(wMinZ, stairPosZ + wz);
+            wMaxZ = Math.max(wMaxZ, stairPosZ + wz);
+          }
+        }
+        const overhangM = Math.max(
+          0,
+          roomBox.minX - wMinX,
+          wMaxX - roomBox.maxX,
+          roomBox.minZ - wMinZ,
+          wMaxZ - roomBox.maxZ,
+        );
+        const stairOverhangMm = Math.round(overhangM * 1000);
+        if (stairOverhangMm > maxStairOverhangMm) maxStairOverhangMm = stairOverhangMm;
 
         const stairNode = StairNode.parse({
           id: stairId,
           name: `Staircase ${stair.id}`,
           parentId: levelId,
-          position: [sx, 0, sy],
-          rotation: 0,
-          width: sw,
+          position: [stairPosX, 0, stairPosZ],
+          rotation: stairRot,
+          width: stairWidthProp,
           totalRise: floorHeightM,
           stairType: 'straight',
           stepCount: riserCount,
+          railingMode: 'both',
+          railingStyle: 'glass',
+          treadMaterial: { properties: { color: '#B78C5F', roughness: 0.45, metalness: 0.04 } },
+          sideMaterial: { properties: { color: '#363C44', roughness: 0.55, metalness: 0.15 } },
+          railingMaterial: { properties: { color: '#1F242B', roughness: 0.3, metalness: 0.7 } },
           children: stairChildren,
           metadata: {
             canonicalId: stair.id,
@@ -963,6 +1480,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             treadDepthMm: stair.treadDepth ?? 250,
             connectsFloors: stair.connectsFloors,
             verticalCoreId: stair.verticalCoreId,
+            stairOverhangMm,
+            clampedBoundsM: [wMinX, wMinZ, wMaxX, wMaxZ],
           },
         });
 
@@ -1055,22 +1574,13 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       const ascendingStairs = floor.stairs ?? [];
       if (hasNextFloor && ascendingStairs.length > 0) {
         for (const st of ascendingStairs) {
-          if (st.boundary?.points && st.boundary.points.length >= 3) {
-            ceilingHoles.push(
-              st.boundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number]),
-            );
-          } else {
-            const sx = safeNum(st.x, 0) / 1000;
-            const sy = safeNum(st.y, 0) / 1000;
-            const sw = safeNum(st.width, 2400) / 1000;
-            const sl = safeNum(st.length, 4800) / 1000;
-            ceilingHoles.push([
-              [sx, sy],
-              [sx + sw, sy],
-              [sx + sw, sy + sl],
-              [sx, sy + sl],
-            ]);
-          }
+          const { box: stBox } = resolveClampedStairBoxM(st, floor, floorSlabBox);
+          ceilingHoles.push([
+            [stBox.minX, stBox.minZ],
+            [stBox.maxX, stBox.minZ],
+            [stBox.maxX, stBox.maxZ],
+            [stBox.minX, stBox.maxZ],
+          ]);
         }
       }
 
@@ -1093,12 +1603,13 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
     }
 
     // 2g. Level Node Creation
+    if (floor.apartmentUnits?.length) residentialEntryCounts.push(levelLivingEntries);
     const levelNode = LevelNode.parse({
       id: levelId,
       name: floor.name,
       parentId: buildingId,
       level: floor.level,
-      baseElevation: baseElevationM,
+      baseElevation: storeyOffsetM,
       height: floorHeightM,
       children: levelChildren,
     });
@@ -1127,6 +1638,11 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
   }
   if (!Number.isFinite(minX)) { minX = 0; maxX = 30; minY = 0; maxY = 25; }
 
+  const buildingShape =
+    building.floors.find(f => f.buildingShape)?.buildingShape ??
+    building.metadata?.generationBrief?.buildingShape ??
+    'rectangular';
+
   // 3. Building Node
   const buildingNode = BuildingNode.parse({
     id: buildingId,
@@ -1138,6 +1654,15 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       canonicalId: building.id,
       projectId: building.projectId,
       version: building.version,
+      buildingShape,
+      diagnostics: {
+        livingEntryDoorCount: residentialEntryCounts.length ? Math.min(...residentialEntryCounts) : 0,
+        stairOverhangMm: maxStairOverhangMm,
+        buildingShape,
+        curvedWallCount,
+        curvedWindowCount,
+        courtyardCount,
+      },
       bounds: {
         min: [minX, 0, minY],
         max: [maxX, runningElevation, maxY],

@@ -123,6 +123,9 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     ...partition.corridorBoxes.map((b, i) => ({ id: `corridor_${i + 1}`, box: b })),
     ...partition.lobbyBoxes.map((b, i) => ({ id: `core_lobby_${i + 1}`, box: b })),
   ];
+  const perimeterRecesses: Box2D[] = partition.shaftBoxes.filter((_, idx) =>
+    partition.shaftTags?.[idx]?.includes('recess:perimeter'),
+  );
 
   const assignedUnitTypes = assignUnitTypesToBoxes(partition.flatBoxes, unitTypes);
   for (let i = 0; i < partition.flatBoxes.length; i++) {
@@ -163,7 +166,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     // So the local envelope is extended past whichever local end is NOT
     // exterior in world terms. That makes the slicer see the flat as sitting
     // against the exterior end, and the band goes where the facade is.
-    const localEnvelope = serviceBandEnvelope(frame, worldBox, localFlat, builtFace);
+    const localEnvelope = serviceBandEnvelope(frame, worldBox, localFlat, builtFace, perimeterRecesses);
 
     const sliced = sliceFlatRooms({
       flatId,
@@ -205,7 +208,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     ]);
     const keptRooms = worldRooms.filter(room => {
       if (!balconyIds.has(room.id)) return true;
-      return projectsToOutsideFace(rectToBox(room.rect), worldBox, builtFace);
+      return projectsToOutsideFace(rectToBox(room.rect), worldBox, builtFace, perimeterRecesses);
     });
 
     // When a flat's Sit-out Balcony sits on an interior party wall (between
@@ -230,7 +233,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
       ? reabsorbDropped(carvedInterflat.keptRooms, carvedInterflat.droppedRemaining)
       : carvedInterflat.keptRooms;
 
-    // Route in-flat plumbing service shafts to structure.shafts with shaft:interflat
+    // Route in-flat plumbing service shafts to structure.shafts with shaft:plumbing
     // so they generate 100mm SHAFT walls & V1 ventilators without needing a unit door.
     const finalRooms: ApartmentPlanRoom[] = [];
     for (const rm of absorbedRooms) {
@@ -240,7 +243,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
           architecturalRole: 'SERVICE_SHAFT',
           name: rm.name,
           rect: rm.rect,
-          tags: ['shaft:plumbing', 'shaft:interflat'],
+          tags: ['shaft:plumbing'],
           assignedFlatId: null,
         });
       } else {
@@ -411,7 +414,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
               architecturalRole: 'SERVICE_SHAFT',
               name: `Plumbing Shaft PS${extraPartyShafts.length + 1}`,
               rect: { x: plumbX, y: yParty - halfCarve, width: plumbW, height: carveH },
-              tags: ['shaft:plumbing', 'shaft:interflat'],
+              tags: ['shaft:plumbing'],
               assignedFlatId: null,
             });
           }
@@ -464,7 +467,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
                 architecturalRole: 'SERVICE_SHAFT',
                 name: `Plumbing Shaft PS${extraPartyShafts.length + 1}`,
                 rect: { x: plumbX, y: cutY, width: plumbW, height: carveH },
-                tags: ['shaft:plumbing', 'shaft:interflat'],
+                tags: ['shaft:plumbing'],
                 assignedFlatId: null,
               });
             }
@@ -566,12 +569,14 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     for (let j = i + 1; j < circulationElements.length; j++) {
       const a = circulationElements[i]!;
       const b = circulationElements[j]!;
-      if (sharedEdgeLength(rectToBox(a.rect), rectToBox(b.rect)) < 1500) continue;
+      const shared = sharedEdgeLength(rectToBox(a.rect), rectToBox(b.rect));
+      if (shared < 1200) continue;
+      const linkWidth = Math.min(1200, Math.max(900, Math.round((shared - 420) / 10) * 10));
       const door = createConnectingDoor(
         `door_link_${a.id}_${b.id}`,
         { id: a.id, rect: a.rect },
         { id: b.id, rect: b.rect },
-        1500,
+        linkWidth,
         { doorType: 'open_passage' },
       );
       if (door) openings.push(door);
@@ -623,14 +628,15 @@ function serviceBandEnvelope(
   worldFlat: Box2D,
   localFlat: Box2D,
   builtFace: Box2D,
+  perimeterRecesses: readonly Box2D[] = [],
 ): Box2D {
   // Local y = 0 and local y = localH map to two opposite world faces of the
   // flat. Work out which of them is on the outside of the building.
   const lowStrip = frame.toWorld({ x: 0, y: 0, w: frame.localW, h: 10 });
   const highStrip = frame.toWorld({ x: 0, y: frame.localH - 10, w: frame.localW, h: 10 });
 
-  const lowIsExterior = onEnvelopeEdge(lowStrip, builtFace);
-  const highIsExterior = onEnvelopeEdge(highStrip, builtFace);
+  const lowIsExterior = onEnvelopeEdge(lowStrip, builtFace, perimeterRecesses);
+  const highIsExterior = onEnvelopeEdge(highStrip, builtFace, perimeterRecesses);
 
   // Flats in the middle of a row have neither end on the outside: both their
   // short faces are party walls with the next flat. The service band cannot
@@ -670,17 +676,48 @@ function projectsToOutsideFace(
   balcony: Box2D,
   flat: Box2D,
   outline: Box2D,
+  perimeterRecesses: readonly Box2D[] = [],
 ): boolean {
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  const spanOverlap = (a0: number, a1: number, b0: number, b1: number) =>
+    Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
   // A corner balcony can touch two faces. An internal first face must not
-  // hide a genuinely exposed second face.
-  return (near(balcony.x, flat.x) && near(outline.x, balcony.x))
-    || (near(balcony.x + balcony.w, flat.x + flat.w)
-      && near(outline.x + outline.w, balcony.x + balcony.w))
-    || (near(balcony.y, flat.y) && near(outline.y, balcony.y))
-    || (near(balcony.y + balcony.h, flat.y + flat.h)
-      && near(outline.y + outline.h, balcony.y + balcony.h));
+  // hide a genuinely exposed second face (including recessed exterior courtyards).
+  const westExposed =
+    near(balcony.x, flat.x) &&
+    (near(outline.x, balcony.x) ||
+      perimeterRecesses.some(
+        r =>
+          near(r.x + r.w, balcony.x) &&
+          spanOverlap(balcony.y, balcony.y + balcony.h, r.y, r.y + r.h) >= balcony.h - 2,
+      ));
+  const eastExposed =
+    near(balcony.x + balcony.w, flat.x + flat.w) &&
+    (near(outline.x + outline.w, balcony.x + balcony.w) ||
+      perimeterRecesses.some(
+        r =>
+          near(r.x, balcony.x + balcony.w) &&
+          spanOverlap(balcony.y, balcony.y + balcony.h, r.y, r.y + r.h) >= balcony.h - 2,
+      ));
+  const northExposed =
+    near(balcony.y, flat.y) &&
+    (near(outline.y, balcony.y) ||
+      perimeterRecesses.some(
+        r =>
+          near(r.y + r.h, balcony.y) &&
+          spanOverlap(balcony.x, balcony.x + balcony.w, r.x, r.x + r.w) >= balcony.w - 2,
+      ));
+  const southExposed =
+    near(balcony.y + balcony.h, flat.y + flat.h) &&
+    (near(outline.y + outline.h, balcony.y + balcony.h) ||
+      perimeterRecesses.some(
+        r =>
+          near(r.y, balcony.y + balcony.h) &&
+          spanOverlap(balcony.x, balcony.x + balcony.w, r.x, r.x + r.w) >= balcony.w - 2,
+      ));
+
+  return westExposed || eastExposed || northExposed || southExposed;
 }
 
 /**
@@ -701,8 +738,14 @@ function localCorridorStrip(
   return { x: frame.localW, y: lo, w: Math.max(1500, local.w), h: Math.max(0, hi - lo) };
 }
 
-/** True when a face strip actually lies along an outer boundary of the buildable envelope. */
-function onEnvelopeEdge(box: Box2D, env: Box2D): boolean {
+/** True when a face strip actually lies along an outer boundary or perimeter courtyard of the buildable envelope. */
+function onEnvelopeEdge(
+  box: Box2D,
+  env: Box2D,
+  perimeterRecesses: readonly Box2D[] = [],
+): boolean {
+  const touchesRecess = perimeterRecesses.some(r => sharedEdgeLength(box, r) >= 1200);
+  if (touchesRecess) return true;
   if (box.w >= box.h) {
     return Math.abs(box.y - env.y) <= 1 || Math.abs(box.y + box.h - (env.y + env.h)) <= 1;
   } else {

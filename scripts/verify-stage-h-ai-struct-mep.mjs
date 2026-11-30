@@ -48,15 +48,15 @@ async function main() {
   results.metrics.capabilities = cap;
 
   if (capRes.status === 200 && cap.geminiConfigured === true && cap.aiProvider === 'gemini') {
-    pass('Health capabilities confirms server-side Gemini configured', `active=${cap.activeModel}, fallback=${cap.fallbackModel}`);
+    pass('Health capabilities confirms server-side Gemini configured', `active=${cap.activeModel}`);
   } else {
     fail('Health capabilities Gemini check', JSON.stringify(cap));
   }
 
-  if (cap.activeModel === 'gemini-3.8-flash' && cap.fallbackModel === 'gemini-3.5-flash-lite') {
-    pass('Model defaults set to gemini-3.8-flash + gemini-3.5-flash-lite');
+  if (cap.activeModel === 'gemini-4-hydrogen' && !('fallbackModel' in cap)) {
+    pass('Only gemini-4-hydrogen is configured; no fallback model is exposed');
   } else {
-    fail('Expected gemini-3.8-flash + gemini-3.5-flash-lite', JSON.stringify(cap));
+    fail('Expected only gemini-4-hydrogen and no fallback model', JSON.stringify(cap));
   }
 
   // Scan frontend dist JS files for raw secrets

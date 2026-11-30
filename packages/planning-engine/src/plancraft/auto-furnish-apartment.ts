@@ -162,10 +162,10 @@ export function furnishRoom(
       const ew = existing.widthMm;
       const ed = existing.depthMm;
       return (
-        clampedX + 25 < existing.xMm + ew &&
-        clampedX + w > existing.xMm + 25 &&
-        clampedY + 25 < existing.yMm + ed &&
-        clampedY + d > existing.yMm + 25
+        clampedX < existing.xMm + ew &&
+        clampedX + w > existing.xMm &&
+        clampedY < existing.yMm + ed &&
+        clampedY + d > existing.yMm
       );
     });
     if (collidesWithPlaced) {

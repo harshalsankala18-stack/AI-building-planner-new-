@@ -16,7 +16,6 @@ export interface ServiceConfig {
   readonly briefInterpreterKind: 'gemini' | 'local-stub';
   readonly geminiApiKey: string;
   readonly geminiModel: string;
-  readonly geminiFallbackModel: string;
   readonly providerTimeoutMs: number;
   readonly port: number;
 
@@ -36,6 +35,8 @@ export interface ServiceConfig {
   readonly workerRole: 'api' | 'linux-worker' | 'windows-worker' | 'all';
 }
 
+export const ACTIVE_GEMINI_MODEL = 'gemini-4-hydrogen';
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -44,13 +45,6 @@ function positiveInt(value: string | undefined, fallback: number): number {
 export function resolveServiceConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig {
 
   const interpreterKind = (env.BRIEF_INTERPRETER ?? 'gemini').trim().toLowerCase();
-  // Both defaults are real, currently-available Gemini model IDs, verified
-  // with a live smoke call against the Generative Language API. The previous
-  // fallback default, "gemini-2.5-flash", returns HTTP 404 ("no longer
-  // available to new users") and has been removed.
-  const primaryModel = (env.GEMINI_PRIMARY_MODEL ?? env.GEMINI_MODEL ?? '').trim() || 'gemini-3.8-flash';
-  const defaultFallback = primaryModel === 'gemini-3.5-flash-lite' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
-  const fallbackModel = (env.GEMINI_FALLBACK_MODEL ?? '').trim() || defaultFallback;
 
   const dbProvider = (env.DATABASE_PROVIDER ?? 'local').trim().toLowerCase() === 'supabase' ? 'supabase' : 'local';
   const storeProvider = (env.STORAGE_PROVIDER ?? 'local').trim().toLowerCase() === 'r2' ? 'r2' : 'local';
@@ -61,8 +55,7 @@ export function resolveServiceConfig(env: NodeJS.ProcessEnv = process.env): Serv
   return {
     briefInterpreterKind: interpreterKind === 'local-stub' ? 'local-stub' : 'gemini',
     geminiApiKey: (env.GEMINI_API_KEY ?? '').trim(),
-    geminiModel: primaryModel,
-    geminiFallbackModel: fallbackModel,
+    geminiModel: ACTIVE_GEMINI_MODEL,
     providerTimeoutMs: positiveInt(env.PROVIDER_TIMEOUT_MS, 60_000),
     port: positiveInt(env.PORT, 4200),
 

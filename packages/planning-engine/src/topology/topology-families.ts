@@ -52,6 +52,8 @@ export const BUILDING_MASSING_SHAPES: readonly BuildingMassingShape[] = [
   'U_SHAPE_COURTYARD',
   'L_SHAPE_CORNER',
   'CRUCIFORM_PLUS',
+  'T_SHAPE_WING',
+  'CURVED_ARC',
   'PINWHEEL_CLUSTER',
   'STEPPED_OFFSET_BLOCK',
 ] as const;
@@ -537,6 +539,90 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
   const shaftBoxes: Box2D[] = [];
   const shaftRoles: ShaftRole[] = [];
   const shaftTags: (readonly string[])[] = [];
+  const canUseLobby = corridorCount > 0 || Boolean(opts.landingSuppliedExternally);
+
+  /**
+   * Emits bounded ducts / OTS shafts (<= 2.2m short-axis width, <= 6.0 m² area)
+   * and routes any remaining spine length >= 900 mm to `lobbyBoxes` rather than
+   * creating a giant blank MEP duct box across the plot.
+   */
+  const pushBoundedCoreSegment = (seg: Box2D, preferOtsRole: boolean) => {
+    if (seg.w <= 0 || seg.h <= 0) return;
+    const areaSqM = (seg.w * seg.h) / 1_000_000;
+    const shortDim = Math.min(seg.w, seg.h);
+    if (areaSqM <= 6.0 && shortDim <= 2200) {
+      const role = preferOtsRole
+        ? roleFor(seg, opts.preferOts, opts.noOts, opts.preferCompactOts)
+        : 'SERVICE_SHAFT';
+      shaftBoxes.push(out(seg));
+      shaftRoles.push(role);
+      shaftTags.push(role === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : []);
+      return;
+    }
+
+    // Reserve at most one compact duct / OTS shaft (<= 2.2m wide, <= 5.9 m²)
+    const targetShaftH = Math.min(seg.h, seg.h >= 2400 && preferOtsRole ? 2400 : 2200);
+    const targetShaftW = Math.min(seg.w, 2200);
+    if (targetShaftH >= 900 && canUseLobby && seg.h - targetShaftH >= 900) {
+      const [shaftBand, lobbyBand] = splitY(seg, [targetShaftH, 0]) as [Box2D, Box2D];
+      if (shaftBand.w - targetShaftW >= 900) {
+        const [ductCol, chaseLobby] = splitX(shaftBand, [targetShaftW, 0]) as [Box2D, Box2D];
+        const role = preferOtsRole ? roleFor(ductCol, opts.preferOts, opts.noOts, opts.preferCompactOts) : 'SERVICE_SHAFT';
+        shaftBoxes.push(out(ductCol));
+        shaftRoles.push(role);
+        shaftTags.push(role === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : []);
+        lobbyBoxes.push(out(chaseLobby));
+      } else {
+        const role = preferOtsRole ? roleFor(shaftBand, opts.preferOts, opts.noOts, opts.preferCompactOts) : 'SERVICE_SHAFT';
+        shaftBoxes.push(out(shaftBand));
+        shaftRoles.push(role);
+        shaftTags.push(role === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : []);
+      }
+      lobbyBoxes.push(out(lobbyBand));
+      return;
+    }
+
+    if (canUseLobby && seg.h >= 900 && !preferOtsRole) {
+      const ductH = Math.min(seg.h, 1800);
+      const remH = seg.h - ductH;
+      if (remH >= 900) {
+        const [ductBand, lobbyBand] = splitY(seg, [ductH, 0]) as [Box2D, Box2D];
+        shaftBoxes.push(out(ductBand));
+        shaftRoles.push('SERVICE_SHAFT');
+        shaftTags.push([]);
+        lobbyBoxes.push(out(lobbyBand));
+        return;
+      }
+      lobbyBoxes.push(out(seg));
+      return;
+    }
+
+    // Subdivide any remaining segment into <= 5.5 m² sub-shafts (width <= 2.2m)
+    const maxSegH = Math.max(900, Math.floor(5_500_000 / Math.max(900, targetShaftW) / 10) * 10);
+    const count = Math.max(1, Math.ceil(seg.h / maxSegH));
+    const pieceH = Math.floor(seg.h / count / 10) * 10;
+    let curY = seg.y;
+    for (let i = 0; i < count; i++) {
+      const h = i === count - 1 ? (seg.y + seg.h) - curY : pieceH;
+      if (h > 0) {
+        const rowBox: Box2D = { x: seg.x, y: curY, w: seg.w, h };
+        const role = i === 0 && preferOtsRole
+          ? roleFor(rowBox, opts.preferOts, opts.noOts, opts.preferCompactOts)
+          : 'SERVICE_SHAFT';
+        if (rowBox.w > 2200 && rowBox.w * rowBox.h > 6_000_000) {
+          const [a, b] = splitX(rowBox, [2000, 0]) as [Box2D, Box2D];
+          shaftBoxes.push(out(a), out(b));
+          shaftRoles.push(role, 'SERVICE_SHAFT');
+          shaftTags.push(role === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : [], []);
+        } else {
+          shaftBoxes.push(out(rowBox));
+          shaftRoles.push(role);
+          shaftTags.push(role === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : []);
+        }
+      }
+      curY += h;
+    }
+  };
 
   let firstStairSeg: Box2D;
   let liftSeg: Box2D;
@@ -545,7 +631,7 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
 
   if (opts.noOts && opts.stairCount === 2) {
     // Position the two staircases at opposite ends of the stack with the lift
-    // centered in the middle segment, and any middle remainder as SERVICE_SHAFT.
+    // centered in the middle segment, and bound any middle remainder safely.
     const middleH = stack.h - 2 * stairRun;
     const [topStair, midZone, botStair] = splitY(stack, [stairRun, middleH, 0]) as [Box2D, Box2D, Box2D];
     firstStairSeg = topStair;
@@ -555,19 +641,13 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
     const botPad = remMidH - topPad;
     if (topPad > 0 && botPad > 0) {
       const [padTop, liftCenter, padBot] = splitY(midZone, [topPad, liftBankRun, 0]) as [Box2D, Box2D, Box2D];
-      shaftBoxes.push(out(padTop));
-      shaftRoles.push('SERVICE_SHAFT');
-      shaftTags.push([]);
+      pushBoundedCoreSegment(padTop, false);
       liftSeg = liftCenter;
-      shaftBoxes.push(out(padBot));
-      shaftRoles.push('SERVICE_SHAFT');
-      shaftTags.push([]);
+      pushBoundedCoreSegment(padBot, false);
     } else if (remMidH > 0) {
       const [liftCenter, padBot] = splitY(midZone, [liftBankRun, 0]) as [Box2D, Box2D];
       liftSeg = liftCenter;
-      shaftBoxes.push(out(padBot));
-      shaftRoles.push('SERVICE_SHAFT');
-      shaftTags.push([]);
+      pushBoundedCoreSegment(padBot, false);
     } else {
       liftSeg = midZone;
     }
@@ -646,11 +726,12 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
     const carW = Math.min(stack.w, CORE_BOUNDS.liftWidthMax);
     const surplusShaftW = stack.w - carW;
     if (surplusShaftW >= CORE_BOUNDS.shaftMinSpan) {
-      const [carCol, shaftCol] = opts.liftsAtLowSide
+      const carOnLowSide = sides === 'LOW' ? true : sides === 'HIGH' ? false : opts.liftsAtLowSide;
+      const [carCol, shaftCol] = carOnLowSide
         ? splitX(liftSeg, [carW, 0])
         : splitX(liftSeg, [surplusShaftW, 0]);
-      stackCars(opts.liftsAtLowSide ? carCol! : shaftCol!);
-      shaftBoxes.push(out(opts.liftsAtLowSide ? shaftCol! : carCol!));
+      stackCars(carOnLowSide ? carCol! : shaftCol!);
+      shaftBoxes.push(out(carOnLowSide ? shaftCol! : carCol!));
       shaftRoles.push('SERVICE_SHAFT');
       shaftTags.push([]);
     } else {
@@ -673,23 +754,9 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
     }
   }
 
-  // Tail absorbs remaining spine length: cap compact OTS shafts to 2,400–3,200 mm
-  // along the spine and convert any surplus (>= 1,200 mm) into a service shaft.
+  // Tail absorbs remaining spine length cleanly without creating > 6 m² blank duct boxes.
   if (tailSeg && tailSeg.h > 0) {
-    const tailRole = roleFor(tailSeg, opts.preferOts, opts.noOts, opts.preferCompactOts);
-    const maxCompactOtsH = 3200;
-    const minCompactOtsH = 2400;
-    if ((opts.preferOts || opts.preferCompactOts) && tailRole === 'OPEN_TO_SKY_VOID' && tailSeg.h > maxCompactOtsH && tailSeg.h - minCompactOtsH >= 1200) {
-      const compactOtsH = snap10(Math.min(maxCompactOtsH, tailSeg.h - 1200));
-      const [otsPiece, serviceSurplus] = splitY(tailSeg, [compactOtsH, 0]) as [Box2D, Box2D];
-      shaftBoxes.push(out(otsPiece), out(serviceSurplus));
-      shaftRoles.push('OPEN_TO_SKY_VOID', 'SERVICE_SHAFT');
-      shaftTags.push(['shaft:ots'], []);
-    } else {
-      shaftBoxes.push(out(tailSeg));
-      shaftRoles.push(tailRole);
-      shaftTags.push(tailRole === 'OPEN_TO_SKY_VOID' ? ['shaft:ots'] : []);
-    }
+    pushBoundedCoreSegment(tailSeg, true);
   }
 
   return { stairBoxes, liftBoxes, lobbyBoxes, corridorBoxes, shaftBoxes, shaftRoles, shaftTags, reasons: [] };
@@ -1268,6 +1335,30 @@ export function partitionDefects(partition: TopologyPartition, program?: Archite
     }
   }
 
+  // Anti-regression guard: never accept > 8 m² service shafts or > 35% common circulation
+  for (let i = 0; i < partition.shaftBoxes.length; i++) {
+    const role = partition.shaftRoles[i];
+    const isRecess = partition.shaftTags?.[i]?.includes('recess:perimeter');
+    if (!isRecess && role === 'SERVICE_SHAFT') {
+      const areaSqM = boxArea(partition.shaftBoxes[i]!) / 1_000_000;
+      if (areaSqM > 8.0) {
+        reasons.push(`service shaft ${i + 1} has area ${areaSqM.toFixed(1)} m², exceeding 8.0 m² maximum`);
+      }
+    }
+  }
+  const builtAreaMm2 = [
+    ...(partition.flatRegions?.flat() ?? flatBoxes),
+    ...partition.corridorBoxes,
+    ...partition.lobbyBoxes,
+    ...partition.liftBoxes,
+    ...partition.stairBoxes,
+    ...partition.shaftBoxes.filter((_, idx) => !partition.shaftTags?.[idx]?.includes('recess:perimeter')),
+  ].reduce((s, b) => s + boxArea(b), 0);
+  const circAreaMm2 = [...partition.corridorBoxes, ...partition.lobbyBoxes].reduce((s, b) => s + boxArea(b), 0);
+  if (builtAreaMm2 > 0 && circAreaMm2 / builtAreaMm2 > 0.35) {
+    reasons.push(`common circulation occupies ${((circAreaMm2 / builtAreaMm2) * 100).toFixed(1)}% of built floor plate (> 35% max)`);
+  }
+
   return reasons;
 }
 
@@ -1586,7 +1677,7 @@ const sideCore: FamilyBuilder = ctx => {
     const isSingleHouseBand = flatsPerFloor === 1 && !vertical && env.w >= 5400 && env.h >= 10000;
     // The corridor must face the flats: it lies on the band face nearer them.
     const corridorSides: CorridorSides = side === 'EAST' || side === 'SOUTH' ? 'LOW' : 'HIGH';
-    const coreSpan = isSingleHouseBand ? 3100 : requiredCoreBandWidth({ compact, corridorSides });
+    const coreSpan = isSingleHouseBand ? 2440 : requiredCoreBandWidth({ compact, corridorSides });
     const across = vertical ? env.w : env.h;
     const flatsSpan = across - coreSpan;
 
@@ -1616,23 +1707,23 @@ const sideCore: FamilyBuilder = ctx => {
 
     let band: ReturnType<typeof dissectCoreBand>;
     if (isSingleHouseBand) {
-      const corrH = 1500;
-      const [corrBox, outerBand] = side === 'SOUTH'
-        ? (splitY(core, [corrH, 0]) as [Box2D, Box2D])
-        : (splitY(core, [core.h - corrH, 0]) as [Box2D, Box2D]);
-      const finalCorr = side === 'SOUTH' ? corrBox : outerBand;
-      const finalStack = side === 'SOUTH' ? outerBand : corrBox;
-      const stairW = Math.min(2600, Math.floor(finalStack.w * 0.45));
-      const liftW = Math.min(1800, Math.floor(finalStack.w * 0.30));
-      const [stBox, lfBox, restBox] = splitX(finalStack, [stairW, liftW, 0]) as [Box2D, Box2D, Box2D];
+      // Compact single-family house core: [Stair | Entry Foyer/Corridor | Compact Lift + Chase]
+      const stairW = Math.min(2540, Math.max(2000, snap10(core.w * 0.32)));
+      const liftW = Math.min(1600, Math.max(1200, snap10(core.w * 0.20)));
+      const foyerW = core.w - stairW - liftW;
+      const [stBox, foyerBox, liftCol] = splitX(core, [stairW, foyerW, 0]) as [Box2D, Box2D, Box2D];
+      const liftH = Math.min(1800, liftCol.h);
+      const [lfBox, chaseBox] = liftCol.h > liftH + 300
+        ? (splitY(liftCol, [liftH, 0]) as [Box2D, Box2D])
+        : [liftCol, undefined];
       band = {
-        corridorBoxes: [finalCorr],
+        corridorBoxes: [foyerBox],
         lobbyBoxes: [],
         liftBoxes: [lfBox],
         stairBoxes: [stBox],
-        shaftBoxes: restBox.w > 0 ? [restBox] : [],
-        shaftRoles: restBox.w > 0 ? [restBox.w >= 1200 ? 'OPEN_TO_SKY_VOID' : 'SERVICE_SHAFT'] : [],
-        shaftTags: restBox.w >= 1200 ? [['shaft:ots']] : restBox.w > 0 ? [[]] : [],
+        shaftBoxes: chaseBox ? [chaseBox] : [],
+        shaftRoles: chaseBox ? ['SERVICE_SHAFT'] : [],
+        shaftTags: chaseBox ? [[]] : [],
         reasons: [],
       };
     } else {
@@ -1862,16 +1953,29 @@ const centralCourtyard: FamilyBuilder = ctx => {
     const courtRun = Math.max(coreRun, snap10(env.h * 0.18));
     // Total middle band = north corridor + court row + south corridor.
     const bandDepth = courtRun + 2 * corrW;
-    const wingH = snap10((env.h - bandDepth) / 2);
-    if (wingH < FLAT_BOUNDS.minRunMm) {
+    const availWingH = env.h - bandDepth;
+    const northCount = flatsPerFloor === 1 ? 1 : flatsPerFloor === 2 ? 1 : flatsPerFloor === 3 ? 1 : Math.floor(flatsPerFloor / 2);
+    const southCount = flatsPerFloor - northCount;
+    const uTypes = program.mandatory.unitTypes;
+    const northTypes = uTypes.length === flatsPerFloor ? uTypes.slice(0, northCount) : uTypes;
+    const southTypes = uTypes.length === flatsPerFloor ? uTypes.slice(northCount) : uTypes;
+    const isMixedCourt = new Set(uTypes).size > 1 && northCount > 0 && southCount > 0;
+    const weightOf = (ts: readonly string[]) => ts.reduce((s, t) => s + (BHK_BAY_WEIGHTS[t] ?? 1), 0);
+    const nW = weightOf(northTypes);
+    const sW = weightOf(southTypes);
+    const northWingH = isMixedCourt && nW + sW > 0
+      ? snap10(clamp(availWingH * (nW / (nW + sW)), FLAT_BOUNDS.minRunMm, availWingH - FLAT_BOUNDS.minRunMm))
+      : snap10(availWingH / 2);
+    const southWingH = availWingH - northWingH;
+    if (northWingH < FLAT_BOUNDS.minRunMm || southWingH < FLAT_BOUNDS.minRunMm) {
       attempts.push({
         variantId, label, rationale: '',
-        reasons: [`a central court and its corridor loop leave wings only ${Math.round(wingH)} mm deep; ${FLAT_BOUNDS.minRunMm} mm is needed to stack rooms`],
+        reasons: [`a central court and its corridor loop leave wings only ${Math.round(Math.min(northWingH, southWingH))} mm deep; ${FLAT_BOUNDS.minRunMm} mm is needed to stack rooms`],
       });
       continue;
     }
 
-    const [northWing, midBand, southWing] = splitY(env, [wingH, bandDepth, 0]) as [Box2D, Box2D, Box2D];
+    const [northWing, midBand, southWing] = splitY(env, [northWingH, bandDepth, 0]) as [Box2D, Box2D, Box2D];
 
     // Split the middle band into the loop's north run, the court row, and the
     // loop's south run. The north and south runs span the FULL plot width, so
@@ -1891,14 +1995,12 @@ const centralCourtyard: FamilyBuilder = ctx => {
     // Ring flats are entered from the wing's inner face, so each flat's span is
     // the wing depth and its run is measured across the plot.
     const { fillWings, hasAreaTarget, targetAreaSqFt } = resolveWingFillMode(program);
-    const northCount = flatsPerFloor === 1 ? 1 : flatsPerFloor === 2 ? 1 : flatsPerFloor === 3 ? 1 : Math.floor(flatsPerFloor / 2);
-    const southCount = flatsPerFloor - northCount;
-    const minCourtyardWingW = Math.min(Math.ceil(northWing.w / Math.max(1, northCount)), Math.ceil(southWing.w / Math.max(1, southCount)));
-    const target = flatFootprintTarget(program.mandatory.unitTypes, wingH, targetAreaSqFt, minCourtyardWingW);
-    const northFlatRun = fillWings ? Math.ceil(northWing.w / Math.max(1, northCount)) : Math.min(Math.ceil(northWing.w / Math.max(1, northCount)), target.runMm);
-    const southFlatRun = fillWings ? Math.ceil(southWing.w / Math.max(1, southCount)) : Math.min(Math.ceil(southWing.w / Math.max(1, southCount)), target.runMm);
-    const northRow = sliceFlatRow(northWing, northCount, northFlatRun, false, fillWings ? wingH : target.spanMm, false);
-    const southRow = sliceFlatRow(southWing, southCount, southFlatRun, false, fillWings ? wingH : target.spanMm, true);
+    const northTarget = flatFootprintTarget(northTypes, northWingH, targetAreaSqFt, Math.ceil(northWing.w / Math.max(1, northCount)));
+    const southTarget = flatFootprintTarget(southTypes, southWingH, targetAreaSqFt, Math.ceil(southWing.w / Math.max(1, southCount)));
+    const northFlatRun = fillWings ? Math.ceil(northWing.w / Math.max(1, northCount)) : Math.min(Math.ceil(northWing.w / Math.max(1, northCount)), northTarget.runMm);
+    const southFlatRun = fillWings ? Math.ceil(southWing.w / Math.max(1, southCount)) : Math.min(Math.ceil(southWing.w / Math.max(1, southCount)), southTarget.runMm);
+    const northRow = sliceFlatRow(northWing, northCount, northFlatRun, false, fillWings ? northWingH : northTarget.spanMm, false);
+    const southRow = sliceFlatRow(southWing, southCount, southFlatRun, false, fillWings ? southWingH : southTarget.spanMm, true);
 
     const flatBoxes: Box2D[] = [];
     const edges: AccessEdge[] = [];
@@ -2481,11 +2583,11 @@ const lShapeCorner: FamilyBuilder = ctx => {
   const flatBoxes: Box2D[] = [];
   const edges: AccessEdge[] = [];
 
-  if (env.w >= nwCount * FLAT_BOUNDS.minSpanMm + 3000) {
+  if (env.w >= nwCount * 8200 + 3000) {
     const nwWingW = snap10(
       clamp(
-        nwCount === 1 ? env.w * 0.46 : env.w * 0.56,
-        nwCount * FLAT_BOUNDS.minSpanMm,
+        nwCount === 1 ? env.w * 0.48 : env.w * 0.66,
+        nwCount * 8200,
         env.w - 3000,
       ),
     );
@@ -2595,7 +2697,7 @@ const cruciformPlus: FamilyBuilder = ctx => {
   const { envelope: env, flatsPerFloor, program } = ctx;
   if (ctx.preferCruciform) {
     const cross = buildCruciformPartition(ctx);
-    if (cross) return [{
+    if (cross && partitionDefects(cross, program).length === 0) return [{
       variantId: cross.variantId,
       label: 'Four flats around a central core with four open-to-sky arms',
       rationale: 'Four 1650 mm ventilation gaps extend from the common core to the perimeter.',
@@ -2850,11 +2952,225 @@ const steppedOffsetBlock: FamilyBuilder = ctx => {
   }];
 };
 
+/**
+ * T_SHAPE_WING — wide top residential bar + orthogonal centered south stem wing,
+ * leaving open SW and SE recessed exterior courtyards (`recess:perimeter`).
+ */
+const tShapeWing: FamilyBuilder = ctx => {
+  const { envelope: env, flatsPerFloor, program } = ctx;
+  const variantId = 'massing:t-shape';
+  const label = 'T-shaped top-bar & central stem wing massing';
+  if (flatsPerFloor < 2) {
+    return [{ variantId, label, rationale: '', reasons: ['T-shape massing requires at least 2 flats per floor'] }];
+  }
+  const compact = program.preferences.coreCompactness === 'COMPACT' || program.preferences.minimizeCorridor || Boolean(program.preferences.properSpaceUtilization);
+  const stairCount: 1 | 2 = program.mandatory.stairCount >= 2 ? 2 : 1;
+  const noOts = program.mandatory.ventilationStrategy === 'PERIMETER_ONLY';
+  const preferOts = !noOts && (program.preferences.ventilationStrategy === 'CENTRAL_COURTYARD' || Boolean(program.preferences.ventilatedCentralOtsShafts));
+  const liftCountOverride: 1 | 2 | undefined = program.mandatory.singleLift ? 1 : undefined;
+  const corrW = corridorWidth(compact);
+
+  const topCount = flatsPerFloor === 2 ? 1 : flatsPerFloor === 3 ? 2 : Math.floor(flatsPerFloor / 2);
+  const stemCount = flatsPerFloor - topCount;
+  const corridorSides: CorridorSides = stemCount >= 2 ? 'BOTH' : 'HIGH';
+  const coreW = requiredCoreBandWidth({ compact, corridorSides });
+  const coreReqLen = requiredCoreBandLength({ compact, stairCount, corridorSides, liftCount: liftCountOverride });
+
+  const hTop = snap10(clamp(env.h * 0.44, FLAT_BOUNDS.minRunMm, env.h - coreReqLen - corrW));
+  const hBot = env.h - hTop;
+  if (hTop < FLAT_BOUNDS.minRunMm || hBot - corrW < Math.max(FLAT_BOUNDS.minRunMm, coreReqLen)) {
+    return [{ variantId, label, rationale: '', reasons: [`envelope depth ${Math.round(env.h)} mm insufficient for T-shape top bar + stem`] }];
+  }
+
+  // Preserve room width after accounting for both recessed courts and the core.
+  const stemBayWidth = flatsPerFloor === 4
+    ? clamp((env.w - coreW - 4800) / 2, 7600, 10000)
+    : 7600;
+  const stemMinFlatsW = stemCount >= 2 ? 2 * stemBayWidth : stemBayWidth;
+  const maxRecessByCore = Math.floor((env.w - coreW - stemMinFlatsW) / 2);
+  const maxRecessByTopAccess = Math.floor(env.w / topCount) - 1800;
+  const recessW = snap10(Math.min(Math.max(2800, env.w * 0.16), maxRecessByCore, maxRecessByTopAccess));
+  if (recessW < 2400) {
+    return [{ variantId, label, rationale: '', reasons: ['envelope width too tight for T-shape SW/SE courts'] }];
+  }
+
+  const stemW = env.w - 2 * recessW;
+  const [topBand, botBand] = splitY(env, [hTop, 0]) as [Box2D, Box2D];
+  const [swRecess, stemCol, seRecess] = splitX(botBand, [recessW, stemW, 0]) as [Box2D, Box2D, Box2D];
+  const [linkCorr, stemBody] = splitY(stemCol, [corrW, 0]) as [Box2D, Box2D];
+
+  const topRow = sliceFlatRow(topBand, topCount, Math.ceil(topBand.w / topCount), false, topBand.h, false);
+  const flatBoxes: Box2D[] = [...topRow.flats];
+  const edges: AccessEdge[] = topRow.flats.map(() => 'SOUTH' as AccessEdge);
+
+  let coreCol: Box2D;
+  if (stemCount >= 2) {
+    const stemLeftCount = Math.floor(stemCount / 2);
+    const stemRightCount = stemCount - stemLeftCount;
+    const stemLeftW = snap10(((stemW - coreW) * stemLeftCount) / stemCount);
+    const [stemLeft, cCol, stemRight] = splitX(stemBody, [stemLeftW, coreW, 0]) as [Box2D, Box2D, Box2D];
+    coreCol = cCol;
+    const leftRow = sliceFlatRow(stemLeft, stemLeftCount, Math.ceil(stemLeft.h / stemLeftCount), true, stemLeft.w, false);
+    const rightRow = sliceFlatRow(stemRight, stemRightCount, Math.ceil(stemRight.h / stemRightCount), true, stemRight.w, true);
+    for (const f of leftRow.flats) { flatBoxes.push(f); edges.push('EAST'); }
+    for (const f of rightRow.flats) { flatBoxes.push(f); edges.push('WEST'); }
+  } else {
+    const [cCol, stemRight] = splitX(stemBody, [coreW, 0]) as [Box2D, Box2D];
+    coreCol = cCol;
+    flatBoxes.push(stemRight);
+    edges.push('WEST');
+  }
+
+  const band = dissectCoreBand(coreCol, {
+    stairCount,
+    compact,
+    liftsAtLowSide: false,
+    preferOts,
+    noOts,
+    liftCountOverride,
+    corridorSides,
+  });
+  if (band.reasons.length) {
+    return [{ variantId, label, rationale: '', reasons: band.reasons }];
+  }
+
+  return [{
+    variantId,
+    label,
+    rationale: `T-shaped wing massing with a continuous ${Math.round(env.w)} x ${Math.round(hTop)} mm top bar and centered ${Math.round(stemW)} mm south stem flanking SW/SE landscaped courts.`,
+    partition: {
+      familyId: 'CENTRAL_CORE_SPINE',
+      variantId,
+      massingShape: 'T_SHAPE_WING',
+      envelope: env,
+      builtOutline: env,
+      flatBoxes,
+      accessEdgeForFlat: edges,
+      corridorBoxes: [linkCorr, ...band.corridorBoxes],
+      lobbyBoxes: band.lobbyBoxes,
+      liftBoxes: band.liftBoxes,
+      stairBoxes: band.stairBoxes,
+      shaftBoxes: [...band.shaftBoxes, swRecess, seRecess],
+      shaftRoles: [...band.shaftRoles, 'OPEN_TO_SKY_VOID', 'OPEN_TO_SKY_VOID'],
+      shaftTags: [...band.shaftTags, ['recess:perimeter'], ['recess:perimeter']],
+      coreBoxes: [linkCorr, coreCol],
+    },
+  }];
+};
+
+/**
+ * CURVED_ARC — stepped crescent / swept arc building plate around a sheltered
+ * concave south courtyard with stepped outer corners for curvilinear balcony & glazing arc synthesis.
+ */
+const curvedArc: FamilyBuilder = ctx => {
+  const { envelope: env, flatsPerFloor, program } = ctx;
+  const variantId = 'massing:curved-arc';
+  const label = 'Swept curved-arc crescent massing';
+  if (flatsPerFloor < 2) {
+    return [{ variantId, label, rationale: '', reasons: ['Curved-arc massing requires at least 2 flats per floor'] }];
+  }
+  const compact = program.preferences.coreCompactness === 'COMPACT' || program.preferences.minimizeCorridor || Boolean(program.preferences.properSpaceUtilization);
+  const stairCount: 1 | 2 = program.mandatory.stairCount >= 2 ? 2 : 1;
+  const noOts = program.mandatory.ventilationStrategy === 'PERIMETER_ONLY';
+  const preferOts = !noOts && (program.preferences.ventilationStrategy === 'CENTRAL_COURTYARD' || Boolean(program.preferences.ventilatedCentralOtsShafts));
+  const liftCountOverride: 1 | 2 | undefined = program.mandatory.singleLift ? 1 : undefined;
+  const corridorSides: CorridorSides = 'BOTH';
+  const coreW = requiredCoreBandWidth({ compact, corridorSides });
+  const leftW = snap10((env.w - coreW) / 2);
+  if (leftW < FLAT_BOUNDS.minSpanMm) {
+    return [{ variantId, label, rationale: '', reasons: [`Curved-arc wing span ${Math.round(leftW)} mm is below ${FLAT_BOUNDS.minSpanMm} mm`] }];
+  }
+
+  const westCount = flatsPerFloor <= 3 ? 1 : Math.floor(flatsPerFloor / 2);
+  const eastCount = flatsPerFloor - westCount;
+  const maxFlatsOnSide = Math.max(westCount, eastCount);
+  const coreReqLen = requiredCoreBandLength({ compact, stairCount, corridorSides, liftCount: liftCountOverride });
+  const maxByAccess = Math.floor(env.h / maxFlatsOnSide) - 1600;
+  const maxByCore = env.h - coreReqLen;
+  const southRecessH = snap10(Math.min(Math.max(2800, env.h * 0.22), maxByAccess, maxByCore));
+  if (southRecessH < 2400) {
+    return [{ variantId, label, rationale: '', reasons: [`envelope depth ${Math.round(env.h)} mm insufficient for crescent court alongside ${coreReqLen} mm core`] }];
+  }
+
+  const [left, coreCol, right] = splitX(env, [leftW, coreW, 0]) as [Box2D, Box2D, Box2D];
+  const [northMidCore, southCourt] = splitY(coreCol, [env.h - southRecessH, 0]) as [Box2D, Box2D];
+  const band = dissectCoreBand(northMidCore, {
+    stairCount,
+    compact,
+    liftsAtLowSide: false,
+    preferOts,
+    noOts,
+    liftCountOverride,
+    corridorSides,
+  });
+  if (band.reasons.length) {
+    return [{ variantId, label, rationale: '', reasons: band.reasons }];
+  }
+
+  const westRow = sliceFlatRow(left, westCount, Math.ceil(left.h / westCount), true, left.w, false);
+  const eastRow = sliceFlatRow(right, eastCount, Math.ceil(right.h / eastCount), true, right.w, true);
+
+  const flatBoxes: Box2D[] = [];
+  const edges: AccessEdge[] = [];
+  const recesses: Box2D[] = [southCourt];
+
+  // Carve symmetric outer-corner crescent setbacks when wings are wide enough
+  const cornerStepW = snap10(clamp(leftW * 0.20, 2400, leftW - FLAT_BOUNDS.minSpanMm));
+  const canCornerStep = leftW - FLAT_BOUNDS.minSpanMm >= 2400 && (right.w - FLAT_BOUNDS.minSpanMm >= 2400);
+
+  westRow.flats.forEach((b, idx) => {
+    if (canCornerStep && idx === westRow.flats.length - 1 && westRow.flats.length >= 2) {
+      const [rec, fl] = splitX(b, [cornerStepW, 0]) as [Box2D, Box2D];
+      recesses.push(rec);
+      flatBoxes.push(fl);
+    } else {
+      flatBoxes.push(b);
+    }
+    edges.push('EAST');
+  });
+
+  eastRow.flats.forEach((b, idx) => {
+    if (canCornerStep && idx === eastRow.flats.length - 1 && eastRow.flats.length >= 2) {
+      const [fl, rec] = splitX(b, [b.w - cornerStepW, 0]) as [Box2D, Box2D];
+      flatBoxes.push(fl);
+      recesses.push(rec);
+    } else {
+      flatBoxes.push(b);
+    }
+    edges.push('WEST');
+  });
+
+  return [{
+    variantId,
+    label,
+    rationale: `Swept curved-arc crescent plate framing a sheltered south courtyard (${Math.round(coreW)} x ${Math.round(southRecessH)} mm) with panoramic convex glazing arc.`,
+    partition: {
+      familyId: 'CENTRAL_CORE_SPINE',
+      variantId,
+      massingShape: 'CURVED_ARC',
+      envelope: env,
+      builtOutline: env,
+      flatBoxes,
+      accessEdgeForFlat: edges,
+      corridorBoxes: band.corridorBoxes,
+      lobbyBoxes: band.lobbyBoxes,
+      liftBoxes: band.liftBoxes,
+      stairBoxes: band.stairBoxes,
+      shaftBoxes: [...band.shaftBoxes, ...recesses],
+      shaftRoles: [...band.shaftRoles, ...recesses.map(() => 'OPEN_TO_SKY_VOID' as ShaftRole)],
+      shaftTags: [...band.shaftTags, ...recesses.map(() => ['recess:perimeter'] as const)],
+      coreBoxes: [northMidCore],
+    },
+  }];
+};
+
 const MACRO_SHAPE_BUILDERS: ReadonlyArray<{ readonly id: TopologyFamilyId; readonly build: FamilyBuilder }> = [
   { id: 'CENTRAL_CORE_SPINE', build: hShapeWing },
+  { id: 'CENTRAL_CORE_SPINE', build: tShapeWing },
   { id: 'DUAL_WING', build: uShapeCourtyard },
   { id: 'SPLIT_CORE', build: lShapeCorner },
   { id: 'CENTRAL_CORE_SPINE', build: cruciformPlus },
+  { id: 'CENTRAL_CORE_SPINE', build: curvedArc },
   { id: 'CENTRAL_CORE_SPINE', build: pinwheelCluster },
   { id: 'CENTRAL_CORE_SPINE', build: steppedOffsetBlock },
 ];

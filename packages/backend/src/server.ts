@@ -75,8 +75,6 @@ export function createGeminiProvider(config: ServiceConfig): GeminiProvider | nu
   return new GeminiProvider({
     apiKey: config.geminiApiKey,
     model: config.geminiModel,
-    fallbackModel: config.geminiFallbackModel,
-    fallbackModels: [config.geminiFallbackModel],
     maxRetriesOn503: 1,
     timeoutMs: config.providerTimeoutMs,
   });
@@ -99,7 +97,6 @@ export interface ProviderStatusInfo {
   readonly reachable: boolean;
   readonly status: GeminiStatus | string;
   readonly model: string;
-  readonly fallbackModel?: string;
   readonly detail?: string;
 }
 
@@ -178,10 +175,7 @@ export async function checkProviderHealth(
     // even when the optional interpretation provider is not reachable.
     status: 'ok',
     planGeneration,
-    gemini: {
-      ...geminiStatus,
-      fallbackModel: config.geminiFallbackModel,
-    },
+    gemini: geminiStatus,
   };
 
   if (deps.provider) {
@@ -508,7 +502,6 @@ async function route(
       repository,
       storage,
       workerRole: deps.config?.workerRole,
-      getLastFallbackReason: () => deps.gemini?.lastFallbackReason ?? null,
     })) return;
 
     // ── Static Asset Serving ──────────────────────────────────────────────────
@@ -533,8 +526,16 @@ async function route(
       }
 
       if (url.pathname.startsWith('/material/')) {
-        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' });
-        response.end(Buffer.alloc(0));
+        const relMaterialPath = url.pathname.replace(/^\/+/, '');
+        for (const rootDirName of ['packages/frontend/dist', 'packages/frontend/public']) {
+          const baseDir = resolveStaticDirectory(rootDirName);
+          if (!baseDir) continue;
+          const candidate = path.resolve(baseDir, relMaterialPath);
+          if (candidate.startsWith(baseDir) && fs.existsSync(candidate) && serveStaticFile(candidate, response)) {
+            return;
+          }
+        }
+        sendJson(response, 404, { error: { code: 'NOT_FOUND', message: 'Material asset not found.' } });
         return;
       }
 

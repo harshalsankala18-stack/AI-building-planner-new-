@@ -1,3 +1,4 @@
+import type { BuildingShape } from '@ai-floor-planner/core';
 import type { WizardState } from '../stores/useStudioStore';
 
 export const ARCHITECTURAL_CLAUSES = [
@@ -7,6 +8,39 @@ export const ARCHITECTURAL_CLAUSES = [
   ['Private Bedroom Balconies', 'Provide a private exterior balcony to each bedroom.'],
   ['High-Density Luxury Furniture', 'Use a complete furniture layout at real scale with clear circulation and door swings.'],
 ] as const;
+
+export const BUILDING_SHAPE_BRIEF_LINES: Record<BuildingShape, string> = {
+  rectangular:
+    'Massing & Shape: Compact Block double-loaded rectangular floor plate maximizing net carpet efficiency with clean perimeter circulation.',
+  cruciform_plus:
+    'Massing & Shape: + Cruciform 4-wing cross floor plate with 5–6 ft inter-flat OTS ventilation gaps and 3-side open daylighting per flat.',
+  h_shape:
+    'Massing & Shape: H-Shape twin residential wings joined by central bridge core with North & South landscaped courtyards for cross-ventilation.',
+  t_shape:
+    'Massing & Shape: T-Shape frontage bar joined to a central rear stem wing around a shared circulation hub.',
+  u_shape:
+    'Massing & Shape: U-Shape courtyard perimeter wings framing a central open-to-sky landscaped court with dual-aspect daylighting.',
+  l_shape:
+    'Massing & Shape: L-Shape corner pavilion wings framing a sunlit private corner garden court.',
+  curved_arc:
+    'Massing & Shape: Curved / Arc swept crescent floor plate with panoramic glazing along the convex arc and radial unit bays.',
+};
+
+const VALID_BUILDING_SHAPES = new Set<BuildingShape>([
+  'rectangular',
+  'cruciform_plus',
+  'h_shape',
+  't_shape',
+  'u_shape',
+  'l_shape',
+  'curved_arc',
+]);
+
+export function normalizeBuildingShape(shape: unknown): BuildingShape {
+  return typeof shape === 'string' && VALID_BUILDING_SHAPES.has(shape as BuildingShape)
+    ? (shape as BuildingShape)
+    : 'rectangular';
+}
 
 export function composeArchitecturalBriefFromWizard(wizard: WizardState): string {
   const mix = Object.entries(wizard.bhkCounts)
@@ -29,14 +63,25 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
     ? `Single-Family House (${mix || '1 unit'})`
     : `${wizard.flatsPerFloor} flats per floor (${mix})`;
 
-  const extraClauses = (wizard.selectedClauses ?? []).filter(Boolean);
+  const buildingShape = normalizeBuildingShape(wizard.buildingShape);
+  const shapeLine = BUILDING_SHAPE_BRIEF_LINES[buildingShape];
+  const cruciformClause = ARCHITECTURAL_CLAUSES[0][1];
+
+  const extraClauses = (wizard.selectedClauses ?? []).filter(
+    (clause) => Boolean(clause) && clause !== cruciformClause,
+  );
+
+  const coreAndMassingLine = buildingShape === 'cruciform_plus'
+    ? cruciformClause + '\nPlace the shared lift and stair lobby at the center.'
+    : wizard.flatsPerFloor === 4
+      ? 'Place the shared lift and stair lobby at the center with short routes to each flat.'
+      : 'Arrange a compact shared lift and stair lobby with short routes to each flat.';
 
   return [
     `Design a residential building on a ${wizard.plotWidthM} × ${wizard.plotDepthM} m (${plotWidthFt} × ${plotDepthFt} ft, ${grossAreaM2} m² / ${grossAreaSqFt} ft² gross plot) with a ${wizard.roadWidthM} m ${wizard.roadFacing} facing road. Apply statutory setbacks of ${wizard.frontSetbackM} m front, ${wizard.rearSetbackM} m rear and ${wizard.sideSetbackM} m each side (buildable envelope ${buildableW} × ${buildableD} m; ${authority}, ${areaType}).`,
     `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. Size the footprint cleanly to the unit program and retain usable open space.`,
-    wizard.flatsPerFloor === 4
-      ? ARCHITECTURAL_CLAUSES[0][1] + '\nPlace the shared lift and stair lobby at the center.'
-      : 'Arrange a compact shared lift and stair lobby with short routes to each flat.',
+    shapeLine,
+    coreAndMassingLine,
     'Plan natural cross-ventilation for living, dining, kitchen and bedrooms with direct exterior or OTS openings. '
       + 'Separate public and private circulation from the foyer through living and dining to the private bedroom wing.',
     `Orient Vastu zoning to the ${wizard.roadFacing} frontage. Group wet walls and plumbing shafts vertically, provide private bedroom balconies, and furnish each room at real scale.`,

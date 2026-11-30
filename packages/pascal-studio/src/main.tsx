@@ -1,11 +1,26 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { configureViewer } from '@pascal-app/viewer';
+import { useGLTF } from '@react-three/drei';
 import App from './App';
 import './index.css';
+import { addCollection } from '@iconify/react';
+import editorIcons from './scene/offline-icons.json';
 
-// Configure viewer assets base URL to empty string so local /pascal-studio/assets/ are resolved directly
-configureViewer({ assetsBaseUrl: '' });
+for (const collection of editorIcons) addCollection(collection as Parameters<typeof addCollection>[0]);
+
+useGLTF.setDecoderPath('/pascal-studio/decoders/draco/');
+
+// Configure viewer assets strictly offline/local so zero external CDN fetches occur
+configureViewer({
+  assetsBaseUrl: '',
+  sfxBaseUrl: '/pascal-studio/assets/sfx',
+  iconsBaseUrl: '/pascal-studio/icons',
+  decoders: {
+    dracoPath: '/pascal-studio/decoders/draco/',
+    basisPath: '/pascal-studio/decoders/basis/',
+  },
+});
 
 // Global error handlers to display any uncaught runtime exceptions visibly
 window.onerror = (message, source, lineno, colno, error) => {

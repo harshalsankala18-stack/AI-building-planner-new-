@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
+import fs from 'node:fs';
 
 export default defineConfig({
   base: '/pascal-studio/',
@@ -11,6 +12,7 @@ export default defineConfig({
   resolve: {
     dedupe: ['three', 'react', 'react-dom', '@react-three/fiber', '@react-three/drei'],
     alias: {
+      '@iconify/react': path.resolve(__dirname, 'node_modules/@iconify/react/dist/offline.js'),
       '@react-three/fiber': path.resolve(__dirname, 'node_modules/@react-three/fiber/dist/react-three-fiber.esm.js'),
       'use-sync-external-store/shim/with-selector.js': path.resolve(__dirname, 'src/shims/with-selector.ts'),
       'use-sync-external-store/shim/with-selector': path.resolve(__dirname, 'src/shims/with-selector.ts'),
@@ -30,6 +32,17 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'offline-three-decoders',
+      generateBundle() {
+        for (const [format, dir] of [['draco', 'draco/gltf'], ['basis', 'basis']] as const) {
+          const source = path.resolve(__dirname, 'node_modules/three/examples/jsm/libs', dir);
+          for (const file of fs.readdirSync(source).filter(f => /\.(wasm|js)$/.test(f))) {
+            this.emitFile({ type: 'asset', fileName: 'decoders/' + format + '/' + file, source: fs.readFileSync(path.join(source, file)) });
+          }
+        }
+      },
+    },
     tailwindcss(),
     react(),
     {

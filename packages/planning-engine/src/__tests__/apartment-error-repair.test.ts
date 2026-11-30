@@ -112,6 +112,7 @@ describe('Closed-Loop Hard & Soft Error Auto-Repair Engine (Phase 1D)', () => {
     // absorb bed3 (and any inset balcony carved out of it) horizontally into adjacent masterBed,
     // and absorb bath2 into adjacent commonBath.
     const masterBed = floor.rooms.find(r => r.unitId === 'flat_01' && r.id.includes('master_bed'))!;
+    const masterBath = floor.rooms.find(r => r.unitId === 'flat_01' && r.id.includes('master_bath'))!;
     const commonBath = floor.rooms.find(r => r.unitId === 'flat_01' && r.id.includes('common_bath'))!;
     const bed3 = floor.rooms.find(r => r.unitId === 'flat_01' && r.id.includes('bed_3') && r.type === RoomType.Bedroom)!;
     const bed3Balcony = floor.rooms.find(r => r.unitId === 'flat_01' && r.id.includes('bed_3') && r.type === RoomType.Balcony);
@@ -138,28 +139,65 @@ describe('Closed-Loop Hard & Soft Error Auto-Repair Engine (Phase 1D)', () => {
         ],
       },
     };
-    const mergedBathH = commonBath.height + (bath2 ? bath2.height : 0);
-    const combinedCommonBath = {
-      ...commonBath,
-      y: Math.min(commonBath.y, bath2 ? bath2.y : commonBath.y),
-      height: mergedBathH,
-      area: commonBath.width * mergedBathH,
-      boundary: {
-        points: [
-          { x: commonBath.x, y: Math.min(commonBath.y, bath2 ? bath2.y : commonBath.y) },
-          { x: commonBath.x + commonBath.width, y: Math.min(commonBath.y, bath2 ? bath2.y : commonBath.y) },
-          { x: commonBath.x + commonBath.width, y: Math.min(commonBath.y, bath2 ? bath2.y : commonBath.y) + mergedBathH },
-          { x: commonBath.x, y: Math.min(commonBath.y, bath2 ? bath2.y : commonBath.y) + mergedBathH },
-        ],
-      },
-    };
+    const sameX = Math.abs(commonBath.x - (bath2 ? bath2.x : commonBath.x)) <= 2 &&
+      Math.abs(commonBath.width - (bath2 ? bath2.width : commonBath.width)) <= 2;
+    const removedIds = new Set([bed3.id, ...(bed3Balcony ? [bed3Balcony.id] : [])]);
+    let replacements = new Map<string, typeof masterBath>([[masterBed.id, combinedMasterBed]]);
 
-    const removedIds = new Set([bed3.id, ...(bed3Balcony ? [bed3Balcony.id] : []), ...(bath2 ? [bath2.id] : [])]);
+    if (bath2 && sameX) {
+      const mergedBathH = commonBath.height + bath2.height;
+      const bathMinY = Math.min(commonBath.y, bath2.y);
+      replacements.set(commonBath.id, {
+        ...commonBath,
+        y: bathMinY,
+        height: mergedBathH,
+        area: commonBath.width * mergedBathH,
+        boundary: {
+          points: [
+            { x: commonBath.x, y: bathMinY },
+            { x: commonBath.x + commonBath.width, y: bathMinY },
+            { x: commonBath.x + commonBath.width, y: bathMinY + mergedBathH },
+            { x: commonBath.x, y: bathMinY + mergedBathH },
+          ],
+        },
+      });
+      removedIds.add(bath2.id);
+    } else if (bath2) {
+      // Merge the full wet pocket enclosing masterBath + bath2 + adjacent wardrobe/duct cleanly without overlap
+      const wetCluster = floor.rooms.filter(r =>
+        (r.unitId === 'flat_01' || r.id.includes('flat_01__')) &&
+        (r.id === masterBath.id || r.id === bath2.id || r.id.includes('wardrobe') || r.id.includes('bath_duct_2')),
+      );
+      const wMinX = Math.min(...wetCluster.map(r => r.x));
+      const wMaxX = Math.max(...wetCluster.map(r => r.x + r.width));
+      const wMinY = Math.min(...wetCluster.map(r => r.y));
+      const wMaxY = Math.max(...wetCluster.map(r => r.y + r.height));
+      replacements.set(masterBath.id, {
+        ...masterBath,
+        x: wMinX,
+        y: wMinY,
+        width: wMaxX - wMinX,
+        height: wMaxY - wMinY,
+        area: (wMaxX - wMinX) * (wMaxY - wMinY),
+        boundary: {
+          points: [
+            { x: wMinX, y: wMinY },
+            { x: wMaxX, y: wMinY },
+            { x: wMaxX, y: wMaxY },
+            { x: wMinX, y: wMaxY },
+          ],
+        },
+      });
+      for (const r of wetCluster) {
+        if (r.id !== masterBath.id) removedIds.add(r.id);
+      }
+    }
+
     const defectiveFloor = {
       ...floor,
       rooms: floor.rooms
         .filter(r => !removedIds.has(r.id))
-        .map(r => (r.id === masterBed.id ? combinedMasterBed : r.id === commonBath.id ? combinedCommonBath : r)),
+        .map(r => replacements.get(r.id) ?? r),
       doors: floor.doors.filter(d => !d.connectsRooms.some(id => removedIds.has(id))),
       windows: floor.windows.filter(w => !removedIds.has(w.roomId)),
     };

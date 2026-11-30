@@ -29,14 +29,69 @@ import type { GeometryValidationReport } from './geometry-validation';
 export type VerticalStackType = 'G_PLUS_N' | 'STILT_PLUS_N' | 'BASEMENT_STILT_PLUS_N';
 export type ParkingMode = 'STILT_AND_SURFACE' | 'STILT_ONLY' | 'MECHANICAL_STACK';
 export type AreaTargetScope = 'GROSS_FLOOR_AREA' | 'FLOOR_TOTAL_CARPET' | 'PER_APARTMENT_CARPET';
+export type BuildingShape =
+  | 'rectangular'
+  | 'cruciform_plus'
+  | 'h_shape'
+  | 't_shape'
+  | 'u_shape'
+  | 'l_shape'
+  | 'curved_arc';
+
 export type BuildingMassingShape =
   | 'COMPACT_DOUBLE_LOADED'
   | 'H_SHAPE_WING'
+  | 'T_SHAPE_WING'
   | 'U_SHAPE_COURTYARD'
   | 'L_SHAPE_CORNER'
   | 'CRUCIFORM_PLUS'
+  | 'CURVED_ARC'
   | 'PINWHEEL_CLUSTER'
   | 'STEPPED_OFFSET_BLOCK';
+
+export function mapBuildingShapeToMassingShape(shape?: BuildingShape | string): BuildingMassingShape {
+  switch (shape) {
+    case 'cruciform_plus':
+    case 'CRUCIFORM_PLUS':
+      return 'CRUCIFORM_PLUS';
+    case 'h_shape':
+    case 'H_SHAPE_WING':
+      return 'H_SHAPE_WING';
+    case 't_shape':
+    case 'T_SHAPE_WING':
+      return 'T_SHAPE_WING';
+    case 'u_shape':
+    case 'U_SHAPE_COURTYARD':
+      return 'U_SHAPE_COURTYARD';
+    case 'l_shape':
+    case 'L_SHAPE_CORNER':
+      return 'L_SHAPE_CORNER';
+    case 'curved_arc':
+    case 'CURVED_ARC':
+      return 'CURVED_ARC';
+    default:
+      return 'COMPACT_DOUBLE_LOADED';
+  }
+}
+
+export function mapMassingShapeToBuildingShape(massing?: BuildingMassingShape | string): BuildingShape {
+  switch (massing) {
+    case 'CRUCIFORM_PLUS':
+      return 'cruciform_plus';
+    case 'H_SHAPE_WING':
+      return 'h_shape';
+    case 'T_SHAPE_WING':
+      return 't_shape';
+    case 'U_SHAPE_COURTYARD':
+      return 'u_shape';
+    case 'L_SHAPE_CORNER':
+      return 'l_shape';
+    case 'CURVED_ARC':
+      return 'curved_arc';
+    default:
+      return 'rectangular';
+  }
+}
 
 export interface AreaTargetDiagnostic {
   readonly scope: AreaTargetScope;
@@ -107,6 +162,7 @@ export interface MultiSheetApartmentConfig {
   readonly generationSeed?: number;
   readonly rejectedTopologyHashes?: readonly string[];
   readonly preferredArchetype?: string;
+  readonly buildingShape?: BuildingShape;
   readonly buildingMassingShape?: BuildingMassingShape;
   readonly aiProposal?: Record<string, unknown>;
   readonly aiTelemetryOverride?: {

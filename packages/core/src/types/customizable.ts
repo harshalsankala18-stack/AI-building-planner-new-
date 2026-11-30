@@ -35,6 +35,7 @@ export type WindowCategory =
   | 'sliding_wide'
   | 'fixed_picture'
   | 'full_height_glazing'
+  | 'curved_panoramic_glazing'
   | 'kitchen_casement'
   | 'bath_ventilator';
 
@@ -242,6 +243,19 @@ export const WINDOW_CATALOG: readonly WindowCatalogItem[] = [
     styleId: 'FIXED_GLAZING',
     tag: 'CW1',
     description: '2100x2100mm floor-to-ceiling architectural curtain glazing (sill 150mm).',
+  },
+  {
+    category: 'curved_panoramic_glazing',
+    name: 'Curved Panoramic Glazing',
+    placement: 'exterior',
+    defaultWidthMm: 1800,
+    defaultHeightMm: 2250,
+    defaultSillHeightMm: 100,
+    leafCount: 2,
+    type: 'fixed' as WindowType,
+    styleId: 'FIXED_GLAZING',
+    tag: 'CW2',
+    description: 'Floor-to-ceiling faceted panoramic curtain glazing along curved exterior walls.',
   },
   {
     category: 'kitchen_casement',

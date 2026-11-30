@@ -36,9 +36,25 @@ export const Stage4PromptAndUpload: React.FC = () => {
   };
 
   const promptLines = wizard.aiPrompt.split('\n');
+  const cruciformClause = ARCHITECTURAL_CLAUSES[0][1];
+  const isClauseActive = (clause: string) => (
+    clause === cruciformClause
+      ? wizard.buildingShape === 'cruciform_plus' || promptLines.includes(clause)
+      : promptLines.includes(clause)
+  );
   const toggleClause = (clause: string) => {
     const selected = wizard.selectedClauses ?? [];
-    const nextClauses = selected.includes(clause) || promptLines.includes(clause)
+    const active = isClauseActive(clause);
+    if (clause === cruciformClause) {
+      const nextShape = active ? 'rectangular' : 'cruciform_plus';
+      const nextClauses = selected.filter((c) => c !== clause);
+      updateWizard({
+        buildingShape: nextShape,
+        selectedClauses: nextClauses,
+      });
+      return;
+    }
+    const nextClauses = active
       ? selected.filter((c) => c !== clause)
       : [...selected, clause];
     const nextWizard = { ...wizard, selectedClauses: nextClauses };
@@ -151,7 +167,7 @@ export const Stage4PromptAndUpload: React.FC = () => {
               <button
                 key={label}
                 type="button"
-                aria-pressed={promptLines.includes(clause)}
+                aria-pressed={isClauseActive(clause)}
                 onClick={() => toggleClause(clause)}
                 className="text-left text-xs bg-argon-surface/70 hover:bg-argon-surface text-argon-text border border-argon-border rounded-lg px-3 py-1.5 transition-colors aria-pressed:bg-argon-accent/20"
               >

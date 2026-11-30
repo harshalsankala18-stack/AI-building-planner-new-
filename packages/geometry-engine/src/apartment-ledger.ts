@@ -1,7 +1,7 @@
 import { isPhysicalBoundary } from '@ai-floor-planner/core';
 import { partitionPlanarCells } from "./planar-cells";
 import type { Floor, Room, Point, Polygon } from "@ai-floor-planner/core";
-import { polygonArea } from "./polygon";
+import { polygonArea, polygonBoundingBox } from "./polygon";
 import { wallToPolygon } from "./walls";
 
 /** Cell interiors need exact ownership; the editor's 1 mm hit-test tolerance
@@ -26,7 +26,14 @@ function pointInPolygon(point: Point, polygon: Polygon): boolean {
  * Areas are mm2; boundaries are centreline cells, usable area excludes wall solids.
  */
 export function measureApartmentAreaLedger(floor: Floor) {
-  const wallPolygons = floor.walls.filter(isPhysicalBoundary).map((w) => wallToPolygon(w));
+  const bounds = polygonBoundingBox(floor.boundary);
+  // Walls wholly outside the accounting envelope contribute no clipped area.
+  // Their skewed edges must not subdivide unrelated orthogonal interior cells.
+  const wallPolygons = floor.walls.filter(isPhysicalBoundary).map(wallToPolygon).filter(p => {
+    const wall = polygonBoundingBox(p);
+    return !(wall.x + wall.width <= bounds.x || wall.x >= bounds.x + bounds.width ||
+      wall.y + wall.height <= bounds.y || wall.y >= bounds.y + bounds.height);
+  });
   const polys = [
     floor.boundary,
     ...(floor.voidBoundaries ?? []),

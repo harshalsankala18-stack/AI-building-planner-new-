@@ -2,8 +2,11 @@ import {
   type AIImageInput,
   type AIProvider,
   type BuildingMassingShape,
+  type BuildingShape,
   type MultiSheetApartmentConfig,
   AITaskType,
+  mapBuildingShapeToMassingShape,
+  mapMassingShapeToBuildingShape,
   mixedUnitSpecs,
   parseMixedUnitProgram,
 } from '@ai-floor-planner/core';
@@ -42,9 +45,11 @@ function buildProposalCacheKey(
 export const BUILDING_MASSING_SHAPES: readonly BuildingMassingShape[] = [
   'COMPACT_DOUBLE_LOADED',
   'H_SHAPE_WING',
+  'T_SHAPE_WING',
   'U_SHAPE_COURTYARD',
   'L_SHAPE_CORNER',
   'CRUCIFORM_PLUS',
+  'CURVED_ARC',
   'PINWHEEL_CLUSTER',
   'STEPPED_OFFSET_BLOCK',
 ];
@@ -295,8 +300,10 @@ function defaultProposalForConfig(
   const requestsDifferentShape = /\bdifferent\s+(?:building\s+)?(?:shape|shapes|massing|footprint)|\bunique\s+shape|\bnon[- ]?rectang|\bvaried\s+massing\b/.test(prompt);
   const explicitShape: BuildingMassingShape | undefined =
     /\bh[- ]?shape\b|\bh[- ]?wing\b/.test(prompt) ? 'H_SHAPE_WING'
+    : /\bt[- ]?shape\b|\bt[- ]?wing\b/.test(prompt) ? 'T_SHAPE_WING'
     : /\bu[- ]?shape\b|\bu[- ]?courtyard\b/.test(prompt) ? 'U_SHAPE_COURTYARD'
     : /\bl[- ]?shape\b|\bl[- ]?wing\b/.test(prompt) ? 'L_SHAPE_CORNER'
+    : /\bcurved\b|\bcrescent\b|\barc[- ]?shape\b|\bswept[- ]?arc\b/.test(prompt) ? 'CURVED_ARC'
     : /\bcruciform\b|(?:\bplus|\+)[-\s]*shape\b/.test(prompt) ? 'CRUCIFORM_PLUS'
     : /\bpinwheel\b/.test(prompt) ? 'PINWHEEL_CLUSTER'
     : /\bstepped\b|\boffset\s+block\b/.test(prompt) ? 'STEPPED_OFFSET_BLOCK'
@@ -307,13 +314,16 @@ function defaultProposalForConfig(
   const archetypeIndex = Math.max(0, seed - 1) % ROOM_SLICING_ARCHETYPES.length;
   const preferredArchetype = (config.preferredArchetype as RoomSlicingArchetypeId | undefined)
     ?? ROOM_SLICING_ARCHETYPES[archetypeIndex]!;
+  const configMassingShape: BuildingMassingShape | undefined =
+    config.buildingMassingShape ??
+    (config.buildingShape ? mapBuildingShapeToMassingShape(config.buildingShape) : undefined);
   const buildingMassingShape: BuildingMassingShape =
-    config.buildingMassingShape
+    configMassingShape
     ?? explicitShape
     ?? (requestsDifferentShape
       ? BUILDING_MASSING_SHAPES[seed % BUILDING_MASSING_SHAPES.length]!
       : seed > 1
-        ? BUILDING_MASSING_SHAPES[(seed - 1) % BUILDING_MASSING_SHAPES.length]!
+        ? BUILDING_MASSING_SHAPES[seed % BUILDING_MASSING_SHAPES.length]!
         : 'COMPACT_DOUBLE_LOADED');
   const preferredTopologyFamily: ProposalTopologyFamilyId = explicitlyOts && !ventilatedOtsShafts && !properSpaceUtilization
     ? 'CENTRAL_COURTYARD'
@@ -525,13 +535,18 @@ export async function generateArchitecturalProposal(
       : rg?.wetCoreClustering === 'SHARED_SHAFT' && !input.config.preferredArchetype && proposal.preferredArchetype === ROOM_SLICING_ARCHETYPES[0]
         ? 'MIRRORED_WET_CORE_STACK'
         : proposal.preferredArchetype;
+    const requestedMassingShape: BuildingMassingShape | undefined =
+      input.config.buildingMassingShape ??
+      (input.config.buildingShape ? mapBuildingShapeToMassingShape(input.config.buildingShape) : undefined);
     const effectiveMassingShape: BuildingMassingShape =
-      input.config.buildingMassingShape
+      requestedMassingShape
       ?? (seed > 1 && (rejected.length > 0 || proposal.buildingMassingShape === 'COMPACT_DOUBLE_LOADED')
         ? BUILDING_MASSING_SHAPES[(seed - 1) % BUILDING_MASSING_SHAPES.length]!
         : rg?.detectedCorridorAxis === 'RING' && !proposal.noOts && proposal.buildingMassingShape === 'COMPACT_DOUBLE_LOADED'
           ? 'U_SHAPE_COURTYARD'
           : proposal.buildingMassingShape);
+    const effectiveBuildingShape: BuildingShape =
+      input.config.buildingShape ?? mapMassingShapeToBuildingShape(effectiveMassingShape);
 
     const finalProposal: ArchitecturalProposal = {
       ...proposal,
@@ -591,6 +606,7 @@ export async function generateArchitecturalProposal(
       generationSeed: seed,
       rejectedTopologyHashes: rejected,
       preferredArchetype: finalProposal.preferredArchetype,
+      buildingShape: effectiveBuildingShape,
       buildingMassingShape: finalProposal.buildingMassingShape,
       centerBuildingInEnvelope: input.config.centerBuildingInEnvelope ?? finalProposal.centerBuildingInEnvelope,
       ...(finalProposal.targetAreaSqFt !== undefined && input.config.targetAreaSqFt === undefined

@@ -861,7 +861,11 @@ function buildLocalLayout(input: PlanApartmentLayoutInput, p: StrategyParams): L
       x += wItem;
     }
     const spare = (Ws - bw) / 2;
-    if (spare >= 0.9 && shafts.length === 0) shafts.push(rectFromEdges(Ws - spare, inner, Ws, outer(depth)));
+    if (spare >= 0.9 && shafts.length === 0) {
+      const cappedW = Math.min(2.2, spare);
+      const cappedD = Math.min(depth, r3(6.0 / cappedW));
+      shafts.push(rectFromEdges(Ws - cappedW, inner, Ws, outer(cappedD)));
+    }
   };
   layBlock(blocks.bottom, true);
   layBlock(blocks.top, false);

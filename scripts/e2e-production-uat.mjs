@@ -291,7 +291,7 @@ async function main() {
     process.execPath,
     [serverBundle],
     {
-      cwd: root,
+      cwd: tempStorage,
       env: {
         ...process.env,
         PORT: String(TEST_PORT),

@@ -11,7 +11,13 @@ import {
   type BaseAIProvider,
   synthesizeCanonicalBuilding,
 } from '@ai-floor-planner/ai-orchestration';
-import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
+import {
+  mapBuildingShapeToMassingShape,
+  mapMassingShapeToBuildingShape,
+  type BuildingMassingShape,
+  type BuildingShape,
+  type MultiSheetApartmentConfig,
+} from '@ai-floor-planner/core';
 import {
   CRUCIFORM_VARIANT,
   evaluateArchitecturalComplianceScore,
@@ -52,7 +58,34 @@ function parseGenerationRequest(body: unknown): {
     return null;
   }
 
-  const config = rawConfig as unknown as MultiSheetApartmentConfig;
+  const rawShape =
+    typeof body.buildingShape === 'string' && body.buildingShape.trim().length > 0
+      ? body.buildingShape.trim()
+      : typeof rawConfig.buildingShape === 'string' && rawConfig.buildingShape.trim().length > 0
+        ? rawConfig.buildingShape.trim()
+        : undefined;
+  const rawMassing =
+    typeof body.buildingMassingShape === 'string' && body.buildingMassingShape.trim().length > 0
+      ? body.buildingMassingShape.trim()
+      : typeof rawConfig.buildingMassingShape === 'string' && rawConfig.buildingMassingShape.trim().length > 0
+        ? rawConfig.buildingMassingShape.trim()
+        : undefined;
+  const resolvedBuildingShape: BuildingShape | undefined = rawShape
+    ? (rawShape as BuildingShape)
+    : rawMassing
+      ? mapMassingShapeToBuildingShape(rawMassing)
+      : undefined;
+  const resolvedMassingShape: BuildingMassingShape | undefined = rawMassing
+    ? (rawMassing as BuildingMassingShape)
+    : rawShape
+      ? mapBuildingShapeToMassingShape(rawShape)
+      : undefined;
+
+  const config: MultiSheetApartmentConfig = {
+    ...(rawConfig as unknown as MultiSheetApartmentConfig),
+    ...(resolvedBuildingShape ? { buildingShape: resolvedBuildingShape } : {}),
+    ...(resolvedMassingShape ? { buildingMassingShape: resolvedMassingShape } : {}),
+  };
   const seedRaw = body.seed ?? config.generationSeed ?? 1;
   const seed = Number.isFinite(Number(seedRaw)) ? Math.max(1, Math.floor(Number(seedRaw))) : 1;
 

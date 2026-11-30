@@ -1,4 +1,5 @@
 import React, { Component, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { useGLTF } from '@react-three/drei';
 import { getLevelElevations, loadPlugin, useScene } from '@pascal-app/core';
 import { builtinPlugin } from '@pascal-app/nodes';
 import { Editor, useEditor } from '@pascal-app/editor';
@@ -157,6 +158,51 @@ export const App: React.FC = () => {
   const userEditActiveRef = useRef(false);
   const lastSyncedHashRef = useRef<string>('');
 
+  const publishSyncStatus = (nodesMap: Record<string, any>) => {
+    try {
+      const nodeList = Object.values(nodesMap || {});
+      let levelCount = 0;
+      let livingEntryDoorCount = 0;
+      let buildingMetaDiag: Record<string, any> | null = null;
+      for (const n of nodeList) {
+        if (!n || typeof n !== 'object') continue;
+        const node = n as any;
+        if (node.type === 'level') levelCount++;
+        if (node.type === 'building' && node.metadata?.diagnostics) {
+          buildingMetaDiag = node.metadata.diagnostics;
+        }
+        if (
+          node.type === 'door' &&
+          (node.metadata?.category === 'main_entry_single' ||
+            node.metadata?.category === 'main_entry_double' ||
+            node.metadata?.isMainEntry)
+        ) {
+          livingEntryDoorCount++;
+        }
+      }
+      const stairOverhangMm =
+        typeof buildingMetaDiag?.stairOverhangMm === 'number' ? buildingMetaDiag.stairOverhangMm : 0;
+      const buildingShape = buildingMetaDiag?.buildingShape ?? 'rectangular';
+      const diagLivingEntry =
+        typeof buildingMetaDiag?.livingEntryDoorCount === 'number'
+          ? buildingMetaDiag.livingEntryDoorCount
+          : livingEntryDoorCount;
+      (window as any).pascalSyncStatus = {
+        synced: true,
+        nodeCount: nodeList.length,
+        levelCount,
+        livingEntryDoorCount: diagLivingEntry,
+        stairOverhangMm,
+        buildingShape,
+        curvedArcWallCount: buildingMetaDiag?.curvedArcWallCount ?? 0,
+        balconyRailingCount: buildingMetaDiag?.balconyRailingCount ?? 0,
+        updatedAt: Date.now(),
+      };
+    } catch {
+      // Non-fatal diagnostic telemetry
+    }
+  };
+
   const applyVisualWallModeToNodes = (nodesMap: Record<string, any>, visualMode: 'cutaway' | 'up') => {
     const hideCeilings = visualMode === 'cutaway';
     for (const n of Object.values(nodesMap)) {
@@ -165,7 +211,7 @@ export const App: React.FC = () => {
         (n as any).visible = !hideCeilings;
       } else if ((n as any).type === 'wall' || (n as any).type === 'column') {
         const w = n as any;
-        if (w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
+        if (w.wallType === 'railing' || w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
         const storedFull = Number(w.metadata?.fullHeightM);
         const rawH = Number(w.height ?? 3.0);
         const fullH = Number.isFinite(storedFull) && storedFull > 1.85 ? storedFull : rawH > 1.85 ? rawH : 3.0;
@@ -392,14 +438,14 @@ export const App: React.FC = () => {
               useScene.getState().setReadOnly(message.readOnly);
             }
 
-            // Stage L: Warm balanced architectural daylight + crisp exposure (no washed-out glare)
+            // Stage M: Twinmotion / Enscape daylight + crisp ACESFilmic exposure
             try {
               useViewer.getState().setProjectPresentation({
                 lighting: {
-                  ambient: { color: '#FFFDF8', intensity: 0.52 },
-                  hemi: { sky: '#D8E8FA', ground: '#5C6F52', intensity: 0.55 },
+                  ambient: { color: '#FFFDF8', intensity: 0.35 },
+                  hemi: { sky: '#CFE3FF', ground: '#C4B39B', intensity: 0.55 },
                 },
-                exposure: 1.0,
+                exposure: 1.02,
               } as any);
               useViewer.setState({ hideLevelsAboveSelection: false, showZones: false } as any);
               useViewer.getState().setWallMode('up');
@@ -411,6 +457,35 @@ export const App: React.FC = () => {
               console.warn('Could not initialize bright viewer presentation:', e);
             }
 
+            // Preload local furniture GLBs immediately on LOAD_SCENE so Suspense hydrates before readiness
+            const preloadUrls = new Set<string>();
+            for (const n of Object.values(culled.nodes)) {
+              if ((n as any)?.type !== 'item') continue;
+              const u = (n as any).asset?.src ?? (n as any).asset?.url ?? (n as any).asset?.modelUrl ?? (n as any).modelUrl;
+              if (typeof u === 'string' && u.startsWith('/')) preloadUrls.add(u);
+            }
+            for (const u of preloadUrls) {
+              try {
+                useGLTF.preload(u);
+              } catch {
+                // Ignore preload errors
+              }
+            }
+
+            (window as any).__PASCAL_WARMED__ = false;
+            let published = false;
+            const publishOnceWarmed = () => {
+              if (published || !mounted) return;
+              published = true;
+              window.removeEventListener('pascal-studio-warmed', publishOnceWarmed);
+              publishSyncStatus(fullSceneNodesRef.current);
+            };
+            if ((window as any).__PASCAL_WARMED__) {
+              publishOnceWarmed();
+            } else {
+              window.addEventListener('pascal-studio-warmed', publishOnceWarmed, { once: true });
+              setTimeout(publishOnceWarmed, 24000);
+            }
             sendToHost({
               type: 'SCENE_LOADED',
               nodeCount: Object.keys(culled.nodes).length,
@@ -463,6 +538,7 @@ export const App: React.FC = () => {
               } catch (e) {
                 console.warn('Error setting level selection on viewer:', e);
               }
+              publishSyncStatus(fullSceneNodesRef.current);
               setTimeout(() => {
                 isHydratingRef.current = false;
                 lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
@@ -491,6 +567,7 @@ export const App: React.FC = () => {
               } as any);
               useViewer.getState().setLevelMode(mode);
               useViewer.getState().setWallMode('up');
+              publishSyncStatus(fullSceneNodesRef.current);
               setTimeout(() => {
                 isHydratingRef.current = false;
                 lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
@@ -516,7 +593,11 @@ export const App: React.FC = () => {
               for (const [id, raw] of Object.entries(state.nodes)) {
                 if (!raw || typeof raw !== 'object') continue;
                 const clone = { ...(raw as any) };
-                if (clone.type === 'wall' && !(clone.metadata?.isBalconyRailing || clone.metadata?.wallUse === 'PARAPET')) {
+                if (
+                  clone.type === 'wall' &&
+                  clone.wallType !== 'railing' &&
+                  !(clone.metadata?.isBalconyRailing || clone.metadata?.wallUse === 'PARAPET')
+                ) {
                   dirtyWallIds.add(id);
                 }
                 nextNodes[id] = clone;
@@ -894,6 +975,7 @@ export const App: React.FC = () => {
           const curState = useScene.getState();
           mergeLiveEditsIntoFullScene(curState.nodes);
           const mergedNodes = fullSceneNodesRef.current;
+          publishSyncStatus(mergedNodes);
           sendToHost({
             type: 'SCENE_MUTATED',
             scene: {
@@ -993,7 +1075,7 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleEditorSave = async (scene: any) => {
+  const handleEditorSave = async () => {
     sendToHost({
       type: 'SCENE_DIRTY',
       dirty: false,

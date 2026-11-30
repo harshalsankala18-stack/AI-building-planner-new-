@@ -42,8 +42,13 @@ import {
   type Column,
   type Site,
   type SiteZone,
+  type Point,
   type Polygon,
   type ApartmentBhkType,
+  type BuildingShape,
+  type BuildingMassingShape,
+  mapBuildingShapeToMassingShape,
+  mapMassingShapeToBuildingShape,
   RoomType,
   DoorType,
   SwingDirection,
@@ -76,9 +81,11 @@ import {
   macroLobbyBoxes,
   type Box2D,
   type MacroPartition,
+  ROOM_SLICING_ARCHETYPES,
   type RoomSlicingArchetypeId,
 } from '../interpretation/space-filling-snapper';
 import { selectProductionTopology, type SelectedTopology } from '../topology/production-bridge';
+import { BUILDING_MASSING_SHAPES } from '../topology/topology-families';
 import { allowsCruciformArms, sizeCruciformPlate } from '../topology/cruciform-partition';
 import { assembleStructureFromPartition } from '../topology/plan-assembler';
 import type { ApartmentPlanStructure } from '../interpretation/apartment-plan';
@@ -540,12 +547,15 @@ export function solveSitePlanSheet(
     plotArea,
     plotShape: PlotShape.Rectangular,
     orientation: 0,
-    setbacks: {
-      front: config.lotAllotmentMode === 'FULL_LOT_100_PERCENT' ? 0 : plotD - (envelope.y + envelope.h),
-      rear: config.lotAllotmentMode === 'FULL_LOT_100_PERCENT' ? 0 : envelope.y,
-      left: config.lotAllotmentMode === 'FULL_LOT_100_PERCENT' ? 0 : envelope.x,
-      right: config.lotAllotmentMode === 'FULL_LOT_100_PERCENT' ? 0 : plotW - (envelope.x + envelope.w),
-    },
+    setbacks:
+      config.lotAllotmentMode === 'FULL_LOT_100_PERCENT'
+        ? { front: 0, rear: 0, left: 0, right: 0 }
+        : (config.setbacksMm ?? {
+            front: plotD - (envelope.y + envelope.h),
+            rear: envelope.y,
+            left: envelope.x,
+            right: plotW - (envelope.x + envelope.w),
+          }),
     accessPoints: [
       {
         id: 'acc_main_entry_gate',
@@ -1348,6 +1358,96 @@ export function solveStiltParkingSheet(
 
 // ─── Sheet 3 Solver: TYPICAL_FLOOR_PLAN (Delta = 0.000 mm²) ──────────────────
 
+function applyCurvedArcPerimeter(floor: Floor, envelope: Box2D): Floor {
+  const segCount = 15;
+  const minX = envelope.x;
+  const maxX = envelope.x + envelope.w;
+  const minY = envelope.y;
+  const span = Math.max(6000, maxX - minX);
+  const bulgeMm = Math.min(2200, Math.max(1400, Math.round(span * 0.075)));
+  const curveRadiusMm = Math.round((span * span) / (8 * bulgeMm) + bulgeMm / 2);
+  const arcGroupId = `${floor.id}::arc_crescent_north`;
+  const clearanceY = 120; // Keeps 150mm parapet chord polygons cleanly outside floor.boundary for exact 0.000 mm² ledger
+
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= segCount; i++) {
+    const u = i / segCount; // 0 .. 1
+    const x = Math.round(minX + u * span);
+    const norm = 2 * u - 1; // -1 .. 1
+    const yOffset = Math.round(bulgeMm * (1 - norm * norm));
+    pts.push({ x, y: Math.round(minY - clearanceY - yOffset) });
+  }
+
+  const arcWalls: Wall[] = [];
+  for (let i = 0; i < segCount; i++) {
+    arcWalls.push({
+      id: `${floor.id}::arc-wall-${i + 1}`,
+      floorId: floor.id,
+      startPoint: pts[i]!,
+      endPoint: pts[i + 1]!,
+      thickness: 150,
+      type: 'external' as Wall['type'],
+      roomIds: [],
+      unitIds: [],
+      wallUse: 'PARAPET',
+      boundaryRole: 'PARAPET',
+      heightMm: 1100,
+      hasOpening: true,
+      loadBearing: false,
+      wallCurve: 'arc_chord',
+      arcGroupId,
+      curveRadiusMm,
+      provenance: 'PROVISIONAL_HEURISTIC',
+    });
+  }
+
+  const wallMap = new Map(floor.walls.map(w => [w.id, w]));
+  // The panoramic facade sits behind the outer glass balcony guard. Both
+  // follow the same canonical chord chain used by the SVG and slab contour.
+  const facadePoint = (p: Point): Point => ({ x: p.x, y: Math.round((p.y + minY - clearanceY) / 2) });
+  const facadeWalls: Wall[] = arcWalls.map(wall => ({
+    ...wall,
+    id: wall.id + '-facade',
+    arcGroupId: arcGroupId + '-facade',
+    startPoint: facadePoint(wall.startPoint),
+    endPoint: facadePoint(wall.endPoint),
+    wallUse: 'EXTERNAL',
+    boundaryRole: 'FULL_HEIGHT_WALL',
+    heightMm: floor.floorHeight,
+    hasOpening: false,
+  }));
+  const glazedChords = new Set<string>();
+  const facadeWindows: Window[] = [];
+  for (const win of floor.windows) {
+    const host = wallMap.get(win.wallId);
+    if (
+      win.type !== WindowType.Ventilator &&
+      host &&
+      (host.wallUse === 'EXTERNAL' || host.wallUse === 'BALCONY') &&
+      Math.abs(win.position.y - minY) <= 450
+    ) {
+      const index = Math.max(0, Math.min(segCount - 1, Math.floor((win.position.x - minX) / span * segCount)));
+      const wall = facadeWalls[index]!;
+      if (glazedChords.has(wall.id)) continue;
+      glazedChords.add(wall.id);
+      facadeWalls[index] = { ...wall, hasOpening: true, roomIds: [win.roomId] };
+      const width = Math.floor(Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y)) - 160;
+      facadeWindows.push({
+        ...win, id: win.id + '-panorama', wallId: wall.id, type: WindowType.Fixed,
+        position: { x: (wall.startPoint.x + wall.endPoint.x) / 2, y: (wall.startPoint.y + wall.endPoint.y) / 2 },
+        category: 'curved_panoramic_glazing', curveGroupId: wall.arcGroupId,
+        width, widthMm: width, height: 2250, heightMm: 2250, sillHeight: 120, sillHeightMm: 120,
+      });
+    }
+  }
+
+  return {
+    ...floor,
+    walls: [...floor.walls, ...arcWalls, ...facadeWalls],
+    windows: [...floor.windows, ...facadeWindows],
+  };
+}
+
 export interface TypicalFloorSheetResult {
   readonly floor: Floor;
   readonly structure: ApartmentPlanStructure;
@@ -1588,7 +1688,23 @@ export function solveTypicalFloorSheet(
       })
     : manifest;
   const baseRepairedFloor = repairApartmentPlan({ id: 'typical', projectId: 'typical', name: floorName, site: { plotWidth: config.plotWidthMm, plotDepth: config.plotDepthMm } as Site, floors: [floor], metadata: { projectId: 'typical' }, version: 1, createdAt: '', updatedAt: '' }, repairManifest).building.floors[0]!;
-  const repairedFloor = healFloorGeometryForCompliance(baseRepairedFloor).floor;
+  let repairedFloor = healFloorGeometryForCompliance(baseRepairedFloor).floor;
+
+  const resolvedMassing =
+    topology?.chosen.partition.massingShape ??
+    topology?.result.massingShape ??
+    config.buildingMassingShape ??
+    (config.buildingShape ? mapBuildingShapeToMassingShape(config.buildingShape) : 'COMPACT_DOUBLE_LOADED');
+  const resolvedBuildingShape: BuildingShape =
+    config.buildingShape ?? mapMassingShapeToBuildingShape(resolvedMassing);
+
+  // Keep repairedFloor.boundary planar-conserved (`delta === 0`, `ROOM_OUTSIDE_FLOOR === 0`);
+  // concave/curved 3D slabs and 2D courtyard rendering derive perimeter contours directly from built rooms.
+  if (resolvedBuildingShape === 'curved_arc') {
+    repairedFloor = applyCurvedArcPerimeter(repairedFloor, envelope);
+  }
+  repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape };
+
   const ledger = measureApartmentAreaLedger(repairedFloor);
   const audit: SheetLedgerAudit = {
     sheetId: floorLevel === 1 ? 'sheet_03_typical_plan' : `sheet_03_level_${floorLevel}_plan`,
@@ -2246,28 +2362,109 @@ const FLAT_BUILT_UP_LIMITS_SQM = {
   '4BHK': [175, 235],
 } as const;
 
-function sizeOversizedApartmentEnvelope(envelope: Box2D, config: MultiSheetApartmentConfig): Box2D {
-  if (config.flatsPerFloor < 2 || !config.units?.length) return envelope;
+function resolveDefaultSetbacks(plotWidthMm: number, plotDepthMm: number) {
+  if (plotWidthMm <= 10500 || plotDepthMm <= 16500) {
+    const side = plotWidthMm <= 8000 ? 450 : 600;
+    return { left: side, right: side, rear: 1200, front: 1500 };
+  }
+  if (plotWidthMm <= 15000) {
+    return { left: 1000, right: 1000, rear: 2000, front: 3000 };
+  }
+  return { left: 3000, rear: 3000, right: 3000, front: 4500 };
+}
 
-  // The intake area is net carpet. Use a planning allowance for partitions,
-  // circulation within the dwelling and balconies, bounded by the unit type.
-  const apartmentArea = config.units.reduce((area, unit) => {
-    const [min, max] = FLAT_BUILT_UP_LIMITS_SQM[unit.bhkType];
-    const carpetSqFt = unit.targetCarpetSqFt;
+function sizeOversizedApartmentEnvelope(
+  envelope: Box2D,
+  config: MultiSheetApartmentConfig,
+  massingShape: BuildingMassingShape,
+): Box2D {
+  const unitTypes = config.units?.length
+    ? config.units.map(u => u.bhkType)
+    : Array.from({ length: config.flatsPerFloor }, () => '2BHK' as ApartmentBhkType);
+
+  // Compact single-family house footprint (1 unit/floor)
+  if (config.flatsPerFloor === 1) {
+    const bhk = unitTypes[0] ?? '3BHK';
+    const [targetW, targetH] =
+      bhk === '1BHK' ? [7800, 10600] :
+      bhk === '2BHK' ? [8000, 11600] :
+      bhk === '4BHK' ? [10200, 13400] :
+      [8200, 12800];
+    const builtW = Math.min(envelope.w, targetW);
+    const builtH = Math.min(envelope.h, targetH);
+    if (builtW >= envelope.w - 100 && builtH >= envelope.h - 100) return envelope;
+    const xMargin = snap10((envelope.w - builtW) / 2);
+    const yMargin = snap10((envelope.h - builtH) / 2);
+    return {
+      x: envelope.x + xMargin,
+      y: envelope.y + yMargin,
+      w: envelope.w - 2 * xMargin,
+      h: envelope.h - 2 * yMargin,
+    };
+  }
+
+  // Multi-flat module-up footprint: compute realistic human-scale building area for (flatsPerFloor, bhkMix, buildingShape)
+  const apartmentArea = unitTypes.reduce((area, bhkType, idx) => {
+    const [min, max] = FLAT_BUILT_UP_LIMITS_SQM[bhkType];
+    const carpetSqFt = config.units?.[idx]?.targetCarpetSqFt;
     const target = carpetSqFt && carpetSqFt > 0 ? carpetSqFt * 0.09290304 / 0.76 : (min + max) / 2;
     return area + Math.min(max, Math.max(min, target));
   }, 0);
-  const sharedCoreAndCorridorArea = 38 + config.flatsPerFloor * 4;
-  const targetArea = (apartmentArea + sharedCoreAndCorridorArea) * 1_000_000;
+  const sharedCoreAndCorridorArea = 42 + config.flatsPerFloor * 5;
+  const courtyardMultiplier =
+    massingShape === 'U_SHAPE_COURTYARD' || massingShape === 'L_SHAPE_CORNER' ? 1.24 :
+    massingShape === 'T_SHAPE_WING' || massingShape === 'CURVED_ARC' ? 1.22 :
+    massingShape === 'H_SHAPE_WING' ? 1.18 :
+    massingShape === 'PINWHEEL_CLUSTER' || massingShape === 'STEPPED_OFFSET_BLOCK' ? 1.14 :
+    1.0;
 
-  // On constrained and elongated sites, the full envelope gives the topology
-  // search room to fit the brief. Only trim substantial surplus on both axes.
-  const targetWidth = snap10(Math.sqrt(targetArea));
-  const targetDepth = snap10(targetArea / targetWidth);
-  const widthSurplus = envelope.w / targetWidth;
-  const depthSurplus = envelope.h / targetDepth;
-  if (Math.min(widthSurplus, depthSurplus) < 1.65 || Math.max(widthSurplus, depthSurplus) < 2.5) return envelope;
+  const targetArea = (apartmentArea + sharedCoreAndCorridorArea) * courtyardMultiplier * 1_000_000;
+  const aspectHint =
+    massingShape === 'H_SHAPE_WING' || massingShape === 'CURVED_ARC' || massingShape === 'T_SHAPE_WING' ? 1.14 :
+    massingShape === 'U_SHAPE_COURTYARD' ? 1.10 :
+    1.06;
+  const maxWidthCap = config.flatsPerFloor >= 5 ? 36000 : massingShape !== 'COMPACT_DOUBLE_LOADED' ? 35000 : 32000;
+  const maxDepthCap = config.flatsPerFloor >= 5 ? 33000 : massingShape !== 'COMPACT_DOUBLE_LOADED' ? 31000 : 28500;
+  const hasLargeUnit = unitTypes.some(t => t === '3BHK' || t === '4BHK');
+  // Four-flat T plans place two dwellings beside the core in the stem.
+  const fourFlatT = massingShape === 'T_SHAPE_WING' && config.flatsPerFloor === 4;
+  const minShapeW =
+    fourFlatT ? 34000 :
+    massingShape === 'T_SHAPE_WING' || massingShape === 'L_SHAPE_CORNER' ? 29000 :
+    massingShape !== 'COMPACT_DOUBLE_LOADED' ? 25500 :
+    hasLargeUnit && config.flatsPerFloor >= 4 ? 29000 :
+    18500;
+  const minShapeH =
+    fourFlatT ? 28500 :
+    massingShape === 'T_SHAPE_WING' || massingShape === 'L_SHAPE_CORNER' ? 25000 :
+    massingShape !== 'COMPACT_DOUBLE_LOADED' ? 23500 :
+    hasLargeUnit && config.flatsPerFloor >= 4 ? 23500 :
+    15500;
 
+  let targetWidth = Math.min(envelope.w, maxWidthCap, Math.max(Math.min(envelope.w, minShapeW), snap10(Math.sqrt(targetArea * aspectHint))));
+  let targetDepth = Math.min(envelope.h, maxDepthCap, Math.max(Math.min(envelope.h, minShapeH), snap10(targetArea / Math.max(1, targetWidth))));
+
+  // Preserve compact & mid-size statutory plots unless genuinely oversized (e.g. >= 50x40m / 50x65.5m)
+  // or huge surplus on both axes, keeping 30x40m / 36x42m / 40x50m / 42x36m plates intact.
+  const wSurplus = envelope.w / Math.max(1, targetWidth);
+  const hSurplus = envelope.h / Math.max(1, targetDepth);
+  const isEstateOversized =
+    config.flatsPerFloor >= 5
+      ? (envelope.w >= 44000 || envelope.h >= 45000)
+      : (envelope.w > 40000 || envelope.h >= 45000);
+  if (
+    massingShape === 'COMPACT_DOUBLE_LOADED' &&
+    !isEstateOversized &&
+    (Math.min(wSurplus, hSurplus) < 1.65 || Math.max(wSurplus, hSurplus) < 2.5)
+  ) {
+    return envelope;
+  }
+  if (envelope.w <= targetWidth * 1.15 && envelope.h <= targetDepth * 1.15) {
+    return envelope;
+  }
+
+  targetWidth = Math.min(envelope.w, targetWidth);
+  targetDepth = Math.min(envelope.h, targetDepth);
   const xMargin = snap10((envelope.w - targetWidth) / 2);
   const yMargin = snap10((envelope.h - targetDepth) / 2);
   return {
@@ -2311,6 +2508,12 @@ export function solveMultiSheetApartmentProject(
   const stiltAmenities = rawConfig.stiltAmenities ?? DEFAULT_STILT_AMENITIES;
   const terraceAmenities = rawConfig.terraceAmenities ?? DEFAULT_TERRACE_AMENITIES;
   const parkingMode = rawConfig.parkingMode ?? 'STILT_AND_SURFACE';
+  const requestedBuildingShape: BuildingShape | undefined =
+    rawConfig.buildingShape ??
+    (rawConfig.buildingMassingShape ? mapMassingShapeToBuildingShape(rawConfig.buildingMassingShape) : undefined);
+  const requestedMassingShape: BuildingMassingShape | undefined =
+    rawConfig.buildingMassingShape ??
+    (rawConfig.buildingShape ? mapBuildingShapeToMassingShape(rawConfig.buildingShape) : undefined);
 
   const config: MultiSheetApartmentConfig = {
     ...rawConfig,
@@ -2323,6 +2526,8 @@ export function solveMultiSheetApartmentProject(
     jurisdiction,
     verticalStackType,
     flatsPerFloor,
+    ...(requestedBuildingShape ? { buildingShape: requestedBuildingShape } : {}),
+    ...(requestedMassingShape ? { buildingMassingShape: requestedMassingShape } : {}),
     ...(resolvedUnits ? { units: resolvedUnits } : {}),
     siteAmenities,
     stiltAmenities,
@@ -2342,7 +2547,7 @@ export function solveMultiSheetApartmentProject(
       h: config.plotDepthMm,
     };
   } else {
-    const { left, rear, right, front } = config.setbacksMm ?? { left: 3000, rear: 3000, right: 3000, front: 4500 };
+    const { left, rear, right, front } = config.setbacksMm ?? resolveDefaultSetbacks(config.plotWidthMm, config.plotDepthMm);
     permissibleEnvelope = {
       x: left,
       y: rear,
@@ -2364,8 +2569,14 @@ export function solveMultiSheetApartmentProject(
     }
   })();
 
-  const requestedCruciform = promptIntent?.preferences.preferredMassingShape === 'CRUCIFORM_PLUS'
-    || config.buildingMassingShape === 'CRUCIFORM_PLUS'
+  const effectiveMassingShape: BuildingMassingShape =
+    requestedMassingShape ??
+    promptIntent?.preferences.preferredMassingShape ??
+    (promptIntent?.preferences.requestsDifferentShape
+      ? BUILDING_MASSING_SHAPES[(config.generationSeed ?? 1) % BUILDING_MASSING_SHAPES.length]!
+      : 'COMPACT_DOUBLE_LOADED');
+
+  const requestedCruciform = effectiveMassingShape === 'CRUCIFORM_PLUS'
     || /\binter[ -]flat\b[^.\n]*\bgaps?\b/i.test(config.aiPrompt ?? '');
   const cruciformPlate = requestedCruciform && config.flatsPerFloor === 4 && !recovery?.legacyOnly
     && config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT'
@@ -2384,6 +2595,10 @@ export function solveMultiSheetApartmentProject(
     promptIntent?.mandatory.centerBuilding ||
     effectiveTargetSqFt !== undefined,
   );
+  const explicitFullPlotRequested =
+    /\b(?:utili[sz]e\s+(?:the\s+)?(?:full|entire|maximum)\s+(?:plot|floor|setback|envelope)|full\s+plot\s+(?:within|utili[sz]ation))\b/i.test(
+      config.aiPrompt ?? '',
+    ) && effectiveMassingShape === 'COMPACT_DOUBLE_LOADED';
 
   if (cruciformPlate) {
     envelope = cruciformPlate;
@@ -2441,9 +2656,12 @@ export function solveMultiSheetApartmentProject(
     } else {
       envelope = { ...permissibleEnvelope, w: builtW, h: builtH };
     }
-  } else if (config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT'
-    && !config.buildingMassingShape && !promptIntent?.preferences.requestsDifferentShape) {
-    envelope = sizeOversizedApartmentEnvelope(permissibleEnvelope, config);
+  } else if (config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT' && !explicitFullPlotRequested) {
+    const sizingShape: BuildingMassingShape =
+      promptIntent?.preferences.requestsDifferentShape && !requestedMassingShape
+        ? 'T_SHAPE_WING'
+        : effectiveMassingShape;
+    envelope = sizeOversizedApartmentEnvelope(permissibleEnvelope, config, sizingShape);
   }
 
   const minSpanReq = (config.flatsPerFloor as number) === 1 ? 7000 : 8500;
@@ -2486,7 +2704,9 @@ export function solveMultiSheetApartmentProject(
     aiPrompt: effectiveAiPrompt,
     seed: config.generationSeed,
     preferredArchetype: config.preferredArchetype as RoomSlicingArchetypeId | undefined,
-    preferredMassingShape: cruciformPlate ? 'CRUCIFORM_PLUS' : config.buildingMassingShape,
+    preferredMassingShape: cruciformPlate
+      ? 'CRUCIFORM_PLUS'
+      : (requestedMassingShape ?? promptIntent?.preferences.preferredMassingShape ?? (promptIntent?.preferences.requestsDifferentShape ? effectiveMassingShape : undefined)),
     rejectedTopologyHashes: cruciformPlate ? [] : config.rejectedTopologyHashes,
   });
 
@@ -2626,6 +2846,14 @@ export function solveMultiSheetApartmentProject(
     terraceSheet.floor,
   ];
 
+  const resolvedFinalMassing: BuildingMassingShape =
+    topology?.chosen.partition.massingShape ??
+    topology?.result.massingShape ??
+    config.buildingMassingShape ??
+    effectiveMassingShape;
+  const resolvedFinalBuildingShape: BuildingShape =
+    config.buildingShape ?? mapMassingShapeToBuildingShape(resolvedFinalMassing);
+
   const rawBuilding: Building = {
     regulatoryContext: config.regulatoryContext,
     id: config.projectId ? `building:${config.projectId}` : 'multi_sheet_apartment_building',
@@ -2633,6 +2861,7 @@ export function solveMultiSheetApartmentProject(
     name: config.projectName ?? 'Coordinated Multi-Sheet Indian Residential Apartment',
     site: { ...siteSheet.site, roadFacing: config.roadAccessSides[0] ?? Direction.North, roadWidth: config.roadWidthMm },
     floors: buildingFloors.map(floor => ({ ...floor,
+      buildingShape: floor.buildingShape ?? resolvedFinalBuildingShape,
       floorUse: floor.id === terraceSheet.floor.id ? 'ROOF' as const : floor.id === stiltSheet.floor.id ? 'STILT_PARKING' as const : 'RESIDENTIAL' as const,
       elevationMm: floor.id === stiltSheet.floor.id ? 0 : buildingFloors.filter(other => other.level < floor.level && other.id !== terraceSheet.floor.id).reduce((sum, other) => sum + other.floorHeight, 0),
       buildingId: config.projectId ? `building:${config.projectId}` : 'multi_sheet_apartment_building' })),
@@ -2652,9 +2881,8 @@ export function solveMultiSheetApartmentProject(
           : config.preferredArchetype
             ? { archetype: config.preferredArchetype }
             : {}),
-        ...((topology?.chosen.partition.massingShape ?? topology?.result.massingShape ?? config.buildingMassingShape)
-          ? { buildingMassingShape: topology?.chosen.partition.massingShape ?? topology?.result.massingShape ?? config.buildingMassingShape }
-          : {}),
+        buildingShape: resolvedFinalBuildingShape,
+        buildingMassingShape: resolvedFinalMassing,
         ...(config.aiProposal ? { aiProposal: config.aiProposal } : {}),
         aiTelemetry: config.aiTelemetryOverride ?? {
           geminiInvoked: false,
@@ -2877,31 +3105,29 @@ export function solveMultiSheetApartmentProject(
     if (typeof initialHash === 'string' && initialHash.length > 0) {
       rejectedHashes.add(initialHash);
     }
-    const initialVariant = finalResult.generationReport?.selectedVariant;
-    if (typeof initialVariant === 'string' && initialVariant.length > 0) {
-      rejectedHashes.add(initialVariant);
-    }
-
     const lockedMassingShape =
-      rawConfig.buildingMassingShape ??
-      (!promptIntent?.preferences.requestsDifferentShape ? 'COMPACT_DOUBLE_LOADED' : undefined);
-    const archetypeRotation: readonly (RoomSlicingArchetypeId | undefined)[] = [
-      rawConfig.preferredArchetype as RoomSlicingArchetypeId | undefined,
-      'CENTRAL_LIVING_SPLIT_BEDROOMS',
-      'CORNER_L_LIVING_REAR_SLEEPING',
-      'FRONT_BALCONY_OPEN_KITCHEN',
-      'LINEAR_TANDEM_DEEP_PLATE',
-      'MIRRORED_WET_CORE_STACK',
-    ];
+      config.buildingMassingShape ??
+      (promptIntent?.preferences.requestsDifferentShape ? effectiveMassingShape : 'COMPACT_DOUBLE_LOADED');
+    // Only filter out identical structural fingerprints, NOT the coarse variantId when preserving a chosen shape
+    if (!lockedMassingShape || lockedMassingShape === 'COMPACT_DOUBLE_LOADED') {
+      const initialVariant = finalResult.generationReport?.selectedVariant;
+      if (typeof initialVariant === 'string' && initialVariant.length > 0) {
+        rejectedHashes.add(initialVariant);
+      }
+    }
+    const requestedArchetype = rawConfig.preferredArchetype as RoomSlicingArchetypeId | undefined;
+    const seedArchetype = ROOM_SLICING_ARCHETYPES[(baseSeed - 1) % ROOM_SLICING_ARCHETYPES.length]!;
+    const exploreAlternatives = scoreWithoutFurn(finalResult.building.qualityScore) < 80;
     for (let attempt = 1; attempt <= 5; attempt++) {
       try {
-        const altArchetype = rawConfig.preferredArchetype
-          ? (rawConfig.preferredArchetype as RoomSlicingArchetypeId)
-          : (attempt >= 4 ? archetypeRotation[attempt % archetypeRotation.length] : undefined);
+        const alternateIndex = (baseSeed + attempt) % ROOM_SLICING_ARCHETYPES.length;
+        const altArchetype = requestedArchetype ?? (
+          exploreAlternatives && attempt >= 4 ? ROOM_SLICING_ARCHETYPES[alternateIndex]! : seedArchetype
+        );
         const nextRaw = solveMultiSheetApartmentProject(
           {
             ...rawConfig,
-            generationSeed: baseSeed + attempt,
+            generationSeed: baseSeed + attempt * 5,
             ...(lockedMassingShape ? { buildingMassingShape: lockedMassingShape } : {}),
             ...(altArchetype ? { preferredArchetype: altArchetype } : {}),
             rejectedTopologyHashes: [...rejectedHashes],
@@ -2914,9 +3140,9 @@ export function solveMultiSheetApartmentProject(
           },
         );
         if (
-          rawConfig.buildingMassingShape &&
+          lockedMassingShape &&
           nextRaw.building.metadata.generationBrief?.buildingMassingShape &&
-          nextRaw.building.metadata.generationBrief.buildingMassingShape !== rawConfig.buildingMassingShape
+          nextRaw.building.metadata.generationBrief.buildingMassingShape !== lockedMassingShape
         ) {
           continue;
         }
@@ -2925,9 +3151,11 @@ export function solveMultiSheetApartmentProject(
         if (typeof nextHash === 'string' && nextHash.length > 0) {
           rejectedHashes.add(nextHash);
         }
-        const nextVariant = nextEvaluated.generationReport?.selectedVariant;
-        if (typeof nextVariant === 'string' && nextVariant.length > 0) {
-          rejectedHashes.add(nextVariant);
+        if (!lockedMassingShape || lockedMassingShape === 'COMPACT_DOUBLE_LOADED') {
+          const nextVariant = nextEvaluated.generationReport?.selectedVariant;
+          if (typeof nextVariant === 'string' && nextVariant.length > 0) {
+            rejectedHashes.add(nextVariant);
+          }
         }
 
         const nextQuality = scoreWithoutFurn(nextEvaluated.building.qualityScore);

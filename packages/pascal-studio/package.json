@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@ai-floor-planner/interop": "workspace:*",
+    "@iconify/react": "6.0.4",
     "@pascal-app/core": "1.1.6",
     "@pascal-app/editor": "1.1.6",
     "@pascal-app/ifc-converter": "1.1.6",

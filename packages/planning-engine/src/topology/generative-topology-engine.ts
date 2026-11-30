@@ -188,8 +188,7 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
     flatsPerFloor: input.flatsPerFloor,
     program,
     enableMacroShapes: Boolean(effectiveMassingShape && effectiveMassingShape !== 'COMPACT_DOUBLE_LOADED'),
-    preferCruciform: (input.preferredMassingShape ?? program.preferences.preferredMassingShape) === 'CRUCIFORM_PLUS'
-      && allowsCruciformArms(input.aiPrompt),
+    preferCruciform: effectiveMassingShape === 'CRUCIFORM_PLUS' && allowsCruciformArms(input.aiPrompt),
   });
 
   const rejected: RejectedCandidate[] = rejections.map((r: TopologyRejection) => ({
@@ -202,8 +201,12 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
   // Explore in an order biased toward the brief's stated priority, with a
   // deterministic tiebreak. Ordering affects only exploration, never validity.
   const ordered = [...topologies]
-    .map(t => ({ t, key: explorationKey(t, program, random()) }))
-    .sort((a, b) => a.key - b.key)
+    .map(t => ({
+      t,
+      shapeMatch: effectiveMassingShape && (t.partition.massingShape ?? 'COMPACT_DOUBLE_LOADED') === effectiveMassingShape ? 0 : 1,
+      key: explorationKey(t, program, random()),
+    }))
+    .sort((a, b) => a.shapeMatch - b.shapeMatch || a.key - b.key)
     .map(x => x.t);
   const rejectedHashSet = new Set(input.rejectedTopologyHashes ?? []);
 

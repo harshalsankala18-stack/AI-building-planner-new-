@@ -1,5 +1,7 @@
 import {
   Direction, DEFAULT_SITE_AMENITIES, DEFAULT_STILT_AMENITIES, DEFAULT_TERRACE_AMENITIES,
+  mapBuildingShapeToMassingShape,
+  type BuildingShape,
   type MultiSheetApartmentConfig,
 } from '@ai-floor-planner/core';
 import type { ProjectSetupWizardData } from '../components/argon/ProjectSetupWizard';
@@ -13,11 +15,15 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
   }))).map((unit, index) => ({ ...unit, unitIndex: index + 1 }));
   if (units.length !== data.flatsPerFloor) throw new Error('The BHK mix must equal the selected flats per floor.');
   const facing = { North: Direction.North, East: Direction.East, South: Direction.South, West: Direction.West };
+  const buildingShape: BuildingShape = data.buildingShape ?? 'rectangular';
+  const buildingMassingShape = mapBuildingShapeToMassingShape(buildingShape);
   return {
     structuralLayoutMode: 'DEFERRED',
     architectureOptions: { liftSystem: 'UNSPECIFIED' },
     regulatoryContext: { authorityType: data.authorityType, congestionZone: data.congestionZone, roadWidthM: data.roadWidthM, plotAreaSqm: data.plotWidthM * data.plotDepthM, numFloors: data.floorsCount + (data.hasStiltParking ? 1 : 0), stiltParkingEnabled: data.hasStiltParking, buildingUsage: 'RESIDENTIAL_APARTMENT' },
     projectId: crypto.randomUUID(), projectName: data.projectName.trim(), aiPrompt: data.aiPrompt, referenceImage: data.referenceImage,
+    buildingShape,
+    buildingMassingShape,
     plotWidthMm: mm(data.plotWidthM), plotDepthMm: mm(data.plotDepthM), roadWidthMm: mm(data.roadWidthM),
     roadAccessSides: [facing[data.roadFacing]],
     setbacksMm: { front: mm(data.frontSetbackM), rear: mm(data.rearSetbackM), left: mm(data.sideSetbackM), right: mm(data.sideSetbackM) },
