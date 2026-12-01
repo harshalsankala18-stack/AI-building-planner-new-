@@ -123,7 +123,12 @@ describe('Stage O structural & CAD bridge routes', () => {
     });
     expect(bestRes.status).toBe(200);
     const bestJson = (await bestRes.json()) as any;
-    expect(bestJson.maxDcRatio).toBeLessThanOrEqual(0.92);
+    expect(bestJson.maxDcRatio, JSON.stringify({
+      cols: bestJson.columns?.filter((c: any) => c.dcRatio > 0.92).map((c: any) => [c.id, c.dcRatio, c.widthMm, c.depthMm]),
+      beams: bestJson.beams?.filter((b: any) => b.dcRatio > 0.92).map((b: any) => [b.id, b.dcRatio, b.widthMm, b.depthMm]),
+      slabs: bestJson.slabs?.filter((s: any) => s.dcRatio > 0.92).map((s: any) => [s.id, s.dcRatio, s.thicknessMm, s.deflectionRatioLd, s.allowableLd]),
+      walls: bestJson.shearWalls?.filter((w: any) => w.dcRatio > 0.92).map((w: any) => [w.id, w.dcRatio, w.thicknessMm]),
+    })).toBeLessThanOrEqual(0.92);
     expect(bestJson.updatedBuilding.version).toBeGreaterThan(building.version);
 
     const csvRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/structural/bbs.csv`, { headers: headers() });
@@ -156,5 +161,36 @@ describe('Stage O structural & CAD bridge routes', () => {
     const pdfRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/structural/report.pdf`, { headers: headers() });
     expect(pdfRes.status).toBe(200);
     expect((await pdfRes.arrayBuffer()).byteLength).toBeGreaterThan(10000);
+
+    // Stage P: Consulting-Grade DBR PDF via POST + optional 3D snapshot
+    const tinyPngB64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQzwAEjDAGACfGAwHz3iT7AAAAAElFTkSuQmCC';
+    const dbrPostRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/structural/report.pdf`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ snapshotPngBase64: `data:image/png;base64,${tinyPngB64}` }),
+    });
+    expect(dbrPostRes.status).toBe(200);
+    const dbrBuf = Buffer.from(await dbrPostRes.arrayBuffer());
+    expect(dbrBuf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(dbrBuf.length).toBeGreaterThan(35_000);
+    expect(dbrBuf.toString('latin1')).not.toMatch(/[\u4e00-\u9fff]|StructureClaw|PKPM|YJK/);
+
+    // Stage P: What-If Column Failure simulation route (non-destructive)
+    const targetColId = analyzeJson.columns[0].id as string;
+    const simRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/structural/simulate-column-failure`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ removedColumnId: targetColId }),
+    });
+    expect(simRes.status).toBe(200);
+    const simJson = (await simRes.json()) as any;
+    expect(simJson.removedColumnId).toBe(targetColId);
+    expect(simJson.redistributedAxialKn).toBeGreaterThan(0);
+    expect(['STABLE', 'LOCAL_OVERLOAD', 'PROGRESSIVE_COLLAPSE']).toContain(simJson.collapseRisk);
+
+    // Stage P: optimizationDelta returned on generate-best
+    expect(bestJson.optimizationDelta).toBeDefined();
+    expect(bestJson.optimizationDelta.maxDcAfter).toBeLessThanOrEqual(0.92);
   });
 });

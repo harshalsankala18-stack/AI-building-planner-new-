@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { ColumnFailureSimulationState } from './StructuralMemberInspector';
 
 export type Structural3DViewMode = 'concrete' | 'xray-rebar' | 'utilization';
+export type DeformationModeKey = 'NONE' | 'GRAVITY' | 'EQX' | 'EQY' | 'WIND';
 
 export interface Structural3DConcreteElement {
   id: string;
@@ -46,6 +55,47 @@ export interface Structural3DModelData {
   };
 }
 
+export interface StoryDeformationVectorUi {
+  storyIndex: number;
+  storyName: string;
+  dxMm: number;
+  dyMm: number;
+  twistRad: number;
+  gravitySagMm: number;
+}
+
+export interface PourTimelineState {
+  activeStageIndex: number;
+  activeFloorIndex: number;
+  phase: 'REBAR' | 'SHUTTERING' | 'CONCRETE';
+}
+
+export interface MemberHoverSummary {
+  headline: string;
+  bars: string;
+  pourStatus: 'PASS' | 'CONGESTED';
+}
+
+export interface Structural3DRebarViewerHandle {
+  captureSnapshotBase64: () => string | undefined;
+}
+
+export interface Structural3DRebarViewerProps {
+  model: Structural3DModelData;
+  stories: ReadonlyArray<{ storyIndex: number; storyName: string }>;
+  viewMode: Structural3DViewMode;
+  storySliceLimit: 'all' | number;
+  selectedMemberId?: string | null;
+  onSelectElement?: (el: Structural3DConcreteElement) => void;
+  deformationMode?: DeformationModeKey;
+  deformationVectors?: readonly StoryDeformationVectorUi[];
+  seismicPlaying?: boolean;
+  seismicExaggeration?: number;
+  pourTimeline?: PourTimelineState | null;
+  columnFailureSim?: ColumnFailureSimulationState | null;
+  memberDetailsById?: Readonly<Record<string, MemberHoverSummary>>;
+}
+
 function utilizationColorHex(dc: number): number {
   if (dc > 0.95) return 0xef4444;
   if (dc >= 0.7) return 0xf59e0b;
@@ -63,38 +113,80 @@ function concreteBaseColor(type: Structural3DConcreteElement['memberType']): num
     case 'FOOTING':
       return 0x78716c;
     case 'SLAB':
-      return 0xe2e8f0;
+      return 0xdbeafe;
   }
 }
 
-export function Structural3DRebarViewer({
-  model,
-  stories,
-}: {
-  model: Structural3DModelData;
-  stories: ReadonlyArray<{ storyIndex: number; storyName: string }>;
-}) {
+export const Structural3DRebarViewer = forwardRef<
+  Structural3DRebarViewerHandle,
+  Structural3DRebarViewerProps
+>(function Structural3DRebarViewer(
+  {
+    model,
+    viewMode,
+    storySliceLimit,
+    selectedMemberId = null,
+    onSelectElement,
+    deformationMode = 'NONE',
+    deformationVectors = [],
+    seismicPlaying = false,
+    seismicExaggeration = 40,
+    pourTimeline = null,
+    columnFailureSim = null,
+    memberDetailsById = {},
+  },
+  ref,
+) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [viewMode, setViewMode] = useState<Structural3DViewMode>('xray-rebar');
-  const [storyFilter, setStoryFilter] = useState<'all' | number>('all');
-  const [selectedElement, setSelectedElement] = useState<Structural3DConcreteElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const [webglError, setWebglError] = useState('');
+  const [hoverInfo, setHoverInfo] = useState<{
+    element: Structural3DConcreteElement;
+    x: number;
+    y: number;
+  } | null>(null);
 
-  const filteredConcrete = useMemo(
-    () =>
-      storyFilter === 'all'
-        ? model.concreteElements
-        : model.concreteElements.filter(el => el.storyIndex === storyFilter || el.storyIndex === -1),
-    [model.concreteElements, storyFilter],
-  );
+  const onSelectRef = useRef(onSelectElement);
+  onSelectRef.current = onSelectElement;
 
-  const filteredRebar = useMemo(
-    () =>
-      storyFilter === 'all'
-        ? model.rebarElements
-        : model.rebarElements.filter(r => r.storyIndex === storyFilter || r.storyIndex === -1),
-    [model.rebarElements, storyFilter],
-  );
+  const simRef = useRef({
+    deformationMode,
+    seismicPlaying,
+    seismicExaggeration,
+    deformationVectors,
+  });
+  simRef.current = {
+    deformationMode,
+    seismicPlaying,
+    seismicExaggeration,
+    deformationVectors,
+  };
+
+  useImperativeHandle(ref, () => ({
+    captureSnapshotBase64: () => {
+      try {
+        return rendererRef.current?.domElement?.toDataURL('image/png');
+      } catch {
+        return undefined;
+      }
+    },
+  }));
+
+  const filteredConcrete = useMemo(() => {
+    return model.concreteElements.filter(el => {
+      if (storySliceLimit !== 'all' && el.storyIndex > storySliceLimit) return false;
+      if (pourTimeline && el.storyIndex > pourTimeline.activeFloorIndex) return false;
+      return true;
+    });
+  }, [model.concreteElements, storySliceLimit, pourTimeline]);
+
+  const filteredRebar = useMemo(() => {
+    return model.rebarElements.filter(r => {
+      if (storySliceLimit !== 'all' && r.storyIndex > storySliceLimit) return false;
+      if (pourTimeline && r.storyIndex > pourTimeline.activeFloorIndex) return false;
+      return true;
+    });
+  }, [model.rebarElements, storySliceLimit, pourTimeline]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -103,14 +195,19 @@ export function Structural3DRebarViewer({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+      });
     } catch {
-      setWebglError('WebGL unavailable in this headless browser context.');
+      setWebglError('WebGL unavailable in this browser context.');
       return;
     }
+    rendererRef.current = renderer;
 
-    const width = Math.max(360, container.clientWidth || 720);
-    const height = Math.max(300, container.clientHeight || 420);
+    const width = Math.max(360, container.clientWidth || 960);
+    const height = Math.max(300, container.clientHeight || 620);
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.domElement.setAttribute('data-testid', 'structural-3d-canvas');
@@ -122,49 +219,68 @@ export function Structural3DRebarViewer({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(viewMode === 'xray-rebar' ? 0x0f172a : 0xf4f2ee);
+    const isDarkBg = viewMode === 'xray-rebar';
+    scene.background = new THREE.Color(isDarkBg ? 0x0b1220 : 0xf1efe9);
 
-    const cx = ((model.boundsMm.minX + model.boundsMm.maxX) / 2) / 1000;
-    const cy = ((model.boundsMm.minY + model.boundsMm.maxY) / 2) / 1000;
+    const cx = (model.boundsMm.minX + model.boundsMm.maxX) / 2000;
+    const cy = (model.boundsMm.minY + model.boundsMm.maxY) / 2000;
     const span = Math.max(
-      10,
+      12,
       (model.boundsMm.maxX - model.boundsMm.minX) / 1000,
       (model.boundsMm.maxY - model.boundsMm.minY) / 1000,
       (model.boundsMm.maxZ || 9000) / 1000,
     );
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 400);
-    camera.position.set(cx + span * 1.15, (model.boundsMm.maxZ / 2000) + span * 0.72, cy + span * 1.15);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 450);
+    camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(cx, (model.boundsMm.maxZ / 2000) * 0.8, cy);
+    controls.target.set(cx, (model.boundsMm.maxZ / 2000) * 0.72, cy);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.update();
 
-    const ambient = new THREE.AmbientLight(0xffffff, viewMode === 'xray-rebar' ? 0.85 : 0.75);
-    scene.add(ambient);
-    const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+    scene.add(new THREE.AmbientLight(0xffffff, isDarkBg ? 0.88 : 0.76));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.92);
     sun.position.set(cx + span * 1.4, span * 2.2, cy + span * 0.9);
     scene.add(sun);
     const fill = new THREE.DirectionalLight(0xcbd5e1, 0.45);
     fill.position.set(cx - span, span * 0.8, cy - span);
     scene.add(fill);
 
-    // Reference ground grid (in meters; Three.js Y-up: CAD X -> +X, CAD Y -> +Z, CAD Z -> +Y)
-    const gridHelper = new THREE.GridHelper(Math.ceil(span * 2), 20, 0x475569, viewMode === 'xray-rebar' ? 0x1e293b : 0xcbd5e1);
+    const gridHelper = new THREE.GridHelper(
+      Math.ceil(span * 2.2),
+      22,
+      0x475569,
+      isDarkBg ? 0x1e293b : 0xcbd5e1,
+    );
     gridHelper.position.set(cx, -0.02, cy);
     scene.add(gridHelper);
 
     const selectableMeshes: THREE.Mesh[] = [];
     const disposables: Array<{ dispose: () => void }> = [];
+    const storyGroups = new Map<number, THREE.Group>();
+
+    const getStoryGroup = (storyIdx: number) => {
+      let grp = storyGroups.get(storyIdx);
+      if (!grp) {
+        grp = new THREE.Group();
+        grp.position.set(cx, 0, cy);
+        scene.add(grp);
+        storyGroups.set(storyIdx, grp);
+      }
+      return grp;
+    };
+
+    const simDcMap = columnFailureSim?.updatedMemberDcMap ?? {};
+    const removedId = columnFailureSim?.removedColumnId;
 
     for (const el of filteredConcrete) {
       const dx = Math.max(0.05, (el.maxMm[0] - el.minMm[0]) / 1000);
       const dy = Math.max(0.05, (el.maxMm[1] - el.minMm[1]) / 1000);
       const dz = Math.max(0.05, (el.maxMm[2] - el.minMm[2]) / 1000);
-      const mx = (el.minMm[0] + el.maxMm[0]) / 2000;
-      const my = (el.minMm[1] + el.maxMm[1]) / 2000;
+      const mx = (el.minMm[0] + el.maxMm[0]) / 2000 - cx;
+      const my = (el.minMm[1] + el.maxMm[1]) / 2000 - cy;
       const mz = (el.minMm[2] + el.maxMm[2]) / 2000;
 
       const geo = new THREE.BoxGeometry(dx, dz, dy);
@@ -172,61 +288,103 @@ export function Structural3DRebarViewer({
 
       const isSlab = el.memberType === 'SLAB';
       const isXray = viewMode === 'xray-rebar';
-      const color =
-        viewMode === 'utilization'
-          ? utilizationColorHex(el.dcRatio)
+      const isSelected = selectedMemberId === el.id;
+      const isRemovedCol = removedId === el.id;
+      const effDc = simDcMap[el.id] ?? el.dcRatio;
+
+      let color =
+        viewMode === 'utilization' || Boolean(columnFailureSim)
+          ? utilizationColorHex(effDc)
           : concreteBaseColor(el.memberType);
+
+      let opacity = isXray ? (isSlab ? 0.08 : 0.16) : isSlab ? 0.36 : 0.92;
+      let transparent = isXray || isSlab;
+
+      if (pourTimeline && el.storyIndex === pourTimeline.activeFloorIndex) {
+        if (pourTimeline.phase === 'REBAR') {
+          opacity = 0.06;
+          transparent = true;
+        } else if (pourTimeline.phase === 'SHUTTERING') {
+          color = 0xf59e0b;
+          opacity = 0.42;
+          transparent = true;
+        } else {
+          opacity = 0.95;
+          transparent = false;
+        }
+      }
+
+      if (isRemovedCol) {
+        color = 0xef4444;
+        opacity = 0.22;
+        transparent = true;
+      }
 
       const mat = new THREE.MeshStandardMaterial({
         color,
-        transparent: isXray || isSlab,
-        opacity: isXray ? (isSlab ? 0.08 : 0.16) : isSlab ? 0.34 : 0.92,
-        depthWrite: !(isXray || isSlab),
-        roughness: 0.65,
-        metalness: 0.05,
+        transparent,
+        opacity,
+        depthWrite: !transparent,
+        roughness: 0.62,
+        metalness: 0.06,
+        emissive: isSelected ? new THREE.Color(0xb45309) : isRemovedCol ? new THREE.Color(0x991b1b) : new THREE.Color(0x000000),
+        emissiveIntensity: isSelected ? 0.45 : isRemovedCol ? 0.55 : 0,
+        side: isSlab ? THREE.DoubleSide : THREE.FrontSide,
       });
       disposables.push(mat);
 
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(mx, mz, my);
       mesh.userData = { element: el };
-      scene.add(mesh);
+      const grp = getStoryGroup(el.storyIndex);
+      grp.add(mesh);
       selectableMeshes.push(mesh);
 
-      if (el.memberType === 'SHEAR_WALL' || !isSlab) {
+      if (el.memberType === 'SHEAR_WALL' || !isSlab || isSelected) {
         const edges = new THREE.EdgesGeometry(geo);
         disposables.push(edges);
         const lineMat = new THREE.LineBasicMaterial({
-          color: el.memberType === 'SHEAR_WALL' ? 0xf59e0b : isXray ? 0x475569 : 0x334155,
+          color: isSelected
+            ? 0xfbbf24
+            : isRemovedCol
+              ? 0xef4444
+              : el.memberType === 'SHEAR_WALL'
+                ? 0xf59e0b
+                : isXray
+                  ? 0x475569
+                  : 0x334155,
           transparent: true,
-          opacity: isXray ? 0.45 : 0.55,
+          opacity: isSelected ? 0.98 : isXray ? 0.45 : 0.58,
         });
         disposables.push(lineMat);
         const wire = new THREE.LineSegments(edges, lineMat);
         wire.position.copy(mesh.position);
-        scene.add(wire);
+        grp.add(wire);
       }
     }
 
-    // Batched Rebar Geometry by Role for fast WebGL rendering
-    if (viewMode === 'xray-rebar' || filteredRebar.length > 0) {
-      const roleConfigs: Array<{ role: Structural3DRebarElement['role']; color: number; opacity: number }> = [
-        { role: 'MAIN', color: 0x38bdf8, opacity: viewMode === 'xray-rebar' ? 0.96 : 0.35 },
-        { role: 'CURTAIN', color: 0xf43f5e, opacity: viewMode === 'xray-rebar' ? 0.95 : 0.38 },
-        { role: 'STIRRUP', color: 0xfbbf24, opacity: viewMode === 'xray-rebar' ? 0.85 : 0.25 },
-        { role: 'TIE', color: 0xa78bfa, opacity: viewMode === 'xray-rebar' ? 0.85 : 0.25 },
-        { role: 'MAT', color: 0x34d399, opacity: viewMode === 'xray-rebar' ? 0.95 : 0.45 },
-      ];
+    // Batched Rebar Geometry grouped by (storyIndex, role) for per-story seismic + 4D pour sync
+    const roleConfigs: Array<{ role: Structural3DRebarElement['role']; color: number; opacity: number }> = [
+      { role: 'MAIN', color: 0x38bdf8, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.96 : 0.34 },
+      { role: 'CURTAIN', color: 0xf43f5e, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.95 : 0.38 },
+      { role: 'STIRRUP', color: 0xfbbf24, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.88 : 0.26 },
+      { role: 'TIE', color: 0xa78bfa, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.88 : 0.26 },
+      { role: 'MAT', color: 0x34d399, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.95 : 0.42 },
+    ];
 
+    const storyIndices = new Set<number>(filteredRebar.map(r => r.storyIndex));
+    for (const sIdx of storyIndices) {
+      const grp = getStoryGroup(sIdx);
       for (const cfg of roleConfigs) {
         const verts: number[] = [];
         for (const bar of filteredRebar) {
-          if (bar.role !== cfg.role) continue;
+          if (bar.storyIndex !== sIdx || bar.role !== cfg.role) continue;
+          if (bar.parentId === removedId) continue;
           for (let i = 0; i < bar.pointsMm.length - 1; i++) {
             const p1 = bar.pointsMm[i]!;
             const p2 = bar.pointsMm[i + 1]!;
-            verts.push(p1[0] / 1000, p1[2] / 1000, p1[1] / 1000);
-            verts.push(p2[0] / 1000, p2[2] / 1000, p2[1] / 1000);
+            verts.push(p1[0] / 1000 - cx, p1[2] / 1000, p1[1] / 1000 - cy);
+            verts.push(p2[0] / 1000 - cx, p2[2] / 1000, p2[1] / 1000 - cy);
           }
         }
         if (verts.length > 0) {
@@ -238,51 +396,155 @@ export function Structural3DRebarViewer({
             opacity: cfg.opacity,
           });
           disposables.push(lineGeo, lineMat);
-          scene.add(new THREE.LineSegments(lineGeo, lineMat));
+          grp.add(new THREE.LineSegments(lineGeo, lineMat));
         }
       }
     }
 
+    // Hover wireframe highlight box (reused without reallocating materials)
+    const hoverBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const hoverBoxEdges = new THREE.EdgesGeometry(hoverBoxGeo);
+    const hoverBoxMat = new THREE.LineBasicMaterial({ color: 0xfacc15 });
+    const hoverBox = new THREE.LineSegments(hoverBoxEdges, hoverBoxMat);
+    hoverBox.visible = false;
+    scene.add(hoverBox);
+    disposables.push(hoverBoxGeo, hoverBoxEdges, hoverBoxMat);
+
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const onPointerDown = (evt: MouseEvent) => {
+    let downX = 0;
+    let downY = 0;
+    let lastHoverTs = 0;
+
+    const onPointerDown = (evt: PointerEvent) => {
+      downX = evt.clientX;
+      downY = evt.clientY;
+    };
+
+    const onPointerUp = (evt: PointerEvent) => {
+      // Distinguish click from orbit drag
+      if (Math.hypot(evt.clientX - downX, evt.clientY - downY) > 6) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
       pointer.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(selectableMeshes, false);
       const hitEl = hits[0]?.object?.userData?.element as Structural3DConcreteElement | undefined;
-      if (hitEl) setSelectedElement(hitEl);
+      if (hitEl && onSelectRef.current) onSelectRef.current(hitEl);
     };
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
 
-    const onResize = () => {
+    const onPointerMove = (evt: PointerEvent) => {
+      const now = performance.now();
+      if (now - lastHoverTs < 30) return;
+      lastHoverTs = now;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const relX = evt.clientX - rect.left;
+      const relY = evt.clientY - rect.top;
+      pointer.x = (relX / Math.max(1, rect.width)) * 2 - 1;
+      pointer.y = -(relY / Math.max(1, rect.height)) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(selectableMeshes, false);
+      const hitObj = hits[0]?.object as THREE.Mesh | undefined;
+      const hitEl = hitObj?.userData?.element as Structural3DConcreteElement | undefined;
+      if (hitEl && hitObj) {
+        const box = new THREE.Box3().setFromObject(hitObj);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        hoverBox.scale.set(size.x + 0.04, size.y + 0.04, size.z + 0.04);
+        hoverBox.position.copy(center);
+        hoverBox.visible = true;
+        renderer.domElement.style.cursor = 'pointer';
+        setHoverInfo({
+          element: hitEl,
+          x: Math.min(Math.max(12, relX + 16), Math.max(20, rect.width - 260)),
+          y: Math.min(Math.max(12, relY + 14), Math.max(20, rect.height - 130)),
+        });
+      } else {
+        hoverBox.visible = false;
+        renderer.domElement.style.cursor = 'grab';
+        setHoverInfo(prev => (prev ? null : prev));
+      }
+    };
+
+    const onPointerLeave = () => {
+      hoverBox.visible = false;
+      setHoverInfo(null);
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+
+    const handleResize = () => {
       if (!container) return;
       const w = Math.max(360, container.clientWidth);
       const h = Math.max(300, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      renderer.render(scene, camera);
     };
-    window.addEventListener('resize', onResize);
+    const resizeObs = new ResizeObserver(handleResize);
+    resizeObs.observe(container);
+    window.addEventListener('resize', handleResize);
 
     let rafId = 0;
-    const animate = () => {
+    const startTs = performance.now();
+    const animate = (ts: number) => {
       rafId = window.requestAnimationFrame(animate);
+      const sim = simRef.current;
+      const activeMode = sim.deformationMode;
+
+      for (const [sIdx, grp] of storyGroups.entries()) {
+        if (activeMode === 'NONE' || sIdx < 0) {
+          grp.position.set(cx, 0, cy);
+          grp.rotation.set(0, 0, 0);
+          continue;
+        }
+        const vec = sim.deformationVectors.find(v => v.storyIndex === sIdx);
+        if (!vec) {
+          grp.position.set(cx, 0, cy);
+          grp.rotation.set(0, 0, 0);
+          continue;
+        }
+        const phase = sim.seismicPlaying
+          ? activeMode === 'GRAVITY'
+            ? 0.5 + 0.5 * Math.sin(((ts - startTs) / 1000) * Math.PI * 1.4)
+            : Math.sin(((ts - startTs) / 1000) * Math.PI * 2.2)
+          : 1;
+        const scaleM = (sim.seismicExaggeration * phase) / 1000;
+        const sagScale = activeMode === 'GRAVITY' ? -vec.gravitySagMm * scaleM * 0.6 : 0;
+        grp.position.set(cx + vec.dxMm * scaleM, sagScale, cy + vec.dyMm * scaleM);
+        grp.rotation.set(0, vec.twistRad * sim.seismicExaggeration * phase, 0);
+      }
+
       controls.update();
       renderer.render(scene, camera);
     };
-    animate();
+    rafId = window.requestAnimationFrame(animate);
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
+      resizeObs.disconnect();
+      window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       controls.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
+      rendererRef.current = null;
     };
-  }, [filteredConcrete, filteredRebar, model.boundsMm, viewMode]);
+  }, [filteredConcrete, filteredRebar, model.boundsMm, viewMode, selectedMemberId, pourTimeline, columnFailureSim]);
+
+  const hoverMeta = hoverInfo ? memberDetailsById[hoverInfo.element.id] : undefined;
+  const hoverEffDc = hoverInfo
+    ? (columnFailureSim?.updatedMemberDcMap?.[hoverInfo.element.id] ?? hoverInfo.element.dcRatio)
+    : 0;
 
   return (
     <div
@@ -291,87 +553,59 @@ export function Structural3DRebarViewer({
       data-concrete-meshes={filteredConcrete.length}
       data-rebar-meshes={filteredRebar.length}
       data-shear-wall-meshes={model.stats.shearWallMeshCount}
-      className="flex flex-col rounded-lg border border-[#E2DDD5] bg-white overflow-hidden"
+      data-seismic-mode={deformationMode}
+      data-seismic-playing={String(seismicPlaying)}
+      data-pour-stage={pourTimeline ? String(pourTimeline.activeStageIndex) : 'off'}
+      data-story-slice={String(storySliceLimit)}
+      className="relative h-full w-full overflow-hidden bg-[#0B1220]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#E2DDD5] bg-[#FAF8F5]">
-        <div className="flex items-center gap-1.5">
-          {([
-            ['xray-rebar', 'X-Ray Rebar Cages'],
-            ['concrete', 'Concrete Pour'],
-            ['utilization', 'Utilization 3D'],
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`structural-3d-mode-${id}`}
-              onClick={() => setViewMode(id)}
-              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
-                viewMode === id
-                  ? 'bg-[#B45309] text-white shadow-sm'
-                  : 'bg-white text-[#525866] border border-[#E2DDD5] hover:bg-[#F7F5F0]'
+      {webglError ? (
+        <div className="flex h-full items-center justify-center p-6 text-center text-xs text-slate-300">
+          {webglError} ({filteredConcrete.length} concrete elements, {filteredRebar.length} rebar cages ready)
+        </div>
+      ) : (
+        <div ref={mountRef} className="h-full w-full" />
+      )}
+
+      {/* Floating Legend Pill (bottom-left above dock) */}
+      <div className="pointer-events-none absolute left-4 bottom-20 hidden sm:flex flex-wrap gap-2.5 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-[10px] text-slate-200 backdrop-blur-md shadow">
+        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-sky-400" /> Main Steel</span>
+        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-amber-400" /> Stirrups / Ties</span>
+        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-rose-500" /> Lift Shear Core</span>
+        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-emerald-400" /> Footing / Slab</span>
+      </div>
+
+      {/* Zero-Lag Floating Hover Inspector Tooltip */}
+      {hoverInfo && (
+        <div
+          data-testid="structural-hover-tooltip"
+          style={{ left: hoverInfo.x, top: hoverInfo.y }}
+          className="pointer-events-none absolute z-30 w-60 rounded-lg border border-amber-400/50 bg-slate-950/95 px-3 py-2 text-[11px] text-white shadow-xl backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-amber-300 truncate">
+              {hoverInfo.element.memberType.replace('_', ' ')} · {hoverInfo.element.id}
+            </span>
+            <span
+              className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums ${
+                hoverEffDc > 0.95 ? 'bg-red-500 text-white' : hoverEffDc >= 0.7 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500 text-slate-950'
               }`}
             >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2 text-[11px]">
-          <label className="flex items-center gap-1.5 text-[#525866]">
-            <span>Story</span>
-            <select
-              value={String(storyFilter)}
-              onChange={e => setStoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-              className="rounded border border-[#E2DDD5] bg-white px-2 py-0.5 text-[11px] text-[#181D23]"
-            >
-              <option value="all">All Stories + Foundation</option>
-              <option value="-1">Foundation Footings</option>
-              {stories.map(s => (
-                <option key={s.storyIndex} value={s.storyIndex}>
-                  {s.storyName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className="font-mono text-[10px] text-[#525866] bg-[#F1EEE8] px-2 py-0.5 rounded">
-            {filteredConcrete.length} Concrete · {filteredRebar.length} Rebar
-          </span>
-        </div>
-      </div>
-
-      <div className="relative h-[360px] w-full bg-[#0F172A]">
-        {webglError ? (
-          <div className="flex h-full items-center justify-center p-6 text-center text-xs text-slate-300">
-            {webglError} ({filteredConcrete.length} structural concrete elements, {filteredRebar.length} rebar segments ready)
+              D/C {hoverEffDc.toFixed(2)}
+            </span>
           </div>
-        ) : (
-          <div ref={mountRef} className="h-full w-full" />
-        )}
-
-        <div className="pointer-events-none absolute left-3 bottom-3 flex flex-wrap gap-2 rounded bg-slate-900/80 px-2.5 py-1.5 text-[10px] text-slate-200 backdrop-blur-sm">
-          <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-sky-400" /> Main Rebar</span>
-          <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-amber-400" /> Ties/Stirrups</span>
-          <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-rose-500" /> Lift-Core Wall Mesh</span>
-          <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-emerald-400" /> Footing Mat</span>
-        </div>
-
-        {selectedElement && (
-          <div className="absolute right-3 bottom-3 max-w-xs rounded border border-slate-700 bg-slate-900/90 px-3 py-2 text-[11px] text-white shadow-lg">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-amber-400">{selectedElement.memberType} · {selectedElement.id}</span>
-              <button
-                type="button"
-                onClick={() => setSelectedElement(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                ×
-              </button>
-            </div>
-            <p className="mt-0.5 text-slate-200">{selectedElement.summary}</p>
-            <p className="mt-0.5 font-mono text-[10px] text-slate-400">{selectedElement.storyName} · {selectedElement.status}</p>
+          <p className="mt-1 font-mono text-[10px] text-slate-200 truncate">
+            {hoverMeta?.bars ?? hoverInfo.element.summary}
+          </p>
+          <div className="mt-1 flex items-center justify-between text-[9.5px] text-slate-400">
+            <span>{hoverInfo.element.storyName}</span>
+            <span className={hoverMeta?.pourStatus === 'CONGESTED' ? 'text-amber-300 font-semibold' : 'text-emerald-300'}>
+              Pour: {hoverMeta?.pourStatus ?? 'PASS'}
+            </span>
           </div>
-        )}
-      </div>
+          <p className="mt-1 text-[9px] text-sky-300">Click to inspect cross-section & know-how →</p>
+        </div>
+      )}
     </div>
   );
-}
+});

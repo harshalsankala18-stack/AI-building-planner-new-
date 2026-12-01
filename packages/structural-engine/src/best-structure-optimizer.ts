@@ -42,6 +42,19 @@ export interface GenerateBestStructureResult {
   readonly concreteDeltaM3: number;
   readonly steelDeltaMt: number;
   readonly optimizedCount: number;
+  readonly optimizationDelta: {
+    readonly ratingBefore: number;
+    readonly ratingAfter: number;
+    readonly maxDcBefore: number;
+    readonly maxDcAfter: number;
+    readonly torsionBefore: number;
+    readonly torsionAfter: number;
+    readonly costDeltaInr: number;
+    readonly costDeltaUsd: number;
+    readonly carbonDeltaTonnes: number;
+    readonly concreteDeltaM3: number;
+    readonly steelDeltaMt: number;
+  };
 }
 
 function buildClashSafeOverrides(
@@ -253,6 +266,9 @@ export async function generateBestStructure(
   }
   const updatedBuilding = applyOptimizedSectionsToBuilding(building, finalEval);
 
+  const concreteDeltaM3 = Math.round((finalEval.concreteM3 - beforeEvaluation.concreteM3) * 100) / 100;
+  const steelDeltaMt = Math.round((finalEval.steelMt - beforeEvaluation.steelMt) * 100) / 100;
+
   return {
     updatedBuilding,
     selectedCandidate: best.log,
@@ -263,8 +279,21 @@ export async function generateBestStructure(
     evaluation: finalEval,
     derived: best.derived,
     analysis: finalAnalysis,
-    concreteDeltaM3: Math.round((finalEval.concreteM3 - beforeEvaluation.concreteM3) * 100) / 100,
-    steelDeltaMt: Math.round((finalEval.steelMt - beforeEvaluation.steelMt) * 100) / 100,
+    concreteDeltaM3,
+    steelDeltaMt,
     optimizedCount: finalEval.columns.length + finalEval.beams.length,
+    optimizationDelta: {
+      ratingBefore: beforeRating.totalScore,
+      ratingAfter: finalRating.totalScore,
+      maxDcBefore: beforeEvaluation.maxDcRatio,
+      maxDcAfter: finalEval.maxDcRatio,
+      torsionBefore: beforeEvaluation.irregularity.maxTorsionRatio,
+      torsionAfter: finalEval.irregularity.maxTorsionRatio,
+      costDeltaInr: Math.round(finalEval.costAndCarbon.totalCostInr - beforeEvaluation.costAndCarbon.totalCostInr),
+      costDeltaUsd: Math.round(finalEval.costAndCarbon.totalCostUsd - beforeEvaluation.costAndCarbon.totalCostUsd),
+      carbonDeltaTonnes: Math.round((finalEval.costAndCarbon.embodiedCarbonTonnes - beforeEvaluation.costAndCarbon.embodiedCarbonTonnes) * 100) / 100,
+      concreteDeltaM3,
+      steelDeltaMt,
+    },
   };
 }

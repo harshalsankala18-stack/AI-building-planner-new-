@@ -1,5 +1,6 @@
 
 import { createHash } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { afterEach, expect, it } from 'vitest';
 import type { Server } from 'node:http';
 import { structuralProjectReviewJson, type StructuralProject } from '@ai-floor-planner/core';
@@ -106,10 +107,18 @@ it('binds frame forces and a calculation PDF to the approved input, session, and
     headers: { Authorization: 'Bearer ' + createDemoSession().token },
   });
   const freshBytes = Buffer.from(await freshReport.arrayBuffer());
-  expect(freshReport.status).toBe(200);
+  expect(freshReport.status, freshBytes.toString('utf8')).toBe(200);
   expect(freshBytes.subarray(0, 5).toString()).toBe('%PDF-');
   expect(freshBytes.length).toBeGreaterThan(15_000);
-  expect(freshBytes.toString('latin1')).not.toMatch(/[\u4e00-\u9fff]|StructureClaw|PKPM|YJK/);
+  // Inflate FlateDecode streams & verify all uncompressed PDF text is 100% English & white-labeled
+  const rawPdf = freshBytes.toString('latin1');
+  let searchableText = rawPdf.replace(/stream[\r\n]+[\s\S]*?[\r\n]+endstream/g, '');
+  for (const mStream of rawPdf.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    try {
+      searchableText += '\n' + inflateSync(Buffer.from(mStream[1]!, 'latin1')).toString('utf8');
+    } catch { /* non-zlib binary stream (e.g. PNG XObject) */ }
+  }
+  expect(searchableText).not.toMatch(/[\u4e00-\u9fff]|StructureClaw|PKPM|YJK/);
 
   // Explicit reviewed structuralProject JSON mode remains intact
   const solved = await run({ structuralProject: reviewed, solverBackend: 'builtin-fea' });

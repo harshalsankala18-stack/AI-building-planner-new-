@@ -4,6 +4,8 @@ export * from './canonical-to-fea.js';
 export * from './member-diagram.js';
 export * from './building-to-frame.js';
 export * from './bbs-generator.js';
+export * from './deep-inspector.js';
 export * from './code-checks.js';
 export * from './structural-scorer.js';
 export * from './best-structure-optimizer.js';
+export * from './column-failure.js';

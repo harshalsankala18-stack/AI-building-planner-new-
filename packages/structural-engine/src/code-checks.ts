@@ -16,6 +16,22 @@ import {
   type SoilType,
   type SteelGrade,
 } from './building-to-frame.js';
+import {
+  buildBeamInspectionData,
+  buildColumnInspectionData,
+  buildDeformationModes,
+  buildFootingInspectionData,
+  buildShearWallInspectionData,
+  computePourSequenceCostAndCarbon,
+  evaluateSlabPanels,
+  type CostAndCarbonSummary,
+  type CrossSectionSpec,
+  type DeformationModesMap,
+  type MemberKnowHow,
+  type PourabilityCheck,
+  type PourStageSummary,
+  type SlabDesignResult,
+} from './deep-inspector.js';
 
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
 
@@ -37,6 +53,10 @@ export interface ColumnDesignResult {
   readonly steelRatioPct: number;
   readonly governingCase: string;
   readonly status: CheckStatus;
+  readonly pourability: PourabilityCheck;
+  readonly crackWidthMm: number;
+  readonly knowHow: MemberKnowHow;
+  readonly crossSection: CrossSectionSpec;
 }
 
 export interface BeamDesignResult {
@@ -60,6 +80,12 @@ export interface BeamDesignResult {
   readonly steelAreaMm2: number;
   readonly governingCase: string;
   readonly status: CheckStatus;
+  readonly pourability: PourabilityCheck;
+  readonly deflectionRatioLd: number;
+  readonly allowableLd: number;
+  readonly crackWidthMm: number;
+  readonly knowHow: MemberKnowHow;
+  readonly crossSection: CrossSectionSpec;
 }
 
 export interface ShearWallDesignResult {
@@ -85,6 +111,10 @@ export interface ShearWallDesignResult {
   readonly boundaryHoops: string;
   readonly boundaryConfinementRequired: boolean;
   readonly status: CheckStatus;
+  readonly pourability: PourabilityCheck;
+  readonly crackWidthMm: number;
+  readonly knowHow: MemberKnowHow;
+  readonly crossSection: CrossSectionSpec;
 }
 
 export interface StoryDriftResult {
@@ -118,6 +148,10 @@ export interface FootingDesignResult {
   readonly serviceLoadKn: number;
   readonly xMm: number;
   readonly yMm: number;
+  readonly pourability: PourabilityCheck;
+  readonly crackWidthMm: number;
+  readonly knowHow: MemberKnowHow;
+  readonly crossSection: CrossSectionSpec;
 }
 
 export interface IrregularityReport {
@@ -185,6 +219,7 @@ export interface StructuralEvaluationResult {
   readonly boundsMm: DerivedBuildingFrame['boundsMm'];
   readonly columns: readonly ColumnDesignResult[];
   readonly beams: readonly BeamDesignResult[];
+  readonly slabs: readonly SlabDesignResult[];
   readonly shearWalls: readonly ShearWallDesignResult[];
   readonly stories: readonly StoryDriftResult[];
   readonly footings: readonly FootingDesignResult[];
@@ -192,6 +227,9 @@ export interface StructuralEvaluationResult {
   readonly boq: MaterialBoq;
   readonly bbs: BbsScheduleSummary;
   readonly structural3dModel: Structural3DModel;
+  readonly pourStages: readonly PourStageSummary[];
+  readonly costAndCarbon: CostAndCarbonSummary;
+  readonly deformationModes: DeformationModesMap;
 }
 
 type FeaAnalysis = Awaited<ReturnType<typeof analyzeFrame>>;
@@ -399,6 +437,24 @@ export function evaluateStructuralDesign(
     const tieSpacing = seismicZone === 'IV' || seismicZone === 'V' ? 100 : 150;
     const ties = `${tieDia}Ø @ ${tieSpacing} c/c`;
     const dcRatio = roundTo(chosenDc, 3);
+    const steelRatioPct = roundTo((chosenSchedule.areaMm2 / ag) * 100, 2);
+    const colPu = roundTo(govPuKn, 1);
+    const colMux = roundTo(govMuxKnM, 1);
+    const colMuy = roundTo(govMuyKnM, 1);
+    const colInspect = buildColumnInspectionData(
+      {
+        widthMm: col.widthMm,
+        depthMm: col.depthMm,
+        puKn: colPu,
+        muxKnM: colMux,
+        muyKnM: colMuy,
+        dcRatio,
+        bars: chosenSchedule.label,
+        ties,
+        steelRatioPct,
+      },
+      derived.clearCoverColumnMm,
+    );
 
     return {
       id: col.id,
@@ -409,15 +465,16 @@ export function evaluateStructuralDesign(
       depthMm: col.depthMm,
       xMm: col.xMm,
       yMm: col.yMm,
-      puKn: roundTo(govPuKn, 1),
-      muxKnM: roundTo(govMuxKnM, 1),
-      muyKnM: roundTo(govMuyKnM, 1),
+      puKn: colPu,
+      muxKnM: colMux,
+      muyKnM: colMuy,
       dcRatio,
       bars: chosenSchedule.label,
       ties,
-      steelRatioPct: roundTo((chosenSchedule.areaMm2 / ag) * 100, 2),
+      steelRatioPct,
       governingCase: govCase,
       status: statusFromDc(dcRatio),
+      ...colInspect,
     };
   });
 
@@ -493,6 +550,22 @@ export function evaluateStructuralDesign(
     const shearDc = Math.max(tauV / tauCMax, govVuKn / Math.max(1, stirrupCapKn));
     const deflectionDc = (beam.lengthMm / d) / 29.9;
     const dcRatio = roundTo(Math.max(flexureDc, shearDc, deflectionDc), 3);
+    const beamStirrups = `${stirrupDia}Ø 2L @ ${spacing} c/c`;
+    const beamInspect = buildBeamInspectionData(
+      {
+        widthMm: beam.widthMm,
+        depthMm: beam.depthMm,
+        spanM: roundTo(spanM, 2),
+        vuKn: roundTo(govVuKn, 1),
+        muKnM: roundTo(govMuKnM, 1),
+        flexureDc: roundTo(flexureDc, 3),
+        shearDc: roundTo(shearDc, 3),
+        deflectionDc: roundTo(deflectionDc, 3),
+        topBottomBars: chosenBeamSched.label,
+        stirrups: beamStirrups,
+      },
+      derived.clearCoverBeamMm,
+    );
 
     return {
       id: beam.id,
@@ -511,10 +584,11 @@ export function evaluateStructuralDesign(
       shearDc: roundTo(shearDc, 3),
       deflectionDc: roundTo(deflectionDc, 3),
       topBottomBars: chosenBeamSched.label,
-      stirrups: `${stirrupDia}Ø 2L @ ${spacing} c/c`,
+      stirrups: beamStirrups,
       steelAreaMm2: roundTo(chosenBeamSched.topAreaMm2 + chosenBeamSched.botAreaMm2, 1),
       governingCase: govCase,
       status: statusFromDc(dcRatio),
+      ...beamInspect,
     };
   });
 
@@ -575,6 +649,20 @@ export function evaluateStructuralDesign(
 
     const dcRatio = roundTo(Math.max(shearDcSw, flexDcSw, puKn / Math.max(1, axialCapKn)), 3);
     const lateralSharePct = roundTo(Math.max(shareX, shareY) * 100, 1);
+    const vertC = `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`;
+    const horizC = `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`;
+    const hoopsC = '#8 @ 100 c/c (IS 13920)';
+    const swInspect = buildShearWallInspectionData({
+      lengthMm: sw.lengthMm,
+      thicknessMm: sw.thicknessMm,
+      puKn: roundTo(puKn, 1),
+      vuKn: roundTo(vuKn, 1),
+      dcRatio,
+      verticalCurtain: vertC,
+      horizontalCurtain: horizC,
+      boundaryElementBars: boundaryBars,
+      boundaryHoops: hoopsC,
+    });
 
     return {
       id: sw.id,
@@ -593,12 +681,13 @@ export function evaluateStructuralDesign(
       muKnM: roundTo(muKnM, 1),
       dcRatio,
       lateralShearSharePct: lateralSharePct,
-      verticalCurtain: `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`,
-      horizontalCurtain: `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`,
+      verticalCurtain: vertC,
+      horizontalCurtain: horizC,
       boundaryElementBars: boundaryBars,
-      boundaryHoops: '#8 @ 100 c/c (IS 13920)',
+      boundaryHoops: hoopsC,
       boundaryConfinementRequired,
       status: statusFromDc(dcRatio),
+      ...swInspect,
     };
   });
 
@@ -735,6 +824,19 @@ export function evaluateStructuralDesign(
     const punchForceN = Math.max(0, 1.5 * serviceLoadKn * 1000 - factoredQuKpa * (((base.widthMm + dEffFtg) * (base.depthMm + dEffFtg)) / 1000));
     const punchingShearDc = roundTo(punchForceN / Math.max(1, perimBo * dEffFtg * tauPunchCapMpa), 3);
     const rebar = depthMm >= 550 ? '16Ø @ 150 c/c both ways' : '12Ø @ 150 c/c both ways';
+    const ftgInspect = buildFootingInspectionData(
+      {
+        lengthM: roundTo(lengthM, 2),
+        widthM: roundTo(widthM, 2),
+        depthMm,
+        rebar,
+        bearingPressureKpa,
+        sbcKnM2,
+        punchingShearDc,
+        serviceLoadKn: roundTo(serviceLoadKn, 1),
+      },
+      derived.clearCoverFootingMm,
+    );
 
     return {
       footingId: `F${idx + 1}`,
@@ -751,8 +853,13 @@ export function evaluateStructuralDesign(
       serviceLoadKn: roundTo(serviceLoadKn, 1),
       xMm: base.xMm,
       yMm: base.yMm,
+      ...ftgInspect,
     };
   });
+
+  // 5B. Structural Slab Panels (IS 456 Two-Way & One-Way Design)
+  const colPuMap = new Map(columns.map(c => [c.id, c.puKn]));
+  const slabs = evaluateSlabPanels(derived, derived.slabs, colPuMap);
 
   // 6. Concrete Volumes + Full Construction-Grade Bar Bending Schedule (BBS)
   let columnsConcreteM3 = 0;
@@ -785,6 +892,7 @@ export function evaluateStructuralDesign(
     beams,
     shearWalls,
     footings,
+    slabs,
     concreteM3Breakdown: {
       columnsConcreteM3,
       beamsConcreteM3,
@@ -799,6 +907,7 @@ export function evaluateStructuralDesign(
     beams,
     shearWalls,
     footings,
+    slabs,
     concreteM3Breakdown: {
       columnsConcreteM3,
       beamsConcreteM3,
@@ -830,9 +939,21 @@ export function evaluateStructuralDesign(
     steelIntensityKgM3: bbs.steelIntensityKgM3,
   };
 
+  const { pourStages, costAndCarbon } = computePourSequenceCostAndCarbon({
+    derived,
+    columns,
+    beams,
+    slabs,
+    shearWalls: derived.shearWalls,
+    footings,
+    boq,
+  });
+
+  const deformationModes = buildDeformationModes(derived, stories, slabs);
+
   const maxDriftRatio = roundTo(Math.max(0, ...stories.map(s => s.driftRatio)), 5);
   const maxDcRatio = roundTo(
-    Math.max(0, ...columns.map(c => c.dcRatio), ...beams.map(b => b.dcRatio), ...shearWalls.map(w => w.dcRatio)),
+    Math.max(0, ...columns.map(c => c.dcRatio), ...beams.map(b => b.dcRatio), ...shearWalls.map(w => w.dcRatio), ...slabs.map(s => s.dcRatio)),
     3,
   );
 
@@ -879,6 +1000,7 @@ export function evaluateStructuralDesign(
     boundsMm: derived.boundsMm,
     columns,
     beams,
+    slabs,
     shearWalls,
     stories,
     footings,
@@ -886,6 +1008,9 @@ export function evaluateStructuralDesign(
     boq,
     bbs,
     structural3dModel,
+    pourStages,
+    costAndCarbon,
+    deformationModes,
   };
 }
 
@@ -908,6 +1033,7 @@ export async function optimizeSectionSizes(
   const swOverrides: Record<string, number> = {
     ...(options.shearWallThicknessOverrideMm ?? {}),
   };
+  let currentSlabMm = currentDerived.slabThicknessMm;
   const upsizedIds = new Set<string>();
 
   for (let pass = 0; pass < 8; pass++) {
@@ -948,9 +1074,15 @@ export async function optimizeSectionSizes(
         passChanges++;
       }
     }
+    if (currentEval.slabs.some(s => s.dcRatio > 0.92) && currentSlabMm < 250) {
+      currentSlabMm = Math.min(250, currentSlabMm + 15);
+      upsizedIds.add(`SLAB_${currentSlabMm}MM`);
+      passChanges++;
+    }
     if (passChanges === 0) break;
     currentDerived = buildingToFrame(building, {
       ...options,
+      slabThicknessMm: currentSlabMm,
       upsizedMembers: upsized,
       shearWallThicknessOverrideMm: swOverrides,
     });

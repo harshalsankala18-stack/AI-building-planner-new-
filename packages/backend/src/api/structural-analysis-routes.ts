@@ -16,22 +16,22 @@ import {
   optimizeSectionSizes,
   reviewedProjectToFrame,
   scoreStructuralDesign,
+  simulateColumnFailure,
   type BestStructureCandidateLog,
   type BuildingToFrameOptions,
   type FrameModel,
   type FrameShearWallMeta,
+  type GenerateBestStructureResult,
   type SolverBackend,
   type StructuralEvaluationResult,
   type StructuralRatingScorecard,
 } from '@ai-floor-planner/structural-engine';
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { renderConsultingDbrPdf } from '../services/structural-dbr-pdf.js';
 import { sessionForRequest } from './auth-routes.js';
 import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
-
-const REVIEW = 'PROFESSIONAL REVIEW REQUIRED';
 
 type ReviewedResult = Awaited<ReturnType<typeof analyzeFrame>> & {
   revision: string;
@@ -55,6 +55,7 @@ type WorkbenchResult = Awaited<ReturnType<typeof analyzeFrame>> &
     candidatesEvaluated?: readonly BestStructureCandidateLog[];
     concreteDeltaM3?: number;
     steelDeltaMt?: number;
+    optimizationDelta?: GenerateBestStructureResult['optimizationDelta'];
     updatedBuilding?: Building;
   };
 
@@ -70,7 +71,6 @@ interface CachedReportRecord {
   upsizedMembers?: Record<string, { widthMm: number; depthMm: number }>;
 }
 
-const display = (value: number) => value.toExponential(3);
 const cleanAscii = (value: string) =>
   value
     .replace(/Ø/g, 'mm')
@@ -82,12 +82,6 @@ const cleanAscii = (value: string) =>
 
 function isWorkbenchResult(result: AnyAnalysisResult): result is WorkbenchResult {
   return result.designStatus === 'PRELIMINARY_CODE_CHECKED';
-}
-
-function designCodeTitle(code: string): string {
-  if (code === 'ACI_318' || code === 'ACI_318_19') return 'ACI 318-19 (Strength Design)';
-  if (code === 'EUROCODE_2') return 'Eurocode 2 (EN 1992-1-1)';
-  return 'IS 456:2000 + IS 1893:2016 + IS 13920:2016';
 }
 
 function csvEscape(v: string | number): string {
@@ -153,192 +147,12 @@ function extractWorkbenchOptions(
     responseReductionFactor: numOpt(payload?.responseReductionFactor, existing?.responseReductionFactor),
     basicWindSpeedMs: numOpt(payload?.basicWindSpeedMs, existing?.basicWindSpeedMs),
     sbcKnM2: numOpt(payload?.sbcKnM2, existing?.sbcKnM2),
+    concreteRatePerM3: numOpt(payload?.concreteRatePerM3, existing?.concreteRatePerM3),
+    steelRatePerMt: numOpt(payload?.steelRatePerMt, existing?.steelRatePerMt),
+    shutteringRatePerM2: numOpt(payload?.shutteringRatePerM2, existing?.shutteringRatePerM2),
+    currency: payload?.currency === 'USD' ? 'USD' : existing?.currency ?? 'INR',
     solverBackend: requestedBackend,
   };
-}
-
-async function renderReport(result: AnyAnalysisResult, buildingName: string): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
-  pdf.setTitle('Pro Structural Engineering & RCC Detailing Report');
-  pdf.setSubject('3D Finite Element Frame, Lift-Core Shear Wall & IS 456 BBS Report');
-  const body = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-
-  const pageWidth = 595;
-  const pageHeight = 842;
-  const marginX = 38;
-  let page: PDFPage = pdf.addPage([pageWidth, pageHeight]);
-  let y = pageHeight - 48;
-
-  const ensureSpace = (needed: number) => {
-    if (y - needed < 46) {
-      page = pdf.addPage([pageWidth, pageHeight]);
-      y = pageHeight - 48;
-    }
-  };
-
-  const newPage = () => {
-    page = pdf.addPage([pageWidth, pageHeight]);
-    y = pageHeight - 48;
-  };
-
-  const writeLine = (
-    text: string,
-    opts: { size?: number; font?: PDFFont; color?: ReturnType<typeof rgb>; gap?: number; x?: number } = {},
-  ) => {
-    const size = opts.size ?? 9;
-    const gap = opts.gap ?? (size + 5);
-    ensureSpace(gap);
-    page.drawText(cleanAscii(text), {
-      x: opts.x ?? marginX,
-      y,
-      size,
-      font: opts.font ?? body,
-      color: opts.color ?? rgb(0.11, 0.14, 0.19),
-    });
-    y -= gap;
-  };
-
-  const sectionBanner = (title: string) => {
-    ensureSpace(32);
-    page.drawRectangle({
-      x: marginX,
-      y: y - 4,
-      width: pageWidth - marginX * 2,
-      height: 20,
-      color: rgb(0.94, 0.92, 0.89),
-    });
-    page.drawText(cleanAscii(title), {
-      x: marginX + 6,
-      y: y + 2,
-      size: 10.5,
-      font: bold,
-      color: rgb(0.36, 0.21, 0.08),
-    });
-    y -= 26;
-  };
-
-  if (isWorkbenchResult(result)) {
-    writeLine('STRUCTURAL ENGINEERING & RCC DETAILING REPORT', {
-      size: 15,
-      font: bold,
-      color: rgb(0.36, 0.21, 0.08),
-      gap: 22,
-    });
-    writeLine(`Project / Building : ${buildingName}`, { size: 11, font: bold, gap: 15 });
-    writeLine(`Canonical Revision : ${result.revision}`, { size: 9, gap: 14 });
-    writeLine(
-      `Structural Rating  : ${result.structuralRating.totalScore}/100 (Grade ${result.structuralRating.grade}) | Status: ${result.overallStatus}`,
-      { size: 10, font: bold, color: rgb(0.08, 0.42, 0.24), gap: 15 },
-    );
-    writeLine(`Notice: ${REVIEW} - Preliminary automated design output for engineer verification.`, {
-      size: 8.5,
-      font: bold,
-      color: rgb(0.65, 0.25, 0.08),
-      gap: 18,
-    });
-
-    sectionBanner('1. DESIGN BASIS, MATERIAL DENSITIES & GLOBAL SUMMARY');
-    writeLine(`Design Standard        : ${designCodeTitle(result.designCode)}`);
-    writeLine(`Seismic / Soil / Wind  : Zone ${result.seismicZone}, Soil ${result.soilType}, Wind Vb=${result.basicWindSpeedMs} m/s, SBC=${result.sbcKnM2} kN/m2`);
-    writeLine(`Concrete / Rebar Grade : ${result.concreteGrade} (Ec=${result.elasticModulusMpa} MPa, gamma=${result.concreteDensityKnM3} kN/m3) / ${result.steelGrade} (gamma=${result.steelDensityKgM3} kg/m3)`);
-    writeLine(`Masonry / Slab / Cover : Masonry=${result.masonryDensityKnM3} kN/m3, Slab=${result.slabThicknessMm}mm, ShearWall=${result.shearWallThicknessMm}mm`);
-    writeLine(`Solver Backend         : ${result.backend === 'pynite' ? 'PyNiteFEA 3.2.1 + IS 456 (P-Delta)' : result.backend === 'opensees' ? 'Local 3D Frame Solver' : 'Built-in 3D Matrix Stiffness FEA'}`);
-    writeLine(`Members Analyzed       : ${result.columnsAnalyzed} Columns, ${result.beamsAnalyzed} Beams, ${result.shearWallsAnalyzed} Shear Wall Panels, ${result.footings.length} Footings`);
-    writeLine(`Seismic Weight (W)     : ${result.seismicWeightKn.toFixed(1)} kN   |   Seismic Vb=${result.baseShearKn.toFixed(1)} kN   |   Wind Vw=${result.windBaseShearKn.toFixed(1)} kN`);
-    writeLine(`Max Story Drift Ratio  : ${result.maxDriftRatio.toFixed(5)} (Limit: 0.00400) | Max D/C: ${result.maxDcRatio.toFixed(3)}`, {
-      font: bold,
-      gap: 16,
-    });
-
-    sectionBanner('2. 5-PILLAR STRUCTURAL SCORECARD & IS 1893 IRREGULARITY');
-    for (const p of result.structuralRating.pillars) {
-      writeLine(`${p.label.padEnd(36)} ${String(p.score).padStart(4)} / ${p.maxScore}   (${p.details[0] ?? ''})`, { size: 8.5 });
-    }
-    writeLine(`Shape: ${result.irregularity.buildingShape} | Re-entrant X/Y: ${result.irregularity.reEntrantRatioX}/${result.irregularity.reEntrantRatioY} | Max Torsion Ratio: ${result.irregularity.maxTorsionRatio} | Stilt K Ratio: ${result.irregularity.stiltStiffnessRatio}`, { size: 8.5, gap: 14 });
-
-    sectionBanner('3. MATERIAL BOQ & BAR BENDING SCHEDULE (BBS) SUMMARY');
-    writeLine('Element Group       Concrete (m3)     BBS Rebar Steel (kg)', { font: bold });
-    writeLine(`Columns             ${result.boq.columnsConcreteM3.toFixed(2).padStart(10)}        ${result.boq.columnsSteelKg.toFixed(0).padStart(12)}`);
-    writeLine(`Beams               ${result.boq.beamsConcreteM3.toFixed(2).padStart(10)}        ${result.boq.beamsSteelKg.toFixed(0).padStart(12)}`);
-    writeLine(`Lift-Core Walls     ${result.boq.shearWallsConcreteM3.toFixed(2).padStart(10)}        ${result.boq.shearWallsSteelKg.toFixed(0).padStart(12)}`);
-    writeLine(`Slabs               ${result.boq.slabsConcreteM3.toFixed(2).padStart(10)}        ${result.boq.slabsSteelKg.toFixed(0).padStart(12)}`);
-    writeLine(`Footings            ${result.boq.footingsConcreteM3.toFixed(2).padStart(10)}        ${result.boq.footingsSteelKg.toFixed(0).padStart(12)}`);
-    writeLine(`TOTAL               ${result.concreteM3.toFixed(2).padStart(10)} m3     ${result.steelMt.toFixed(2).padStart(12)} MT (${result.boq.steelIntensityKgM3} kg/m3)`, {
-      font: bold,
-      gap: 14,
-    });
-    writeLine(`BBS By Diameter: ${result.bbs.byDiameter.map(d => `${d.label}=${d.totalWeightKg}kg`).join(' | ')}`, { size: 8.5, gap: 14 });
-
-    newPage();
-    sectionBanner('4. IS 1893 SEISMIC & IS 875 WIND STORY DRIFT PROFILE');
-    writeLine('Story                  Elev(m)  Weight(kN)   Qi(kN)   Wind(kN)  Disp(mm)  DriftRatio  Torsion  Status', { font: bold, size: 8 });
-    for (const st of result.stories) {
-      writeLine(
-        `${st.storyName.slice(0, 20).padEnd(21)} ${st.elevationM.toFixed(2).padStart(6)}  ${st.seismicWeightKn.toFixed(1).padStart(9)}  ${st.lateralForceKn.toFixed(1).padStart(7)}  ${st.windForceKn.toFixed(1).padStart(8)}  ${st.displacementMm.toFixed(2).padStart(8)}  ${st.driftRatio.toFixed(5).padStart(10)}  ${st.torsionRatio.toFixed(2).padStart(7)}  ${st.status}`,
-        { size: 8 },
-      );
-    }
-
-    if (result.shearWalls.length > 0) {
-      sectionBanner('5. LIFT-CORE SHEAR WALL DESIGN SCHEDULE (IS 13920 CL. 10)');
-      writeLine('Wall      Core           Story          Size(LxT)mm  Pu(kN)  Vu(kN)  D/C    Web Curtain       Boundary Element', { font: bold, size: 8 });
-      for (const sw of result.shearWalls.slice(0, 28)) {
-        const sz = `${sw.lengthMm}x${sw.thicknessMm}`;
-        writeLine(
-          `${sw.id.slice(0, 9).padEnd(9)} ${sw.coreId.slice(0, 14).padEnd(15)} ${sw.floorName.slice(0, 13).padEnd(14)} ${sz.padEnd(11)} ${sw.puKn.toFixed(0).padStart(6)}  ${sw.vuKn.toFixed(0).padStart(6)}  ${sw.dcRatio.toFixed(3).padStart(5)}  ${sw.verticalCurtain.padEnd(17)} ${sw.boundaryElementBars}`,
-          { size: 7.8 },
-        );
-      }
-    }
-
-    newPage();
-    sectionBanner('6. RCC COLUMN & BEAM DESIGN SCHEDULES');
-    writeLine('Tag     Floor            Size(mm)   Pu(kN)  Mux(kNm)  D/C    Long. Rebar    Ties            Status', { font: bold, size: 8 });
-    for (const col of result.columns.slice(0, 36)) {
-      const sizeStr = `${col.widthMm}x${col.depthMm}`;
-      writeLine(`${col.id.slice(0, 7).padEnd(7)} ${col.floorName.slice(0, 15).padEnd(16)} ${sizeStr.padEnd(9)} ${col.puKn.toFixed(1).padStart(7)}  ${col.muxKnM.toFixed(1).padStart(7)}   ${col.dcRatio.toFixed(3).padStart(5)}  ${col.bars.padEnd(14)} ${col.ties.padEnd(15)} ${col.status}`, { size: 7.8 });
-    }
-    writeLine('--- BEAMS ---', { font: bold, size: 8.5, gap: 14 });
-    for (const bm of result.beams.slice(0, 36)) {
-      const sizeStr = `${bm.widthMm}x${bm.depthMm}`;
-      writeLine(`${bm.id.slice(0, 7).padEnd(7)} ${bm.floorName.slice(0, 15).padEnd(16)} ${sizeStr.padEnd(9)} Vu=${bm.vuKn.toFixed(1).padStart(6)} Mu=${bm.muKnM.toFixed(1).padStart(6)} D/C=${bm.dcRatio.toFixed(3)} ${bm.topBottomBars} ${bm.stirrups}`, { size: 7.5 });
-    }
-
-    newPage();
-    sectionBanner('7. FOUNDATION / ISOLATED FOOTING SIZING SCHEDULE');
-    writeLine('ID    Column  L x B (m)     Depth(mm)  Service(kN)  Bearing(kPa)  Ratio   Rebar Mesh', { font: bold, size: 8.5 });
-    for (const ftg of result.footings) {
-      const dims = `${ftg.lengthM.toFixed(1)} x ${ftg.widthM.toFixed(1)}`;
-      writeLine(`${ftg.footingId.padEnd(5)} ${ftg.columnTag.padEnd(7)} ${dims.padEnd(13)} ${String(ftg.depthMm).padStart(6)}     ${ftg.serviceLoadKn.toFixed(1).padStart(9)}    ${ftg.bearingPressureKpa.toFixed(1).padStart(9)}     ${ftg.bearingRatio.toFixed(2).padStart(5)}   ${ftg.rebar}`, { size: 8.5 });
-    }
-  } else {
-    writeLine('Structural Frame Analysis Report', { size: 13, font: bold, color: rgb(0.44, 0.25, 0.1), gap: 22 });
-    writeLine(REVIEW, { size: 9, gap: 15 });
-    writeLine('Source revision ' + result.revision, { size: 9, gap: 15 });
-    writeLine('Linear-elastic response. Code checks and construction approval are outside this report.', { size: 9, gap: 15 });
-    writeLine('Backend ' + (result.backend === 'pynite' ? 'PyNiteFEA 3.2.1' : result.backend === 'opensees' ? 'Local 3D solver' : 'Built-in 3D FEA engine'), { size: 9, gap: 18 });
-  }
-
-  // Sample FEA Load Case Results
-  for (const loadCase of result.cases.slice(0, 6)) {
-    newPage();
-    sectionBanner(`FEA LOAD CASE: ${loadCase.id}  (Residual: ${display(loadCase.normalizedFreeResidual)})`);
-    writeLine('Nodal Displacements (Sample) | UX, UY, UZ (mm) | RX, RY, RZ (rad)', { font: bold, size: 9 });
-    const nodeLimit = isWorkbenchResult(result) ? Math.min(loadCase.nodes.length, 24) : loadCase.nodes.length;
-    for (let i = 0; i < nodeLimit; i++) {
-      const node = loadCase.nodes[i]!;
-      writeLine(`${node.id.padEnd(12)} ${node.displacement.map(display).join('  ')}`, { size: 8 });
-    }
-    writeLine('Local Member End Forces (Sample) | Fx, Fy, Fz (N) | Mx, My, Mz (N-mm)', { font: bold, size: 9 });
-    const memberLimit = isWorkbenchResult(result) ? Math.min(loadCase.members.length, 16) : loadCase.members.length;
-    for (let i = 0; i < memberLimit; i++) {
-      const member = loadCase.members[i]!;
-      writeLine(`${member.id} | L=${member.lengthMm.toFixed(0)} mm  Start: ${member.startForces.slice(0, 5).map(display).join(' ')}`, { size: 7.5, gap: 11 });
-    }
-  }
-
-  return pdf.save();
 }
 
 async function runWorkbenchAnalysis(
@@ -389,18 +203,25 @@ export function createStructuralAnalysisRoutes() {
     repository: ProjectRepository,
     storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|generate-best|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram)$/.exec(url.pathname);
+    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram)$/.exec(url.pathname);
     if (!match) return false;
     const [, encodedId, action] = match;
     const projectId = decodeURIComponent(encodedId!);
-    const postActions = new Set(['analyze', 'optimize', 'generate-best', 'open-in-cad']);
-    const expectedMethod = postActions.has(action!) ? 'POST' : 'GET';
+    const postActions = new Set(['analyze', 'optimize', 'generate-best', 'simulate-column-failure', 'open-in-cad']);
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
-    if (request.method !== expectedMethod) {
-      reply(405, 'METHOD_NOT_ALLOWED', 'Use ' + expectedMethod + ' for this endpoint.');
-      return true;
+    if (action === 'report.pdf') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        reply(405, 'METHOD_NOT_ALLOWED', 'Use GET or POST for this endpoint.');
+        return true;
+      }
+    } else {
+      const expectedMethod = postActions.has(action!) ? 'POST' : 'GET';
+      if (request.method !== expectedMethod) {
+        reply(405, 'METHOD_NOT_ALLOWED', 'Use ' + expectedMethod + ' for this endpoint.');
+        return true;
+      }
     }
 
     const session = sessionForRequest(request);
@@ -413,6 +234,8 @@ export function createStructuralAnalysisRoutes() {
     let parsedPayload: (StructuralAnalysisInput & {
       structuralProject?: unknown;
       building?: Building;
+      snapshotPngBase64?: string;
+      removedColumnId?: string;
     }) | null = {};
     if (request.method === 'POST') {
       rawBody = await readBody(request);
@@ -519,11 +342,15 @@ export function createStructuralAnalysisRoutes() {
         return true;
       }
 
-      const bytes = await renderReport(record.result, record.buildingName);
+      const bytes = await renderConsultingDbrPdf(
+        record.result,
+        record.buildingName,
+        typeof parsedPayload?.snapshotPngBase64 === 'string' ? parsedPayload.snapshotPngBase64 : undefined,
+      );
       response.writeHead(200, {
         ...cors,
         'Content-Type': 'application/pdf',
-        'Content-Disposition': 'attachment; filename="structural-analysis-report.pdf"',
+        'Content-Disposition': 'attachment; filename="structural-dbr-report.pdf"',
         'Content-Length': bytes.length,
         'Cache-Control': 'no-store',
       });
@@ -581,6 +408,23 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
+    if (action === 'simulate-column-failure') {
+      const existing = reports.get(cacheKey);
+      const simOptions = extractWorkbenchOptions(payload, existing?.options, requested);
+      const removedColumnId = typeof payload?.removedColumnId === 'string' ? payload.removedColumnId.trim() : '';
+      if (!removedColumnId) {
+        reply(400, 'COLUMN_ID_REQUIRED', 'Provide removedColumnId to simulate column removal.');
+        return true;
+      }
+      try {
+        const simResult = await simulateColumnFailure(building, simOptions, removedColumnId);
+        sendJson(response, 200, simResult);
+      } catch (err) {
+        reply(404, 'COLUMN_NOT_FOUND', err instanceof Error ? err.message : 'Selected column was not found.');
+      }
+      return true;
+    }
+
     if (action === 'generate-best') {
       const existing = reports.get(cacheKey);
       const baseOptions = extractWorkbenchOptions(payload, existing?.options, requested);
@@ -601,6 +445,7 @@ export function createStructuralAnalysisRoutes() {
         candidatesEvaluated: best.candidatesEvaluated,
         concreteDeltaM3: best.concreteDeltaM3,
         steelDeltaMt: best.steelDeltaMt,
+        optimizationDelta: best.optimizationDelta,
         optimizedCount: best.optimizedCount,
         previousMaxDc: best.beforeEvaluation.maxDcRatio,
         updatedBuilding: best.updatedBuilding,

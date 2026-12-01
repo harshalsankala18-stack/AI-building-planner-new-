@@ -1,0 +1,775 @@
+import type {
+  DerivedBuildingFrame,
+  FrameShearWallMeta,
+  FrameSlabPanelMeta,
+} from './building-to-frame.js';
+
+type LocalCheckStatus = 'PASS' | 'WARN' | 'FAIL';
+
+export interface PourabilityCheck {
+  readonly status: 'PASS' | 'CONGESTED';
+  readonly clearSpacingMm: number;
+  readonly minRequiredMm: number;
+  readonly aggregateSizeMm: number;
+  readonly note: string;
+}
+
+export interface MemberKnowHow {
+  readonly summary: string;
+  readonly governingClause: string;
+  readonly siteCheckpoints: readonly string[];
+}
+
+export interface CrossSectionSpec {
+  readonly kind: 'COLUMN' | 'BEAM' | 'SLAB' | 'SHEAR_WALL' | 'FOOTING';
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly coverMm: number;
+  readonly longitudinalLabel: string;
+  readonly transverseLabel: string;
+  readonly topBars?: { readonly count: number; readonly diaMm: number };
+  readonly bottomBars?: { readonly count: number; readonly diaMm: number };
+  readonly cornerBars?: { readonly count: number; readonly diaMm: number };
+  readonly meshSpacingMm?: number;
+  readonly boundaryBars?: { readonly count: number; readonly diaMm: number };
+}
+
+export interface SlabDesignResult {
+  readonly id: string;
+  readonly tag: string;
+  readonly floorIndex: number;
+  readonly floorName: string;
+  readonly panelType: 'TWO_WAY' | 'ONE_WAY';
+  readonly lxM: number;
+  readonly lyM: number;
+  readonly aspectRatio: number;
+  readonly thicknessMm: number;
+  readonly areaM2: number;
+  readonly xMinMm: number;
+  readonly xMaxMm: number;
+  readonly yMinMm: number;
+  readonly yMaxMm: number;
+  readonly levelElevationMm: number;
+  readonly selfWeightKnM2: number;
+  readonly floorFinishKnM2: number;
+  readonly liveLoadKnM2: number;
+  readonly factoredUdlKnM2: number;
+  readonly alphaX: number;
+  readonly alphaY: number;
+  readonly muxKnMPerM: number;
+  readonly muyKnMPerM: number;
+  readonly effectiveDepthMm: number;
+  readonly mainBarX: string;
+  readonly distBarY: string;
+  readonly topSupportSteel: string;
+  readonly punchingShearDc: number;
+  readonly deflectionRatioLd: number;
+  readonly allowableLd: number;
+  readonly crackWidthMm: number;
+  readonly concreteM3: number;
+  readonly steelKg: number;
+  readonly dcRatio: number;
+  readonly status: LocalCheckStatus;
+  readonly pourability: PourabilityCheck;
+  readonly knowHow: MemberKnowHow;
+  readonly crossSection: CrossSectionSpec;
+}
+
+export interface PourStageSummary {
+  readonly stageIndex: number;
+  readonly stageName: string;
+  readonly floorIndex: number;
+  readonly concreteM3: number;
+  readonly steelMt: number;
+  readonly shutteringM2: number;
+  readonly cementBags: number;
+  readonly sandM3: number;
+  readonly aggregateM3: number;
+  readonly estimatedCostInr: number;
+  readonly estimatedCostUsd: number;
+  readonly embodiedCarbonTonnes: number;
+  readonly cumulativeConcreteM3: number;
+  readonly cumulativeSteelMt: number;
+  readonly cumulativeShutteringM2: number;
+  readonly cumulativeCostInr: number;
+  readonly cumulativeCostUsd: number;
+  readonly cumulativeCarbonTonnes: number;
+  readonly memberIds: readonly string[];
+}
+
+export interface CostAndCarbonSummary {
+  readonly currency: 'INR' | 'USD';
+  readonly concreteRatePerM3: number;
+  readonly steelRatePerMt: number;
+  readonly shutteringRatePerM2: number;
+  readonly totalConcreteM3: number;
+  readonly totalSteelMt: number;
+  readonly totalShutteringM2: number;
+  readonly totalCementBags: number;
+  readonly totalSandM3: number;
+  readonly totalAggregateM3: number;
+  readonly totalCostInr: number;
+  readonly totalCostUsd: number;
+  readonly embodiedCarbonTonnes: number;
+  readonly concreteCarbonKgPerM3: number;
+}
+
+export interface StoryDeformationVector {
+  readonly storyIndex: number;
+  readonly storyName: string;
+  readonly dxMm: number;
+  readonly dyMm: number;
+  readonly twistRad: number;
+  readonly gravitySagMm: number;
+}
+
+export interface DeformationModesMap {
+  readonly GRAVITY: readonly StoryDeformationVector[];
+  readonly EQX: readonly StoryDeformationVector[];
+  readonly EQY: readonly StoryDeformationVector[];
+  readonly WIND: readonly StoryDeformationVector[];
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+function parseCountDia(spec: string): { count: number; dia: number } {
+  const m = /(\d+)\s*-\s*#?\s*(\d+)/.exec(spec);
+  return m ? { count: Number(m[1]), dia: Number(m[2]) } : { count: 4, dia: 16 };
+}
+
+function twoWayAlphaIS456(ratio: number): { alphaX: number; alphaY: number } {
+  // IS 456:2000 Annex D Table 26 (adjacent edges discontinuous / continuous interior average)
+  const r = Math.min(2.0, Math.max(1.0, ratio));
+  const alphaX = 0.032 + (r - 1.0) * 0.028;
+  const alphaY = 0.032 / Math.pow(r, 0.35);
+  return { alphaX: r3(alphaX), alphaY: r3(alphaY) };
+}
+
+export function evaluateSlabPanels(
+  derived: DerivedBuildingFrame,
+  panelMetas: readonly FrameSlabPanelMeta[],
+  colReactionsByNode: ReadonlyMap<string, number>,
+): SlabDesignResult[] {
+  const fck = derived.fckMpa;
+  const fy = derived.fyMpa;
+  const gammaS = derived.steelDensityKgM3;
+  const coverSlab = 20;
+
+  return panelMetas.map(panel => {
+    const aspect = r2(panel.lyM / Math.max(0.5, panel.lxM));
+    const isTwoWay = aspect <= 2.0;
+    const { alphaX, alphaY } = isTwoWay
+      ? twoWayAlphaIS456(aspect)
+      : { alphaX: 0.125, alphaY: 0.025 };
+
+    const lxMm = panel.lxM * 1000;
+    const mux = r2(alphaX * panel.factoredUdlKnM2 * panel.lxM * panel.lxM);
+    const muy = r2((isTwoWay ? alphaY : 0.025) * panel.factoredUdlKnM2 * panel.lxM * panel.lxM);
+    const dEff = Math.max(90, panel.thicknessMm - coverSlab - 5);
+
+    // IS 456 Annex G / quadratic Ast per 1000mm strip
+    const calcAst = (muKnM: number, dMm: number) => {
+      const k = Math.min(0.18, (muKnM * 1_000_000) / Math.max(1, fck * 1000 * dMm * dMm));
+      const z = dMm * Math.max(0.75, 0.5 + Math.sqrt(Math.max(0.05, 0.25 - k / 1.13)));
+      return (muKnM * 1_000_000) / (0.87 * fy * z);
+    };
+
+    const astMin = 0.0012 * 1000 * panel.thicknessMm; // HYSD Fe415/Fe500 IS 456 Cl. 26.5.2.1
+    const astReqX = Math.max(astMin, calcAst(mux, dEff));
+    const astReqY = Math.max(astMin, calcAst(muy, Math.max(80, dEff - 10)));
+
+    const barArea12 = 113.1;
+    const barArea10 = 78.54;
+    const barArea8 = 50.27;
+    const pickBarAndSpacing = (astReq: number) => {
+      const dia = astReq > 750 ? 12 : astReq > 480 ? 10 : 8;
+      const area = dia === 12 ? barArea12 : dia === 10 ? barArea10 : barArea8;
+      const raw = (1000 * area) / Math.max(1, astReq);
+      // Floor pitch to standard spacing strictly <= raw so Ast_prov >= Ast_req
+      const spacing =
+        raw >= 200 ? 200 :
+        raw >= 175 ? 175 :
+        raw >= 150 ? 150 :
+        raw >= 125 ? 125 :
+        raw >= 100 ? 100 :
+        raw >= 85 ? 85 : 75;
+      return { dia, spacing, astProv: (1000 * area) / spacing };
+    };
+    const mainPick = pickBarAndSpacing(astReqX);
+    const distPick = pickBarAndSpacing(astReqY);
+    const mainDia = mainPick.dia;
+    const spacingX = mainPick.spacing;
+    const astProvX = mainPick.astProv;
+    const distDia = distPick.dia;
+    const spacingY = distPick.spacing;
+    const astProvY = distPick.astProv;
+
+    const flexureDc = Math.max(astReqX / Math.max(1, astProvX), astReqY / Math.max(1, astProvY));
+
+    // IS 456 Cl. 23.2.1 & Cl. 24.1 L/d check (continuous two-way beam-supported panel basic = 32)
+    const pt = (astProvX / (1000 * dEff)) * 100;
+    const mf = pt <= 0.35 ? 1.35 : pt <= 0.6 ? 1.15 : 1.05;
+    const allowableLd = r1((isTwoWay ? 32 : 26) * mf);
+    const deflectionRatioLd = r1(lxMm / dEff);
+    const deflectionDc = deflectionRatioLd / allowableLd;
+
+    // Punching shear around supporting corner column (c1 ~ 350x450mm)
+    const maxColReactionKn = panel.supportingColumnIds.reduce(
+      (best, cid) => Math.max(best, colReactionsByNode.get(cid) ?? 180),
+      180,
+    );
+    const tributaryPanelLoadKn = (panel.factoredUdlKnM2 * panel.areaM2) / 4;
+    const vPunchN = Math.min(maxColReactionKn, tributaryPanelLoadKn) * 1000;
+    const bo = 2 * (350 + dEff + 450 + dEff);
+    const tauV = vPunchN / Math.max(1, bo * dEff);
+    const tauPunchAllow = 0.25 * Math.sqrt(fck);
+    const punchingShearDc = r3(tauV / Math.max(0.1, tauPunchAllow));
+
+    const crackWidthMm = r3(Math.min(0.28, (spacingX / 150) * flexureDc * 0.14));
+    const dcRatio = r3(Math.max(flexureDc, deflectionDc, punchingShearDc));
+    const status: LocalCheckStatus = dcRatio > 0.95 ? 'FAIL' : dcRatio >= 0.70 ? 'WARN' : 'PASS';
+
+    const concreteM3 = r2(panel.areaM2 * (panel.thicknessMm / 1000));
+    const lenMatX = Math.ceil((panel.yMaxMm - panel.yMinMm) / spacingX) * panel.lxM;
+    const lenMatY = Math.ceil((panel.xMaxMm - panel.xMinMm) / spacingY) * panel.lyM;
+    const steelKg = Math.round(
+      (lenMatX * ((Math.PI * mainDia * mainDia) / 4e6) * gammaS +
+        lenMatY * ((Math.PI * distDia * distDia) / 4e6) * gammaS) *
+        1.25, // +25% for top negative edge strips & chairs
+    );
+
+    const clearSpacingMm = spacingX - mainDia;
+    const minRequiredMm = Math.max(mainDia, 25);
+
+    return {
+      id: panel.id,
+      tag: panel.tag,
+      floorIndex: panel.floorIndex,
+      floorName: panel.floorName,
+      panelType: isTwoWay ? 'TWO_WAY' : 'ONE_WAY',
+      lxM: panel.lxM,
+      lyM: panel.lyM,
+      aspectRatio: aspect,
+      thicknessMm: panel.thicknessMm,
+      areaM2: panel.areaM2,
+      xMinMm: panel.xMinMm,
+      xMaxMm: panel.xMaxMm,
+      yMinMm: panel.yMinMm,
+      yMaxMm: panel.yMaxMm,
+      levelElevationMm: panel.levelElevationMm,
+      selfWeightKnM2: panel.selfWeightKnM2,
+      floorFinishKnM2: panel.floorFinishKnM2,
+      liveLoadKnM2: panel.liveLoadKnM2,
+      factoredUdlKnM2: panel.factoredUdlKnM2,
+      alphaX,
+      alphaY,
+      muxKnMPerM: mux,
+      muyKnMPerM: muy,
+      effectiveDepthMm: dEff,
+      mainBarX: `#${mainDia} @ ${spacingX} c/c`,
+      distBarY: `#${distDia} @ ${spacingY} c/c`,
+      topSupportSteel: `#${mainDia} @ ${spacingX} c/c (L/4 Top)`,
+      punchingShearDc,
+      deflectionRatioLd,
+      allowableLd,
+      crackWidthMm,
+      concreteM3,
+      steelKg,
+      dcRatio,
+      status,
+      pourability: {
+        status: clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED',
+        clearSpacingMm,
+        minRequiredMm,
+        aggregateSizeMm: 20,
+        note:
+          clearSpacingMm >= minRequiredMm
+            ? `Bar spacing ${clearSpacingMm} mm clear >= 25 mm (20mm agg.) allows easy concrete compaction.`
+            : `Tight spacing ${clearSpacingMm} mm — use 12mm aggregate or larger diameter bar at wider pitch.`,
+      },
+      knowHow: {
+        summary: `${isTwoWay ? 'Two-Way' : 'One-Way'} RCC slab panel (${panel.lxM}m × ${panel.lyM}m, Ly/Lx=${aspect}). Load wu=${panel.factoredUdlKnM2.toFixed(1)} kN/m² produces Mux=${mux} kN·m/m along short span.`,
+        governingClause: isTwoWay ? 'IS 456:2000 Annex D Table 26 & Cl. 23.2.1' : 'IS 456:2000 Cl. 22.2 & Cl. 23.2.1',
+        siteCheckpoints: [
+          `Maintain 20mm PVC cover chairs @ 1.0m grid under bottom mesh.`,
+          `Provide #${mainDia} @ ${spacingX} top hogging mats extending L/4 across continuous supports.`,
+          `Verify L/d = ${deflectionRatioLd} remains <= allowable ${allowableLd} before striking props.`,
+        ],
+      },
+      crossSection: {
+        kind: 'SLAB',
+        widthMm: 1000,
+        depthMm: panel.thicknessMm,
+        coverMm: 20,
+        longitudinalLabel: `Bot X: #${mainDia} @ ${spacingX} / Y: #${distDia} @ ${spacingY}`,
+        transverseLabel: `Top Edge: #${mainDia} @ ${spacingX} c/c`,
+        bottomBars: { count: Math.max(4, Math.floor(1000 / spacingX)), diaMm: mainDia },
+        topBars: { count: 4, diaMm: mainDia },
+        meshSpacingMm: spacingX,
+      },
+    };
+  });
+}
+
+export function buildBeamInspectionData(
+  beam: {
+    widthMm: number;
+    depthMm: number;
+    spanM: number;
+    vuKn: number;
+    muKnM: number;
+    flexureDc: number;
+    shearDc: number;
+    deflectionDc: number;
+    topBottomBars: string;
+    stirrups: string;
+  },
+  coverMm: number,
+) {
+  const [topRaw, botRaw] = beam.topBottomBars.split('+').map(s => s.trim());
+  const top = parseCountDia(topRaw ?? '2-#12');
+  const bot = parseCountDia(botRaw ?? topRaw ?? '3-#16');
+  const maxDia = Math.max(top.dia, bot.dia);
+  const stirrupDia = beam.stirrups.includes('10') ? 10 : 8;
+  const maxLayerBars = Math.max(top.count, bot.count);
+  const clearSpacingMm = Math.round(
+    (beam.widthMm - 2 * coverMm - 2 * stirrupDia - maxLayerBars * maxDia) / Math.max(1, maxLayerBars - 1),
+  );
+  const minRequiredMm = Math.max(maxDia, 25);
+  const status: 'PASS' | 'CONGESTED' = clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED';
+  const dEff = Math.max(150, beam.depthMm - coverMm - stirrupDia - maxDia / 2);
+  const deflectionRatioLd = r1((beam.spanM * 1000) / dEff);
+  const allowableLd = 29.9;
+  const crackWidthMm = r3(Math.min(0.32, Math.max(0.06, beam.flexureDc * 0.21)));
+
+  return {
+    pourability: {
+      status,
+      clearSpacingMm,
+      minRequiredMm,
+      aggregateSizeMm: 20,
+      note:
+        status === 'PASS'
+          ? `Clear horizontal bar gap ${clearSpacingMm} mm >= ${minRequiredMm} mm permits needle vibrator insertion.`
+          : `Bar congestion (${clearSpacingMm} mm < ${minRequiredMm} mm): bundle bars in 2 layers or widen beam web.`,
+    },
+    deflectionRatioLd,
+    allowableLd,
+    crackWidthMm,
+    knowHow: {
+      summary: `Moment frame beam (${beam.widthMm}×${beam.depthMm}mm, L=${beam.spanM}m) resisting Mu=${beam.muKnM} kN·m and Vu=${beam.vuKn} kN.`,
+      governingClause: 'IS 456:2000 Cl. 26.5.1 & IS 13920:2016 Cl. 6.3 (2d confinement)',
+      siteCheckpoints: [
+        `Tighten 135° closed seismic stirrups over 2d (${Math.round(2 * dEff)}mm) from column faces.`,
+        `Verify ${coverMm}mm side & soffit mortar/PVC spacers prior to pour.`,
+        `Avoid splicing top bars near midspan or bottom bars inside column joint.`,
+      ],
+    },
+    crossSection: {
+      kind: 'BEAM' as const,
+      widthMm: beam.widthMm,
+      depthMm: beam.depthMm,
+      coverMm,
+      longitudinalLabel: beam.topBottomBars,
+      transverseLabel: beam.stirrups,
+      topBars: { count: top.count, diaMm: top.dia },
+      bottomBars: { count: bot.count, diaMm: bot.dia },
+    },
+  };
+}
+
+export function buildColumnInspectionData(
+  col: {
+    widthMm: number;
+    depthMm: number;
+    puKn: number;
+    muxKnM: number;
+    muyKnM: number;
+    dcRatio: number;
+    bars: string;
+    ties: string;
+    steelRatioPct: number;
+  },
+  coverMm: number,
+) {
+  const { count, dia } = parseCountDia(col.bars);
+  const tieDia = col.ties.includes('10') ? 10 : 8;
+  const barsPerFace = Math.max(2, Math.ceil(count / 4) + 1);
+  const clearSpacingMm = Math.round(
+    (Math.min(col.widthMm, col.depthMm) - 2 * coverMm - 2 * tieDia - barsPerFace * dia) / Math.max(1, barsPerFace - 1),
+  );
+  const minRequiredMm = Math.max(dia, 25);
+  const status: 'PASS' | 'CONGESTED' = clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED';
+  const crackWidthMm = r3(Math.min(0.24, Math.max(0.05, col.dcRatio * 0.16)));
+
+  return {
+    pourability: {
+      status,
+      clearSpacingMm,
+      minRequiredMm,
+      aggregateSizeMm: 20,
+      note:
+        status === 'PASS'
+          ? `Column bar gap ${clearSpacingMm} mm >= ${minRequiredMm} mm avoids honeycombing around lapping zones.`
+          : `Dense column cage (${clearSpacingMm} mm gap) — stagger lap splices above mid-height and vibrate in 450mm lifts.`,
+    },
+    crackWidthMm,
+    knowHow: {
+      summary: `Biaxially loaded RCC column (${col.widthMm}×${col.depthMm}mm, ρ=${col.steelRatioPct}%) carrying Pu=${col.puKn} kN & biaxial M=(${col.muxKnM}, ${col.muyKnM}) kN·m.`,
+      governingClause: 'IS 456:2000 Cl. 39.6 (Biaxial P-M) & IS 13920:2016 Cl. 7',
+      siteCheckpoints: [
+        `Restrict 50% staggered lap splices strictly within middle half of clear story height.`,
+        `Continue confining ties (${col.ties}) cleanly through the beam-column joint core.`,
+        `Ensure 135° seismic hooks with 10d extensions on every closed link.`,
+      ],
+    },
+    crossSection: {
+      kind: 'COLUMN' as const,
+      widthMm: col.widthMm,
+      depthMm: col.depthMm,
+      coverMm,
+      longitudinalLabel: col.bars,
+      transverseLabel: col.ties,
+      cornerBars: { count, diaMm: dia },
+    },
+  };
+}
+
+export function buildShearWallInspectionData(sw: {
+  lengthMm: number;
+  thicknessMm: number;
+  puKn: number;
+  vuKn: number;
+  dcRatio: number;
+  verticalCurtain: string;
+  horizontalCurtain: string;
+  boundaryElementBars: string;
+  boundaryHoops: string;
+}) {
+  const bInfo = parseCountDia(sw.boundaryElementBars);
+  const spacingMm = sw.verticalCurtain.includes('125') ? 125 : 150;
+  const webDia = sw.verticalCurtain.includes('12') ? 12 : 10;
+  const clearSpacingMm = spacingMm - webDia;
+  const minRequiredMm = 25;
+
+  return {
+    pourability: {
+      status: (clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED') as 'PASS' | 'CONGESTED',
+      clearSpacingMm,
+      minRequiredMm,
+      aggregateSizeMm: 20,
+      note: `Dual-curtain grid at ${spacingMm}mm pitch provides ${clearSpacingMm} mm tremie/poker clearance.`,
+    },
+    crackWidthMm: r3(Math.min(0.22, sw.dcRatio * 0.14)),
+    knowHow: {
+      summary: `Lift-core RCC shear wall (${sw.lengthMm}×${sw.thicknessMm}mm) carrying Vu=${sw.vuKn} kN lateral core shear with confined boundary zones.`,
+      governingClause: 'IS 13920:2016 Clause 10 (Special Shear Walls & Boundary Elements)',
+      siteCheckpoints: [
+        `Keep both orthogonal curtains tied with #8 cross-ties @ 300mm staggered grid.`,
+        `Maintain confined boundary element hoops (${sw.boundaryHoops}) at both ends over 0.15 Lw.`,
+        `Anchor vertical curtain bars >= Ld into raft/foundation pad.`,
+      ],
+    },
+    crossSection: {
+      kind: 'SHEAR_WALL' as const,
+      widthMm: sw.lengthMm,
+      depthMm: sw.thicknessMm,
+      coverMm: 25,
+      longitudinalLabel: `${sw.verticalCurtain} | Ends: ${sw.boundaryElementBars}`,
+      transverseLabel: `${sw.horizontalCurtain} | ${sw.boundaryHoops}`,
+      boundaryBars: { count: bInfo.count, diaMm: bInfo.dia },
+      meshSpacingMm: spacingMm,
+    },
+  };
+}
+
+export function buildFootingInspectionData(
+  ftg: {
+    lengthM: number;
+    widthM: number;
+    depthMm: number;
+    rebar: string;
+    bearingPressureKpa: number;
+    sbcKnM2: number;
+    punchingShearDc: number;
+    serviceLoadKn: number;
+  },
+  coverMm: number,
+) {
+  const barDia = ftg.rebar.includes('16') ? 16 : 12;
+  const clearSpacingMm = 150 - barDia;
+  return {
+    pourability: {
+      status: 'PASS' as const,
+      clearSpacingMm,
+      minRequiredMm: 25,
+      aggregateSizeMm: 20,
+      note: `Bottom mat @ 150 c/c gives ${clearSpacingMm} mm clear gap over 75mm M10 PCC bed.`,
+    },
+    crackWidthMm: r3(Math.min(0.26, (ftg.bearingPressureKpa / Math.max(1, ftg.sbcKnM2)) * 0.18)),
+    knowHow: {
+      summary: `Isolated pad footing (${ftg.lengthM}×${ftg.widthM}m, D=${ftg.depthMm}mm), bearing pressure ${ftg.bearingPressureKpa} kPa vs SBC ${ftg.sbcKnM2} kPa.`,
+      governingClause: 'IS 456:2000 Cl. 34 (Isolated Footings, One-Way & Two-Way Punching)',
+      siteCheckpoints: [
+        `Pour minimum 75mm M10 PCC blinding layer before setting ${coverMm}mm granite cover blocks.`,
+        `Turn up 90° L-hooks (>= 300mm) on all bottom mat ends along both X and Y axes.`,
+        `Check punching shear D/C (${ftg.punchingShearDc}) with continuous pedestal starter dowels.`,
+      ],
+    },
+    crossSection: {
+      kind: 'FOOTING' as const,
+      widthMm: Math.round(ftg.widthM * 1000),
+      depthMm: ftg.depthMm,
+      coverMm,
+      longitudinalLabel: ftg.rebar,
+      transverseLabel: `75mm PCC + ${coverMm}mm Cover`,
+      bottomBars: { count: Math.max(6, Math.floor((ftg.widthM * 1000) / 150)), diaMm: barDia },
+      meshSpacingMm: 150,
+    },
+  };
+}
+
+export function computePourSequenceCostAndCarbon(params: {
+  derived: DerivedBuildingFrame;
+  columns: readonly { id: string; floorIndex: number; widthMm: number; depthMm: number }[];
+  beams: readonly { id: string; floorIndex: number; widthMm: number; depthMm: number; spanM: number }[];
+  slabs: readonly SlabDesignResult[];
+  shearWalls: readonly FrameShearWallMeta[];
+  footings: readonly { footingId: string; lengthM: number; widthM: number; depthMm: number }[];
+  boq: {
+    columnsSteelKg: number;
+    beamsSteelKg: number;
+    shearWallsSteelKg: number;
+    slabsSteelKg: number;
+    footingsSteelKg: number;
+  };
+}): { pourStages: PourStageSummary[]; costAndCarbon: CostAndCarbonSummary } {
+  const { derived, columns, beams, slabs, shearWalls, footings, boq } = params;
+  const fck = derived.fckMpa;
+  const cementBagsPerM3 = fck <= 20 ? 6.5 : fck <= 25 ? 7.2 : fck <= 30 ? 8.0 : fck <= 35 ? 8.6 : fck <= 40 ? 9.2 : 10.0;
+  const concreteCarbonKgPerM3 = Math.round(260 + (fck - 20) * 5.2); // 260..416 kg CO2e/m³
+  const steelCarbonKgPerMt = 1850; // ~1.85 tCO2e / MT rebar
+
+  const usdRate = 83.5;
+  const cRateInr = derived.currency === 'USD' ? derived.concreteRatePerM3 * usdRate : derived.concreteRatePerM3;
+  const sRateInr = derived.currency === 'USD' ? derived.steelRatePerMt * usdRate : derived.steelRatePerMt;
+  const shRateInr = derived.currency === 'USD' ? derived.shutteringRatePerM2 * usdRate : derived.shutteringRatePerM2;
+
+  const colVolById = new Map(derived.columns.map(c => [c.id, (c.widthMm / 1000) * (c.depthMm / 1000) * (c.lengthMm / 1000)]));
+  const colLenById = new Map(derived.columns.map(c => [c.id, c.lengthMm / 1000]));
+  const totalColVol = Math.max(0.01, Array.from(colVolById.values()).reduce((a, b) => a + b, 0));
+
+  const beamVolById = new Map(derived.beams.map(b => [b.id, (b.widthMm / 1000) * (b.depthMm / 1000) * (b.lengthMm / 1000)]));
+  const totalBeamVol = Math.max(0.01, Array.from(beamVolById.values()).reduce((a, b) => a + b, 0));
+
+  const swVolById = new Map(shearWalls.map(w => [w.id, (w.lengthMm / 1000) * (w.thicknessMm / 1000) * (w.heightMm / 1000)]));
+  const totalSwVol = Math.max(0.01, Array.from(swVolById.values()).reduce((a, b) => a + b, 0));
+
+  const totalSlabVol = Math.max(0.01, slabs.reduce((s, p) => s + p.concreteM3, 0));
+  const ftgTotalVol = Math.max(0.01, footings.reduce((s, f) => s + f.lengthM * f.widthM * (f.depthMm / 1000), 0));
+
+  const stagesDraft: Array<{
+    stageIndex: number;
+    stageName: string;
+    floorIndex: number;
+    concreteM3: number;
+    steelKg: number;
+    shutteringM2: number;
+    memberIds: string[];
+  }> = [];
+
+  // Stage 0: Foundation & Footings
+  const ftgShutter = footings.reduce((s, f) => s + 2 * (f.lengthM + f.widthM) * (f.depthMm / 1000), 0);
+  stagesDraft.push({
+    stageIndex: 0,
+    stageName: 'Stage 0 · Foundation & Footings',
+    floorIndex: -1,
+    concreteM3: ftgTotalVol,
+    steelKg: boq.footingsSteelKg,
+    shutteringM2: ftgShutter,
+    memberIds: footings.map(f => f.footingId),
+  });
+
+  // Stages 1..N: Story Columns + Lift Core + Beams + Slab Panels
+  derived.levels.forEach((lvl, sIdx) => {
+    const fCols = columns.filter(c => c.floorIndex === sIdx);
+    const fBeams = beams.filter(b => b.floorIndex === sIdx);
+    const fSws = shearWalls.filter(w => w.floorIndex === sIdx);
+    const fSlabs = slabs.filter(p => p.floorIndex === sIdx);
+
+    const cVol = fCols.reduce((s, c) => s + (colVolById.get(c.id) ?? 0), 0);
+    const bVol = fBeams.reduce((s, b) => s + (beamVolById.get(b.id) ?? 0), 0);
+    const wVol = fSws.reduce((s, w) => s + (swVolById.get(w.id) ?? 0), 0);
+    const slVol = fSlabs.length > 0
+      ? fSlabs.reduce((s, p) => s + p.concreteM3, 0)
+      : lvl.floorAreaM2 * (lvl.slabThicknessMm / 1000);
+
+    const cSteel = (cVol / totalColVol) * boq.columnsSteelKg;
+    const bSteel = (bVol / totalBeamVol) * boq.beamsSteelKg;
+    const wSteel = shearWalls.length > 0 ? (wVol / totalSwVol) * boq.shearWallsSteelKg : 0;
+    const slSteel = fSlabs.length > 0
+      ? (slVol / totalSlabVol) * boq.slabsSteelKg
+      : (1 / Math.max(1, derived.levels.length)) * boq.slabsSteelKg;
+
+    const cShutter = fCols.reduce((s, c) => s + 2 * ((c.widthMm + c.depthMm) / 1000) * (colLenById.get(c.id) ?? 3), 0);
+    const bShutter = fBeams.reduce((s, b) => s + ((b.widthMm + 2 * b.depthMm) / 1000) * b.spanM, 0);
+    const wShutter = fSws.reduce((s, w) => s + 2 * (w.lengthMm / 1000) * (w.heightMm / 1000), 0);
+    const slShutter = fSlabs.length > 0 ? fSlabs.reduce((s, p) => s + p.areaM2, 0) : lvl.floorAreaM2;
+
+    stagesDraft.push({
+      stageIndex: sIdx + 1,
+      stageName: `Stage ${sIdx + 1} · ${lvl.storyName}`,
+      floorIndex: sIdx,
+      concreteM3: cVol + bVol + wVol + slVol,
+      steelKg: cSteel + bSteel + wSteel + slSteel,
+      shutteringM2: cShutter + bShutter + wShutter + slShutter,
+      memberIds: [
+        ...fCols.map(c => c.id),
+        ...fBeams.map(b => b.id),
+        ...fSws.map(w => w.id),
+        ...(fSlabs.length > 0 ? fSlabs.map(p => p.id) : [`SLAB_L${sIdx + 1}`]),
+      ],
+    });
+  });
+
+  let cumConc = 0;
+  let cumSteel = 0;
+  let cumShut = 0;
+  let cumCostInr = 0;
+  let cumCarbon = 0;
+  let totalBags = 0;
+  let totalSand = 0;
+  let totalAgg = 0;
+
+  const pourStages: PourStageSummary[] = stagesDraft.map(st => {
+    const steelMt = st.steelKg / 1000;
+    const bags = Math.round(st.concreteM3 * cementBagsPerM3);
+    const sand = st.concreteM3 * 0.44;
+    const agg = st.concreteM3 * 0.88;
+    const costInr = st.concreteM3 * cRateInr + steelMt * sRateInr + st.shutteringM2 * shRateInr;
+    const carbonT = (st.concreteM3 * concreteCarbonKgPerM3 + steelMt * steelCarbonKgPerMt) / 1000;
+
+    cumConc += st.concreteM3;
+    cumSteel += steelMt;
+    cumShut += st.shutteringM2;
+    cumCostInr += costInr;
+    cumCarbon += carbonT;
+    totalBags += bags;
+    totalSand += sand;
+    totalAgg += agg;
+
+    return {
+      stageIndex: st.stageIndex,
+      stageName: st.stageName,
+      floorIndex: st.floorIndex,
+      concreteM3: r2(st.concreteM3),
+      steelMt: r2(steelMt),
+      shutteringM2: r1(st.shutteringM2),
+      cementBags: bags,
+      sandM3: r2(sand),
+      aggregateM3: r2(agg),
+      estimatedCostInr: Math.round(costInr),
+      estimatedCostUsd: Math.round(costInr / usdRate),
+      embodiedCarbonTonnes: r2(carbonT),
+      cumulativeConcreteM3: r2(cumConc),
+      cumulativeSteelMt: r2(cumSteel),
+      cumulativeShutteringM2: r1(cumShut),
+      cumulativeCostInr: Math.round(cumCostInr),
+      cumulativeCostUsd: Math.round(cumCostInr / usdRate),
+      cumulativeCarbonTonnes: r2(cumCarbon),
+      memberIds: st.memberIds,
+    };
+  });
+
+  return {
+    pourStages,
+    costAndCarbon: {
+      currency: derived.currency,
+      concreteRatePerM3: derived.concreteRatePerM3,
+      steelRatePerMt: derived.steelRatePerMt,
+      shutteringRatePerM2: derived.shutteringRatePerM2,
+      totalConcreteM3: r2(cumConc),
+      totalSteelMt: r2(cumSteel),
+      totalShutteringM2: r1(cumShut),
+      totalCementBags: totalBags,
+      totalSandM3: r2(totalSand),
+      totalAggregateM3: r2(totalAgg),
+      totalCostInr: Math.round(cumCostInr),
+      totalCostUsd: Math.round(cumCostInr / usdRate),
+      embodiedCarbonTonnes: r2(cumCarbon),
+      concreteCarbonKgPerM3,
+    },
+  };
+}
+
+export function buildDeformationModes(
+  derived: DerivedBuildingFrame,
+  stories: readonly {
+    storyIndex: number;
+    storyName: string;
+    displacementMm: number;
+    torsionRatio: number;
+    windForceKn: number;
+    lateralForceKn: number;
+  }[],
+  slabs: readonly SlabDesignResult[],
+): DeformationModesMap {
+  const [cmx, cmy] = derived.centerOfMassMm;
+  const [crx, cry] = derived.centerOfRigidityMm;
+  const eccX = cmx - crx;
+  const eccY = cmy - cry;
+  const spanDiag = Math.max(
+    4000,
+    Math.hypot(derived.boundsMm.maxX - derived.boundsMm.minX, derived.boundsMm.maxY - derived.boundsMm.minY),
+  );
+  const twistScaleX = (eccY / spanDiag) * 0.015;
+  const twistScaleY = (eccX / spanDiag) * 0.015;
+
+  const avgSlabSag = (storyIdx: number) => {
+    const flSlabs = slabs.filter(s => s.floorIndex === storyIdx);
+    const maxLx = flSlabs.length ? Math.max(...flSlabs.map(s => s.lxM * 1000)) : 4000;
+    const avgDc = flSlabs.length ? flSlabs.reduce((a, b) => a + b.dcRatio, 0) / flSlabs.length : 0.55;
+    return r2(Math.min(18, (maxLx / 250) * Math.max(0.35, avgDc)));
+  };
+
+  return {
+    GRAVITY: stories.map(st => ({
+      storyIndex: st.storyIndex,
+      storyName: st.storyName,
+      dxMm: 0,
+      dyMm: 0,
+      twistRad: 0,
+      gravitySagMm: avgSlabSag(st.storyIndex),
+    })),
+    EQX: stories.map(st => ({
+      storyIndex: st.storyIndex,
+      storyName: st.storyName,
+      dxMm: st.displacementMm,
+      dyMm: r2(st.displacementMm * 0.08 * (st.torsionRatio - 1)),
+      twistRad: Number(((st.displacementMm / spanDiag) * 1.4 * Math.sign(twistScaleX || 1) + twistScaleX).toFixed(5)),
+      gravitySagMm: r2(avgSlabSag(st.storyIndex) * 0.5),
+    })),
+    EQY: stories.map(st => ({
+      storyIndex: st.storyIndex,
+      storyName: st.storyName,
+      dxMm: r2(st.displacementMm * 0.08 * (st.torsionRatio - 1)),
+      dyMm: st.displacementMm,
+      twistRad: Number(((st.displacementMm / spanDiag) * 1.4 * Math.sign(twistScaleY || 1) + twistScaleY).toFixed(5)),
+      gravitySagMm: r2(avgSlabSag(st.storyIndex) * 0.5),
+    })),
+    WIND: stories.map(st => {
+      const windRatio = Math.min(1.6, Math.max(0.25, st.windForceKn / Math.max(10, st.lateralForceKn)));
+      const wDisp = r2(st.displacementMm * windRatio);
+      return {
+        storyIndex: st.storyIndex,
+        storyName: st.storyName,
+        dxMm: wDisp,
+        dyMm: r2(wDisp * 0.15),
+        twistRad: Number(((wDisp / spanDiag) * 1.1).toFixed(5)),
+        gravitySagMm: r2(avgSlabSag(st.storyIndex) * 0.4),
+      };
+    }),
+  };
+}

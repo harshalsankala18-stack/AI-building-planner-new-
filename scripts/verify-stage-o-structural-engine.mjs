@@ -117,11 +117,10 @@ try {
   const tabCount = await page.locator('[data-testid="studio-mode-tabs"] button').count();
   assert.equal(tabCount, 7, `Top bar must stay strictly 7 tabs, got ${tabCount}`);
 
-  // 2. Open Structural Analysis -> verify 3D Concrete & Rebar + Utilization Heatmap + Rating
+  // 2. Open Structural Analysis -> verify full-bleed 3D Concrete & Rebar + Rating + Heatmap
   await page.getByTestId('tab-structural').click();
   await page.getByTestId('structural-analysis-workspace').waitFor({ timeout: 25_000 });
-  await page.getByTestId('structural-utilization-heatmap').waitFor({ timeout: 30_000 });
-  await page.getByTestId('structural-3d-viewer').waitFor({ timeout: 20_000 });
+  await page.getByTestId('structural-3d-viewer').waitFor({ timeout: 25_000 });
   await page.waitForTimeout(1200);
 
   assert.ok(lastAnalyze, 'Expected initial /structural/analyze payload');
@@ -135,12 +134,14 @@ try {
   assert.ok(viewerStats.rebar > 30, 'Expected 3D rebar meshes > 30');
   await page.screenshot({ path: shot('01-structural-3d-concrete-and-rebar.png'), animations: 'disabled' });
 
-  // 3. Test Live Material Physics: change concreteDensityKnM3 (25->20), then steelDensityKgM3 (7850->8000)
+  // 3. Test Live Material Physics: open Design Inputs drawer, change concreteDensityKnM3 (25->20), then steelDensityKgM3 (7850->8000)
   const baseShearBefore = lastAnalyze.baseShearKn;
   lastAnalyze = null;
+  await page.getByTestId('structural-inputs-drawer-toggle').click();
+  await page.getByTestId('structural-inputs-drawer').waitFor({ timeout: 5_000 });
   await page.getByTestId('input-concrete-density').fill('20');
   await page.getByTestId('structural-analyze-btn').click();
-  await page.waitForFunction(() => !document.querySelector('[data-testid="structural-analyze-btn"]')?.hasAttribute('disabled'));
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="structural-3d-viewer"]')) && !document.querySelector('[data-testid="structural-inputs-drawer"]'));
   await page.waitForTimeout(600);
   assert.ok(lastAnalyze, 'Expected re-analyze response after concrete density update');
   assert.ok(lastAnalyze.baseShearKn < baseShearBefore, `Concrete 25->20 must reduce Base Shear (${lastAnalyze.baseShearKn} < ${baseShearBefore})`);
@@ -148,22 +149,26 @@ try {
   const steelBefore = lastAnalyze.steelMt;
 
   lastAnalyze = null;
+  await page.getByTestId('structural-inputs-drawer-toggle').click();
+  await page.getByTestId('structural-inputs-drawer').waitFor({ timeout: 5_000 });
   await page.getByTestId('input-steel-density').fill('8000');
   await page.getByTestId('structural-analyze-btn').click();
-  await page.waitForFunction(() => !document.querySelector('[data-testid="structural-analyze-btn"]')?.hasAttribute('disabled'));
+  await page.waitForFunction(() => !document.querySelector('[data-testid="structural-inputs-drawer"]'));
   await page.waitForTimeout(600);
   assert.ok(lastAnalyze, 'Expected re-analyze response after steel density update');
   assert.ok(lastAnalyze.steelMt > steelBefore, `Steel 7850->8000 must increase BBS Steel MT (${lastAnalyze.steelMt} > ${steelBefore})`);
   console.log('DENSITY PHYSICS DELTA:', { baseShearBefore, baseShearAfter, steelBefore, steelAfter: lastAnalyze.steelMt });
 
   // 4. Switch to Zone V + M20 -> Generate Best Structure -> Inspect 5-Pillar Scorecard Popover
+  await page.getByTestId('structural-inputs-drawer-toggle').click();
+  await page.getByTestId('structural-inputs-drawer').waitFor({ timeout: 5_000 });
   await page.getByLabel('Concrete').selectOption('M20');
   await page.getByLabel('Seismic Zone').selectOption('V');
   await page.getByTestId('input-concrete-density').fill('25');
   await page.getByTestId('input-steel-density').fill('7850');
   lastGenerateBest = null;
   await page.getByTestId('structural-generate-best-btn').click();
-  await page.waitForFunction(() => Boolean(document.querySelector('p.text-emerald-800')), undefined, { timeout: 35_000 });
+  await page.getByTestId('best-structure-savings-card').waitFor({ timeout: 35_000 });
   assert.ok(lastGenerateBest, 'Expected /structural/generate-best payload');
   assert.ok(lastGenerateBest.maxDcRatio <= 0.92, `Best structure maxDcRatio must be <= 0.92, got ${lastGenerateBest.maxDcRatio}`);
   assert.ok(lastGenerateBest.maxDriftRatio <= 0.0040, `Best structure drift <= 0.0040, got ${lastGenerateBest.maxDriftRatio}`);

@@ -27,8 +27,33 @@ export interface BuildingToFrameOptions {
   readonly responseReductionFactor?: number;
   readonly basicWindSpeedMs?: number;
   readonly sbcKnM2?: number;
+  readonly concreteRatePerM3?: number;
+  readonly steelRatePerMt?: number;
+  readonly shutteringRatePerM2?: number;
+  readonly currency?: 'INR' | 'USD';
   readonly upsizedMembers?: Readonly<Record<string, { readonly widthMm: number; readonly depthMm: number }>>;
   readonly shearWallThicknessOverrideMm?: Readonly<Record<string, number>>;
+}
+
+export interface FrameSlabPanelMeta {
+  readonly id: string;
+  readonly tag: string;
+  readonly floorIndex: number;
+  readonly floorName: string;
+  readonly levelElevationMm: number;
+  readonly xMinMm: number;
+  readonly xMaxMm: number;
+  readonly yMinMm: number;
+  readonly yMaxMm: number;
+  readonly lxM: number;
+  readonly lyM: number;
+  readonly thicknessMm: number;
+  readonly areaM2: number;
+  readonly selfWeightKnM2: number;
+  readonly floorFinishKnM2: number;
+  readonly liveLoadKnM2: number;
+  readonly factoredUdlKnM2: number;
+  readonly supportingColumnIds: readonly string[];
 }
 
 export interface FrameColumnMeta {
@@ -130,6 +155,10 @@ export interface DerivedBuildingFrame {
   readonly floorFinishKnM2: number;
   readonly basicWindSpeedMs: number;
   readonly sbcKnM2: number;
+  readonly concreteRatePerM3: number;
+  readonly steelRatePerMt: number;
+  readonly shutteringRatePerM2: number;
+  readonly currency: 'INR' | 'USD';
   readonly seismicCoeffAh: number;
   readonly saOverG: number;
   readonly baseShearKn: number;
@@ -142,10 +171,13 @@ export interface DerivedBuildingFrame {
   readonly buildingShape: string;
   readonly reEntrantRatioX: number;
   readonly reEntrantRatioY: number;
+  readonly centerOfMassMm: readonly [number, number];
+  readonly centerOfRigidityMm: readonly [number, number];
   readonly boundsMm: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
   readonly levels: readonly FrameLevelMeta[];
   readonly columns: readonly FrameColumnMeta[];
   readonly beams: readonly FrameBeamMeta[];
+  readonly slabs: readonly FrameSlabPanelMeta[];
   readonly shearWalls: readonly FrameShearWallMeta[];
   readonly baseColumnNodes: readonly { readonly columnTag: string; readonly baseNodeId: string; readonly widthMm: number; readonly depthMm: number; readonly xMm: number; readonly yMm: number }[];
 }
@@ -764,6 +796,10 @@ export function buildingToFrame(
   const floorFinishKnM2 = clampNum(options.floorFinishKnM2, 1.5, 0.5, 2.5);
   const basicWindSpeedMs = clampNum(options.basicWindSpeedMs, 39, 33, 55);
   const sbcKnM2 = clampNum(options.sbcKnM2, 200, 80, 500);
+  const currency: 'INR' | 'USD' = options.currency === 'USD' ? 'USD' : 'INR';
+  const concreteRatePerM3 = clampNum(options.concreteRatePerM3, currency === 'USD' ? 85 : 6500, 50, 25000);
+  const steelRatePerMt = clampNum(options.steelRatePerMt, currency === 'USD' ? 900 : 68000, 400, 200000);
+  const shutteringRatePerM2 = clampNum(options.shutteringRatePerM2, currency === 'USD' ? 14 : 480, 5, 5000);
 
   const fckMpa = CONCRETE_FCK[concreteGrade];
   const fyMpa = STEEL_FY[steelGrade];
@@ -841,6 +877,7 @@ export function buildingToFrame(
   const elements: FrameElement[] = [];
   const columnMetas: FrameColumnMeta[] = [];
   const beamMetas: FrameBeamMeta[] = [];
+  const slabMetas: FrameSlabPanelMeta[] = [];
   const shearWalls: FrameShearWallMeta[] = [];
 
   // Nodal load accumulators per level/col
@@ -1082,6 +1119,86 @@ export function buildingToFrame(
       });
     }
 
+    // Synthesize explicit Slab Panels (bounded by structural column X/Y grid lines)
+    const bayXAxes = consolidateStructuralAxes(cols.map(c => c.x), 1200);
+    const bayYAxes = consolidateStructuralAxes(cols.map(c => c.y), 1200);
+    const polyPts = floor.boundary?.points?.length ? floor.boundary.points : firstBoundary;
+    let panelIdx = 0;
+    const fName = floor.name || `Level ${l}`;
+    for (let ix = 0; ix < bayXAxes.length - 1; ix++) {
+      const x1 = bayXAxes[ix]!;
+      const x2 = bayXAxes[ix + 1]!;
+      if (x2 - x1 < 900) continue;
+      for (let iy = 0; iy < bayYAxes.length - 1; iy++) {
+        const y1 = bayYAxes[iy]!;
+        const y2 = bayYAxes[iy + 1]!;
+        if (y2 - y1 < 900) continue;
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
+        if (polyPts.length >= 6 && !pointInPolygon(midX, midY, polyPts)) continue;
+        panelIdx++;
+        const wM = (x2 - x1) / 1000;
+        const dM = (y2 - y1) / 1000;
+        const lxM = Math.round(Math.min(wM, dM) * 100) / 100;
+        const lyM = Math.round(Math.max(wM, dM) * 100) / 100;
+        const areaM2 = Math.round(wM * dM * 100) / 100;
+        const factoredUdlKnM2 = Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100;
+        const supportingColumnIds = cols
+          .map((c, cIdx) => ({ c, cId: `C${cIdx + 1}_L${l}` }))
+          .filter(item =>
+            item.c.x >= x1 - 400 && item.c.x <= x2 + 400 &&
+            item.c.y >= y1 - 400 && item.c.y <= y2 + 400,
+          )
+          .slice(0, 4)
+          .map(item => item.cId);
+
+        slabMetas.push({
+          id: `S${panelIdx}_L${l}`,
+          tag: `S${panelIdx}`,
+          floorIndex: s,
+          floorName: fName,
+          levelElevationMm: zMm,
+          xMinMm: x1,
+          xMaxMm: x2,
+          yMinMm: y1,
+          yMaxMm: y2,
+          lxM,
+          lyM,
+          thicknessMm: slabThicknessMm,
+          areaM2,
+          selfWeightKnM2: Math.round(slabSelfKnM2 * 100) / 100,
+          floorFinishKnM2,
+          liveLoadKnM2: llIntensityKpa,
+          factoredUdlKnM2,
+          supportingColumnIds,
+        });
+      }
+    }
+    if (panelIdx === 0) {
+      const wM = Math.max(3, (boundsMm.maxX - boundsMm.minX) / 1000);
+      const dM = Math.max(3, (boundsMm.maxY - boundsMm.minY) / 1000);
+      slabMetas.push({
+        id: `S1_L${l}`,
+        tag: 'S1',
+        floorIndex: s,
+        floorName: fName,
+        levelElevationMm: zMm,
+        xMinMm: boundsMm.minX,
+        xMaxMm: boundsMm.maxX,
+        yMinMm: boundsMm.minY,
+        yMaxMm: boundsMm.maxY,
+        lxM: Math.round(Math.min(wM, dM) * 100) / 100,
+        lyM: Math.round(Math.max(wM, dM) * 100) / 100,
+        thicknessMm: slabThicknessMm,
+        areaM2: Math.round(floorAreaM2 * 100) / 100,
+        selfWeightKnM2: Math.round(slabSelfKnM2 * 100) / 100,
+        floorFinishKnM2,
+        liveLoadKnM2: llIntensityKpa,
+        factoredUdlKnM2: Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100,
+        supportingColumnIds: cols.slice(0, 4).map((_, cIdx) => `C${cIdx + 1}_L${l}`),
+      });
+    }
+
     const levelSeismicWeightKn = nodeWeightsKn.reduce((sum, w) => sum + w, 0);
     levelMetasDraft.push({
       storyIndex: s,
@@ -1250,6 +1367,41 @@ export function buildingToFrame(
   );
   const { reEntrantRatioX, reEntrantRatioY } = computeReEntrantRatios(repResFloor, boundsMm);
 
+  // Center of Mass & Center of Rigidity (for 3D torsional twist visualization)
+  const level0Cols = columnMetas.filter(c => c.floorIndex === 0);
+  const level0Sws = shearWalls.filter(w => w.floorIndex === 0);
+  const massX = level0Cols.reduce((s, c) => s + c.xMm * c.tributaryAreaM2, 0) /
+    Math.max(1, level0Cols.reduce((s, c) => s + c.tributaryAreaM2, 0));
+  const massY = level0Cols.reduce((s, c) => s + c.yMm * c.tributaryAreaM2, 0) /
+    Math.max(1, level0Cols.reduce((s, c) => s + c.tributaryAreaM2, 0));
+
+  let sumKx = 0;
+  let sumKy = 0;
+  let kxY = 0;
+  let kyX = 0;
+  for (const c of level0Cols) {
+    const kx = c.widthMm * Math.pow(c.depthMm, 3);
+    const ky = c.depthMm * Math.pow(c.widthMm, 3);
+    sumKx += kx;
+    sumKy += ky;
+    kxY += kx * c.yMm;
+    kyX += ky * c.xMm;
+  }
+  for (const w of level0Sws) {
+    const wx = (w.startMm[0] + w.endMm[0]) / 2;
+    const wy = (w.startMm[1] + w.endMm[1]) / 2;
+    const kScale = 1e6;
+    sumKx += w.stiffnessXKnMm * kScale;
+    sumKy += w.stiffnessYKnMm * kScale;
+    kxY += w.stiffnessXKnMm * kScale * wy;
+    kyX += w.stiffnessYKnMm * kScale * wx;
+  }
+  const centerOfMassMm: readonly [number, number] = [Math.round(massX), Math.round(massY)];
+  const centerOfRigidityMm: readonly [number, number] = [
+    Math.round(sumKy > 0 ? kyX / sumKy : massX),
+    Math.round(sumKx > 0 ? kxY / sumKx : massY),
+  ];
+
   return {
     frame,
     designCode,
@@ -1272,6 +1424,10 @@ export function buildingToFrame(
     floorFinishKnM2,
     basicWindSpeedMs,
     sbcKnM2,
+    concreteRatePerM3,
+    steelRatePerMt,
+    shutteringRatePerM2,
+    currency,
     seismicCoeffAh,
     saOverG,
     baseShearKn,
@@ -1284,10 +1440,13 @@ export function buildingToFrame(
     buildingShape,
     reEntrantRatioX,
     reEntrantRatioY,
+    centerOfMassMm,
+    centerOfRigidityMm,
     boundsMm,
     levels,
     columns: columnMetas,
     beams: beamMetas,
+    slabs: slabMetas,
     shearWalls,
     baseColumnNodes,
   };

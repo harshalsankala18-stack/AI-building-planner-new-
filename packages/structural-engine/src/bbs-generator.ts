@@ -144,6 +144,22 @@ export interface BbsMemberDesignInput {
     readonly yMm: number;
     readonly bearingRatio?: number;
   }[];
+  readonly slabs?: readonly {
+    readonly id: string;
+    readonly tag: string;
+    readonly panelType: 'TWO_WAY' | 'ONE_WAY';
+    readonly floorIndex: number;
+    readonly floorName: string;
+    readonly xMinMm: number;
+    readonly xMaxMm: number;
+    readonly yMinMm: number;
+    readonly yMaxMm: number;
+    readonly levelElevationMm: number;
+    readonly thicknessMm: number;
+    readonly mainBarX: string;
+    readonly dcRatio: number;
+    readonly status: 'PASS' | 'WARN' | 'FAIL';
+  }[];
   readonly concreteM3Breakdown: {
     readonly columnsConcreteM3: number;
     readonly beamsConcreteM3: number;
@@ -769,20 +785,66 @@ export function generateStructural3DModel(
     }
   }
 
-  // 5. Floor Slabs (translucent floor plates in 3D viewer)
-  derived.levels.forEach((lvl, idx) => {
-    concreteElements.push({
-      id: `SLAB_L${idx + 1}`,
-      memberType: 'SLAB',
-      storyIndex: idx,
-      storyName: lvl.storyName,
-      minMm: [derived.boundsMm.minX, derived.boundsMm.minY, lvl.levelElevationMm - lvl.slabThicknessMm],
-      maxMm: [derived.boundsMm.maxX, derived.boundsMm.maxY, lvl.levelElevationMm],
-      dcRatio: 0.55,
-      status: 'PASS',
-      summary: `Floor ${idx + 1} Slab (${lvl.slabThicknessMm}mm)`,
+  // 5. Floor Slab Panels (individual structural grid bay slabs for hover & deep inspection)
+  if (input.slabs && input.slabs.length > 0) {
+    let slabRebarCap = 0;
+    for (const s of input.slabs) {
+      concreteElements.push({
+        id: s.id,
+        memberType: 'SLAB',
+        storyIndex: s.floorIndex,
+        storyName: s.floorName,
+        minMm: [s.xMinMm, s.yMinMm, s.levelElevationMm - s.thicknessMm],
+        maxMm: [s.xMaxMm, s.yMaxMm, s.levelElevationMm],
+        dcRatio: s.dcRatio,
+        status: s.status,
+        summary: `SLAB ${s.id} · ${s.panelType === 'TWO_WAY' ? 'Two-Way' : 'One-Way'} (${s.thicknessMm}mm) ${s.mainBarX} D/C=${s.dcRatio}`,
+      });
+
+      if (slabRebarCap < 36) {
+        slabRebarCap++;
+        const zMat = s.levelElevationMm - s.thicknessMm + 25;
+        const stepX = Math.max(400, (s.xMaxMm - s.xMinMm) / 3);
+        const stepY = Math.max(400, (s.yMaxMm - s.yMinMm) / 3);
+        for (let px = s.xMinMm + 200; px <= s.xMaxMm - 150; px += stepX) {
+          rebarElements.push({
+            id: `${s.id}_RX_${Math.round(px)}`,
+            parentId: s.id,
+            memberType: 'SLAB',
+            role: 'MAT',
+            diameterMm: 10,
+            storyIndex: s.floorIndex,
+            pointsMm: [[px, s.yMinMm + 80, zMat], [px, s.yMaxMm - 80, zMat]],
+          });
+        }
+        for (let py = s.yMinMm + 200; py <= s.yMaxMm - 150; py += stepY) {
+          rebarElements.push({
+            id: `${s.id}_RY_${Math.round(py)}`,
+            parentId: s.id,
+            memberType: 'SLAB',
+            role: 'MAT',
+            diameterMm: 8,
+            storyIndex: s.floorIndex,
+            pointsMm: [[s.xMinMm + 80, py, zMat + 10], [s.xMaxMm - 80, py, zMat + 10]],
+          });
+        }
+      }
+    }
+  } else {
+    derived.levels.forEach((lvl, idx) => {
+      concreteElements.push({
+        id: `SLAB_L${idx + 1}`,
+        memberType: 'SLAB',
+        storyIndex: idx,
+        storyName: lvl.storyName,
+        minMm: [derived.boundsMm.minX, derived.boundsMm.minY, lvl.levelElevationMm - lvl.slabThicknessMm],
+        maxMm: [derived.boundsMm.maxX, derived.boundsMm.maxY, lvl.levelElevationMm],
+        dcRatio: 0.55,
+        status: 'PASS',
+        summary: `Floor ${idx + 1} Slab (${lvl.slabThicknessMm}mm)`,
+      });
     });
-  });
+  }
 
   const maxZ = derived.levels[derived.levels.length - 1]?.levelElevationMm ?? 3000;
   return {
@@ -793,7 +855,7 @@ export function generateStructural3DModel(
       columnMeshCount: input.columns.length,
       beamMeshCount: input.beams.length,
       shearWallMeshCount: input.shearWalls.length,
-      slabMeshCount: derived.levels.length,
+      slabMeshCount: input.slabs && input.slabs.length > 0 ? input.slabs.length : derived.levels.length,
       footingMeshCount: input.footings.length,
       rebarMeshCount: rebarElements.length,
     },

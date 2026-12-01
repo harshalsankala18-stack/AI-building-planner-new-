@@ -79,6 +79,10 @@ export interface StructuralAnalysisInput {
   readonly basicWindSpeedMs?: number;
   readonly sbcKnM2?: number;
   readonly solverBackend?: StructuralSolverBackendInput;
+  readonly concreteRatePerM3?: number;
+  readonly steelRatePerMt?: number;
+  readonly shutteringRatePerM2?: number;
+  readonly currency?: 'INR' | 'USD';
 }
 
 export interface StructuralLoadCase extends Provenance {
