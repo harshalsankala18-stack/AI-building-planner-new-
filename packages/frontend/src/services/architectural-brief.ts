@@ -15,7 +15,7 @@ export const BUILDING_SHAPE_BRIEF_LINES: Record<BuildingShape, string> = {
   cruciform_plus:
     'Massing & Shape: + Cruciform 4-wing cross floor plate with 5–6 ft inter-flat OTS ventilation gaps and 3-side open daylighting per flat.',
   h_shape:
-    'Massing & Shape: H-Shape twin residential wings joined by central bridge core with North & South landscaped courtyards for cross-ventilation.',
+    'Massing & Shape: H-Shape twin residential wings joined by central bridge core framing opposing front and rear landscaped courtyards for cross-ventilation.',
   t_shape:
     'Massing & Shape: T-Shape frontage bar joined to a central rear stem wing around a shared circulation hub.',
   u_shape:

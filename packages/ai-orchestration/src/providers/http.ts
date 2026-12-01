@@ -21,6 +21,7 @@ export interface HttpProviderOptions {
   readonly model: string;
   readonly endpoint: string;
   readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
   readonly fetchImplementation: ProviderFetch;
 }
 
@@ -129,6 +130,14 @@ export async function postJson(
 ): Promise<{ body: Record<string, unknown>; latencyMs: number }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const startedAt = Date.now();
   try {
     const response = await options.fetchImplementation(options.endpoint, {
@@ -179,6 +188,7 @@ export async function postJson(
     throw new Error('Provider request failed.');
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', onExternalAbort);
   }
 }
 

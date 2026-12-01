@@ -52,6 +52,10 @@ export interface AIRequest {
   readonly responseSchemaName?: string;
   readonly temperature?: number;
   readonly maxTokens?: number;
+  /** Optional caller total timeout budget (ms) enforced across retries and model fallbacks. */
+  readonly timeoutMs?: number;
+  /** Optional external AbortSignal to cancel in-flight HTTP calls and retry waits immediately. */
+  readonly signal?: AbortSignal;
 }
 
 /** An AI response. */

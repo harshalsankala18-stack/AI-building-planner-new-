@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -38,22 +38,32 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
   onRetry,
 }) => {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const startedAtRef = useRef<number>(0);
+
+  const hasError = Boolean(error) || progress?.status === 'FAILED';
+  const isCompleted = progress?.stage === 'COMPLETE' && progress?.status === 'COMPLETED';
+  const isTerminal = hasError || isCompleted;
 
   useEffect(() => {
     if (!isOpen) {
+      startedAtRef.current = 0;
       setElapsedMs(0);
       return;
     }
-    const startedAt = performance.now();
+    if (startedAtRef.current === 0) {
+      startedAtRef.current = performance.now();
+    }
+    if (isTerminal) {
+      setElapsedMs(Math.round(performance.now() - startedAtRef.current));
+      return;
+    }
     const timer = setInterval(() => {
-      setElapsedMs(Math.round(performance.now() - startedAt));
+      setElapsedMs(Math.round(performance.now() - startedAtRef.current));
     }, 100);
     return () => clearInterval(timer);
-  }, [isOpen]);
+  }, [isOpen, isTerminal]);
 
   if (!isOpen) return null;
-
-  const hasError = Boolean(error) || progress?.status === 'FAILED';
   const simulatedIdx = Math.min(ORDERED_STAGES.length - 2, Math.floor(elapsedMs / 550));
   const currentStage = progress?.stage ?? ORDERED_STAGES[simulatedIdx] ?? 'PLOT_BOUNDARY_SOLVE';
   const currentStageIdx = ORDERED_STAGES.indexOf(currentStage);
@@ -76,7 +86,7 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
   const totalElapsedSec = ((progress?.currentStageDurationMs ? Math.max(elapsedMs, progress.currentStageDurationMs) : elapsedMs) / 1000).toFixed(1);
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-argon-text/40 backdrop-blur-sm animate-fadeIn">
+    <div data-testid="generation-progress-modal" className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-argon-text/40 backdrop-blur-sm animate-fadeIn">
       <div className="w-full max-w-2xl bg-argon-card border border-argon-border rounded-2xl shadow-xl overflow-hidden text-argon-text flex flex-col">
         {/* Header Bar */}
         <div className="flex items-center justify-between px-6 py-4.5 border-b border-argon-border bg-argon-surface/90">
@@ -96,7 +106,7 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-argon-card border border-argon-border text-xs font-mono text-argon-text shadow-2xs">
               <Clock className="w-3.5 h-3.5 text-argon-btn" />
-              <span>{totalElapsedSec}s</span>
+              <span data-testid="generation-modal-elapsed">{totalElapsedSec}s</span>
             </div>
             {onCancel && (
               <button

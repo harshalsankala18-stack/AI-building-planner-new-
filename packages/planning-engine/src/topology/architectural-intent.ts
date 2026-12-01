@@ -22,7 +22,7 @@
  * This module makes no claim of statutory compliance.
  */
 
-import type { ApartmentBhkType, BuildingMassingShape } from '@ai-floor-planner/core';
+import type { ApartmentBhkType, BuildingMassingShape, BuildingShape } from '@ai-floor-planner/core';
 
 /** Where the user wants vertical circulation to sit. */
 export type CorePreference =
@@ -109,6 +109,8 @@ export interface ArchitecturalProgram {
   /** Stable digest of the interpreted intent; drives deterministic seeding. */
   readonly intentDigest: string;
   readonly sourcePrompt: string;
+  /** Non-blocking notices appended when shape-first precedence overrides ambiguous text. */
+  readonly advisoryNotices?: readonly string[];
 }
 
 export class IntentConflictError extends Error {
@@ -169,6 +171,90 @@ export interface InterpretIntentInput {
   readonly unitTypes: readonly ApartmentBhkType[];
   /** Road-facing side, used only to resolve "road-facing" style phrasing. */
   readonly roadSide?: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST';
+  /** Explicit architectural footprint shape; authoritative for core placement. */
+  readonly buildingShape?: BuildingShape;
+  /** Explicit massing shape; authoritative when provided alongside a prompt. */
+  readonly buildingMassingShape?: BuildingMassingShape;
+}
+
+const CORE_NOUN_RE = /\b(lifts?|elevators?|stairs?|staircases?|cores?|vertical\s+circulation|lift\s+bank|stair\/lift\s+lobby|lift\/stair\s+lobby|circulation\s+hub)\b/;
+
+/** Strip compass modifiers attached to non-core features so they never hijack core placement. */
+function stripNonCoreDirections(clause: string): string {
+  const dirGroup = '(?:east|west|north|south)(?:ern)?(?:\\s*(?:&|/|and|to|-)\\s*(?:east|west|north|south)(?:ern)?)*';
+  const nonCoreNoun = '(?:facing|frontage|roads?|plots?|entries?|entrances?|foyers?|courtyards?|courts?|gardens?|landscaped\\s+courtyards?|ots(?:\\s+(?:gaps?|shafts?|corridors?|voids?|courts?|ventilation))?|open[\\s-]to[\\s-]sky|shafts?|ducts?|ventilations?|airflows?|breezes?|balcon(?:y|ies)|verandahs?|sit[\\s-]?outs?|kitchens?|bedrooms?|livings?(?:\\s+rooms?|\\s+spaces?)?|dinings?|wings?|arms?|stems?|bars?|setbacks?|vastu|zones?|units?|flats?|facades?|walls?)';
+  return clause
+    // e.g. "north & south landscaped courtyards", "east-facing living balconies", "north-south ots wind corridor"
+    .replace(new RegExp(`\\b${dirGroup}(?:\\s*[-/]\\s*facing|\\s+facing)?(?:\\s+\\w+){0,2}\\s+${nonCoreNoun}\\b`, 'gi'), ' ')
+    // e.g. "courtyards on the north and south", "kitchen at southeast", "frontage facing north"
+    .replace(new RegExp(`\\b${nonCoreNoun}\\s+(?:on|at|to|in|of|along|toward|towards|facing|oriented\\s+to)\\s+(?:the\\s+)?${dirGroup}(?:\\s+side|\\s+edge)?\\b`, 'gi'), ' ')
+    // strip standalone vastu quadrant tags like southeast / southwest / northeast / northwest
+    .replace(/\b(?:north[\s-]?(?:east|west)|south[\s-]?(?:east|west)|[ns][ew])\b/gi, ' ');
+}
+
+function extractBoundCoreDirections(clause: string): { dirs: CorePreference[]; central: boolean; split: boolean } {
+  const cleaned = stripNonCoreDirections(clause);
+  const dirs: CorePreference[] = [];
+  const coreNounSrc = '(?:elevator\\s+core|lift\\s+core|staircase\\s+core|stair\\s+core|vertical\\s+core|vertical\\s+circulation|bridge\\s+core|lift\\s+bank|stair\\/lift\\s+lobby|lift\\/stair\\s+lobby|lift\\s+lobby|lifts?|elevators?|staircases?|stairs?|cores?)';
+  const mapDir = (token: string): CorePreference | undefined => {
+    if (/^east/i.test(token)) return 'EAST';
+    if (/^west/i.test(token)) return 'WEST';
+    if (/^north/i.test(token)) return 'NORTH';
+    if (/^south/i.test(token)) return 'SOUTH';
+    return undefined;
+  };
+  // Pattern A: "<dir> [side/edge/facing/...] <coreNoun>" e.g. "east-side stair core", "west lift bank"
+  const preRe = new RegExp(`\\b(east(?:ern)?|west(?:ern)?|north(?:ern)?|south(?:ern)?)(?:\\s*[-]\\s*side|\\s+side|\\s+edge)?\\s+(?:[a-z]+\\s+){0,2}${coreNounSrc}\\b`, 'gi');
+  // Pattern B: "<coreNoun> [is/sits/located/positioned] on/at/to/toward/along [the] <dir> [side/edge]"
+  const postRe = new RegExp(`\\b${coreNounSrc}\\b(?:\\s+(?:is|are|sits?|placed?|located?|positioned?|put|kept?|moved?|shifted?))?\\s*(?:on|at|to|along|toward|towards|near)\\s+(?:the\\s+)?(east(?:ern)?|west(?:ern)?|north(?:ern)?|south(?:ern)?)(?:\\s*[-]\\s*(?:side|edge)|\\s+(?:side|edge|wing|end))?\\b`, 'gi');
+  for (const m of cleaned.matchAll(preRe)) {
+    const d = mapDir(m[1]!);
+    if (d && !dirs.includes(d)) dirs.push(d);
+  }
+  for (const m of cleaned.matchAll(postRe)) {
+    const d = mapDir(m[1]!);
+    if (d && !dirs.includes(d)) dirs.push(d);
+  }
+  const central = has(cleaned, /\b(central|centre|center|middle|core\s+in\s+the\s+middle|central\s+hub|shared\s+(?:central\s+)?(?:lift|stair|core|hub))\b/);
+  const split = has(cleaned, /\b(split\s+cores?|separate(?:d)?\s+cores?|two\s+cores?)\b/);
+  return { dirs, central, split };
+}
+
+function authoritativeCoreForShape(
+  shape?: BuildingShape,
+  massing?: BuildingMassingShape,
+): {
+  hasAuthoritativeShape: boolean;
+  allowExplicitSingleDirection: boolean;
+  corePreference: CorePreference;
+  mandatoryCore?: CorePreference;
+} {
+  const effectiveMassing = massing ?? (
+    shape === 'h_shape' ? 'H_SHAPE_WING'
+    : shape === 't_shape' ? 'T_SHAPE_WING'
+    : shape === 'u_shape' ? 'U_SHAPE_COURTYARD'
+    : shape === 'l_shape' ? 'L_SHAPE_CORNER'
+    : shape === 'cruciform_plus' ? 'CRUCIFORM_PLUS'
+    : shape === 'curved_arc' ? 'CURVED_ARC'
+    : shape === 'rectangular' ? 'COMPACT_DOUBLE_LOADED'
+    : undefined
+  );
+  if (!effectiveMassing) {
+    return { hasAuthoritativeShape: false, allowExplicitSingleDirection: true, corePreference: 'UNSPECIFIED' };
+  }
+  if (effectiveMassing === 'COMPACT_DOUBLE_LOADED') {
+    // Rectangular floor plates natively support explicit single-direction cores (east/west/north/south/central/split),
+    // while still resolving conflicting or ambiguous compass noise gracefully to CENTRAL.
+    return { hasAuthoritativeShape: true, allowExplicitSingleDirection: true, corePreference: 'CENTRAL', mandatoryCore: 'CENTRAL' };
+  }
+  if (effectiveMassing === 'L_SHAPE_CORNER') {
+    // L-shape anchors vertical core at wing junction rather than geometric centroid
+    return { hasAuthoritativeShape: true, allowExplicitSingleDirection: false, corePreference: 'UNSPECIFIED', mandatoryCore: undefined };
+  }
+  if (effectiveMassing === 'T_SHAPE_WING') {
+    return { hasAuthoritativeShape: true, allowExplicitSingleDirection: false, corePreference: 'CENTRAL', mandatoryCore: undefined };
+  }
+  return { hasAuthoritativeShape: true, allowExplicitSingleDirection: false, corePreference: 'CENTRAL', mandatoryCore: 'CENTRAL' };
 }
 
 /**
@@ -248,42 +334,42 @@ export function interpretArchitecturalIntent(input: InterpretIntentInput): Archi
     }
   }
 
+  const advisoryNotices: string[] = [];
+  const authoritative = authoritativeCoreForShape(input.buildingShape, input.buildingMassingShape);
+
   for (const clause of clauses) {
     // ── Vertical circulation placement ────────────────────────────────────
-    const mentionsCore = has(clause, /\b(lifts?|elevators?|stairs?|staircases?|cores?|vertical\s+circulation|lift\s+bank)\b/);
+    const mentionsCore = has(clause, CORE_NOUN_RE);
     if (mentionsCore) {
-      const dirs: Array<[RegExp, CorePreference]> = [
-        [/\beast(?:ern)?\b/, 'EAST'],
-        [/\bwest(?:ern)?\b/, 'WEST'],
-        [/\bnorth(?:ern)?\b/, 'NORTH'],
-        [/\bsouth(?:ern)?\b/, 'SOUTH'],
-      ];
-      const matchedDirs = dirs.filter(([re]) => has(clause, re));
-      const central = has(clause, /\b(central|centre|center|middle|core\s+in\s+the\s+middle)\b/);
-      const split = has(clause, /\b(split|separate(?:d)?\s+cores?|two\s+cores?|distributed)\b/);
+      const { dirs: matchedDirs, central, split } = extractBoundCoreDirections(clause);
 
       // Strip explicit non-core negations (e.g. "NO OTS", "no balconies") so an
       // unpunctuated clause like "NO OTS CENTER BUILDING central lift" does not
       // misinterpret "NO" as negating the lift/core placement.
-      const clauseWithoutNonCoreNegation = clause.replace(
+      const clauseWithoutNonCoreNegation = stripNonCoreDirections(clause).replace(
         /\b(?:no|not|avoid|don't|do\s+not|never|without|omit|exclude|zero)\s+(?:any\s+)?(?:ots|open[\s-]to[\s-]sky(?:\s+courtyard)?|courtyards?|atriums?|light\s+wells?|air\s+wells?|balcon(?:y|ies)|utility(?:\s+balcon(?:y|ies))?)\b/g,
         '',
       );
       if ((matchedDirs.length > 0 || central || split) && has(clauseWithoutNonCoreNegation, NEGATED)) {
-        throw new IntentConflictError(
-          'AMBIGUOUS_CORE_PLACEMENT',
-          'state the desired core placement directly; a negated placement is not silently inverted',
-        );
-      }
-      for (const [, dir] of matchedDirs) record(core, dir, clause);
-      if (central) record(core, 'CENTRAL', clause);
-      if (split) record(core, 'SPLIT', clause);
-      // "Place the core ..." / "provide a central lift core" / "central lift" reads as an instruction.
-      if (
-        has(clause, /\b(place|position|put|locate|keep|move|shift|provide|with|have|having|include|feature)\b/) ||
-        ((matchedDirs.length > 0 || central || split) && !has(clause, /\b(prefer\w*|ideal\w*|optional\w*)\b/))
-      ) {
-        coreIsRequired = true;
+        if (authoritative.hasAuthoritativeShape) {
+          advisoryNotices.push('Ambiguous negated core clause resolved to native shape structural core.');
+        } else {
+          throw new IntentConflictError(
+            'AMBIGUOUS_CORE_PLACEMENT',
+            'state the desired core placement directly; a negated placement is not silently inverted',
+          );
+        }
+      } else {
+        for (const dir of matchedDirs) record(core, dir, clause);
+        if (central) record(core, 'CENTRAL', clause);
+        if (split) record(core, 'SPLIT', clause);
+        // "Place the core ..." / "provide a central lift core" / "central lift" reads as an instruction.
+        if (
+          has(clause, /\b(place|position|put|locate|keep|move|shift|provide|with|have|having|include|feature)\b/) ||
+          ((matchedDirs.length > 0 || central || split) && !has(clause, /\b(prefer\w*|ideal\w*|optional\w*)\b/))
+        ) {
+          coreIsRequired = true;
+        }
       }
       if (has(clause, /\b(?:one|1|single|central)\s+lift\b/) && !has(clause, /\blift\s+(?:core|bank|shafts)\b/) && !has(clause, /\blifts\b/)) {
         singleLift = true;
@@ -360,24 +446,59 @@ export function interpretArchitecturalIntent(input: InterpretIntentInput): Archi
     if (has(clause, /\b(living[\s-]first|entrance.*living|living.*entrance|enter.*living)\b/)) livingFirst = true;
 
     // ── Living room orientation ──────────────────────────────────────────
-    if (has(clause, /\b(living|livings?\s+spaces?|living\s+rooms?)\b/)) {
+    const livingClause = stripNonCoreDirections(clause).replace(/\bliving\s+balcon(?:y|ies)\b/gi, ' ');
+    if (has(livingClause, /\b(living|livings?\s+spaces?|living\s+rooms?)\b/)) {
       const dirs: Array<[RegExp, 'EAST' | 'WEST' | 'NORTH' | 'SOUTH']> = [
         [/\beast(?:ern)?[\s-]*(?:facing)?\b/, 'EAST'],
         [/\bwest(?:ern)?[\s-]*(?:facing)?\b/, 'WEST'],
         [/\bnorth(?:ern)?[\s-]*(?:facing)?\b/, 'NORTH'],
         [/\bsouth(?:ern)?[\s-]*(?:facing)?\b/, 'SOUTH'],
       ];
-      for (const [re, dir] of dirs) if (has(clause, re)) record(livingFacing, dir, clause);
+      for (const [re, dir] of dirs) if (has(livingClause, re)) record(livingFacing, dir, clause);
     }
   }
 
-  const corePick = sole(core, 'CONFLICTING_CORE_PLACEMENT', 'core placement');
-  const ventPick = sole(vent, 'CONFLICTING_VENTILATION_STRATEGY', 'ventilation strategy');
-  const kitchenSizePick = sole(kitchenSize, 'CONFLICTING_KITCHEN_PREFERENCE', 'kitchen size');
-  const kitchenStylePick = sole(kitchenStyle, 'CONFLICTING_KITCHEN_PREFERENCE', 'kitchen style');
-  const sitoutPick = sole(sitout, 'CONFLICTING_SITOUT_PREFERENCE', 'sit-out size');
-  const compactnessPick = sole(compactness, 'CONFLICTING_CORE_PREFERENCE', 'core compactness');
-  const livingFacingPick = sole(livingFacing, 'CONFLICTING_LIVING_ORIENTATION', 'living orientation');
+  const pickOrAdvise = <T>(acc: Accumulator<T>, code: string, label: string): T | undefined => {
+    if (acc.values.size > 1) {
+      if (authoritative.hasAuthoritativeShape) {
+        const values = [...acc.values];
+        advisoryNotices.push(`Ambiguous ${label} (${values.join(' vs ')}) resolved cleanly for ${input.buildingShape ?? input.buildingMassingShape}.`);
+        return values[0];
+      }
+      return sole(acc, code, label);
+    }
+    return acc.values.values().next().value;
+  };
+
+  let corePick: CorePreference | undefined;
+  if (authoritative.hasAuthoritativeShape) {
+    if (core.values.size === 1 && authoritative.allowExplicitSingleDirection) {
+      corePick = core.values.values().next().value;
+    } else {
+      if (core.values.size > 1) {
+        advisoryNotices.push(
+          `Conflicting directional core text (${[...core.values].join(' vs ')}) was overridden in favor of ${input.buildingShape ?? input.buildingMassingShape} native core geometry.`,
+        );
+      } else if (core.values.size === 1) {
+        const textCore = core.values.values().next().value;
+        if (textCore && authoritative.mandatoryCore && textCore !== authoritative.mandatoryCore) {
+          advisoryNotices.push(
+            `Directional core preference (${textCore}) deferred to ${input.buildingShape ?? input.buildingMassingShape} native ${authoritative.mandatoryCore} core.`,
+          );
+        }
+      }
+      corePick = authoritative.mandatoryCore ?? authoritative.corePreference;
+      coreIsRequired = Boolean(authoritative.mandatoryCore);
+    }
+  } else {
+    corePick = sole(core, 'CONFLICTING_CORE_PLACEMENT', 'core placement');
+  }
+  const ventPick = pickOrAdvise(vent, 'CONFLICTING_VENTILATION_STRATEGY', 'ventilation strategy');
+  const kitchenSizePick = pickOrAdvise(kitchenSize, 'CONFLICTING_KITCHEN_PREFERENCE', 'kitchen size');
+  const kitchenStylePick = pickOrAdvise(kitchenStyle, 'CONFLICTING_KITCHEN_PREFERENCE', 'kitchen style');
+  const sitoutPick = pickOrAdvise(sitout, 'CONFLICTING_SITOUT_PREFERENCE', 'sit-out size');
+  const compactnessPick = pickOrAdvise(compactness, 'CONFLICTING_CORE_PREFERENCE', 'core compactness');
+  const livingFacingPick = pickOrAdvise(livingFacing, 'CONFLICTING_LIVING_ORIENTATION', 'living orientation');
 
   // A single brief may legitimately mention several priorities; the strongest
   // explicit one wins in a fixed order rather than by accident of clause order.
@@ -483,6 +604,7 @@ export function interpretArchitecturalIntent(input: InterpretIntentInput): Archi
     clauses: found,
     intentDigest: (digest >>> 0).toString(16).padStart(8, '0'),
     sourcePrompt: prompt,
+    ...(advisoryNotices.length > 0 ? { advisoryNotices } : {}),
   };
 }
 

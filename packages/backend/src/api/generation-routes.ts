@@ -119,15 +119,18 @@ export async function handleProjectGeneration(
     seed: parsed.seed,
     rejectedTopologyHashes: parsed.rejectedTopologyHashes,
   };
+  let routeTimeoutId: ReturnType<typeof setTimeout> | undefined;
   let proposalResult = deps.gemini
     ? await Promise.race([
         generateArchitecturalProposal(deps.gemini, proposalParams),
-        new Promise<Awaited<ReturnType<typeof generateArchitecturalProposal>>>((resolve) =>
-          setTimeout(() => {
+        new Promise<Awaited<ReturnType<typeof generateArchitecturalProposal>>>((resolve) => {
+          routeTimeoutId = setTimeout(() => {
             void generateArchitecturalProposal(null, proposalParams).then(resolve);
-          }, 8_000),
-        ),
-      ])
+          }, 8_000);
+        }),
+      ]).finally(() => {
+        if (routeTimeoutId) clearTimeout(routeTimeoutId);
+      })
     : await generateArchitecturalProposal(null, proposalParams);
 
   try {

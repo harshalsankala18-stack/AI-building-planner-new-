@@ -23,7 +23,7 @@
  * an alternative, and never presents a mirror image as a second design.
  */
 
-import type { ApartmentBhkType, DynamicApartmentManifest } from '@ai-floor-planner/core';
+import type { ApartmentBhkType, BuildingShape, DynamicApartmentManifest } from '@ai-floor-planner/core';
 import type { ExtractedRoom } from '../interpretation/extraction';
 import type { ApartmentPlanStructure } from '../interpretation/apartment-plan';
 import { fnv1a, mulberry32, type Box2D } from './rect-frame';
@@ -95,6 +95,8 @@ export interface GenerateConceptsInput {
   readonly timeBudgetMs?: number;
   /** Optional room-slicing archetype to differentiate variants across seeds. */
   readonly preferredArchetype?: RoomSlicingArchetypeId;
+  /** Optional explicit UI/API shape; takes precedence over free-form core text. */
+  readonly buildingShape?: BuildingShape;
   /** Optional macro building footprint shape to prioritize across seeds/proposals. */
   readonly preferredMassingShape?: BuildingMassingShape;
   /** Canonical topology digests or variant IDs rejected from prior generations. */
@@ -157,6 +159,8 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
     prompt: input.aiPrompt,
     flatsPerFloor: input.flatsPerFloor,
     unitTypes: input.unitTypes,
+    buildingShape: input.buildingShape,
+    buildingMassingShape: input.preferredMassingShape,
   });
 
   const validation = validateProgram(program);

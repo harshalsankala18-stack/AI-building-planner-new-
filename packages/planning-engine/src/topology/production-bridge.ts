@@ -18,7 +18,7 @@
  * shaft present on one floor but not another would put a slab through a duct.
  */
 
-import type { ApartmentBhkType, BuildingMassingShape } from '@ai-floor-planner/core';
+import type { ApartmentBhkType, BuildingMassingShape, BuildingShape } from '@ai-floor-planner/core';
 import type {
   Box2D as SnapperBox,
   MacroPartition,
@@ -98,6 +98,7 @@ export interface SelectTopologyInput {
   readonly seed?: number;
   readonly conceptLimit?: number;
   readonly preferredArchetype?: RoomSlicingArchetypeId;
+  readonly buildingShape?: BuildingShape;
   readonly preferredMassingShape?: BuildingMassingShape;
   readonly rejectedTopologyHashes?: readonly string[];
 }
@@ -132,6 +133,7 @@ export function selectProductionTopology(input: SelectTopologyInput): SelectedTo
     seed: input.seed,
     conceptLimit: input.conceptLimit ?? 3,
     preferredArchetype: input.preferredArchetype,
+    buildingShape: input.buildingShape,
     preferredMassingShape: input.preferredMassingShape,
     rejectedTopologyHashes: input.rejectedTopologyHashes,
   });

@@ -175,12 +175,18 @@ export class GeminiProvider extends BaseAIProvider {
   }
 
   async complete(request: AIRequest): Promise<AIResponse> {
+    if (request.signal?.aborted) {
+      throw new Error('Provider request aborted.');
+    }
     const releaseConcurrency = await geminiLimiter.acquire();
     try {
+      if (request.signal?.aborted) {
+        throw new Error('Provider request aborted.');
+      }
       if (this.minRequestIntervalMs > 0) {
         const elapsed = Date.now() - this.lastRequestAtMs;
         if (elapsed < this.minRequestIntervalMs) {
-          await this.sleepFn(this.minRequestIntervalMs - elapsed);
+          await this.sleepAbortable(this.minRequestIntervalMs - elapsed, request.signal);
         }
       }
       this.lastRequestAtMs = Date.now();
@@ -188,6 +194,22 @@ export class GeminiProvider extends BaseAIProvider {
     } finally {
       releaseConcurrency();
     }
+  }
+
+  private async sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0) return;
+    if (signal?.aborted) throw new Error('Provider request aborted.');
+    if (!signal) {
+      await this.sleepFn(ms);
+      return;
+    }
+    await Promise.race([
+      this.sleepFn(ms),
+      new Promise<never>((_, reject) => {
+        const onAbort = () => reject(new Error('Provider request aborted.'));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
   }
 
   private async executeComplete(request: AIRequest): Promise<AIResponse> {
@@ -211,35 +233,54 @@ export class GeminiProvider extends BaseAIProvider {
 
     const primaryModel = this.options.model;
     const modelsToExecute: string[] = [primaryModel, ...this.options.fallbackModels];
+    const callerDeadlineAt = request.timeoutMs ? Date.now() + request.timeoutMs : undefined;
 
     let lastError: unknown;
 
     for (let mIdx = 0; mIdx < modelsToExecute.length; mIdx++) {
+      if (request.signal?.aborted) break;
+      if (callerDeadlineAt !== undefined && Date.now() >= callerDeadlineAt - 250) break;
+
       const currentModel = modelsToExecute[mIdx]!;
       const hasNextFallback = mIdx < modelsToExecute.length - 1;
       let nextDelayMs: number | undefined;
 
       for (let attempt = 0; attempt <= this.retryPolicy.maxRetries; attempt++) {
+        if (request.signal?.aborted) {
+          lastError = new Error('Provider request aborted.');
+          break;
+        }
+        if (callerDeadlineAt !== undefined && Date.now() >= callerDeadlineAt - 250) {
+          break;
+        }
         if (attempt > 0) {
           const delayMs = nextDelayMs ?? calculateDelayWithJitter(attempt, this.retryPolicy);
+          if (callerDeadlineAt !== undefined && Date.now() + delayMs >= callerDeadlineAt - 250) {
+            break;
+          }
           console.warn(
             `[GeminiProvider] Transient error on model "${currentModel}" (attempt ${attempt}/${this.retryPolicy.maxRetries}). Retrying in ${delayMs}ms...`,
           );
-          await this.sleepFn(delayMs);
+          await this.sleepAbortable(delayMs, request.signal);
           nextDelayMs = undefined;
         }
 
         try {
           const endpoint = `${this.endpointBase}/${encodeURIComponent(currentModel)}:generateContent`;
-          const perAttemptTimeout = hasNextFallback
+          const baseTimeout = hasNextFallback
             ? Math.min(this.options.timeoutMs, 12_000)
             : this.options.timeoutMs;
+          const remainingBudget = callerDeadlineAt !== undefined
+            ? Math.max(500, callerDeadlineAt - Date.now())
+            : baseTimeout;
+          const perAttemptTimeout = Math.min(baseTimeout, remainingBudget);
           const result = await postJson(
             {
               apiKey: this.options.apiKey,
               model: currentModel,
               endpoint,
               timeoutMs: perAttemptTimeout,
+              signal: request.signal,
               fetchImplementation: this.options.fetchImplementation,
             },
             { 'x-goog-api-key': this.options.apiKey },
@@ -286,12 +327,15 @@ export class GeminiProvider extends BaseAIProvider {
             throw err;
           }
 
+          const isRateLimited = status === 429;
           const isServiceUnavailable = status === 503 || (err instanceof Error && /503|UNAVAILABLE|high demand|overloaded/i.test(err.message));
-          const maxRetriesForError = (isTimeout || isSafetyOrParseError) && hasNextFallback
+          const maxRetriesForError = (isTimeout || isSafetyOrParseError || (isRateLimited && callerDeadlineAt !== undefined)) && hasNextFallback
             ? 0
-            : isServiceUnavailable && hasNextFallback
-              ? Math.min(this.retryPolicy.maxRetries, this.options.maxRetriesOn503 ?? 1)
-              : this.retryPolicy.maxRetries;
+            : isRateLimited && callerDeadlineAt !== undefined
+              ? 0
+              : isServiceUnavailable && hasNextFallback
+                ? Math.min(this.retryPolicy.maxRetries, this.options.maxRetriesOn503 ?? 1)
+                : this.retryPolicy.maxRetries;
 
           if (attempt >= maxRetriesForError) {
             console.warn(

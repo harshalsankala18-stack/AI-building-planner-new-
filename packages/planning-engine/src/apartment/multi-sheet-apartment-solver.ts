@@ -1431,7 +1431,8 @@ function applyCurvedArcPerimeter(floor: Floor, envelope: Box2D): Floor {
       if (glazedChords.has(wall.id)) continue;
       glazedChords.add(wall.id);
       facadeWalls[index] = { ...wall, hasOpening: true, roomIds: [win.roomId] };
-      const width = Math.floor(Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y)) - 160;
+      const chordLen = Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y);
+      const width = Math.max(400, snap10(chordLen - 240));
       facadeWindows.push({
         ...win, id: win.id + '-panorama', wallId: wall.id, type: WindowType.Fixed,
         position: { x: (wall.startPoint.x + wall.endPoint.x) / 2, y: (wall.startPoint.y + wall.endPoint.y) / 2 },
@@ -2265,6 +2266,8 @@ export function generateApartmentProjectSchedule(params: {
         flatsPerFloor: config.flatsPerFloor,
         unitTypes: (config.units ?? []).map(u => u.bhkType),
         aiPrompt: config.aiPrompt,
+        buildingShape: config.buildingShape,
+        buildingMassingShape: config.buildingMassingShape,
       });
     } catch {
       return undefined;
@@ -2563,6 +2566,8 @@ export function solveMultiSheetApartmentProject(
         flatsPerFloor: config.flatsPerFloor,
         unitTypes: (config.units ?? []).map(u => u.bhkType),
         aiPrompt: config.aiPrompt,
+        buildingShape: requestedBuildingShape,
+        buildingMassingShape: requestedMassingShape,
       });
     } catch {
       return undefined;
@@ -2704,15 +2709,24 @@ export function solveMultiSheetApartmentProject(
     aiPrompt: effectiveAiPrompt,
     seed: config.generationSeed,
     preferredArchetype: config.preferredArchetype as RoomSlicingArchetypeId | undefined,
+    buildingShape: requestedBuildingShape,
     preferredMassingShape: cruciformPlate
       ? 'CRUCIFORM_PLUS'
       : (requestedMassingShape ?? promptIntent?.preferences.preferredMassingShape ?? (promptIntent?.preferences.requestsDifferentShape ? effectiveMassingShape : undefined)),
     rejectedTopologyHashes: cruciformPlate ? [] : config.rejectedTopologyHashes,
   });
 
+  const safePlacement = (() => {
+    try {
+      return interpretArchitecturalPlacement(config.aiPrompt);
+    } catch {
+      return interpretArchitecturalPlacement('');
+    }
+  })();
+
   const macro = topology
     ? topology.macro
-    : partitionMacroFootprint(envelope, config.flatsPerFloor, interpretArchitecturalPlacement(config.aiPrompt));
+    : partitionMacroFootprint(envelope, config.flatsPerFloor, safePlacement);
 
   onStage?.('WALL_AND_OPENING_TOPOLOGY');
   // 3. Solve Sheet 1: SITE_PLAN
@@ -2883,6 +2897,7 @@ export function solveMultiSheetApartmentProject(
             : {}),
         buildingShape: resolvedFinalBuildingShape,
         buildingMassingShape: resolvedFinalMassing,
+        ...(promptIntent?.advisoryNotices?.length ? { advisoryNotices: promptIntent.advisoryNotices } : {}),
         ...(config.aiProposal ? { aiProposal: config.aiProposal } : {}),
         aiTelemetry: config.aiTelemetryOverride ?? {
           geminiInvoked: false,

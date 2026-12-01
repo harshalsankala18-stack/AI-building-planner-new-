@@ -29,11 +29,14 @@ export function interpretArchitecturalPlacement(prompt = ''): ArchitecturalPlace
     const trimmed = clause.trim();
     if (!trimmed) continue;
 
-    // 1. Lift placement
+    // 1. Lift placement (strip non-core directional mentions such as courtyards, roads, kitchens, balconies)
     if (/\b(lifts?|elevators?)\b/.test(trimmed)) {
-      const east = /\beast(?:ern)?\b/.test(trimmed);
-      const west = /\bwest(?:ern)?\b/.test(trimmed);
-      if ((east || west) && /\b(not|avoid|don't|do not)\b/.test(trimmed)) {
+      const coreFocused = trimmed
+        .replace(/\b(?:east|west|north|south)(?:ern)?(?:\s*(?:&|\/|and|-)\s*(?:east|west|north|south)(?:ern)?)*\s+(?:facing\s+)?(?:frontage|roads?|courtyards?|courts?|gardens?|ots|shafts?|balcon(?:y|ies)|kitchens?|bedrooms?|livings?|wings?|vastu)\b/g, ' ')
+        .replace(/\b(?:north[\s-]?(?:east|west)|south[\s-]?(?:east|west)|[ns][ew])\b/g, ' ');
+      const east = /\beast(?:ern)?\b/.test(coreFocused);
+      const west = /\bwest(?:ern)?\b/.test(coreFocused);
+      if ((east || west) && /\b(not|avoid|don't|do not)\b/.test(coreFocused)) {
         throw new Error('AMBIGUOUS_LIFT_PLACEMENT: state the desired east or west side directly; negated placement clauses are not silently interpreted');
       }
       if (east) requestedLift.add('EAST');

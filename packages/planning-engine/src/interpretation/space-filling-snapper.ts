@@ -1014,9 +1014,10 @@ export function sliceFlatRooms(params: {
   let livingZoneW: number;
   let bedZoneW: number;
   if (box.w < 6500) {
-    // For compact envelopes, ensure livingZoneW has at least 3100 mm (1600 kitchen + 1500 balcony)
-    // and bedZoneW has at least 2600 mm for side-by-side bathrooms (1300 mm each).
-    livingZoneW = snap10(Math.max(3100, Math.min(box.w - 2600, box.w * arch.compactLivingRatio)));
+    // For compact envelopes, keep >= 3000 mm bedroom zone whenever box.w >= 6100 so 3.0m clear width holds,
+    // while retaining >= 3100 mm living zone.
+    const minBedColW = box.w >= 6100 ? 3000 : 2600;
+    livingZoneW = snap10(Math.max(3100, Math.min(box.w - minBedColW, box.w * arch.compactLivingRatio)));
     bedZoneW = box.w - livingZoneW;
   } else if ((unitType === '3BHK' || unitType === '4BHK') && (isCompactHousePlate ? box.w >= 8800 : box.w >= 9100)) {
     // 2D Grid Subdivision for 3BHK and 4BHK requires bedZoneW >= 6000 mm (3000 + 3000 on 4BHK)
@@ -1044,6 +1045,9 @@ export function sliceFlatRooms(params: {
     if (bedZoneW < 3600 && box.w >= 7250) {
       bedZoneW = 3600;
       livingZoneW = box.w - bedZoneW;
+    } else if (bedZoneW < 3000 && box.w >= 6100) {
+      bedZoneW = 3000;
+      livingZoneW = box.w - bedZoneW;
     }
     if (unitType === '2BHK' && placement?.bedroomBalconies === 'ALL_BEDROOMS' && bedZoneW < 4430 && box.w >= 7730) {
       bedZoneW = 4430; // 3000 bedroom plus 1430 gross balcony (1200 clear).
@@ -1060,7 +1064,7 @@ export function sliceFlatRooms(params: {
   // ─── 1. Public Zone: Living/Dining + Kitchen + Kitchen Utility Balcony + Sit-out Balcony ──
   // Classic side-by-side Kitchen | Balcony/Dining over Living preserves >= 12 m² kitchens,
   // >= 15 m² Refuge Terrace merging, >= 1500 mm clear balcony depth, and prompt responsiveness.
-  const useStackedPublicZone = false;
+  const useStackedPublicZone = livingZoneW >= 3100 && livingZoneW < 4500 && box.h >= 12000;
   let utilityRoom: ApartmentPlanRoom;
   let kitchenRoom: ApartmentPlanRoom;
   let balconyRoom: ApartmentPlanRoom;
@@ -1076,8 +1080,8 @@ export function sliceFlatRooms(params: {
     const balcTargetW = placement?.sitoutSize === 'COMPACT'
       ? 1500
       : Math.min(1950, Math.max(1500, snap10(livingZoneW * 0.36 + (arch.extraBalconyDepth > 0 ? 150 : 0))));
-    const kitchW = snap10(Math.max(2400, Math.min(3600, livingZoneW - balcTargetW)));
-    const balcW = Math.max(1500, livingZoneW - kitchW);
+    const balcW = Math.min(balcTargetW, Math.max(1200, livingZoneW - 1900));
+    const kitchW = livingZoneW - balcW;
     const kitchBoost = placement?.kitchenSize === 'LARGER' ? 1.18 : 1.0;
     const rawKitchH = snap10(Math.min(4100, Math.floor(kitchW * 1.55), Math.max(2800, box.h * 0.28 * kitchBoost)));
     const rawDinH = snap10(Math.min(4000, Math.floor(livingZoneW * 1.55), Math.max(2800, box.h * 0.28)));
@@ -1259,20 +1263,20 @@ export function sliceFlatRooms(params: {
     );
     const maxKitchAspectH = Math.max(1800, snap10(kitchW * 1.84));
     const maxDinAspectH = Math.max(1800, snap10(livW * 1.84));
+    const maxAspectServiceCap = Math.min(utilDepth + maxKitchAspectH, balconyDepth + maxDinAspectH);
     const maxServiceCap = Math.min(
       box.h - minLivingDepth,
       Math.max(
-        minServiceDepthForRefuge,
         balconyDepth + 1550,
         utilDepth + 1800,
-        box.h >= 9400 ? utilDepth + maxKitchAspectH : Math.min(utilDepth + maxKitchAspectH, balconyDepth + maxDinAspectH),
+        maxAspectServiceCap,
       ),
     );
     let serviceDepth = isCompactHousePlate && box.h < 7600
       ? Math.min(3100, box.h - 4240)
-      : Math.max(
-          minServiceDepthForRefuge,
-          Math.min(maxServiceCap, Math.max(baseServiceDepth, kitchenTargetDepth)),
+      : Math.min(
+          maxServiceCap,
+          Math.max(minServiceDepthForRefuge, baseServiceDepth, kitchenTargetDepth),
         );
     if (box.h - serviceDepth > maxLivingDepth + 1500) {
       serviceDepth = Math.min(maxServiceCap, Math.max(serviceDepth, box.h - maxLivingDepth - 1200));
@@ -1948,15 +1952,20 @@ export function sliceFlatRooms(params: {
       const bathBlockH = snap10(rawBathBlockH);
       const availBedH = box.h - bathBlockH;
 
-      const maxTwoBandH = snap10(Math.min(colExtW, colIntW) * 3.0);
-      const extraBandH = availBedH > maxTwoBandH && availBedH - maxTwoBandH >= 2000 ? availBedH - maxTwoBandH : 0;
+      const maxSingleBandH = snap10(Math.min(colExtW, colIntW) * 1.82);
+      const maxTwoBandH = Math.min(snap10(Math.min(colExtW, colIntW) * 3.0), 2 * maxSingleBandH);
+      const extraBandH = availBedH > maxTwoBandH && (availBedH - maxTwoBandH >= 1500 || availBedH > 2 * maxSingleBandH)
+        ? Math.max(1500, availBedH - maxTwoBandH)
+        : 0;
       const remBedH = availBedH - extraBandH;
+      const minBandRun = Math.max(3000, remBedH - maxSingleBandH);
+      const maxBandRun = Math.max(minBandRun, Math.min(remBedH - 3000, maxSingleBandH));
 
       let topBandH = isCompactHousePlate
         ? (remBedH >= 6000
-          ? snap10(Math.max(3000, Math.min(remBedH - 3000, remBedH * (arch.invertBedroomOrder ? 0.50 : 0.52))))
+          ? snap10(Math.max(minBandRun, Math.min(maxBandRun, remBedH * (arch.invertBedroomOrder ? 0.50 : 0.52))))
           : snap10(Math.max(2900, Math.min(remBedH - 2900, remBedH * 0.5))))
-        : snap10(Math.max(3000, Math.min(remBedH - 3000, remBedH * (arch.invertBedroomOrder ? 0.48 : 0.52))));
+        : snap10(Math.max(minBandRun, Math.min(maxBandRun, remBedH * (arch.invertBedroomOrder ? 0.48 : 0.52))));
       let botBandH = remBedH - topBandH;
 
       const topBandY = isSouth && extraBandH > 0 ? box.y + extraBandH : box.y;
@@ -1966,8 +1975,8 @@ export function sliceFlatRooms(params: {
       const passEnd = passStart + bathBlockH;
       const overlap = Math.min(passEnd, livEnd) - Math.max(passStart, livStart);
       if (overlap < 1100 && remBedH >= 6000) {
-        const minRun = 3000;
-        const maxRun = remBedH - 3000;
+        const minRun = minBandRun;
+        const maxRun = maxBandRun;
         const targetTopH = isSouth
           ? snap10(livEnd - 1100 - topBandY)
           : snap10(livStart + 1100 - bathBlockH - topBandY);
@@ -3263,8 +3272,8 @@ export function sliceFlatRooms(params: {
       if (!isPreferredBay && (alreadyCarved || origIdx === 0)) continue;
     }
     const r = bedroom.rect;
-    const minRemW = r.width >= 4400 && r.width < 4500 ? 2950 : 3000;
-    const minRemH = r.height >= 4400 && r.height < 4500 ? 2950 : 3000;
+    const minRemW = r.width >= 4400 && r.width < 4430 ? 2950 : 3000;
+    const minRemH = r.height >= 4400 && r.height < 4430 ? 2950 : 3000;
     const forceBedBalc =
       placement?.bedroomBalconies === 'ALL_BEDROOMS' &&
       ((r.width < 4500 && r.width >= 4200) || (r.height < 4500 && r.height >= 4200));

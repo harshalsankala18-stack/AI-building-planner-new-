@@ -392,7 +392,8 @@ function sanitizeProposalWithPromptGuardrails(
     ? raw.maxOtsRatio
     : base.maxOtsRatio;
 
-  const corePlacement = explicitlyCentral
+  const hasExplicitShape = Boolean(config.buildingShape || config.buildingMassingShape);
+  const corePlacement = hasExplicitShape || explicitlyCentral
     ? 'CENTRAL'
     : typeof raw.corePlacement === 'string' && ['CENTRAL', 'NORTH', 'SOUTH', 'EAST', 'WEST', 'SPLIT'].includes(raw.corePlacement)
       ? (raw.corePlacement as ArchitecturalProposal['corePlacement'])
@@ -573,7 +574,7 @@ export async function generateArchitecturalProposal(
           synthesizedClauses.push('Larger kitchen.');
         }
       }
-      if (rg && !/\b(?:lifts?|elevators?|stairs?|staircases?|cores?|vertical\s+circulation)\b/i.test(basePrompt)) {
+      if (rg && !requestedMassingShape && !/\b(?:lifts?|elevators?|stairs?|staircases?|cores?|vertical\s+circulation)\b/i.test(basePrompt)) {
         if (rg.detectedCorePosition === 'CENTRAL') {
           synthesizedClauses.push('Central lift core.');
         } else if (rg.detectedCorePosition === 'SPLIT') {
@@ -669,21 +670,33 @@ export async function generateArchitecturalProposal(
     }
   }
 
+  const step1Controller = new AbortController();
+  let step1Timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await provider.complete({
-      taskType: AITaskType.RequirementExtraction,
-      systemPrompt:
-        'You are a Principal Indian Residential Architect (NBC 2016 / UDCPR / RERA specialist). ' +
-        'Translate the user brief, site envelope, and optional reference plan image into a structured ArchitecturalProposal JSON blueprint (buildingType, preferredTopologyFamily, preferredArchetype, buildingMassingShape, zoningPreferences, structuralHint, vastuPreferences). ' +
-        'Strictly honor hard directives such as NO OTS, CENTER BUILDING, core placement, and Vastu rules.',
-      userPrompt: userPromptLines,
-      ...(imagePart ? { images: [imagePart] } : {}),
-      responseFormat: 'json',
-      responseSchema: ARCHITECTURAL_PROPOSAL_SCHEMA,
-      responseSchemaName: 'architectural_proposal',
-      temperature: seed > 1 ? 0.45 : 0.15,
-      maxTokens: 4096,
-    });
+    const response = await Promise.race([
+      provider.complete({
+        taskType: AITaskType.RequirementExtraction,
+        systemPrompt:
+          'You are a Principal Indian Residential Architect (NBC 2016 / UDCPR / RERA specialist). ' +
+          'Translate the user brief, site envelope, and optional reference plan image into a structured ArchitecturalProposal JSON blueprint (buildingType, preferredTopologyFamily, preferredArchetype, buildingMassingShape, zoningPreferences, structuralHint, vastuPreferences). ' +
+          'Strictly honor hard directives such as NO OTS, CENTER BUILDING, core placement, and Vastu rules.',
+        userPrompt: userPromptLines,
+        ...(imagePart ? { images: [imagePart] } : {}),
+        responseFormat: 'json',
+        responseSchema: ARCHITECTURAL_PROPOSAL_SCHEMA,
+        responseSchemaName: 'architectural_proposal',
+        temperature: seed > 1 ? 0.45 : 0.15,
+        maxTokens: 4096,
+        timeoutMs: 7_500,
+        signal: step1Controller.signal,
+      }),
+      new Promise<never>((_, reject) => {
+        step1Timeout = setTimeout(() => {
+          step1Controller.abort();
+          reject(new Error('Step 01 brief interpretation exceeded 8000ms budget.'));
+        }, 7_800);
+      }),
+    ]);
 
     const proposal = sanitizeProposalWithPromptGuardrails(response.parsed, input.config, seed);
     const out = buildEnriched(proposal, {
@@ -712,5 +725,8 @@ export async function generateArchitecturalProposal(
       fallbackReason: sanitizeSecrets(error instanceof Error ? error.message : String(error)),
       referenceImageUsedForGeometry: false,
     });
+  } finally {
+    if (step1Timeout) clearTimeout(step1Timeout);
+    step1Controller.abort();
   }
 }

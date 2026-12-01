@@ -112,6 +112,7 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
       if (isPartyWall && wall.thickness < 230) {
         add('PARTY_WALL_THICKNESS_INSUFFICIENT', `${wall.id}: ${wall.thickness} mm (minimum 230 mm party wall required)`);
       }
+      if (wall.wallCurve === 'arc_chord') continue;
       for (const id of wall.roomIds) {
         const room = rooms.find(r => r.id === id);
         const pts = room?.boundary.points ?? [];
@@ -172,7 +173,15 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
     }
     for (const window of floor.windows) {
       const host = floor.walls.find(w => w.id === window.wallId);
-      if (!host || !openingFitsApartmentWall(host, window.position, window.width) || !host.roomIds.includes(window.roomId) || (host.wallUse !== 'EXTERNAL' && host.wallUse !== 'SHAFT')) add('WINDOW_HOST_INVALID', window.id);
+      const isPanoramaArc = host?.wallCurve === 'arc_chord' && window.category === 'curved_panoramic_glazing';
+      const fitsHost = host
+        ? (isPanoramaArc
+            ? Math.hypot(host.endPoint.x - host.startPoint.x, host.endPoint.y - host.startPoint.y) >= window.width + 180
+            : openingFitsApartmentWall(host, window.position, window.width))
+        : false;
+      if (!host || !fitsHost || (!isPanoramaArc && !host.roomIds.includes(window.roomId)) || (host.wallUse !== 'EXTERNAL' && host.wallUse !== 'SHAFT')) {
+        add('WINDOW_HOST_INVALID', window.id);
+      }
     }
     const openings = [...floor.doors, ...floor.windows];
     for (let i = 0; i < openings.length; i++) {

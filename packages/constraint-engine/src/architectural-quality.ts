@@ -440,7 +440,12 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   for (const hr of habitableRooms) {
     const hasDirectWindow = windowByRoomId.has(hr.id);
     const touchesLight = isOnBoundaryOrOts(hr, ext, otsVoidRooms);
-    if (hasDirectWindow || ((hr.type === RoomType.Living || hr.type === RoomType.Dining) && (touchesLight || hasBalconyGlassSlider(hr.id)))) {
+    const isGlazedLivingOrDining =
+      (hr.type === RoomType.Living || hr.type === RoomType.Dining) && (touchesLight || hasBalconyGlassSlider(hr.id));
+    const hasBedroomOrStudyBalconySlider =
+      (hr.type === RoomType.Bedroom || hr.type === RoomType.Study || hr.type === RoomType.FamilyLiving || hr.type === RoomType.Drawing) &&
+      hasBalconyGlassSlider(hr.id);
+    if (hasDirectWindow || isGlazedLivingOrDining || hasBedroomOrStudyBalconySlider) {
       ventilatedHabitable++;
     } else {
       issues.push(`Habitable room "${hr.name}" lacks direct daylight window.`);

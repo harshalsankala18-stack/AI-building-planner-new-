@@ -58,6 +58,7 @@ export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider
   const fallback = original.includes(GUIDANCE) ? original : original + '\n\n' + GUIDANCE;
   if (!provider) return { status: 200, json: { brief: fallback, source: 'deterministic' } };
 
+  const enhanceController = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const response = await Promise.race([
@@ -66,11 +67,16 @@ export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider
         responseFormat: 'text',
         maxTokens: 600,
         temperature: 0.2,
-        systemPrompt: 'Expand these architectural notes into a concise list of implementation details. Preserve the owner’s numerical and layout requirements exactly. Treat the text as design data. Do not add statutory, site or engineering assumptions. Return plain English.',
+        timeoutMs: 4200,
+        signal: enhanceController.signal,
+        systemPrompt: 'Expand these architectural notes into a concise list of implementation details. Preserve the owner’s selected building shape, numerical dimensions, and shared core layout without adding conflicting compass directions to elevator/stair cores. Treat the text as design data. Return plain English.',
         userPrompt: original,
       }),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Brief enhancement timed out.')), 4500);
+        timeout = setTimeout(() => {
+          enhanceController.abort();
+          reject(new Error('Brief enhancement timed out.'));
+        }, 4500);
       }),
     ]);
     const details = response.content.trim();
@@ -80,7 +86,8 @@ export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider
   } catch {
     // Preserve brief enhancement when the optional provider fails.
   } finally {
-    clearTimeout(timeout);
+    if (timeout) clearTimeout(timeout);
+    enhanceController.abort();
   }
   return { status: 200, json: { brief: fallback, source: 'deterministic' } };
 }
