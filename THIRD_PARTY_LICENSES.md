@@ -1768,3 +1768,26 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+---
+
+## Stage R OpenBIM IFC4 & 3D MEP Coordination Packages
+
+### @ifc-lite/sdk 11.0.0 & @ifc-lite/lists 3.3.8 (MPL-2.0)
+
+Mozilla Public License Version 2.0 (MPL-2.0)
+Copyright (c) ifc-lite Contributors
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain one at
+https://mozilla.org/MPL/2.0/.
+
+### ifcopenshell 0.9.0.post1 (LGPL-3.0 — Dynamically Linked Python Backend Microservice on Port 8100)
+
+GNU LESSER GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (C) IfcOpenShell Contributors (https://ifcopenshell.org)
+
+Used strictly as a dynamically linked runtime microservice (`packages/structural-engine/python-solver/app.py` on port `8100` over local HTTP+JSON) for OpenBIM IFC4 authoring and STEP inspection. Users may inspect, upgrade, or replace the installed `ifcopenshell` package independently inside the solver `.venv` without linking into core application bundles.

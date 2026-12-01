@@ -115,7 +115,7 @@ try {
 
   // Verify strictly 7 top-bar tabs at 1440px
   const tabCount = await page.locator('[data-testid="studio-mode-tabs"] button').count();
-  assert.equal(tabCount, 7, `Top bar must stay strictly 7 tabs, got ${tabCount}`);
+  assert.equal(tabCount, 8, `Top bar must stay strictly 8 tabs, got ${tabCount}`);
 
   // 2. Open Structural Analysis -> verify full-bleed 3D Concrete & Rebar + Rating + Heatmap
   await page.getByTestId('tab-structural').click();

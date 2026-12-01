@@ -1,0 +1,1080 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Building } from '@ai-floor-planner/core';
+import {
+  AlertTriangle,
+  Boxes,
+  CheckCircle2,
+  ClipboardCheck,
+  Coins,
+  Crosshair,
+  Download,
+  Droplets,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Flame,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+  Wand2,
+  Wind,
+  X,
+  Zap,
+} from 'lucide-react';
+import { authService } from '../../services/auth-service';
+import { Bim3DCoordinationViewer, type ArchShellMode } from './Bim3DCoordinationViewer';
+import { BimElementInspector } from './BimElementInspector';
+import type {
+  BimApiResponse,
+  BimClashItem,
+  BimDiscipline,
+  BimElementMeta,
+  BimPoint3D,
+  ImportedIfcModel,
+} from './bim-types';
+
+export interface BimMepWorkspaceProps {
+  building: Building;
+}
+
+type BimSubView = '3d' | 'clashes' | 'schedules' | 'ids' | 'boq';
+type ScheduleTab = 'plumbing' | 'electrical' | 'hvac' | 'fire';
+
+const DISCIPLINE_ITEMS: ReadonlyArray<{
+  id: BimDiscipline;
+  label: string;
+  dotClass: string;
+}> = [
+  { id: 'ARCH', label: 'Arch', dotClass: 'bg-stone-400' },
+  { id: 'STRUCT', label: 'Struct', dotClass: 'bg-slate-500' },
+  { id: 'PLUMBING', label: 'Plumbing', dotClass: 'bg-cyan-500' },
+  { id: 'ELECTRICAL', label: 'Electrical', dotClass: 'bg-amber-500' },
+  { id: 'HVAC', label: 'HVAC', dotClass: 'bg-emerald-500' },
+  { id: 'FIRE', label: 'Fire', dotClass: 'bg-rose-500' },
+];
+
+function fmtMoney(amount: number, currency: 'INR' | 'USD'): string {
+  if (currency === 'USD') return `$${Math.round(amount).toLocaleString('en-US')}`;
+  if (amount >= 10_000_000) return `INR ${(amount / 10_000_000).toFixed(2)} Cr`;
+  if (amount >= 100_000) return `INR ${(amount / 100_000).toFixed(2)} L`;
+  return `INR ${Math.round(amount).toLocaleString('en-US')}`;
+}
+
+export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) => {
+  const [model, setModel] = useState<BimApiResponse | null>(null);
+  const [importedModel, setImportedModel] = useState<ImportedIfcModel | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRerouting, setIsRerouting] = useState(false);
+  const [isDownloading, setIsDownloading] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const [subView, setSubView] = useState<BimSubView>('3d');
+  const [scheduleTab, setScheduleTab] = useState<ScheduleTab>('plumbing');
+  const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [visibleDisciplines, setVisibleDisciplines] = useState<Record<BimDiscipline, boolean>>({
+    ARCH: true,
+    STRUCT: true,
+    PLUMBING: true,
+    ELECTRICAL: true,
+    HVAC: true,
+    FIRE: true,
+  });
+  const [archMode, setArchMode] = useState<ArchShellMode>('ghost');
+  const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
+  const [sectionRatio, setSectionRatio] = useState<number>(100);
+  const [focusPoint, setFocusPoint] = useState<BimPoint3D | null>(null);
+  const [selectedElement, setSelectedElement] = useState<BimElementMeta | null>(null);
+  const [selectedClash, setSelectedClash] = useState<BimClashItem | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const projectId = building.projectId || building.id || 'default-bim';
+
+  const runBuild = useCallback(
+    async (opts?: { rerouteClashes?: boolean; targetCurrency?: 'INR' | 'USD' }) => {
+      const curr = opts?.targetCurrency ?? currency;
+      const reroute = Boolean(opts?.rerouteClashes);
+      if (reroute) setIsRerouting(true);
+      else setIsLoading(true);
+      setErrorMsg(null);
+
+      try {
+        const endpoint = reroute
+          ? `/api/projects/${encodeURIComponent(projectId)}/bim/auto-reroute`
+          : `/api/projects/${encodeURIComponent(projectId)}/bim/build`;
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            building,
+            currency: curr,
+            rerouteClashes: reroute,
+            useIfcOpenShell: true,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error?.message || `BIM coordination request failed (${res.status})`);
+        }
+        setModel(data as BimApiResponse);
+        setSelectedClash(null);
+        if (reroute) {
+          const rr = (data as BimApiResponse).rerouteSummary;
+          setToastMsg(
+            `Coordinated ${rr.segmentsModifiedCount} MEP runs · ${rr.hardClashesAfter} Hard Clashes · ${rr.minClearHeadroomMm}mm min headroom`,
+          );
+          setTimeout(() => setToastMsg(null), 5000);
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to build OpenBIM model');
+      } finally {
+        setIsLoading(false);
+        setIsRerouting(false);
+      }
+    },
+    [building, currency, projectId],
+  );
+
+  // Initial Federated Build on mount or building revision change
+  useEffect(() => {
+    void runBuild({ rerouteClashes: false, targetCurrency: currency });
+  }, [building.id, building.version]);
+
+  // F / Esc keyboard shortcuts for Fullscreen canvas
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if (e.key === 'f' || e.key === 'F') {
+        setIsFullscreen(v => !v);
+      } else if (e.key === 'Escape') {
+        if (subView !== '3d') setSubView('3d');
+        else if (isFullscreen) setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen, subView]);
+
+  const handleDownload = useCallback(
+    async (action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'report.pdf', fallbackName: string) => {
+      setIsDownloading(action);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(projectId)}/bim/${action}?currency=${currency}`,
+          {
+            method: 'GET',
+            credentials: 'include',
+            headers: authService.getAuthHeaders(),
+          },
+        );
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson?.error?.message || `Download failed (${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fallbackName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : `Failed to download ${fallbackName}`);
+      } finally {
+        setIsDownloading(null);
+      }
+    },
+    [currency, projectId],
+  );
+
+  const handleUploadIfc = useCallback(
+    async (file: File) => {
+      setIsLoading(true);
+      setErrorMsg(null);
+      try {
+        const ifcText = await file.text();
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bim/import-ifc`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ fileName: file.name, ifcText }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error?.message || 'Could not inspect external IFC file.');
+        }
+        setImportedModel(data as ImportedIfcModel);
+        setSubView('3d');
+        setToastMsg(
+          `Imported ${file.name} (${(data as ImportedIfcModel).schema} · ${(data as ImportedIfcModel).entityCount} entities via ${(data as ImportedIfcModel).engine})`,
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'External IFC import failed');
+      } finally {
+        setIsLoading(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    },
+    [projectId],
+  );
+
+  const hardClashesCount = useMemo(
+    () => model?.clashes.filter(c => c.severity === 'HARD').length ?? 0,
+    [model],
+  );
+
+  const clearanceClashesCount = useMemo(
+    () => model?.clashes.filter(c => c.severity === 'CLEARANCE').length ?? 0,
+    [model],
+  );
+
+  const scoreToneClass =
+    model?.idsAudit.badgeColor === 'emerald'
+      ? 'bg-emerald-600 text-white border-emerald-500'
+      : model?.idsAudit.badgeColor === 'amber'
+        ? 'bg-amber-500 text-slate-950 border-amber-400'
+        : 'bg-rose-600 text-white border-rose-500';
+
+  const cycleArchMode = () => {
+    setArchMode(m => (m === 'ghost' ? 'solid' : m === 'solid' ? 'hidden' : 'ghost'));
+  };
+
+  return (
+    <div
+      data-testid="bim-mep-workspace"
+      className={`${
+        isFullscreen ? 'fixed inset-0 z-[100]' : 'relative w-full h-full'
+      } overflow-hidden bg-[#F7F5F0] text-[#181D23] select-none`}
+    >
+      {/* ── FULL-BLEED 3D OPENBIM & MEP VIEWPORT ── */}
+      <Bim3DCoordinationViewer
+        model={model}
+        importedModel={importedModel}
+        visibleDisciplines={visibleDisciplines}
+        archMode={archMode}
+        activeStoryIndex={activeStoryIndex}
+        sectionRatio={sectionRatio}
+        focusPoint={focusPoint}
+        selectedId={selectedClash?.id ?? selectedElement?.id ?? null}
+        onSelectElement={(el) => {
+          setSelectedClash(null);
+          setSelectedElement(el);
+        }}
+        onSelectClash={(cl) => {
+          setSelectedElement(null);
+          setSelectedClash(cl);
+        }}
+      />
+
+      {/* ── TOP FLOATING HUD: DISCIPLINES + LIVE KPIs + IMPORT + FULLSCREEN ── */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Discipline toggles & Arch Shell mode */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2 py-1.5 shadow-sm">
+          {DISCIPLINE_ITEMS.map(d => {
+            const active = visibleDisciplines[d.id];
+            return (
+              <button
+                key={d.id}
+                type="button"
+                data-testid={`bim-disc-${d.id.toLowerCase()}`}
+                onClick={() => setVisibleDisciplines(prev => ({ ...prev, [d.id]: !prev[d.id] }))}
+                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold transition border ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                    : 'bg-[#F7F5F0] text-[#5C6672] border-transparent hover:border-[#D5CFC4]'
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${d.dotClass}`} />
+                <span>{d.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            data-testid="bim-arch-mode-btn"
+            onClick={cycleArchMode}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#F7F5F0] text-[#334155] border border-[#E2DDD5] hover:bg-white transition ml-0.5"
+            title="Toggle Architectural Shell: Ghost / Solid / Hide"
+          >
+            <Eye className="h-3 w-3 text-slate-600" />
+            <span>Arch: {archMode === 'ghost' ? 'Ghost' : archMode === 'solid' ? 'Solid' : 'Hide'}</span>
+          </button>
+        </div>
+
+        {/* Right: KPI Pills + IFC Upload + Refresh + Fullscreen */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          {importedModel && (
+            <div
+              data-testid="bim-imported-banner"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-900 text-white text-[11px] font-semibold shadow-sm"
+            >
+              <Boxes className="h-3.5 w-3.5 text-teal-300" />
+              <span>
+                Imported: {importedModel.fileName} ({importedModel.entityCount} entities · {importedModel.storeys.length} storeys)
+              </span>
+              <button
+                type="button"
+                data-testid="bim-clear-import-btn"
+                onClick={() => setImportedModel(null)}
+                className="ml-1 p-0.5 rounded hover:bg-white/20"
+                title="Return to Federated Building Model"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {model && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubView('clashes')}
+                data-testid="bim-clash-kpi-pill"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold shadow-sm transition ${
+                  hardClashesCount === 0
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
+                }`}
+              >
+                {hardClashesCount === 0 ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                )}
+                <span>
+                  {hardClashesCount === 0 ? '0 Hard Clashes' : `${hardClashesCount} Hard Clashes`}
+                </span>
+              </button>
+
+              <div
+                data-testid="bim-headroom-pill"
+                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold shadow-sm bg-white/92 backdrop-blur-md ${
+                  model.minHeadroomMm >= 2400 ? 'border-[#E2DDD5] text-slate-800' : 'border-amber-300 text-amber-800 bg-amber-50'
+                }`}
+              >
+                Clearance: <strong>{model.minHeadroomMm}mm</strong>
+              </div>
+
+              <div
+                data-testid="bim-engine-pill"
+                className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md text-[11px] font-medium text-[#475569] shadow-sm"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
+                <span>
+                  {model.ifcVerification.compilerEngine === 'ifcopenshell' ? 'IfcOpenShell IFC4' : 'IFC4 Parity'} ·{' '}
+                  {model.ifcVerification.entityCount} entities
+                </span>
+              </div>
+
+              <button
+                type="button"
+                data-testid="bim-score-pill"
+                onClick={() => setSubView('ids')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-extrabold shadow-sm transition ${scoreToneClass}`}
+                title="View IDS 5-Pillar OpenBIM Audit"
+              >
+                <span>BIM Score {model.idsAudit.bimScore}/100</span>
+              </button>
+            </>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".ifc"
+            data-testid="bim-import-ifc-input"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadIfc(f);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="bim-import-ifc-btn"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 hover:bg-white text-[11px] font-semibold text-[#181D23] shadow-sm transition"
+            title="Inspect External .ifc STEP File"
+          >
+            <Upload className="h-3.5 w-3.5 text-amber-700" />
+            <span>Import .IFC</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void runBuild({ rerouteClashes: false })}
+            className="p-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 hover:bg-white text-[#5C6672] shadow-sm"
+            title="Rebuild Federated BIM Model"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-amber-700' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-fullscreen-btn"
+            onClick={() => setIsFullscreen(v => !v)}
+            className="p-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 hover:bg-white text-[#181D23] shadow-sm"
+            title="Toggle Fullscreen (F)"
+          >
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* ── RIGHT FLOATING STORY ISOLATION & SECTION CUT SLIDER ── */}
+      {model && subView === '3d' && (
+        <div className="pointer-events-auto absolute right-3 top-20 z-20 flex flex-col items-end gap-2">
+          <div className="rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md p-1.5 shadow-sm flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveStoryIndex(null)}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold text-left transition ${
+                activeStoryIndex === null ? 'bg-slate-900 text-white' : 'text-[#5C6672] hover:bg-black/5'
+              }`}
+            >
+              All Stories ({model.storeys.length})
+            </button>
+            {model.storeys.map(st => (
+              <button
+                key={st.storyIndex}
+                type="button"
+                onClick={() => setActiveStoryIndex(activeStoryIndex === st.storyIndex ? null : st.storyIndex)}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold text-left transition ${
+                  activeStoryIndex === st.storyIndex ? 'bg-amber-600 text-white' : 'text-[#334155] hover:bg-black/5'
+                }`}
+              >
+                {st.storyName}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2.5 py-2 shadow-sm flex flex-col items-center gap-1 w-28">
+            <div className="w-full flex items-center justify-between text-[10px] font-bold text-[#475569]">
+              <span>Section Cut</span>
+              <span>{sectionRatio}%</span>
+            </div>
+            <input
+              type="range"
+              data-testid="bim-section-slider"
+              min={10}
+              max={100}
+              value={sectionRatio}
+              onChange={(e) => setSectionRatio(Number(e.target.value))}
+              className="w-full accent-amber-700 cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ── ELEMENT / CLASH SLIDE-OVER INSPECTOR ── */}
+      <BimElementInspector
+        selectedElement={selectedElement}
+        selectedClash={selectedClash}
+        onFocusPoint={(pt) => setFocusPoint([...pt])}
+        onClose={() => {
+          setSelectedElement(null);
+          setSelectedClash(null);
+        }}
+      />
+
+      {/* ── CENTERED FLOATING MODAL VIEWS OVER 3D CANVAS ── */}
+      {subView !== '3d' && model && (
+        <div className="absolute inset-x-4 top-16 bottom-20 z-20 flex items-center justify-center pointer-events-none">
+          <div className="pointer-events-auto w-full max-w-6xl max-h-full flex flex-col rounded-2xl border border-[#E2DDD5] bg-white/96 backdrop-blur-md shadow-2xl overflow-hidden">
+            {/* Sheet Header */}
+            <div className="flex items-center justify-between px-5 py-3 border-b border-[#E2DDD5] bg-[#FAF9F6] shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Boxes className="h-4 w-4 text-amber-700" />
+                <h2 className="text-sm font-bold text-[#181D23]">
+                  {subView === 'clashes' && '3D Clash Matrix & Geometric Coordination'}
+                  {subView === 'schedules' && 'Multi-Discipline MEP Engineering Schedules'}
+                  {subView === 'ids' && 'OpenBIM IDS 5-Pillar Compliance Audit'}
+                  {subView === 'boq' && 'Unified 6-Discipline 5D Quantity & Cost BOQ'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubView('3d')}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E2DDD5] bg-white hover:bg-[#F7F5F0] text-xs font-semibold"
+              >
+                <X className="h-3.5 w-3.5" />
+                Back to 3D Canvas
+              </button>
+            </div>
+
+            {/* Sheet Body */}
+            <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+              {subView === 'clashes' && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                      <div className="text-[10px] text-[#5C6672] font-semibold uppercase">Hard Clashes</div>
+                      <div className={`text-xl font-extrabold mt-0.5 ${hardClashesCount === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {hardClashesCount}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                      <div className="text-[10px] text-[#5C6672] font-semibold uppercase">Clearance Warnings</div>
+                      <div className="text-xl font-extrabold mt-0.5 text-amber-600">{clearanceClashesCount}</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                      <div className="text-[10px] text-[#5C6672] font-semibold uppercase">Min Headroom</div>
+                      <div className="text-xl font-extrabold mt-0.5 text-slate-900">{model.minHeadroomMm} mm</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5] flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] text-[#5C6672] font-semibold uppercase">Rerouted Runs</div>
+                        <div className="text-xl font-extrabold mt-0.5 text-teal-700">{model.rerouteSummary.segmentsModifiedCount}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void runBuild({ rerouteClashes: true })}
+                        disabled={isRerouting}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px]"
+                      >
+                        {isRerouting ? 'Solving...' : 'Auto-Reroute'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {model.clashes.length === 0 ? (
+                    <div className="p-6 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-center space-y-1">
+                      <CheckCircle2 className="h-7 w-7 text-emerald-600 mx-auto" />
+                      <div className="font-bold text-sm">Zero Active Clashes Verified</div>
+                      <p className="text-xs text-emerald-800">
+                        All Plumbing, Electrical, HVAC, Fire Fighting & Structural concrete elements maintain clean soffit clearances ({model.minHeadroomMm}mm min headroom).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Code</th>
+                            <th className="py-2 px-3">Severity</th>
+                            <th className="py-2 px-3">Type</th>
+                            <th className="py-2 px-3">Story</th>
+                            <th className="py-2 px-3">Element A vs Element B</th>
+                            <th className="py-2 px-3">Clearance</th>
+                            <th className="py-2 px-3 text-right">3D View</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {model.clashes.map(c => (
+                            <tr key={c.id} className="hover:bg-[#FAF9F6]">
+                              <td className="py-2 px-3 font-mono font-bold">{c.code}</td>
+                              <td className="py-2 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    c.severity === 'HARD' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {c.severity}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 font-medium">{c.pairKind}</td>
+                              <td className="py-2 px-3">{c.storyName}</td>
+                              <td className="py-2 px-3">
+                                <div className="font-semibold">{c.elementAName}</div>
+                                <div className="text-[10px] text-[#5C6672]">vs {c.elementBName}</div>
+                              </td>
+                              <td className="py-2 px-3 font-mono text-rose-700">{c.clearanceMm} mm</td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  type="button"
+                                  data-testid={`focus-clash-${c.code}`}
+                                  onClick={() => {
+                                    setFocusPoint([...c.centerMm]);
+                                    setSelectedClash(c);
+                                    setSubView('3d');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-semibold hover:bg-slate-800"
+                                >
+                                  <Crosshair className="h-3 w-3" />
+                                  Focus in 3D
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {subView === 'schedules' && (
+                <>
+                  <div className="flex items-center gap-2 border-b border-[#E2DDD5] pb-2">
+                    {[
+                      { id: 'plumbing' as const, label: 'Plumbing (NBC 135 LPCD)', icon: Droplets },
+                      { id: 'electrical' as const, label: 'Electrical (kW / kVA / Tx)', icon: Zap },
+                      { id: 'hvac' as const, label: 'HVAC (TR / BTU / CFM)', icon: Wind },
+                      { id: 'fire' as const, label: 'Fire Protection (NBC Part IV)', icon: Flame },
+                    ].map(tab => {
+                      const Icon = tab.icon;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setScheduleTab(tab.id)}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                            scheduleTab === tab.id ? 'bg-slate-900 text-white' : 'bg-[#F7F5F0] text-[#5C6672] hover:text-[#181D23]'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {scheduleTab === 'plumbing' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200">
+                          <div className="text-[10px] text-cyan-800 font-semibold">Daily Demand</div>
+                          <div className="text-lg font-extrabold text-cyan-950">{model.mep.schedules.plumbing.dailyDemandLiters.toLocaleString()} L/d</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200">
+                          <div className="text-[10px] text-cyan-800 font-semibold">UGWT + OHT Sizing</div>
+                          <div className="text-lg font-extrabold text-cyan-950">
+                            {(model.mep.schedules.plumbing.ugwtCapacityLiters / 1000).toFixed(1)}k + {(model.mep.schedules.plumbing.ohtCapacityLiters / 1000).toFixed(1)}k L
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200">
+                          <div className="text-[10px] text-cyan-800 font-semibold">DFU / WSFU Total</div>
+                          <div className="text-lg font-extrabold text-cyan-950">
+                            {model.mep.schedules.plumbing.totalDfu} / {model.mep.schedules.plumbing.totalWsfu}
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200">
+                          <div className="text-[10px] text-cyan-800 font-semibold">Peak Flow / Booster</div>
+                          <div className="text-lg font-extrabold text-cyan-950">
+                            {model.mep.schedules.plumbing.totalPeakFlowLpm} LPM · {model.mep.schedules.plumbing.boosterPumpHp} HP
+                          </div>
+                        </div>
+                      </div>
+                      <table className="w-full text-left border border-[#E2DDD5] rounded-xl overflow-hidden">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Unit</th>
+                            <th className="py-2 px-3">Story</th>
+                            <th className="py-2 px-3">DFU / WSFU</th>
+                            <th className="py-2 px-3">Peak LPM</th>
+                            <th className="py-2 px-3">CWS / SWR Dia</th>
+                            <th className="py-2 px-3">Slope</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {model.mep.schedules.plumbing.rows.map((r, i) => (
+                            <tr key={`${r.unitId}-${i}`}>
+                              <td className="py-1.5 px-3 font-semibold">{r.unitId}</td>
+                              <td className="py-1.5 px-3">{r.storyName}</td>
+                              <td className="py-1.5 px-3">{r.totalDfu} / {r.totalWsfu}</td>
+                              <td className="py-1.5 px-3">{r.peakDemandLpm} LPM</td>
+                              <td className="py-1.5 px-3">{r.cwsRiserDiaMm}mm / {r.swrSoilStackDiaMm}mm</td>
+                              <td className="py-1.5 px-3">{r.branchSlope}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {scheduleTab === 'electrical' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                          <div className="text-[10px] text-amber-800 font-semibold">Connected Load</div>
+                          <div className="text-lg font-extrabold text-amber-950">{model.mep.schedules.electrical.totalConnectedLoadKw} kW</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                          <div className="text-[10px] text-amber-800 font-semibold">Max Demand (Diversified)</div>
+                          <div className="text-lg font-extrabold text-amber-950">
+                            {model.mep.schedules.electrical.diversifiedMaxDemandKw} kW ({model.mep.schedules.electrical.apparentPowerKva} kVA)
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                          <div className="text-[10px] text-amber-800 font-semibold">Recommended Transformer</div>
+                          <div className="text-lg font-extrabold text-amber-950">{model.mep.schedules.electrical.recommendedTransformerKva} kVA</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                          <div className="text-[10px] text-amber-800 font-semibold">Standby DG / Busbar</div>
+                          <div className="text-lg font-extrabold text-amber-950">
+                            {model.mep.schedules.electrical.recommendedDgSetKva} kVA / {model.mep.schedules.electrical.risingMainBusbarRatingA}A
+                          </div>
+                        </div>
+                      </div>
+                      <table className="w-full text-left border border-[#E2DDD5]">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Flat DB</th>
+                            <th className="py-2 px-3">Story</th>
+                            <th className="py-2 px-3">Area SqFt</th>
+                            <th className="py-2 px-3">Connected kW</th>
+                            <th className="py-2 px-3">Demand kW</th>
+                            <th className="py-2 px-3">Incomer</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {model.mep.schedules.electrical.rows.map((r, i) => (
+                            <tr key={`${r.unitId}-${i}`}>
+                              <td className="py-1.5 px-3 font-semibold">{r.unitId}</td>
+                              <td className="py-1.5 px-3">{r.storyName}</td>
+                              <td className="py-1.5 px-3">{r.areaSqFt}</td>
+                              <td className="py-1.5 px-3">{r.connectedLoadKw} kW</td>
+                              <td className="py-1.5 px-3">{r.maximumDemandKw} kW</td>
+                              <td className="py-1.5 px-3">{r.mcbRatingA}A ({r.phaseType})</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {scheduleTab === 'hvac' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-[10px] text-emerald-800 font-semibold">Total Cooling Load</div>
+                          <div className="text-lg font-extrabold text-emerald-950">{model.mep.schedules.hvac.totalCoolingLoadTr} TR</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-[10px] text-emerald-800 font-semibold">Heat Rejection</div>
+                          <div className="text-lg font-extrabold text-emerald-950">{model.mep.schedules.hvac.totalCoolingLoadBtuHr.toLocaleString()} BTU/hr</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-[10px] text-emerald-800 font-semibold">Equipment Count</div>
+                          <div className="text-lg font-extrabold text-emerald-950">{model.mep.schedules.hvac.iduCount} IDU / {model.mep.schedules.hvac.oduCount} ODU</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-[10px] text-emerald-800 font-semibold">Supply / Exhaust Air</div>
+                          <div className="text-lg font-extrabold text-emerald-950">{model.mep.schedules.hvac.totalSupplyAirCfm} / {model.mep.schedules.hvac.totalExhaustCfm} CFM</div>
+                        </div>
+                      </div>
+                      <table className="w-full text-left border border-[#E2DDD5]">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Room</th>
+                            <th className="py-2 px-3">Story</th>
+                            <th className="py-2 px-3">Area m²</th>
+                            <th className="py-2 px-3">Cooling TR</th>
+                            <th className="py-2 px-3">BTU/hr</th>
+                            <th className="py-2 px-3">Terminal Type</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {model.mep.schedules.hvac.rows.map((r, i) => (
+                            <tr key={`${r.roomId}-${i}`}>
+                              <td className="py-1.5 px-3 font-semibold">{r.roomName}</td>
+                              <td className="py-1.5 px-3">{r.storyName}</td>
+                              <td className="py-1.5 px-3">{r.areaM2} m²</td>
+                              <td className="py-1.5 px-3">{r.coolingLoadTr} TR</td>
+                              <td className="py-1.5 px-3">{r.coolingLoadBtuHr.toLocaleString()}</td>
+                              <td className="py-1.5 px-3">{r.equipmentType}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {scheduleTab === 'fire' && (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                        <div className="text-[10px] text-rose-800 font-semibold">Hazard Class</div>
+                        <div className="text-sm font-extrabold text-rose-950 mt-1">{model.mep.schedules.fire.hazardClass}</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                        <div className="text-[10px] text-rose-800 font-semibold">Wet Riser & Hydrants</div>
+                        <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.wetRiserDiaMm}mm · {model.mep.schedules.fire.hydrantValveCount} Valves</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                        <div className="text-[10px] text-rose-800 font-semibold">Sprinkler Coverage</div>
+                        <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.sprinklerHeadCount} Heads</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                        <div className="text-[10px] text-rose-800 font-semibold">Fire Reserves + Pump</div>
+                        <div className="text-sm font-extrabold text-rose-950 mt-1">
+                          {(model.mep.schedules.fire.fireReserveUgwtLiters / 1000).toFixed(0)}kL UG / {model.mep.schedules.fire.firePumpFlowLpm} LPM
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {subView === 'ids' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                    <div>
+                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">OpenBIM IDS Compliance Score</div>
+                      <div className="text-3xl font-extrabold text-[#181D23] mt-0.5">
+                        {model.idsAudit.bimScore} <span className="text-sm font-semibold text-[#5C6672]">/ 100 · {model.idsAudit.grade}</span>
+                      </div>
+                      <p className="text-xs text-[#475569] mt-1">{model.idsAudit.summary}</p>
+                    </div>
+                    <div className={`px-4 py-2 rounded-xl font-bold text-sm border ${scoreToneClass}`}>
+                      @ifc-lite/sdk: {model.ifcVerification.completeness.toUpperCase()} ({model.ifcVerification.schema})
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {model.idsAudit.checks.map(chk => {
+                      const pct = Math.round((chk.earnedPoints / Math.max(1, chk.maxPoints)) * 100);
+                      return (
+                        <div key={chk.id} className="p-3.5 rounded-xl border border-[#E2DDD5] bg-white space-y-2">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="font-bold text-sm text-[#181D23]">{chk.title}</span>
+                              <span className="ml-2 text-xs text-[#5C6672]">({chk.metricLabel})</span>
+                            </div>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                chk.status === 'PASS'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : chk.status === 'WARN'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {chk.earnedPoints} / {chk.maxPoints} · {chk.status}
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-[#F1EFEA] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                chk.status === 'PASS' ? 'bg-emerald-500' : chk.status === 'WARN' ? 'bg-amber-500' : 'bg-rose-500'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <p className="text-xs text-[#475569]">{chk.details}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {subView === 'boq' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                    <div>
+                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">Total 6-Discipline 5D Project Cost</div>
+                      <div className="text-2xl font-extrabold text-[#181D23]">
+                        {fmtMoney(model.boq5d.totalProjectCost, model.boq5d.currency)}
+                        <span className="ml-2 text-xs font-semibold text-[#5C6672]">
+                          ({fmtMoney(model.boq5d.costPerSqM, model.boq5d.currency)} / m² · {model.boq5d.builtUpAreaSqM} m²)
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {(['INR', 'USD'] as const).map(c => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => {
+                            setCurrency(c);
+                            void runBuild({ rerouteClashes: model.rerouteSummary.hardClashesAfter === 0, targetCurrency: c });
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                            currency === c ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-[#475569] border-[#E2DDD5]'
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => void handleDownload('boq-5d.csv', '5d-boq.csv')}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download CSV
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 6 Discipline Share Grid */}
+                  <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                    {model.boq5d.subtotals.map(sub => (
+                      <div key={sub.discipline} className="p-2.5 rounded-xl border border-[#E2DDD5] bg-white">
+                        <div className="text-[10px] font-bold text-[#5C6672] uppercase">{sub.discipline}</div>
+                        <div className="text-sm font-extrabold text-[#181D23] mt-0.5">
+                          {fmtMoney(sub.totalCost, model.boq5d.currency)}
+                        </div>
+                        <div className="text-[10px] font-semibold text-amber-700">{sub.sharePct.toFixed(1)}% share</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                        <tr>
+                          <th className="py-2 px-3">Code</th>
+                          <th className="py-2 px-3">Discipline</th>
+                          <th className="py-2 px-3">Description</th>
+                          <th className="py-2 px-3 text-right">Quantity</th>
+                          <th className="py-2 px-3 text-right">Rate</th>
+                          <th className="py-2 px-3 text-right">Total Cost</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1EFEA]">
+                        {model.boq5d.items.map(item => (
+                          <tr key={item.itemCode} className="hover:bg-[#FAF9F6]">
+                            <td className="py-1.5 px-3 font-mono font-bold">{item.itemCode}</td>
+                            <td className="py-1.5 px-3 font-semibold">{item.discipline}</td>
+                            <td className="py-1.5 px-3">{item.description}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{item.quantity} {item.unit}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{item.unitRate.toLocaleString()}</td>
+                            <td className="py-1.5 px-3 text-right font-bold">{fmtMoney(item.totalCost, item.currency)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── FLOATING STATUS TOAST / ERROR BANNER ── */}
+      {(toastMsg || errorMsg || isLoading || isRerouting) && (
+        <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
+          {(isLoading || isRerouting) && (
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold shadow-lg">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+              <span>{isRerouting ? 'Auto-Rerouting Clashes Below Beam Soffits...' : 'Compiling OpenBIM IFC4 Federated Model...'}</span>
+            </div>
+          )}
+          {toastMsg && (
+            <div
+              data-testid="bim-toast"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-emerald-700 text-white text-xs font-semibold shadow-lg"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{toastMsg}</span>
+            </div>
+          )}
+          {errorMsg && (
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-rose-700 text-white text-xs font-semibold shadow-lg">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── FLOATING BOTTOM DOCK: 5 SUB-VIEWS + 1-CLICK REROUTE & EXPORTS ── */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+        {/* Sub-view switcher */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#E2DDD5] bg-white/95 backdrop-blur-md p-1 shadow-lg">
+          {[
+            { id: '3d' as const, label: '3D Federated BIM', icon: Boxes },
+            { id: 'clashes' as const, label: `Clash Matrix (${model?.clashes.length ?? 0})`, icon: AlertTriangle },
+            { id: 'schedules' as const, label: 'MEP Schedules', icon: Droplets },
+            { id: 'ids' as const, label: 'IDS Compliance', icon: ClipboardCheck },
+            { id: 'boq' as const, label: '5D Cost BOQ', icon: Coins },
+          ].map(item => {
+            const Icon = item.icon;
+            const active = subView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`bim-subview-${item.id}`}
+                onClick={() => setSubView(item.id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                  active ? 'bg-slate-900 text-white shadow-xs' : 'text-[#475569] hover:text-[#181D23] hover:bg-[#F7F5F0]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Action & Export Cluster */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 backdrop-blur-md p-1 shadow-lg">
+          <button
+            type="button"
+            data-testid="bim-auto-reroute-btn"
+            disabled={isRerouting || isLoading}
+            onClick={() => void runBuild({ rerouteClashes: true })}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition shadow-2xs ${
+              hardClashesCount === 0 && model?.rerouteSummary.segmentsModifiedCount
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                : 'bg-amber-700 hover:bg-amber-800 text-white'
+            }`}
+          >
+            {isRerouting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+            <span>{hardClashesCount === 0 && model?.rerouteSummary.segmentsModifiedCount ? 'Coordinated (0 Clashes)' : 'Auto-Reroute Clashes'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-export-ifc-btn"
+            disabled={!!isDownloading}
+            onClick={() => void handleDownload('export.ifc', `${building.name || 'building'}-ifc4.ifc`)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
+          >
+            <Download className="h-3 w-3 text-teal-700" />
+            <span>IFC4</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-export-bcf-btn"
+            disabled={!!isDownloading}
+            onClick={() => void handleDownload('clashes.bcfzip', `${building.name || 'building'}-clashes.bcfzip`)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
+          >
+            <Download className="h-3 w-3 text-indigo-700" />
+            <span>BCF</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-export-boq-btn"
+            disabled={!!isDownloading}
+            onClick={() => void handleDownload('boq-5d.csv', `${building.name || 'building'}-5d-boq.csv`)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
+          >
+            <FileSpreadsheet className="h-3 w-3 text-emerald-700" />
+            <span>5D CSV</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-export-pdf-btn"
+            disabled={!!isDownloading}
+            onClick={() => void handleDownload('report.pdf', `${building.name || 'building'}-bim-report.pdf`)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
+          >
+            <FileText className="h-3 w-3 text-rose-700" />
+            <span>PDF Report</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

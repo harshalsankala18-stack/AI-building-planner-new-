@@ -1,0 +1,230 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  buildFederatedBimModel,
+  exportClashesToBcfZip,
+  parseExternalIfc,
+  type BimCurrencyCode,
+  type BimFederatedModel,
+} from '@ai-floor-planner/bim-engine';
+import type { Building } from '@ai-floor-planner/core';
+import type { BuildingToFrameOptions } from '@ai-floor-planner/structural-engine';
+import { renderBimCoordinationPdf } from '../services/bim-coordination-pdf.js';
+import { canonicalRevisionHash } from '../services/geometry-report.js';
+import type { ProjectRepository } from '../persistence/project-repository.js';
+import type { ObjectStorageAdapter } from '../storage/object-storage.js';
+import { sessionForRequest } from './auth-routes.js';
+import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
+
+type SendJson = (response: ServerResponse, status: number, payload: unknown) => void;
+
+interface CachedBimEntry {
+  revision: string;
+  rerouted: boolean;
+  currency: BimCurrencyCode;
+  model: BimFederatedModel;
+}
+
+const safeFileSlug = (name: string) =>
+  (name || 'project')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'project';
+
+function serializeCompactBimResponse(model: BimFederatedModel) {
+  const { ifcStepContent, ...rest } = model;
+  return {
+    ...rest,
+    ifcByteLength: Buffer.byteLength(ifcStepContent, 'utf8'),
+  };
+}
+
+/**
+ * OpenBIM IFC4 & 3D MEP Coordination Routes:
+ * - POST /api/projects/:id/bim/build
+ * - POST /api/projects/:id/bim/auto-reroute
+ * - POST /api/projects/:id/bim/import-ifc
+ * - GET  /api/projects/:id/bim/export.ifc
+ * - GET  /api/projects/:id/bim/clashes.bcfzip
+ * - GET  /api/projects/:id/bim/boq-5d.csv
+ * - GET  /api/projects/:id/bim/report.pdf
+ */
+export function createBimMepRoutes() {
+  const cache = new Map<string, CachedBimEntry>();
+
+  const setCache = (key: string, entry: CachedBimEntry) => {
+    cache.delete(key);
+    cache.set(key, entry);
+    if (cache.size > 12) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+  };
+
+  return async function handleBimMepRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+    readBody: (request: IncomingMessage) => Promise<string>,
+    sendJson: SendJson,
+    cors: Record<string, string>,
+    repository: ProjectRepository,
+    _storage?: ObjectStorageAdapter,
+  ): Promise<boolean> {
+    const match = /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|export\.ifc|clashes\.bcfzip|boq-5d\.csv|report\.pdf)$/.exec(
+      url.pathname,
+    );
+    if (!match) return false;
+
+    const [, encodedId, action] = match;
+    const projectId = decodeURIComponent(encodedId!);
+    const reply = (status: number, code: string, message: string) =>
+      sendJson(response, status, { error: { code, message } });
+
+    const postActions = new Set(['build', 'auto-reroute', 'import-ifc']);
+    const expectedMethod = postActions.has(action!) ? 'POST' : 'GET';
+    if (request.method !== expectedMethod) {
+      reply(405, 'METHOD_NOT_ALLOWED', `Use ${expectedMethod} for this BIM endpoint.`);
+      return true;
+    }
+
+    const session = sessionForRequest(request);
+    if (!session) {
+      reply(401, 'SESSION_REQUIRED', 'Sign in to access OpenBIM & 3D MEP coordination.');
+      return true;
+    }
+
+    let payload: {
+      building?: Building;
+      currency?: BimCurrencyCode;
+      rerouteClashes?: boolean;
+      useIfcOpenShell?: boolean;
+      structuralInput?: Partial<BuildingToFrameOptions>;
+      fileName?: string;
+      ifcText?: string;
+    } = {};
+
+    if (request.method === 'POST') {
+      const raw = await readBody(request);
+      if (raw.trim().length > 0) {
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          reply(400, 'INVALID_JSON', 'Provide a valid JSON request body.');
+          return true;
+        }
+      }
+    }
+
+    // External .ifc inspection / round-trip route works cleanly on uploaded STEP payloads
+    if (action === 'import-ifc') {
+      const ifcText = typeof payload.ifcText === 'string' ? payload.ifcText : '';
+      const fileName = typeof payload.fileName === 'string' && payload.fileName.trim() ? payload.fileName.trim() : 'imported-model.ifc';
+      if (!ifcText.includes('ISO-10303-21')) {
+        reply(422, 'INVALID_IFC_FILE', 'Uploaded file is not a valid ISO-10303-21 STEP IFC file.');
+        return true;
+      }
+      const imported = await parseExternalIfc(fileName, ifcText);
+      sendJson(response, 200, imported);
+      return true;
+    }
+
+    const fallback = await repository.getProjectSnapshot(projectId);
+    let building = getProjectBuilding(projectId, false) ?? fallback?.building;
+    if ((!building || building.projectId !== projectId) && payload.building && Array.isArray(payload.building.floors)) {
+      building =
+        payload.building.projectId === projectId
+          ? payload.building
+          : { ...payload.building, projectId };
+      registerProjectBuilding(projectId, building);
+    }
+    if (!building || building.projectId !== projectId) {
+      reply(404, 'PROJECT_NOT_FOUND', 'The architectural project could not be found.');
+      return true;
+    }
+
+    const revision = canonicalRevisionHash(building);
+    const cacheKey = `${session.token}:${projectId}`;
+    const currency: BimCurrencyCode =
+      payload.currency === 'USD' || url.searchParams.get('currency') === 'USD' ? 'USD' : 'INR';
+
+    if (action === 'build' || action === 'auto-reroute') {
+      const reroute = action === 'auto-reroute' ? true : Boolean(payload.rerouteClashes);
+      const model = await buildFederatedBimModel({
+        building,
+        currency,
+        rerouteClashes: reroute,
+        useIfcOpenShell: payload.useIfcOpenShell ?? true,
+      });
+      setCache(cacheKey, { revision, rerouted: reroute, currency, model });
+      sendJson(response, 200, serializeCompactBimResponse(model));
+      return true;
+    }
+
+    // Binary/file GET downloads reuse coordinated cache if matching revision, else build on demand
+    let cached = cache.get(cacheKey);
+    if (!cached || cached.revision !== revision) {
+      const model = await buildFederatedBimModel({
+        building,
+        currency,
+        rerouteClashes: false,
+        useIfcOpenShell: true,
+      });
+      cached = { revision, rerouted: false, currency, model };
+      setCache(cacheKey, cached);
+    }
+
+    const slug = safeFileSlug(cached.model.buildingName);
+    const activeModel = cached.model;
+
+    if (action === 'export.ifc') {
+      const bytes = Buffer.from(activeModel.ifcStepContent, 'utf8');
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'application/x-step; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${slug}-federated-ifc4.ifc"`,
+        'Content-Length': bytes.length,
+        'Cache-Control': 'no-store',
+      });
+      response.end(bytes);
+      return true;
+    }
+
+    if (action === 'clashes.bcfzip') {
+      const zipBytes = exportClashesToBcfZip(activeModel.clashes, activeModel.buildingName);
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${slug}-coordination-clashes.bcfzip"`,
+        'Content-Length': zipBytes.length,
+        'Cache-Control': 'no-store',
+      });
+      response.end(zipBytes);
+      return true;
+    }
+
+    if (action === 'boq-5d.csv') {
+      const bytes = Buffer.from(activeModel.boq5d.csvContent, 'utf8');
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${slug}-5d-boq.csv"`,
+        'Content-Length': bytes.length,
+        'Cache-Control': 'no-store',
+      });
+      response.end(bytes);
+      return true;
+    }
+
+    // action === 'report.pdf'
+    const pdfBytes = await renderBimCoordinationPdf(activeModel);
+    response.writeHead(200, {
+      ...cors,
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${slug}-bim-mep-report.pdf"`,
+      'Content-Length': pdfBytes.length,
+      'Cache-Control': 'no-store',
+    });
+    response.end(Buffer.from(pdfBytes));
+    return true;
+  };
+}

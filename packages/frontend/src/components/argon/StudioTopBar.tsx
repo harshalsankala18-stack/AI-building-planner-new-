@@ -23,7 +23,7 @@ import {
 import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import { type AuthUser } from '../../services/auth-service';
 
-export type StudioTabId = '2d-plan' | 'cad-editor' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'export';
+export type StudioTabId = '2d-plan' | 'cad-editor' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'bim-mep' | 'export';
 
 export interface StudioTopBarProps {
   projectName: string;
@@ -95,7 +95,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
     <>
     <header
       data-testid="studio-topbar"
-      className="studio-top-bar argon-topbar h-[52px] max-h-[52px] bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between px-3 md:px-4 z-50 shrink-0 shadow-2xs select-none whitespace-nowrap overflow-hidden"
+      className="studio-top-bar argon-topbar h-[52px] max-h-[52px] bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between px-2.5 2xl:px-4 z-50 shrink-0 shadow-2xs select-none whitespace-nowrap overflow-hidden"
     >
       {/* ── LEFT ZONE: BRAND & DEDUPLICATED PROJECT SWITCHER ── */}
       <div className="flex items-center gap-3 shrink-0">
@@ -121,7 +121,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             type="button"
             data-testid="project-switcher-btn"
             onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
-            className="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] transition text-left cursor-pointer max-w-[200px]"
+            className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] transition text-left cursor-pointer max-w-[135px] 2xl:max-w-[200px]"
           >
             <FolderOpen className="h-3.5 w-3.5 text-[#5C6672] shrink-0" />
             <div className="truncate">
@@ -291,8 +291,23 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Grid3X3 className="h-3.5 w-3.5 text-slate-600" />
-            <span className="max-lg:sr-only">Structural Analysis</span>
+            <Grid3X3 className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+            <span className="max-lg:sr-only"><span className="hidden 2xl:inline">Structural Analysis</span><span className="2xl:hidden">Structural</span></span>
+          </button>
+
+          <button
+            type="button"
+            data-tab="bim-mep"
+            data-testid="tab-bim-mep"
+            onClick={() => onTabChange('bim-mep')}
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+              activeTab === 'bim-mep'
+                ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
+                : 'text-[#5C6672] hover:text-[#181D23]'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+            <span className="max-lg:sr-only">BIM &amp; MEP</span>
           </button>
 
           <button
@@ -319,7 +334,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
       )}
 
       {/* ── RIGHT ZONE: COMPLIANCE, SYNC & STUDIO ACTIONS ── */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 2xl:gap-2.5 shrink-0">
         {/* Honest Architectural Quality Score Pill (ONLY ONCE ON THE WHOLE PAGE) */}
         <button
           type="button"
@@ -397,7 +412,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           title="Quick Commands (⌘K)"
         >
           <Command className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">⌘K</span>
+          <span className="hidden 2xl:inline">⌘K</span>
         </button>
 
         {/* Notifications / Jobs Bell */}

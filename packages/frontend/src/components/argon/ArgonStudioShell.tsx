@@ -11,6 +11,7 @@ import { GenerationProgressModal } from './GenerationProgressModal';
 import { projectStorage, createCanonical30x50_2BHK } from '../../services/storage';
 import { authService, type AuthUser } from '../../services/auth-service';
 import { StructuralAnalysisWorkspace } from '../structural/StructuralAnalysisWorkspace';
+import { BimMepWorkspace } from '../bim/BimMepWorkspace';
 import { CadStudioFrame } from '../cad/CadStudioFrame';
 import { StudioTopBar, type StudioTabId } from './StudioTopBar';
 import { StudioContextBar } from './StudioContextBar';
@@ -707,6 +708,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               setActiveTab('cad-editor');
             }}
           />
+        )}
+
+        {workspaceMode === 'studio' && activeTab === 'bim-mep' && (
+          <BimMepWorkspace building={editor.building} />
         )}
 
         {workspaceMode === 'studio' && activeTab === 'export' && (

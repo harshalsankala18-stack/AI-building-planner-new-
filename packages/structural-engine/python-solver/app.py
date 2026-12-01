@@ -1,6 +1,7 @@
-"""Pro Structural FEA & IS 456 Detailing Microservice (PyNiteFEA 3.2.1 + structural-lib-is456 0.31.1).
+"""Pro Structural FEA, IS 456 Detailing & OpenBIM IFC4 Microservice.
 
-Strictly MIT / BSD / Apache licensed dependencies (zero GPL/AGPL).
+Uses MIT/BSD/Apache dependencies (PyNiteFEA 3.2.1, structural-lib-is456 0.31.1)
+and optional LGPL-3.0 dynamically linked ifcopenshell for OpenBIM IFC4 compilation.
 """
 
 from __future__ import annotations
@@ -13,7 +14,18 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool
 from Pynite import FEModel3D
 import structural_lib.api as sla
 
-app = FastAPI(title="Pro Structural PyNiteFEA + IS 456 Engine", version="2.0.0")
+try:
+    import ifcopenshell
+    import ifcopenshell.api
+    import ifcopenshell.util.element
+    HAS_IFCOPENSHELL = True
+    IFCOPENSHELL_VERSION = getattr(ifcopenshell, "version", "0.9.0")
+except ImportError:
+    ifcopenshell = None  # type: ignore[assignment]
+    HAS_IFCOPENSHELL = False
+    IFCOPENSHELL_VERSION = None
+
+app = FastAPI(title="Pro Structural & OpenBIM IFC4 Engine", version="2.1.0")
 
 
 class StrictBase(BaseModel):
@@ -223,11 +235,19 @@ def health():
     return {
         "status": "ok",
         "backend": "pynite",
+        "ifcopenshellAvailable": HAS_IFCOPENSHELL,
+        "ifcopenshellVersion": IFCOPENSHELL_VERSION,
         "engines": {
             "pynitefea": "3.2.1",
             "structural_lib_is456": "0.31.1",
+            "ifcopenshell": IFCOPENSHELL_VERSION,
         },
-        "licenses": ["MIT", "BSD-3-Clause", "Apache-2.0"],
+        "licenses": [
+            "MIT",
+            "BSD-3-Clause",
+            "Apache-2.0",
+            "LGPL-3.0 (ifcopenshell dynamically linked microservice)",
+        ],
     }
 
 
@@ -298,3 +318,284 @@ def detail_beam_is456(req: BeamDetailRequest):
             "isSafe": getattr(res, "is_safe", True),
             "astRequiredMm2": getattr(getattr(res, "flexure", None), "ast_required", None),
         }
+
+
+# ─── OpenBIM IFC4 Endpoints (IfcOpenShell LGPL-3.0 Microservice) ─────────────
+
+
+class BimStoreyInput(StrictBase):
+    id: str
+    name: str
+    elevationMm: FiniteFloat = 0.0
+    heightMm: FiniteFloat = 3000.0
+
+
+class BimElementCompileInput(StrictBase):
+    globalId: str | None = None
+    id: str
+    ifcClass: str
+    name: str
+    storeyId: str
+    discipline: str
+    system: str = "General"
+    minMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    maxMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    psetName: str = "Pset_ElementCommon"
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class BimCompileRequest(StrictBase):
+    projectName: str = "Architectural BIM Project"
+    siteName: str = "Project Site"
+    buildingName: str = "Residential Building"
+    storeys: list[BimStoreyInput] = Field(default_factory=list, max_length=120)
+    elements: list[BimElementCompileInput] = Field(default_factory=list, max_length=15000)
+
+
+class BimInspectRequest(StrictBase):
+    ifcText: str = Field(min_length=10, max_length=30_000_000)
+
+
+SUPPORTED_IFC4_CLASSES = {
+    "IfcWall",
+    "IfcWallStandardCase",
+    "IfcSlab",
+    "IfcDoor",
+    "IfcWindow",
+    "IfcSpace",
+    "IfcColumn",
+    "IfcBeam",
+    "IfcFooting",
+    "IfcStair",
+    "IfcReinforcingBar",
+    "IfcPipeSegment",
+    "IfcCableCarrierSegment",
+    "IfcDuctSegment",
+    "IfcElectricDistributionBoard",
+    "IfcDistributionBoard",
+    "IfcTank",
+    "IfcPump",
+    "IfcUnitaryEquipment",
+    "IfcFan",
+    "IfcFlowTerminal",
+    "IfcFireSuppressionTerminal",
+    "IfcBuildingElementProxy",
+}
+
+
+def _create_box_shape(ifc: Any, body_ctx: Any, dx: float, dy: float, dz: float):
+    origin_2d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0))
+    pos_2d = ifc.create_entity("IfcAxis2Placement2D", Location=origin_2d)
+    profile = ifc.create_entity(
+        "IfcRectangleProfileDef",
+        ProfileType="AREA",
+        Position=pos_2d,
+        XDim=max(10.0, dx),
+        YDim=max(10.0, dy),
+    )
+    origin_3d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0, 0.0))
+    axis_3d = ifc.create_entity("IfcAxis2Placement3D", Location=origin_3d)
+    dir_z = ifc.create_entity("IfcDirection", DirectionRatios=(0.0, 0.0, 1.0))
+    solid = ifc.create_entity(
+        "IfcExtrudedAreaSolid",
+        SweptArea=profile,
+        Position=axis_3d,
+        ExtrudedDirection=dir_z,
+        Depth=max(10.0, dz),
+    )
+    rep = ifc.create_entity(
+        "IfcShapeRepresentation",
+        ContextOfItems=body_ctx,
+        RepresentationIdentifier="Body",
+        RepresentationType="SweptSolid",
+        Items=[solid],
+    )
+    return ifc.create_entity("IfcProductDefinitionShape", Representations=[rep])
+
+
+@app.post("/bim/compile-ifc")
+def bim_compile_ifc(req: BimCompileRequest):
+    if not HAS_IFCOPENSHELL or ifcopenshell is None:
+        raise HTTPException(503, "ifcopenshell is not installed in this solver environment.")
+
+    ifc = ifcopenshell.api.run("project.create_file", version="IFC4")
+    project = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcProject", name=req.projectName)
+    ifcopenshell.api.run("unit.assign_unit", ifc, length={"is_metric": True, "raw": "MILLIMETRE"})
+    model_ctx = ifcopenshell.api.run("context.add_context", ifc, context_type="Model")
+    body_ctx = ifcopenshell.api.run(
+        "context.add_context",
+        ifc,
+        context_type="Model",
+        context_identifier="Body",
+        target_view="MODEL_VIEW",
+        parent=model_ctx,
+    )
+
+    site = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcSite", name=req.siteName)
+    bldg = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuilding", name=req.buildingName)
+    ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=project, products=[site])
+    ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=site, products=[bldg])
+
+    storey_map: dict[str, Any] = {}
+    for st in req.storeys:
+        ent = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuildingStorey", name=st.name)
+        ent.Elevation = float(st.elevationMm)
+        ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=bldg, products=[ent])
+        storey_map[st.id] = ent
+
+    if not storey_map:
+        default_st = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuildingStorey", name="Ground Floor")
+        default_st.Elevation = 0.0
+        ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=bldg, products=[default_st])
+        storey_map["default"] = default_st
+
+    fallback_storey = next(iter(storey_map.values()))
+    storey_products: dict[int, list[Any]] = {}
+    storey_spaces: dict[int, list[Any]] = {}
+
+    for el in req.elements:
+        cls = el.ifcClass if el.ifcClass in SUPPORTED_IFC4_CLASSES else "IfcBuildingElementProxy"
+        if cls == "IfcWallStandardCase":
+            cls = "IfcWall"
+        ent = ifcopenshell.api.run("root.create_entity", ifc, ifc_class=cls, name=el.name)
+        if el.globalId and len(el.globalId) == 22:
+            ent.GlobalId = el.globalId
+
+        dx = max(10.0, float(el.maxMm[0]) - float(el.minMm[0]))
+        dy = max(10.0, float(el.maxMm[1]) - float(el.minMm[1]))
+        dz = max(10.0, float(el.maxMm[2]) - float(el.minMm[2]))
+        cx = (float(el.minMm[0]) + float(el.maxMm[0])) * 0.5
+        cy = (float(el.minMm[1]) + float(el.maxMm[1])) * 0.5
+        cz = float(el.minMm[2])
+
+        pt = ifc.create_entity("IfcCartesianPoint", Coordinates=(cx, cy, cz))
+        axis = ifc.create_entity("IfcAxis2Placement3D", Location=pt)
+        ent.ObjectPlacement = ifc.create_entity("IfcLocalPlacement", RelativePlacement=axis)
+        ent.Representation = _create_box_shape(ifc, body_ctx, dx, dy, dz)
+
+        target_storey = storey_map.get(el.storeyId, fallback_storey)
+        if cls == "IfcSpace":
+            storey_spaces.setdefault(target_storey.id(), []).append(ent)
+        else:
+            storey_products.setdefault(target_storey.id(), []).append(ent)
+
+        pset_props: dict[str, Any] = {
+            "ElementId": el.id,
+            "Discipline": el.discipline,
+            "System": el.system,
+        }
+        for k, v in el.properties.items():
+            if isinstance(v, (str, int, float, bool)):
+                pset_props[str(k)] = v
+        if pset_props:
+            pset = ifcopenshell.api.run("pset.add_pset", ifc, product=ent, name=el.psetName or "Pset_ElementCommon")
+            ifcopenshell.api.run("pset.edit_pset", ifc, pset=pset, properties=pset_props)
+
+    for sid, products in storey_products.items():
+        if products:
+            ifcopenshell.api.run(
+                "spatial.assign_container",
+                ifc,
+                relating_structure=ifc.by_id(sid),
+                products=products,
+            )
+
+    for sid, spaces in storey_spaces.items():
+        if spaces:
+            ifcopenshell.api.run(
+                "aggregate.assign_object",
+                ifc,
+                relating_object=ifc.by_id(sid),
+                products=spaces,
+            )
+
+    ifc_text = ifc.to_string()
+    return {
+        "ifcText": ifc_text,
+        "entityCount": len(list(ifc)),
+        "ifcopenshellVersion": IFCOPENSHELL_VERSION,
+    }
+
+
+def _extract_bbox_from_product(prod: Any) -> tuple[list[float], list[float]] | None:
+    try:
+        placement = getattr(prod, "ObjectPlacement", None)
+        cx, cy, cz = 0.0, 0.0, 0.0
+        while placement is not None:
+            rel = getattr(placement, "RelativePlacement", None)
+            loc = getattr(rel, "Location", None)
+            coords = getattr(loc, "Coordinates", None)
+            if coords and len(coords) >= 3:
+                cx += float(coords[0])
+                cy += float(coords[1])
+                cz += float(coords[2])
+            placement = getattr(placement, "PlacementRelTo", None)
+
+        rep = getattr(prod, "Representation", None)
+        reps = getattr(rep, "Representations", None) or []
+        for r in reps:
+            for item in getattr(r, "Items", None) or []:
+                if item.is_a("IfcExtrudedAreaSolid"):
+                    depth = float(getattr(item, "Depth", 100.0) or 100.0)
+                    swept = getattr(item, "SweptArea", None)
+                    dx = float(getattr(swept, "XDim", 200.0) or 200.0) if swept and swept.is_a("IfcRectangleProfileDef") else 300.0
+                    dy = float(getattr(swept, "YDim", 200.0) or 200.0) if swept and swept.is_a("IfcRectangleProfileDef") else 300.0
+                    return (
+                        [round(cx - dx * 0.5, 1), round(cy - dy * 0.5, 1), round(cz, 1)],
+                        [round(cx + dx * 0.5, 1), round(cy + dy * 0.5, 1), round(cz + depth, 1)],
+                    )
+        return ([round(cx - 250.0, 1), round(cy - 250.0, 1), round(cz, 1)], [round(cx + 250.0, 1), round(cy + 250.0, 1), round(cz + 300.0, 1)])
+    except Exception:
+        return None
+
+
+@app.post("/bim/inspect-ifc")
+def bim_inspect_ifc(req: BimInspectRequest):
+    if not HAS_IFCOPENSHELL or ifcopenshell is None:
+        raise HTTPException(503, "ifcopenshell is not installed in this solver environment.")
+    try:
+        ifc = ifcopenshell.file.from_string(req.ifcText)
+    except Exception as exc:
+        raise HTTPException(400, f"Invalid IFC STEP content: {exc}") from exc
+
+    class_counts: dict[str, int] = {}
+    storeys: list[dict[str, Any]] = []
+    for st in ifc.by_type("IfcBuildingStorey"):
+        storeys.append({
+            "globalId": st.GlobalId,
+            "name": st.Name or "Storey",
+            "elevationMm": float(getattr(st, "Elevation", 0.0) or 0.0),
+        })
+
+    elements: list[dict[str, Any]] = []
+    for prod in ifc.by_type("IfcProduct"):
+        cls = prod.is_a()
+        if cls in ("IfcSite", "IfcBuilding", "IfcBuildingStorey"):
+            continue
+        class_counts[cls] = class_counts.get(cls, 0) + 1
+        if len(elements) >= 2500:
+            continue
+        bbox = _extract_bbox_from_product(prod)
+        if bbox is None:
+            continue
+        psets = ifcopenshell.util.element.get_psets(prod) if hasattr(ifcopenshell.util, "element") else {}
+        container = ifcopenshell.util.element.get_container(prod) if hasattr(ifcopenshell.util, "element") else None
+        elements.append({
+            "id": str(prod.id()),
+            "globalId": getattr(prod, "GlobalId", ""),
+            "ifcClass": cls,
+            "name": getattr(prod, "Name", None) or cls,
+            "storeyName": getattr(container, "Name", "Storey") if container else "Storey",
+            "minMm": bbox[0],
+            "maxMm": bbox[1],
+            "psets": psets,
+        })
+
+    return {
+        "schema": ifc.schema,
+        "entityCount": len(list(ifc)),
+        "classCounts": class_counts,
+        "storeys": storeys,
+        "elements": elements,
+        "ifcopenshellVersion": IFCOPENSHELL_VERSION,
+    }

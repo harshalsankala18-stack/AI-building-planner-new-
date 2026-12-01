@@ -129,15 +129,27 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   onUndoParametric,
   canUndoParametric = true,
 }) => {
-  if (activeTab === 'export' || activeTab === 'structural') {
+  if (activeTab === 'export' || activeTab === 'structural' || activeTab === 'bim-mep') {
+    const label =
+      activeTab === 'export'
+        ? 'Export Center'
+        : activeTab === 'bim-mep'
+          ? 'BIM & MEP'
+          : 'Structural Analysis';
+    const sublabel =
+      activeTab === 'export'
+        ? '· CAD/BIM Packages, ArchLang Drawings & Structural Reports'
+        : activeTab === 'bim-mep'
+          ? '· OpenBIM IFC4 Federated Model, 3D MEP Coordination & 5D BOQ'
+          : '· Reviewed 3D frame model';
     return (
       <div
         data-testid="studio-contextbar-export"
         className="studio-context-bar argon-contextbar h-10 max-h-10 bg-[#FFFFFF] border-b border-[#E2DDD5] px-4 flex items-center justify-between text-xs text-[#181D23] z-40 shrink-0 select-none whitespace-nowrap overflow-hidden"
       >
         <div className="flex items-center gap-2">
-          <span className="font-bold text-[#181D23]">{activeTab === 'export' ? 'Export Center' : 'Structural Analysis'}</span>
-          <span className="text-[11px] text-[#5C6672]">{activeTab === 'export' ? '· CAD/BIM Packages, ArchLang Drawings & Structural Reports' : '· Reviewed 3D frame model'}</span>
+          <span className="font-bold text-[#181D23]">{label}</span>
+          <span className="text-[11px] text-[#5C6672]">{sublabel}</span>
         </div>
       </div>
     );

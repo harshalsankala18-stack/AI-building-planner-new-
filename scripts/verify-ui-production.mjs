@@ -207,7 +207,7 @@ async function main() {
     const sevenTabsFit = () => page.locator('.studio-top-bar').evaluate(bar => {
       const tabs = [...bar.querySelectorAll('[data-tab]')];
       const rects = tabs.map(t => t.getBoundingClientRect());
-      const expected = '2d-plan,cad-editor,2d-sheet,3d-studio,split-view,structural,export';
+      const expected = '2d-plan,cad-editor,2d-sheet,3d-studio,split-view,structural,bim-mep,export';
       return tabs.map(t => t.dataset.tab).join(',') === expected &&
         rects.every(r => r.top === rects[0].top && r.left >= 0 && r.right <= innerWidth) &&
         bar.scrollWidth === bar.clientWidth && document.documentElement.scrollWidth === innerWidth;

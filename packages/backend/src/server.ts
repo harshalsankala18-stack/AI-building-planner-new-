@@ -34,6 +34,7 @@ import { GeminiProvider, type BaseAIProvider } from '@ai-floor-planner/ai-orches
 import { resolveServiceConfig, type ServiceConfig } from './env.js';
 import { handleArchitecturalEvaluation } from './api/evaluation-routes.js';
 import { createStructuralAnalysisRoutes } from './api/structural-analysis-routes.js';
+import { createBimMepRoutes } from './api/bim-mep-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 
@@ -203,8 +204,9 @@ export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function createBackendServer(deps: ServerDeps): Server {
   const structuralRoute = createStructuralAnalysisRoutes();
+  const bimMepRoute = createBimMepRoutes();
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void route(request, response, deps, structuralRoute);
+    void route(request, response, deps, structuralRoute, bimMepRoute);
   });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   return server;
@@ -342,6 +344,7 @@ async function route(
   response: ServerResponse,
   deps: ServerDeps,
   structuralRoute: ReturnType<typeof createStructuralAnalysisRoutes>,
+  bimMepRoute: ReturnType<typeof createBimMepRoutes>,
 ): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const method = request.method ?? 'GET';
@@ -449,14 +452,16 @@ async function route(
     const readBodyForRoute = (req: IncomingMessage) =>
       readBody(
         req,
-        (url.pathname.includes('/pascal-scene') ||
-          url.pathname.includes('/canonical') ||
-          url.pathname.includes('/sync-from-2d') ||
-          url.pathname.includes('/structural') ||
-          url.pathname.includes('/export') ||
-          url.pathname.includes('/archlang'))
-          ? 20 * 1024 * 1024
-          : 1 * 1024 * 1024
+        url.pathname.includes('/bim/')
+          ? 25 * 1024 * 1024
+          : (url.pathname.includes('/pascal-scene') ||
+              url.pathname.includes('/canonical') ||
+              url.pathname.includes('/sync-from-2d') ||
+              url.pathname.includes('/structural') ||
+              url.pathname.includes('/export') ||
+              url.pathname.includes('/archlang'))
+            ? 20 * 1024 * 1024
+            : 1 * 1024 * 1024
       );
 
     if (method === 'POST' && (url.pathname === '/api/v1/image/floor-plan' || url.pathname === '/api/image/floor-plan')) {
@@ -488,6 +493,7 @@ async function route(
 
     if (await handleCadDxfRoute(request, response, url, readBody, sendJson, repository, storage)) return;
     if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
+    if (await bimMepRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
 
