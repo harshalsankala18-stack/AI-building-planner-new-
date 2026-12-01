@@ -97,11 +97,14 @@ export interface PersistenceStatus {
 }
 
 export function useEditorStore() {
+  const recovery = useRef<{ projectId: string; reason: string } | null>(null);
   // Initialize from active project or default 30x50
   const initialEnvelope = useMemo<ProjectEnvelope>(() => {
     const activeId = projectStorage.getActiveProjectId();
     if (activeId) {
-      const loaded = projectStorage.load(activeId);
+      const loaded = projectStorage.load(activeId, reason => {
+        recovery.current = { projectId: activeId, reason };
+      });
       if (loaded) {
         const isLegacyCanonical = loaded.projectId === 'proj_30x50_2bhk'
           && loaded.schemaVersion < CURRENT_PROJECT_SCHEMA_VERSION;
@@ -126,7 +129,7 @@ export function useEditorStore() {
       category: 'residential',
       status: 'CONCEPT',
     };
-    projectStorage.save(env);
+    if (!recovery.current) projectStorage.save(env);
     return env;
   }, []);
 
@@ -347,6 +350,7 @@ export function useEditorStore() {
   const loadProject = useCallback((newProjectId: string) => {
     const loaded = projectStorage.load(newProjectId);
     if (!loaded) return;
+    recovery.current = null;
     setProjectId(loaded.projectId);
     setProjectName(loaded.name);
     setProjectCategory(loaded.category ?? 'residential');
@@ -370,6 +374,7 @@ export function useEditorStore() {
     requiredRoomCounts: Partial<Record<RoomType, number>> = {},
     category: BuildingCategory = 'residential',
   ) => {
+    recovery.current = null;
     const resolvedName = newName || newBuilding.name;
     if (newName) setProjectName(newName);
     setProjectId(newBuilding.projectId);
@@ -457,6 +462,7 @@ export function useEditorStore() {
   }, [engine]);
 
   return {
+    projectRecovery: recovery.current,
     engine,
     building,
     activeFloor,

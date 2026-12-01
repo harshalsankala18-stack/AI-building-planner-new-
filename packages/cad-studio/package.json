@@ -1,0 +1,29 @@
+{
+  "name": "@ai-floor-planner/cad-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5175",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@ai-floor-planner/interop": "workspace:*",
+    "@mlightcad/cad-editor": "1.8.1",
+    "@mlightcad/cad-simple-viewer": "1.8.1",
+    "@mlightcad/data-model": "1.16.9",
+    "@mlightcad/three-renderer": "1.8.1",
+    "@mlightcad/mtext-renderer": "0.13.10",
+    "@mlightcad/mtext-parser": "1.5.7",
+    "@vueuse/core": "^11.1.0",
+    "element-plus": "^2.13.4",
+    "lodash-es": "4.17.21",
+    "three": "0.186.1",
+    "vue": "^3.5.0",
+    "vue-i18n": "^11.4.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.4",
+    "vite": "5.4.21"
+  }
+}

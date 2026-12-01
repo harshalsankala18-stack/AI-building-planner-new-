@@ -55,7 +55,8 @@ export interface ProjectRepository {
 
   getProjectSnapshot(
     projectId: string,
-    versionNumber?: number
+    versionNumber?: number,
+    requireExisting?: boolean
   ): Promise<ProjectSnapshotRecord | null>;
 
   saveProjectSnapshot(
@@ -129,7 +130,8 @@ export class LocalProjectRepository implements ProjectRepository {
 
   async getProjectSnapshot(
     projectId: string,
-    versionNumber?: number
+    versionNumber?: number,
+    requireExisting = false
   ): Promise<ProjectSnapshotRecord | null> {
     const memory = this.inMemoryBuildings.get(projectId);
     if (memory) {
@@ -159,6 +161,7 @@ export class LocalProjectRepository implements ProjectRepository {
       }
     }
 
+    if (requireExisting) return null;
     const mock = createMockCanonicalBuilding();
     return {
       building: { ...mock, projectId },

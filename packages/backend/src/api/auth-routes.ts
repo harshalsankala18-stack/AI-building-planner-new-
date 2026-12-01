@@ -57,6 +57,17 @@ export function resolveOrRestoreSession(token: string): SessionRecord | undefine
   return undefined;
 }
 
+export function sessionForRequest(request: IncomingMessage): SessionRecord | undefined {
+  const bearerToken = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1]?.trim();
+  const cookieToken = request.headers.cookie
+    ?.split(';')
+    .map(part => part.trim())
+    .find(part => part.startsWith('argon_session='))
+    ?.slice('argon_session='.length);
+  const token = bearerToken || (cookieToken ? decodeURIComponent(cookieToken) : undefined);
+  return token ? resolveOrRestoreSession(token) : undefined;
+}
+
 export function createDemoSession(): SessionRecord {
   const token = `argon_sess_${randomUUID().replace(/-/g, '')}`;
   const now = new Date();

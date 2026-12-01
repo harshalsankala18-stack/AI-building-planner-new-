@@ -1,3 +1,4 @@
+import { drawFurnitureSymbol } from '@ai-floor-planner/interop/dxf';
 import { isPhysicalBoundary } from '@ai-floor-planner/core';
 import { ResidentialCadExportRegistry } from '../cad/residential-cad-export-registry.js';
 import { ResidentialCadSerializer } from '../cad/residential-cad-serializer.js';
@@ -1525,10 +1526,6 @@ export class CadExportService {
         // World center in SVG
         const cx = item.xMm + item.widthMm / 2;
         const cy = item.yMm + item.depthMm / 2;
-        const w = item.widthMm;
-        const h = item.depthMm;
-        const hw = w / 2;
-        const hh = h / 2;
 
         // In SVG coordinates (+Y is down), rotation theta is clockwise:
         const theta = ((item.rotationDeg ?? 0) * Math.PI) / 180;
@@ -1573,127 +1570,7 @@ export class CadExportService {
           trackPoint(c[0] + r, c[1] + r);
         };
 
-        switch (item.type) {
-          case 'bed':
-            addRotRect(-hw, -hh, w, h);
-            addRotRect(-hw - 50, -hh - 100, w + 100, 100); // Headboard flush against anchor wall
-            addRotRect(-hw + 80, -hh + 80, Math.min(600, w * 0.38), 350); // Pillow 1
-            addRotRect(hw - Math.min(600, w * 0.38) - 80, -hh + 80, Math.min(600, w * 0.38), 350); // Pillow 2
-            break;
-
-          case 'l_sofa':
-          case 'sectional_sofa':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh + 200, hw, -hh + 200);
-            addRotLine(-hw + Math.min(900, w * 0.4), -hh + 200, -hw + Math.min(900, w * 0.4), hh);
-            break;
-
-          case 'sofa':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh + 180, hw, -hh + 180);
-            addRotLine(-hw + 140, -hh, -hw + 140, hh);
-            addRotLine(hw - 140, -hh, hw - 140, hh);
-            break;
-
-          case 'coffee_table':
-            addRotRect(-hw, -hh, w, h);
-            addRotRect(-hw + 60, -hh + 60, Math.max(20, w - 120), Math.max(20, h - 120));
-            break;
-
-          case 'tv_console':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw + w * 0.15, 0, hw - w * 0.15, 0);
-            break;
-
-          case 'table':
-          case 'conference_table':
-            addRotRect(-hw, -hh, w, h);
-            if (w >= 1000) {
-              addRotRect(-hw + w * 0.15, -hh - 340, 380, 320);
-              addRotRect(-hw + w * 0.6, -hh - 340, 380, 320);
-              addRotRect(-hw + w * 0.15, hh + 20, 380, 320);
-              addRotRect(-hw + w * 0.6, hh + 20, 380, 320);
-            }
-            break;
-
-          case 'round_table':
-            addRotCircle(0, 0, Math.min(w, h) / 2);
-            addRotCircle(0, 0, Math.min(w, h) * 0.35);
-            break;
-
-          case 'chair':
-          case 'office_chair':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh + h * 0.25, hw, -hh + h * 0.25);
-            break;
-
-          case 'wardrobe':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(0, -hh, 0, hh);
-            addRotLine(-hw, -hh, hw, hh);
-            break;
-
-          case 'desk':
-          case 'executive_desk':
-            addRotRect(-hw, -hh, w, h);
-            addRotRect(-hw + w * 0.3, -hh + h * 0.1, w * 0.4, h * 0.25);
-            addRotRect(-hw + w * 0.3, hh + 30, w * 0.4, 340);
-            break;
-
-          case 'counter':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh + 70, hw, -hh + 70);
-            break;
-
-          case 'stove':
-          case 'oven':
-            addRotRect(-hw, -hh, w, h);
-            addRotCircle(-hw + w * 0.3, -hh + h * 0.3, Math.min(w, h) * 0.16);
-            addRotCircle(-hw + w * 0.7, -hh + h * 0.3, Math.min(w, h) * 0.16);
-            addRotCircle(-hw + w * 0.3, -hh + h * 0.7, Math.min(w, h) * 0.16);
-            addRotCircle(-hw + w * 0.7, -hh + h * 0.7, Math.min(w, h) * 0.16);
-            break;
-
-          case 'sink':
-            addRotRect(-hw, -hh, w, h);
-            addRotRect(-hw + w * 0.1, -hh + h * 0.1, w * 0.8, h * 0.8);
-            addRotCircle(0, 0, Math.min(w, h) * 0.08);
-            break;
-
-          case 'toilet':
-            addRotRect(-hw, -hh, w, Math.min(220, h * 0.35)); // Tank
-            addRotCircle(0, -hh + h * 0.65, Math.min(w * 0.45, (h - 220) * 0.48)); // Bowl
-            break;
-
-          case 'shower':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh, hw, hh);
-            addRotLine(-hw, hh, hw, -hh);
-            addRotCircle(0, 0, 50);
-            break;
-
-          case 'bathtub':
-            addRotRect(-hw, -hh, w, h);
-            addRotRect(-hw + 80, -hh + 80, Math.max(20, w - 160), Math.max(20, h - 160));
-            addRotCircle(-hw + w * 0.2, 0, 45);
-            break;
-
-          case 'car':
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh + h * 0.22, hw, -hh + h * 0.22);
-            addRotLine(-hw, -hh + h * 0.78, hw, -hh + h * 0.78);
-            addRotRect(-hw + w * 0.1, -hh + h * 0.28, w * 0.8, h * 0.44);
-            addRotRect(-hw - 50, -hh + h * 0.12, 50, 260);
-            addRotRect(hw, -hh + h * 0.12, 50, 260);
-            addRotRect(-hw - 50, -hh + h * 0.68, 50, 260);
-            addRotRect(hw, -hh + h * 0.68, 50, 260);
-            break;
-
-          default:
-            addRotRect(-hw, -hh, w, h);
-            addRotLine(-hw, -hh, hw, hh);
-            break;
-        }
+        drawFurnitureSymbol(item, { rect: addRotRect, line: addRotLine, circle: addRotCircle });
       }
     }
   }

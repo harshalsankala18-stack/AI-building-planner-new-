@@ -25,6 +25,7 @@ import { handleAiEditRoute } from './api/ai-edit-routes.js';
 import { handleParametricRoute } from './api/parametric-routes.js';
 import { handleJobRoutes } from './api/job-routes.js';
 import { handleAuthRoute } from './api/auth-routes.js';
+import { handleCadDxfRoute } from './api/cad-dxf-routes.js';
 import { handleProjectListRoute } from './api/project-routes.js';
 import { createObjectStorageFromEnv, type ObjectStorageAdapter } from './storage/object-storage.js';
 import { createProjectRepositoryFromEnv, type ProjectRepository } from './persistence/project-repository.js';
@@ -379,6 +380,10 @@ async function route(
         sendJson(response, 400, { error: { code: 'MISSING_KEY', message: 'key query parameter required.' } });
         return;
       }
+      if (key.replace(/\\/g, '/').split('/').some(part => part.toLowerCase() === 'private-cad' || part === '..')) {
+        sendJson(response, 403, { error: { code: 'PRIVATE_OBJECT', message: 'Use the authenticated project endpoint.' } });
+        return;
+      }
       const buffer = await storage.getObject(key);
       if (!buffer) {
         sendJson(response, 404, { error: { code: 'FILE_NOT_FOUND', message: 'Storage object not found.' } });
@@ -481,6 +486,7 @@ async function route(
       return;
     }
 
+    if (await handleCadDxfRoute(request, response, url, readBody, sendJson, repository, storage)) return;
     if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository)) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
@@ -536,6 +542,18 @@ async function route(
           }
         }
         sendJson(response, 404, { error: { code: 'NOT_FOUND', message: 'Material asset not found.' } });
+        return;
+      }
+
+      if (url.pathname === '/cad-studio' || url.pathname.startsWith('/cad-studio/')) {
+        const dist = resolveStaticDirectory('packages/cad-studio/dist') ??
+          resolveStaticDirectory('packages/frontend/dist/cad-studio');
+        const relative = url.pathname.slice('/cad-studio/'.length) || 'index.html';
+        if (dist) {
+          const file = path.resolve(dist, relative);
+          if (file.startsWith(dist + path.sep) && serveStaticFile(file, response)) return;
+        }
+        sendJson(response, 404, { error: { code: 'NOT_FOUND', message: 'CAD asset not found.' } });
         return;
       }
 

@@ -317,7 +317,7 @@ export class LocalStorageProjectStorage {
     };
   }
 
-  load(projectId: string): ProjectEnvelope | null {
+  load(projectId: string, onInvalid?: (reason: string) => void): ProjectEnvelope | null {
     try {
       const raw = projectStore.read(projectId);
       if (!raw) return null;
@@ -353,7 +353,8 @@ export class LocalStorageProjectStorage {
         generationControl: control,
       };
     } catch (err) {
-      console.error(`Failed to load project ${projectId}:`, err);
+      if (onInvalid) onInvalid(err instanceof Error ? err.message : 'Invalid project snapshot');
+      else console.error(`Failed to load project ${projectId}:`, err);
       return null;
     }
   }

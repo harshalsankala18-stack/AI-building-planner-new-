@@ -23,7 +23,7 @@ import {
 import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import { type AuthUser } from '../../services/auth-service';
 
-export type StudioTabId = '2d-plan' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'export';
+export type StudioTabId = '2d-plan' | 'cad-editor' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'export';
 
 export interface StudioTopBarProps {
   projectName: string;
@@ -210,7 +210,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="2d-plan"
             data-testid="tab-2d-plan"
             onClick={() => onTabChange('2d-plan')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === '2d-plan'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -222,10 +222,25 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
           <button
             type="button"
+            data-tab="cad-editor"
+            data-testid="tab-cad-editor"
+            onClick={() => onTabChange('cad-editor')}
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+              activeTab === 'cad-editor'
+                ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
+                : 'text-[#5C6672] hover:text-[#181D23]'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 text-amber-700" />
+            <span className="max-lg:sr-only">CAD Editor</span>
+          </button>
+
+          <button
+            type="button"
             data-tab="2d-sheet"
             data-testid="tab-2d-sheet"
             onClick={() => onTabChange('2d-sheet')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === '2d-sheet'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -240,7 +255,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="3d-studio"
             data-testid="tab-3d-studio"
             onClick={() => onTabChange('3d-studio')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === '3d-studio'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -255,7 +270,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="split-view"
             data-testid="tab-split-view"
             onClick={() => onTabChange('split-view')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'split-view'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -270,7 +285,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="structural"
             data-testid="tab-structural"
             onClick={() => onTabChange('structural')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'structural'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -285,7 +300,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="export"
             data-testid="tab-export"
             onClick={() => onTabChange('export')}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'export'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'

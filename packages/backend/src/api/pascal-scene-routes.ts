@@ -48,7 +48,7 @@ export function clearProjectBuildingRegistry(): void {
  * Retrieves the canonical building for a project.
  * Does NOT silently fall back to fixture unless explicitly permitted or for known test fixtures.
  */
-export function getProjectBuilding(projectId: string, allowFallback = false): Building | null {
+export function getStoredProjectBuilding(projectId: string): Building | null {
   const registered = projectBuildingRegistry.get(projectId);
   if (registered) return registered;
 
@@ -65,6 +65,12 @@ export function getProjectBuilding(projectId: string, allowFallback = false): Bu
     }
   }
 
+  return null;
+}
+
+export function getProjectBuilding(projectId: string, allowFallback = false): Building | null {
+  const stored = getStoredProjectBuilding(projectId);
+  if (stored) return stored;
   if (
     allowFallback ||
     projectId === 'proj-canonical-30x50-2bhk' ||

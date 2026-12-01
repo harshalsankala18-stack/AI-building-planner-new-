@@ -33,6 +33,8 @@ try {
   console.log('\n[3/6] Building @ai-floor-planner/pascal-studio (React 19 Vite app)...');
   run('pnpm --filter @ai-floor-planner/pascal-studio build');
 
+  run('pnpm --filter @ai-floor-planner/cad-studio build');
+
   // 4. Build @ai-floor-planner/frontend (React 18 Production SPA)
   console.log('\n[4/6] Building @ai-floor-planner/frontend (React 18 SPA)...');
   run('pnpm --filter @ai-floor-planner/frontend build');
@@ -50,6 +52,8 @@ try {
   } else {
     console.warn(`Warning: Missing dist dirs (pascal: ${existsSync(pascalDist)}, frontend: ${existsSync(frontendDist)})`);
   }
+
+  cpSync(path.join(root, 'packages/cad-studio/dist'), path.join(frontendDist, 'cad-studio'), { recursive: true });
 
   // 6. Bundle backend server & workers
   console.log('\n[6/6] Bundling Backend Server & Worker processes...');

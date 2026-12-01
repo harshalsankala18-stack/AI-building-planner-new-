@@ -11,6 +11,7 @@ import { GenerationProgressModal } from './GenerationProgressModal';
 import { projectStorage, createCanonical30x50_2BHK } from '../../services/storage';
 import { authService, type AuthUser } from '../../services/auth-service';
 import { StructuralAnalysisWorkspace } from '../structural/StructuralAnalysisWorkspace';
+import { CadStudioFrame } from '../cad/CadStudioFrame';
 import { StudioTopBar, type StudioTabId } from './StudioTopBar';
 import { StudioContextBar } from './StudioContextBar';
 import { CommandPaletteModal } from '../common/CommandPaletteModal';
@@ -64,6 +65,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [studioEngine, setStudioEngine] = useState<'pascal' | 'standard'>('pascal');
   const [sync3dCount, setSync3dCount] = useState<number>(0);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
+  const [hasActivatedCad, setHasActivatedCad] = useState(false);
   const [hasActivated3d, setHasActivated3d] = useState(false);
   const buildingFrom3dRef = useRef<unknown>(null);
 
@@ -105,17 +107,21 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     const pathMatch = window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new'
       ? decodeURIComponent(window.location.pathname.slice('/projects/'.length))
       : null;
-    const reqProjectId = queryPid || pathMatch;
+    const reqProjectId = queryPid || pathMatch || editor.projectRecovery?.projectId;
     if (!reqProjectId || reqProjectId === editor.building.projectId) return;
     let cancelled = false;
     (async () => {
       try {
         projectStorage.setActiveProjectId(reqProjectId);
         const res = await fetch(`/api/projects/${encodeURIComponent(reqProjectId)}/canonical`);
-        if (!res.ok || cancelled) return;
+        if (cancelled) return;
+        if (!res.ok) throw new Error('Project request failed (HTTP ' + res.status + ')');
         const data = await res.json();
         if (data?.building && !cancelled) {
           editor.setBuilding(data.building, data.building.name);
+          if (editor.projectRecovery?.projectId === reqProjectId) {
+            showToast('Restored project from the server. Local snapshot validation failed.');
+          }
           const firstResidential = data.building.floors?.find(
             (floor: any) => floor.apartmentUnits?.length || !/stilt|parking/i.test(floor.name || ''),
           );
@@ -124,8 +130,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           }
           setSync3dCount((c) => c + 1);
         }
-      } catch {
-        // ignore fetch errors
+      } catch (error) {
+        if (!cancelled && editor.projectRecovery?.projectId === reqProjectId) {
+          showToast('Could not restore project. ' + editor.projectRecovery.reason);
+          console.error('Project recovery failed', error);
+        }
       }
     })();
     return () => {
@@ -411,6 +420,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         showTabs={workspaceMode === 'studio'}
         activeTab={activeTab}
         onTabChange={(tab) => {
+          if (tab === 'cad-editor') setHasActivatedCad(true);
           setWorkspaceMode('studio');
           setActiveTab(tab);
         }}
@@ -427,7 +437,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       />
 
       {/* ── ROW 2: CONTEXTUAL FLOOR & ACTION BAR (40px FIXED) ── */}
-      {workspaceMode === 'studio' && (
+      {workspaceMode === 'studio' && activeTab !== 'cad-editor' && (
         <StudioContextBar
           activeTab={activeTab}
           floors={editor.building.floors}
@@ -505,6 +515,24 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             activeDiscipline={activeDiscipline}
             onDisciplineChange={setActiveDiscipline}
           />
+        )}
+
+        {hasActivatedCad && workspaceMode === 'studio' && (
+          <div
+            aria-hidden={activeTab !== 'cad-editor'}
+            className={activeTab === 'cad-editor'
+              ? 'absolute inset-0'
+              : 'invisible pointer-events-none absolute inset-x-0 -top-10 bottom-0 -z-10'}
+          >
+            <CadStudioFrame
+              key={editor.projectId}
+              projectId={editor.projectId}
+              floors={editor.building.floors}
+              floorId={editor.activeFloor.id}
+              canonicalVersion={editor.building.version}
+              onSwitchFloor={editor.switchFloor}
+            />
+          </div>
         )}
 
         {/* 2. 2D PRESENTATION SHEET (ARCHLANG) */}

@@ -18,7 +18,7 @@ import {
   type StructuralEvaluationResult,
 } from '@ai-floor-planner/structural-engine';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { resolveOrRestoreSession } from './auth-routes.js';
+import { sessionForRequest } from './auth-routes.js';
 import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
@@ -313,15 +313,8 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
-    const bearerToken = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1]?.trim();
-    const cookieToken = request.headers.cookie
-      ?.split(';')
-      .map(part => part.trim())
-      .find(part => part.startsWith('argon_session='))
-      ?.slice('argon_session='.length);
-    const token = bearerToken || (cookieToken ? decodeURIComponent(cookieToken) : undefined);
-    const session = token ? resolveOrRestoreSession(token) : undefined;
-    if (!token || !session) {
+    const session = sessionForRequest(request);
+    if (!session) {
       reply(401, 'SESSION_REQUIRED', 'Sign in to use structural analysis.');
       return true;
     }
@@ -363,7 +356,7 @@ export function createStructuralAnalysisRoutes() {
     }
 
     const revision = canonicalRevisionHash(building);
-    const cacheKey = token + ':' + projectId;
+    const cacheKey = session.token + ':' + projectId;
 
     if (action === 'report.pdf' || action === 'member-diagram') {
       let record = reports.get(cacheKey);

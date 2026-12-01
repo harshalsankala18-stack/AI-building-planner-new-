@@ -35,6 +35,7 @@ export default defineConfig({
           });
         },
       },
+      '/cad-studio': { target: process.env.VITE_CAD_STUDIO_PROXY_TARGET || 'http://127.0.0.1:5175', changeOrigin: true },
       '/pascal-studio': {
         target: process.env.VITE_PASCAL_STUDIO_PROXY_TARGET || 'http://127.0.0.1:5174',
         changeOrigin: true,

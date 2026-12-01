@@ -38,31 +38,39 @@ async function screenshot(i) {
 }
 async function framePlan() {
   const host = page.getByTestId('cad-canvas-host');
-  const view = await host.boundingBox();
-  const cx = view.x + view.width / 2;
-  const cy = view.y + view.height / 2;
-  const bounds = () => host.locator('svg.floor-plan [data-entity-type="wall"]').evaluateAll(elements => {
+  const wallElements = host.locator('svg.floor-plan [data-entity-type="wall"]');
+  await wallElements.first().waitFor({state:'attached'});
+  const bounds = () => wallElements.evaluateAll(elements => {
     const rects = elements.map(el => el.getBoundingClientRect());
     return {
       left: Math.min(...rects.map(r => r.left)), right: Math.max(...rects.map(r => r.right)),
       top: Math.min(...rects.map(r => r.top)), bottom: Math.max(...rects.map(r => r.bottom)),
     };
   });
-  await page.mouse.move(cx, cy);
-  let walls = await bounds();
-  for (let i = 0; i < 12 && (walls.right - walls.left > view.width * 0.85 ||
-      walls.bottom - walls.top > view.height * 0.80); i++) {
-    await page.mouse.wheel(0, 100);
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    walls = await bounds();
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  for (let attempt = 0; attempt < 28; attempt++) {
+    const view = await host.boundingBox();
+    const walls = await bounds();
+    const cx = view.x + view.width / 2, cy = view.y + view.height / 2;
+    const dx = cx - (walls.left + walls.right) / 2, dy = cy - (walls.top + walls.bottom) / 2;
+    await page.mouse.move(cx, cy);
+    if (walls.right - walls.left > view.width * 0.85 || walls.bottom - walls.top > view.height * 0.80) {
+      await page.mouse.wheel(0, 100);
+    } else if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      // The canvas handles pointer moves inside its own bounds. Keep each drag inside it.
+      const distance = Math.max(1, Math.abs(dx) / (view.width * 0.3), Math.abs(dy) / (view.height * 0.3));
+      await page.mouse.down({button:'middle'});
+      await page.mouse.move(cx + dx / distance, cy + dy / distance, {steps:4});
+      await page.mouse.up({button:'middle'});
+    } else {
+      assert.ok(walls.left >= view.x && walls.right <= view.x + view.width &&
+        walls.top >= view.y && walls.bottom <= view.y + view.height, 'the full plan must fit on screen');
+      await page.mouse.move(12, 12);
+      return;
+    }
+    await settle();
   }
-  await page.mouse.down({button:'middle'});
-  await page.mouse.move(cx + cx - (walls.left + walls.right) / 2, cy + cy - (walls.top + walls.bottom) / 2);
-  await page.mouse.up({button:'middle'});
-  await page.mouse.move(12, 12);
-  walls = await bounds();
-  assert.ok(walls.left >= view.x && walls.right <= view.x + view.width &&
-    walls.top >= view.y && walls.bottom <= view.y + view.height, 'the full plan must fit on screen');
+  assert.fail('Could not center and fit all wall geometry: ' + JSON.stringify(await bounds()));
 }
 
 async function frameExterior(frame) {

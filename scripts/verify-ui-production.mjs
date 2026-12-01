@@ -204,6 +204,15 @@ async function main() {
     // -----------------------------------------------------------------
     console.log('\n--- 4. AUDIT: Studio Single-Chrome Layout & DOM Heights ---');
     
+    const sevenTabsFit = () => page.locator('.studio-top-bar').evaluate(bar => {
+      const tabs = [...bar.querySelectorAll('[data-tab]')];
+      const rects = tabs.map(t => t.getBoundingClientRect());
+      const expected = '2d-plan,cad-editor,2d-sheet,3d-studio,split-view,structural,export';
+      return tabs.map(t => t.dataset.tab).join(',') === expected &&
+        rects.every(r => r.top === rects[0].top && r.left >= 0 && r.right <= innerWidth) &&
+        bar.scrollWidth === bar.clientWidth && document.documentElement.scrollWidth === innerWidth;
+    });
+
     // Viewport 1366 x 768
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.waitForTimeout(400);
@@ -212,8 +221,8 @@ async function main() {
     auditResults.measurements['1366x768_topbar_height'] = topBarBox1366?.height;
     auditResults.measurements['1366x768_contextbar_height'] = contextBarBox1366?.height;
 
-    if (topBarBox1366 && topBarBox1366.height <= 56) {
-      pass(`Top bar at 1366x768 is strictly single-row: ${topBarBox1366.height}px (<= 56px)`);
+    if (topBarBox1366?.height === 52 && contextBarBox1366?.height === 40 && await sevenTabsFit()) {
+      pass(`Top bar at 1366x768 is strictly single-row: ${topBarBox1366.height}px, seven tabs, 0px overflow`);
     } else {
       fail(`Top bar at 1366x768 wrapped or exceeded height: ${topBarBox1366?.height}px`);
     }
@@ -226,8 +235,8 @@ async function main() {
     auditResults.measurements['1920x1080_topbar_height'] = topBarBox1920?.height;
     auditResults.measurements['1920x1080_contextbar_height'] = contextBarBox1920?.height;
 
-    if (topBarBox1920 && topBarBox1920.height <= 56) {
-      pass(`Top bar at 1920x1080 is strictly single-row: ${topBarBox1920.height}px (<= 56px)`);
+    if (topBarBox1920?.height === 52 && contextBarBox1920?.height === 40 && await sevenTabsFit()) {
+      pass(`Top bar at 1920x1080 is strictly single-row: ${topBarBox1920.height}px, seven tabs, 0px overflow`);
     } else {
       fail(`Top bar at 1920x1080 wrapped or exceeded height: ${topBarBox1920?.height}px`);
     }

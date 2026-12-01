@@ -3,8 +3,6 @@
    Palette: Warm Architectural Linen, Precision Graphite, Terracotta & Slate
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
 :root {
   /* Architectural Surface Tones */
   --studio-bg: #F7F7F4;
