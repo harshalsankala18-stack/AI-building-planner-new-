@@ -66,6 +66,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [sync3dCount, setSync3dCount] = useState<number>(0);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
   const [hasActivatedCad, setHasActivatedCad] = useState(false);
+  const [hasStructuralCadSheet, setHasStructuralCadSheet] = useState(false);
+  const [cadTargetFloorId, setCadTargetFloorId] = useState<string | null>(null);
   const [hasActivated3d, setHasActivated3d] = useState(false);
   const buildingFrom3dRef = useRef<unknown>(null);
 
@@ -527,10 +529,24 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             <CadStudioFrame
               key={editor.projectId}
               projectId={editor.projectId}
-              floors={editor.building.floors}
-              floorId={editor.activeFloor.id}
+              floors={
+                hasStructuralCadSheet
+                  ? [
+                      ...editor.building.floors,
+                      { id: 'STRUCTURAL_DETAILING', name: 'Structural Detailing & BBS' },
+                    ]
+                  : editor.building.floors
+              }
+              floorId={cadTargetFloorId ?? editor.activeFloor.id}
               canonicalVersion={editor.building.version}
-              onSwitchFloor={editor.switchFloor}
+              onSwitchFloor={(fid) => {
+                if (fid === 'STRUCTURAL_DETAILING') {
+                  setCadTargetFloorId(fid);
+                } else {
+                  setCadTargetFloorId(null);
+                  editor.switchFloor(fid);
+                }
+              }}
             />
           </div>
         )}
@@ -674,12 +690,22 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           </div>
         )}
 
-        {/* 5. EXPORT CENTER */}
+        {/* 5. STRUCTURAL ENGINEERING STUDIO */}
         {workspaceMode === 'studio' && activeTab === 'structural' && (
           <StructuralAnalysisWorkspace
-            key={(editor.building.projectId || editor.projectId) + ':' + editor.building.version}
+            key={editor.building.projectId || editor.projectId}
             projectId={editor.building.projectId || editor.projectId}
             building={editor.building}
+            onBuildingUpdate={(updated) => {
+              buildingFrom3dRef.current = null;
+              editor.setBuilding(updated);
+            }}
+            onOpenDetailingInCad={() => {
+              setHasStructuralCadSheet(true);
+              setCadTargetFloorId('STRUCTURAL_DETAILING');
+              setHasActivatedCad(true);
+              setActiveTab('cad-editor');
+            }}
           />
         )}
 

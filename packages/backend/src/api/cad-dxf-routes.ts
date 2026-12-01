@@ -1,6 +1,16 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
-import { canonicalToDxf, inspectDxf } from '@ai-floor-planner/interop/dxf';
+import {
+  canonicalToDxf,
+  inspectDxf,
+  structuralDetailingToDxf,
+} from '@ai-floor-planner/interop/dxf';
+import {
+  analyzeFrame,
+  buildingToFrame,
+  evaluateStructuralDesign,
+  scoreStructuralDesign,
+} from '@ai-floor-planner/structural-engine';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
@@ -49,7 +59,10 @@ export async function handleCadDxfRoute(
     getStoredProjectBuilding(projectId) ??
     (await repository.getProjectSnapshot(projectId, undefined, !demo))
       ?.building;
-  const floor = building?.floors.find((f) => f.id === floorId);
+  const isStructuralSheet = floorId === 'STRUCTURAL_DETAILING';
+  const floor = isStructuralSheet
+    ? building?.floors[0]
+    : building?.floors.find((f) => f.id === floorId);
   if (!building || !floor)
     return error(
       404,
@@ -63,7 +76,7 @@ export async function handleCadDxfRoute(
     updatedAt: '',
   });
   const filename =
-    (building.name + '-' + floor.name).replace(/[^\w.-]+/g, '_') + '.dxf';
+    (building.name + '-' + (isStructuralSheet ? 'Structural_Detailing' : floor.name)).replace(/[^\w.-]+/g, '_') + '.dxf';
   const id = createHash('sha256')
     .update(JSON.stringify([session.user.id, projectId, floorId, revision]))
     .digest('hex');
@@ -114,6 +127,22 @@ export async function handleCadDxfRoute(
       url.searchParams.get('fresh') === 'true'
         ? null
         : await storage.getObject(key);
+    let generated: ReturnType<typeof canonicalToDxf> | null = null;
+    if (!saved) {
+      if (isStructuralSheet) {
+        const derived = buildingToFrame(building, {});
+        const analysis = await analyzeFrame(derived.frame, 'auto');
+        const evaluation = evaluateStructuralDesign(derived, analysis);
+        const rating = scoreStructuralDesign(evaluation, building);
+        generated = structuralDetailingToDxf(building, {
+          ...evaluation,
+          shearWallSegments: derived.shearWalls,
+          structuralRating: rating,
+        });
+      } else {
+        generated = canonicalToDxf(building, floorId);
+      }
+    }
     send(
       response,
       200,
@@ -122,10 +151,10 @@ export async function handleCadDxfRoute(
         : {
             floorId,
             revision,
-            source: 'generated-from-2d',
+            source: isStructuralSheet ? 'structural-detailing' : 'generated-from-2d',
             filename,
             updatedAt: building.updatedAt,
-            ...canonicalToDxf(building, floorId),
+            ...generated!,
           },
     );
   }

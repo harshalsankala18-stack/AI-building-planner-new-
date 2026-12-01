@@ -9,6 +9,7 @@ import {
 import { projectStore, setIdbFactoryForTests } from '../services/durable-project-store';
 import { FakeIdb } from './helpers/fake-indexeddb';
 import { createGenerationControlState, serializeBuilding, updateGenerationControl, type CandidatePlan } from '@ai-floor-planner/core';
+import { openingFitsApartmentWall } from '@ai-floor-planner/geometry-engine';
 import { diagnosticsToValidation } from '@ai-floor-planner/planning-engine';
 
 describe('Frontend Persistence & Storage Service', () => {
@@ -43,6 +44,23 @@ describe('Frontend Persistence & Storage Service', () => {
     expect(building.floors[0]!.rooms.length).toBe(6);
     expect(building.site.plotWidth).toBe(9144);
     expect(building.site.plotDepth).toBe(15240);
+    const floor = building.floors[0]!;
+    const entry = floor.doors.filter(door => door.connectsRooms.includes('__outside__'));
+    expect(entry).toHaveLength(1);
+    const accessible = new Set(['__outside__']);
+    for (let i = 0; i < floor.rooms.length; i++) {
+      for (const door of floor.doors) {
+        if (door.connectsRooms.some(id => accessible.has(id))) door.connectsRooms.forEach(id => accessible.add(id));
+      }
+    }
+    expect(floor.rooms.every(room => accessible.has(room.id))).toBe(true);
+    for (const opening of [...floor.doors, ...floor.windows]) {
+      const host = floor.walls.find(wall => wall.id === opening.wallId)!;
+      expect(openingFitsApartmentWall(host, opening.position, opening.width)).toBe(true);
+      const owners = 'roomId' in opening ? [opening.roomId] : opening.connectsRooms.filter(id => id !== '__outside__');
+      expect(host.roomIds).toEqual(expect.arrayContaining(owners));
+      expect(host.hasOpening).toBe(true);
+    }
     const validation = diagnosticsToValidation(building, {
       requiredRoomCounts: {
         living: 1,

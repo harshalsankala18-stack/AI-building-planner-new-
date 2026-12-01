@@ -487,7 +487,7 @@ async function route(
     }
 
     if (await handleCadDxfRoute(request, response, url, readBody, sendJson, repository, storage)) return;
-    if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository)) return;
+    if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
 

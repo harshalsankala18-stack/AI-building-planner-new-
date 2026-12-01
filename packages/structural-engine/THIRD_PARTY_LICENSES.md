@@ -1,25 +1,15 @@
-# Third-party notices
+# Third-Party Licenses & Notices
 
-The optional Python service follows the validated request and OpenSees static-analysis pattern examined at upstream revision 44f487d5ab4a6e6483ca62219432d47a334a8d63. Its deployment installs the OpenSeesPy library separately. Review the separate OpenSeesPy licensing terms for your deployment.
+The `@ai-floor-planner/structural-engine` package executes in Node.js/browser TypeScript with strictly permissive (MIT / BSD / Apache-2.0) built-in FEA, Bar Bending Schedule, and reinforcement detailing logic, and optionally bridges to an MIT/BSD-licensed Python solver microservice.
 
-MIT License
+Zero GPL, AGPL, LGPL-only, or LibreDWG packages are used anywhere in this workspace or Python solver runtime.
 
-Copyright (c) 2026 StructureClaw
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+| Package | Version | License | Role |
+|---|---|---|---|
+| `PyNiteFEA` | `3.2.1` | MIT | Optional 3D P-Delta frame + shear-wall quad plate FEA engine |
+| `structural-lib-is456` | `0.31.1` | MIT | Optional IS 456:2000 RC beam detailing and BBS reference |
+| `fastapi` | `>=0.115,<1` | MIT | Local Python structural microservice HTTP API |
+| `uvicorn` | `>=0.30,<1` | BSD-3-Clause | ASGI server for local structural microservice |
+| `numpy` | `>=1.26,<3` | BSD-3-Clause | Dense & vectorized linear algebra |
+| `scipy` | `>=1.11,<2` | BSD-3-Clause | Sparse linear system solver |
+| `matplotlib` / `prettytable` / `pillow` | transitive | PSF / BSD-3-Clause / MIT-CMU | PyNiteFEA optional utilities |

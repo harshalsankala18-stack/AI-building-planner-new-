@@ -12,11 +12,32 @@ const styles = {
   'S-GRID': [8, 13],
   'S-COLS': [1, 35],
   'S-BEAM': [3, 25],
+  'S-SHEAR-WALL': [30, 50],
+  'S-REBAR-MAIN': [5, 35],
+  'S-REBAR-TIES': [6, 18],
+  'S-FOOTING': [8, 25],
+  'S-ANNO': [7, 18],
   'E-LITE-POWR': [2, 20],
   'P-PLUMBING': [150, 20],
   'F-SAFETY': [1, 25],
 } as const;
 export type DrawingLayer = keyof typeof styles;
+
+const BASE_FLOOR_LAYERS: readonly DrawingLayer[] = [
+  'A-WALL-EXT',
+  'A-WALL-INT',
+  'A-DOOR',
+  'A-GLAZ',
+  'A-FURN',
+  'A-AREA-IDEN',
+  'A-ANNO-DIMS',
+  'S-GRID',
+  'S-COLS',
+  'S-BEAM',
+  'E-LITE-POWR',
+  'P-PLUMBING',
+  'F-SAFETY',
+];
 
 export const point = (x: number, y: number): Point => ({ x, y });
 export const midpoint = (a: Point, b: Point): Point =>
@@ -41,7 +62,7 @@ const xyz = (p: Point) => new cad.XYZ(p.x, -p.y, 0);
 export class FloorDrawing {
   private readonly doc = new cad.CadDocument(cad.ACadVersion.AC1032);
   private readonly layers = new Map<DrawingLayer, cad.Layer>();
-  constructor(createdAt: string, updatedAt: string) {
+  constructor(createdAt: string, updatedAt: string, options?: { allLayersOn?: boolean }) {
     const created = new Date(createdAt),
       updated = new Date(updatedAt);
     if (Number.isFinite(created.getTime())) {
@@ -65,12 +86,15 @@ export class FloorDrawing {
       }
       this.doc.lineTypes!.add(type);
     }
-    for (const name of Object.keys(styles) as DrawingLayer[]) {
+    const layersToRegister = options?.allLayersOn
+      ? (Object.keys(styles) as DrawingLayer[])
+      : BASE_FLOOR_LAYERS;
+    for (const name of layersToRegister) {
       const layer = new cad.Layer(name);
       const [color, weight] = styles[name];
       layer.color = new cad.Color(color);
       layer.lineWeight = weight;
-      layer.isOn = name.startsWith('A-') || name === 'S-COLS';
+      layer.isOn = options?.allLayersOn ? true : name.startsWith('A-') || name === 'S-COLS';
       if (name === 'S-GRID' || name === 'S-BEAM') {
         layer.lineType = this.doc.lineTypes!.get(
           name === 'S-GRID' ? 'CENTER' : 'DASHED',

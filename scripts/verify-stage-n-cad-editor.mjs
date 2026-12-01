@@ -279,7 +279,16 @@ try {
     ),
   );
   assert.ok(elapsed < 300);
+  // A valid cached tower reopens even when the canonical recovery endpoint is offline.
+  const canonicalPath = "/api/projects/" + tower.id + "/canonical";
+  let canonicalReloadRequests = 0;
+  await page.route("**" + canonicalPath, route => {
+    canonicalReloadRequests++;
+    return route.abort();
+  });
   const persisted = await openProject(tower, "saved-cad", true);
+  assert.equal(canonicalReloadRequests, 0, "tower must reopen from IndexedDB");
+  await page.unroute("**" + canonicalPath);
   assert.equal(persisted.m.entityCount, info.entityCount);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -349,6 +358,7 @@ try {
         after: info.entityCount,
         put: saved.status(),
         persisted: "saved-cad",
+        canonicalReloadRequests,
         sameIframeDom: true,
         switchMs: elapsed,
         downloadBytes: file.length,

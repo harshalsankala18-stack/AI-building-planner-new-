@@ -1,9 +1,10 @@
 import type { Building, Floor, Point } from '@ai-floor-planner/core';
 import type { FrameElement, FrameModel, FrameNode, Vector6 } from './ts-fea-solver.js';
 
-export type DesignCodeId = 'IS_456_1893' | 'ACI_318' | 'EUROCODE_2';
+export type DesignCodeId = 'IS_456_2000' | 'IS_456_1893' | 'ACI_318' | 'EUROCODE_2';
 export type SeismicZone = 'II' | 'III' | 'IV' | 'V';
-export type ConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35';
+export type SoilType = 'I' | 'II' | 'III';
+export type ConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35' | 'M40' | 'M45' | 'M50';
 export type SteelGrade = 'Fe415' | 'Fe500' | 'Fe550';
 
 export interface BuildingToFrameOptions {
@@ -11,7 +12,23 @@ export interface BuildingToFrameOptions {
   readonly seismicZone?: string;
   readonly concreteGrade?: string;
   readonly steelGrade?: string;
+  readonly concreteDensityKnM3?: number;
+  readonly steelDensityKgM3?: number;
+  readonly masonryDensityKnM3?: number;
+  readonly slabThicknessMm?: number;
+  readonly shearWallThicknessMm?: number;
+  readonly clearCoverBeamMm?: number;
+  readonly clearCoverColumnMm?: number;
+  readonly clearCoverFootingMm?: number;
+  readonly liveLoadKnM2?: number;
+  readonly floorFinishKnM2?: number;
+  readonly soilType?: string;
+  readonly importanceFactor?: number;
+  readonly responseReductionFactor?: number;
+  readonly basicWindSpeedMs?: number;
+  readonly sbcKnM2?: number;
   readonly upsizedMembers?: Readonly<Record<string, { readonly widthMm: number; readonly depthMm: number }>>;
+  readonly shearWallThicknessOverrideMm?: Readonly<Record<string, number>>;
 }
 
 export interface FrameColumnMeta {
@@ -50,38 +67,86 @@ export interface FrameBeamMeta {
   readonly serviceLlKnPerM: number;
 }
 
+export interface FrameShearWallMeta {
+  readonly id: string;
+  readonly tag: string;
+  readonly coreId: string;
+  readonly coreType: 'LIFT_CORE' | 'STAIR_CORE';
+  readonly coreShape: 'C_CORE' | 'U_CORE' | 'L_CORE' | 'BOX_CORE';
+  readonly openingSide: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST' | 'NONE';
+  readonly floorIndex: number;
+  readonly floorName: string;
+  readonly levelElevationMm: number;
+  readonly baseElevationMm: number;
+  readonly heightMm: number;
+  readonly lengthMm: number;
+  readonly thicknessMm: number;
+  readonly startMm: readonly [number, number];
+  readonly endMm: readonly [number, number];
+  readonly supportNodeIds: readonly [string, string];
+  readonly stiffnessXKnMm: number;
+  readonly stiffnessYKnMm: number;
+  readonly selfWeightKn: number;
+}
+
 export interface FrameLevelMeta {
   readonly storyIndex: number;
   readonly storyName: string;
   readonly levelElevationMm: number;
   readonly floorHeightMm: number;
+  readonly floorUse?: Floor['floorUse'];
   readonly nodeIds: readonly string[];
   readonly seismicWeightKn: number;
   readonly lateralForceKn: number;
+  readonly windForceXKn: number;
+  readonly windForceYKn: number;
   readonly floorAreaM2: number;
   readonly slabThicknessMm: number;
+  readonly frameStiffnessXKnMm: number;
+  readonly frameStiffnessYKnMm: number;
+  readonly shearWallStiffnessXKnMm: number;
+  readonly shearWallStiffnessYKnMm: number;
 }
 
 export interface DerivedBuildingFrame {
   readonly frame: FrameModel;
   readonly designCode: DesignCodeId;
   readonly seismicZone: SeismicZone;
+  readonly soilType: SoilType;
   readonly concreteGrade: ConcreteGrade;
   readonly steelGrade: SteelGrade;
   readonly fckMpa: number;
   readonly fyMpa: number;
   readonly elasticModulusMpa: number;
+  readonly concreteDensityKnM3: number;
+  readonly steelDensityKgM3: number;
+  readonly masonryDensityKnM3: number;
+  readonly slabThicknessMm: number;
+  readonly shearWallThicknessMm: number;
+  readonly clearCoverBeamMm: number;
+  readonly clearCoverColumnMm: number;
+  readonly clearCoverFootingMm: number;
+  readonly liveLoadKnM2: number;
+  readonly floorFinishKnM2: number;
+  readonly basicWindSpeedMs: number;
+  readonly sbcKnM2: number;
   readonly seismicCoeffAh: number;
+  readonly saOverG: number;
   readonly baseShearKn: number;
+  readonly windBaseShearKn: number;
   readonly seismicWeightKn: number;
   readonly zoneFactorZ: number;
   readonly importanceFactorI: number;
   readonly responseReductionR: number;
   readonly fundamentalPeriodSec: number;
+  readonly buildingShape: string;
+  readonly reEntrantRatioX: number;
+  readonly reEntrantRatioY: number;
   readonly boundsMm: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
   readonly levels: readonly FrameLevelMeta[];
   readonly columns: readonly FrameColumnMeta[];
   readonly beams: readonly FrameBeamMeta[];
+  readonly shearWalls: readonly FrameShearWallMeta[];
   readonly baseColumnNodes: readonly { readonly columnTag: string; readonly baseNodeId: string; readonly widthMm: number; readonly depthMm: number; readonly xMm: number; readonly yMm: number }[];
 }
 
@@ -89,7 +154,8 @@ export function normalizeDesignCode(raw?: string): DesignCodeId {
   const s = (raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (s.includes('ACI') || s.includes('318')) return 'ACI_318';
   if (s.includes('EURO') || s.includes('EC2')) return 'EUROCODE_2';
-  return 'IS_456_1893';
+  if (s.includes('1893')) return 'IS_456_1893';
+  return 'IS_456_2000';
 }
 
 export function normalizeSeismicZone(raw?: string): SeismicZone {
@@ -100,11 +166,18 @@ export function normalizeSeismicZone(raw?: string): SeismicZone {
   return 'III';
 }
 
+export function normalizeSoilType(raw?: string): SoilType {
+  const s = (raw ?? '').toUpperCase().trim();
+  if (s === 'I' || s === '1' || s === 'ROCK' || s === 'HARD') return 'I';
+  if (s === 'III' || s === '3' || s === 'SOFT') return 'III';
+  return 'II';
+}
+
 export function normalizeConcreteGrade(raw?: string): ConcreteGrade {
   const s = (raw ?? '').toUpperCase().trim();
-  if (s === 'M20') return 'M20';
-  if (s === 'M25') return 'M25';
-  if (s === 'M35') return 'M35';
+  if (s === 'M20' || s === 'M25' || s === 'M30' || s === 'M35' || s === 'M40' || s === 'M45' || s === 'M50') {
+    return s;
+  }
   return 'M30';
 }
 
@@ -115,9 +188,22 @@ export function normalizeSteelGrade(raw?: string): SteelGrade {
   return 'Fe500';
 }
 
-const CONCRETE_FCK: Record<ConcreteGrade, number> = { M20: 20, M25: 25, M30: 30, M35: 35 };
+const CONCRETE_FCK: Record<ConcreteGrade, number> = {
+  M20: 20,
+  M25: 25,
+  M30: 30,
+  M35: 35,
+  M40: 40,
+  M45: 45,
+  M50: 50,
+};
 const STEEL_FY: Record<SteelGrade, number> = { Fe415: 415, Fe500: 500, Fe550: 550 };
 const SEISMIC_ZONE_Z: Record<SeismicZone, number> = { II: 0.10, III: 0.16, IV: 0.24, V: 0.36 };
+
+function clampNum(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
 
 function polygonBounds(points: readonly Point[]) {
   const xs = points.map(p => p.x);
@@ -414,9 +500,247 @@ function buildConnectedBeamPairs(
   return pairs;
 }
 
+interface CoreBoxCandidate {
+  readonly coreId: string;
+  readonly coreType: 'LIFT_CORE' | 'STAIR_CORE';
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly openingSide: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST' | 'NONE';
+}
+
+function detectCoreBoxes(floors: readonly Floor[]): CoreBoxCandidate[] {
+  const refFloor =
+    floors.find(f => f.floorUse === 'RESIDENTIAL' && (f.rooms?.length ?? 0) > 0) ??
+    floors.find(f => (f.rooms?.length ?? 0) > 0);
+  if (!refFloor) return [];
+
+  const lobbyBoxes = (refFloor.rooms ?? [])
+    .filter(r =>
+      r.architecturalRole === 'LIFT_LOBBY' ||
+      r.type === 'corridor' ||
+      /lobby|corridor|vestibule/i.test(r.name ?? ''),
+    )
+    .map(r => ({
+      minX: r.x,
+      maxX: r.x + r.width,
+      minY: r.y,
+      maxY: r.y + r.height,
+    }));
+
+  const detectOpeningSide = (bx: { minX: number; maxX: number; minY: number; maxY: number }): CoreBoxCandidate['openingSide'] => {
+    const tol = 250;
+    for (const lb of lobbyBoxes) {
+      const xOverlap = Math.min(bx.maxX, lb.maxX) - Math.max(bx.minX, lb.minX);
+      const yOverlap = Math.min(bx.maxY, lb.maxY) - Math.max(bx.minY, lb.minY);
+      if (xOverlap >= 600 && Math.abs(bx.minY - lb.maxY) <= tol) return 'NORTH';
+      if (xOverlap >= 600 && Math.abs(bx.maxY - lb.minY) <= tol) return 'SOUTH';
+      if (yOverlap >= 600 && Math.abs(bx.minX - lb.maxX) <= tol) return 'WEST';
+      if (yOverlap >= 600 && Math.abs(bx.maxX - lb.minX) <= tol) return 'EAST';
+    }
+    return 'SOUTH';
+  };
+
+  const candidates: CoreBoxCandidate[] = [];
+  let liftIdx = 0;
+  let stairIdx = 0;
+
+  for (const r of refFloor.rooms ?? []) {
+    const isCirculationOrLobby =
+      r.type === 'corridor' ||
+      r.architecturalRole === 'LIFT_LOBBY' ||
+      r.architecturalRole === 'OPEN_CIRCULATION' ||
+      /lobby|corridor|vestibule/i.test(r.name ?? '');
+    if (isCirculationOrLobby) continue;
+
+    const isLift =
+      r.type === 'lift' ||
+      r.architecturalRole === 'LIFT_SHAFT' ||
+      /\blift\b|elevator/i.test(r.name ?? '');
+    const isStair =
+      !isLift &&
+      (r.type === 'staircase' ||
+        r.architecturalRole === 'STAIR_ENCLOSURE' ||
+        r.architecturalRole === 'PROTECTED_STAIR_ENCLOSURE');
+    if (!isLift && !isStair) continue;
+    const minX = Math.round(r.x);
+    const maxX = Math.round(r.x + Math.max(1200, r.width));
+    const minY = Math.round(r.y);
+    const maxY = Math.round(r.y + Math.max(1200, r.height));
+    if (candidates.some(c => Math.hypot((c.minX + c.maxX - minX - maxX) / 2, (c.minY + c.maxY - minY - maxY) / 2) < 900)) {
+      continue;
+    }
+    candidates.push({
+      coreId: isLift ? `LIFT_CORE_${++liftIdx}` : `STAIR_CORE_${++stairIdx}`,
+      coreType: isLift ? 'LIFT_CORE' : 'STAIR_CORE',
+      minX,
+      maxX,
+      minY,
+      maxY,
+      openingSide: detectOpeningSide({ minX, maxX, minY, maxY }),
+    });
+  }
+
+  for (const st of refFloor.stairs ?? []) {
+    const minX = Math.round(st.x);
+    const maxX = Math.round(st.x + Math.max(1200, st.width));
+    const minY = Math.round(st.y);
+    const maxY = Math.round(st.y + Math.max(1200, st.length));
+    if (candidates.some(c => Math.hypot((c.minX + c.maxX - minX - maxX) / 2, (c.minY + c.maxY - minY - maxY) / 2) < 900)) {
+      continue;
+    }
+    candidates.push({
+      coreId: `STAIR_CORE_${++stairIdx}`,
+      coreType: 'STAIR_CORE',
+      minX,
+      maxX,
+      minY,
+      maxY,
+      openingSide: detectOpeningSide({ minX, maxX, minY, maxY }),
+    });
+  }
+
+  return candidates;
+}
+
+function buildCoreWallSegments(
+  cores: readonly CoreBoxCandidate[],
+  shearWallThicknessMm: number,
+  shearWallOverrides: Readonly<Record<string, number>>,
+  cols: readonly GridColumnPoint[],
+  storyIdx: number,
+  levelIdx: number,
+  floorName: string,
+  baseElevationMm: number,
+  levelElevationMm: number,
+  hMm: number,
+  elasticModulusMpa: number,
+  concreteDensityKnM3: number,
+): FrameShearWallMeta[] {
+  const out: FrameShearWallMeta[] = [];
+  let swCounter = 0;
+
+  const nearestTwoCols = (mx: number, my: number): [string, string] => {
+    const ranked = cols
+      .map((c, idx) => ({ idx, d: Math.hypot(c.x - mx, c.y - my) }))
+      .sort((a, b) => a.d - b.d);
+    const a = ranked[0]?.idx ?? 0;
+    const b = ranked[1]?.idx ?? a;
+    return [`N_L${levelIdx}_C${a}`, `N_L${levelIdx}_C${b}`];
+  };
+
+  for (const core of cores) {
+    const sides: Array<{ side: 'NORTH' | 'SOUTH' | 'WEST' | 'EAST'; p1: [number, number]; p2: [number, number] }> = [
+      { side: 'NORTH', p1: [core.minX, core.minY], p2: [core.maxX, core.minY] },
+      { side: 'SOUTH', p1: [core.minX, core.maxY], p2: [core.maxX, core.maxY] },
+      { side: 'WEST', p1: [core.minX, core.minY], p2: [core.minX, core.maxY] },
+      { side: 'EAST', p1: [core.maxX, core.minY], p2: [core.maxX, core.maxY] },
+    ];
+    // For stair enclosures leave 2 opposite circulation/access sides open or C-core (3 walls for lift cores)
+    const closedSides = core.coreType === 'LIFT_CORE'
+      ? sides.filter(s => s.side !== core.openingSide)
+      : sides.filter(s => s.side !== core.openingSide).slice(0, 2);
+
+    const coreShape: FrameShearWallMeta['coreShape'] =
+      closedSides.length >= 4 ? 'BOX_CORE' : closedSides.length === 3 ? 'C_CORE' : 'L_CORE';
+
+    for (const seg of closedSides) {
+      swCounter++;
+      const tag = `SW${swCounter}`;
+      const id = `${tag}_L${levelIdx}`;
+      const lengthMm = Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]);
+      if (lengthMm < 900) continue;
+
+      const thicknessMm = clampNum(
+        shearWallOverrides[id] ?? shearWallOverrides[tag] ?? shearWallThicknessMm,
+        shearWallThicknessMm,
+        200,
+        450,
+      );
+      const dx = Math.abs(seg.p2[0] - seg.p1[0]);
+      const dy = Math.abs(seg.p2[1] - seg.p1[1]);
+      const cosA = dx / lengthMm;
+      const sinA = dy / lengthMm;
+
+      // In-plane lateral stiffness K = 1 / (h^3/(3*E*Iw) + 1.2*h/(G*Av)) in N/mm -> kN/mm
+      const Iw = (thicknessMm * Math.pow(lengthMm, 3)) / 12;
+      const Av = thicknessMm * lengthMm;
+      const G = elasticModulusMpa / (2 * 1.2);
+      const flexDispPerN = Math.pow(hMm, 3) / (3 * elasticModulusMpa * Math.max(1, Iw));
+      const shearDispPerN = (1.2 * hMm) / (G * Math.max(1, Av));
+      const kInPlaneKnMm = (1 / Math.max(1e-9, flexDispPerN + shearDispPerN)) / 1000;
+      const kOutOfPlaneKnMm = kInPlaneKnMm * Math.pow(thicknessMm / lengthMm, 2);
+
+      const stiffnessXKnMm = cosA * cosA * kInPlaneKnMm + sinA * sinA * kOutOfPlaneKnMm;
+      const stiffnessYKnMm = sinA * sinA * kInPlaneKnMm + cosA * cosA * kOutOfPlaneKnMm;
+      const selfWeightKn = (lengthMm / 1000) * (thicknessMm / 1000) * (hMm / 1000) * concreteDensityKnM3;
+
+      out.push({
+        id,
+        tag,
+        coreId: core.coreId,
+        coreType: core.coreType,
+        coreShape,
+        openingSide: core.openingSide,
+        floorIndex: storyIdx,
+        floorName,
+        levelElevationMm,
+        baseElevationMm,
+        heightMm: hMm,
+        lengthMm: Math.round(lengthMm),
+        thicknessMm: Math.round(thicknessMm),
+        startMm: seg.p1,
+        endMm: seg.p2,
+        supportNodeIds: nearestTwoCols((seg.p1[0] + seg.p2[0]) / 2, (seg.p1[1] + seg.p2[1]) / 2),
+        stiffnessXKnMm,
+        stiffnessYKnMm,
+        selfWeightKn,
+      });
+    }
+  }
+
+  return out;
+}
+
+function computeIs1893SaOverG(periodSec: number, soilType: SoilType): number {
+  if (periodSec <= 0.10) return 1 + 15 * periodSec;
+  if (soilType === 'I') {
+    if (periodSec <= 0.40) return 2.5;
+    if (periodSec <= 4.0) return 1.0 / periodSec;
+    return 0.25;
+  }
+  if (soilType === 'III') {
+    if (periodSec <= 0.67) return 2.5;
+    if (periodSec <= 4.0) return 1.67 / periodSec;
+    return 0.42;
+  }
+  if (periodSec <= 0.55) return 2.5;
+  if (periodSec <= 4.0) return 1.36 / periodSec;
+  return 0.34;
+}
+
+function computeReEntrantRatios(floor: Floor, boundsMm: { minX: number; maxX: number; minY: number; maxY: number }) {
+  const pts = floor.boundary?.points ?? [];
+  const totalW = Math.max(1000, boundsMm.maxX - boundsMm.minX);
+  const totalD = Math.max(1000, boundsMm.maxY - boundsMm.minY);
+  if (pts.length <= 4) {
+    return { reEntrantRatioX: 0, reEntrantRatioY: 0 };
+  }
+  const polyArea = polygonAreaM2(pts);
+  const rectArea = (totalW * totalD) / 1_000_000;
+  const deficit = Math.max(0, 1 - polyArea / Math.max(1, rectArea));
+  // Estimate maximum projection notch from concave vertices / void ratio
+  const notchFactor = Math.min(0.45, Math.sqrt(deficit) * 0.62);
+  return {
+    reEntrantRatioX: Math.round(notchFactor * 1000) / 1000,
+    reEntrantRatioY: Math.round(notchFactor * 0.92 * 1000) / 1000,
+  };
+}
+
 /**
  * Derive a complete, connected 3D RCC moment-resisting frame (`FrameModel`)
- * plus engineering metadata directly from an architectural `Building`.
+ * plus lift-core shear walls, densities, wind/seismic loading and engineering metadata.
  */
 export function buildingToFrame(
   building: Building,
@@ -424,13 +748,28 @@ export function buildingToFrame(
 ): DerivedBuildingFrame {
   const designCode = normalizeDesignCode(options.designCode);
   const seismicZone = normalizeSeismicZone(options.seismicZone);
+  const soilType = normalizeSoilType(options.soilType);
   const concreteGrade = normalizeConcreteGrade(options.concreteGrade);
   const steelGrade = normalizeSteelGrade(options.steelGrade);
+
+  const concreteDensityKnM3 = clampNum(options.concreteDensityKnM3, 25.0, 18.0, 28.0);
+  const steelDensityKgM3 = clampNum(options.steelDensityKgM3, 7850, 7600, 8050);
+  const masonryDensityKnM3 = clampNum(options.masonryDensityKnM3, 20.0, 8.0, 22.0);
+  const slabThicknessInputMm = clampNum(options.slabThicknessMm, 150, 120, 250);
+  const shearWallThicknessMm = clampNum(options.shearWallThicknessMm, 230, 200, 400);
+  const clearCoverBeamMm = clampNum(options.clearCoverBeamMm, 30, 20, 60);
+  const clearCoverColumnMm = clampNum(options.clearCoverColumnMm, 40, 25, 75);
+  const clearCoverFootingMm = clampNum(options.clearCoverFootingMm, 50, 40, 100);
+  const liveLoadKnM2 = clampNum(options.liveLoadKnM2, 2.0, 1.5, 5.0);
+  const floorFinishKnM2 = clampNum(options.floorFinishKnM2, 1.5, 0.5, 2.5);
+  const basicWindSpeedMs = clampNum(options.basicWindSpeedMs, 39, 33, 55);
+  const sbcKnM2 = clampNum(options.sbcKnM2, 200, 80, 500);
 
   const fckMpa = CONCRETE_FCK[concreteGrade];
   const fyMpa = STEEL_FY[steelGrade];
   const elasticModulusMpa = Math.round(5000 * Math.sqrt(fckMpa));
   const upsized = options.upsizedMembers ?? {};
+  const shearWallOverrides = options.shearWallThicknessOverrideMm ?? {};
 
   const sortedFloors: readonly Floor[] = building.floors.length > 0
     ? [...building.floors].sort((a, b) => a.level - b.level)
@@ -472,6 +811,7 @@ export function buildingToFrame(
     polygonAreaM2(firstBoundary) || ((boundsMm.maxX - boundsMm.minX) * (boundsMm.maxY - boundsMm.minY)) / 1_000_000,
   );
   const tribAreas = computeTributaryAreas(cols, boundsMm, defaultFloorArea, sortedFloors, firstBoundary);
+  const coreBoxes = detectCoreBoxes(sortedFloors);
 
   const fixedRestraints = [true, true, true, true, true, true] as const;
   const freeRestraints = [false, false, false, false, false, false] as const;
@@ -501,6 +841,7 @@ export function buildingToFrame(
   const elements: FrameElement[] = [];
   const columnMetas: FrameColumnMeta[] = [];
   const beamMetas: FrameBeamMeta[] = [];
+  const shearWalls: FrameShearWallMeta[] = [];
 
   // Nodal load accumulators per level/col
   const dlLoads = new Map<string, [number, number, number, number, number, number]>();
@@ -519,38 +860,47 @@ export function buildingToFrame(
     storyName: string;
     levelElevationMm: number;
     floorHeightMm: number;
+    floorUse?: Floor['floorUse'];
     nodeIds: string[];
     seismicWeightKn: number;
     floorAreaM2: number;
     slabThicknessMm: number;
     nodeWeightsKn: number[];
-    colStiffnesses: number[];
+    colStiffnessesX: number[];
+    colStiffnessesY: number[];
+    swStiffnessXKnMm: number;
+    swStiffnessYKnMm: number;
   }> = [];
 
-  // Build columns & beams per story
+  // Build columns, beams & lift-core shear walls per story
   const beamPairSets = sortedFloors.map(floor => buildConnectedBeamPairs(cols, floor));
   let totalElements = 0;
+  const masonryRatio = masonryDensityKnM3 / 20.0;
 
   for (let s = 0; s < sortedFloors.length; s++) {
     const floor = sortedFloors[s]!;
     const l = s + 1;
     const zMm = elevationsMm[l]!;
-    const hMm = elevationsMm[l]! - elevationsMm[l - 1]!;
+    const baseZMm = elevationsMm[l - 1]!;
+    const hMm = zMm - baseZMm;
     const hM = hMm / 1000;
-    const isRoof = s === sortedFloors.length - 1 && sortedFloors.length > 1;
+    const isRoof = (floor.floorUse === 'ROOF' || s === sortedFloors.length - 1) && sortedFloors.length > 1;
     const isLowerHalf = s < Math.ceil(sortedFloors.length / 2);
 
     const floorAreaM2 = Math.max(
       40,
       polygonAreaM2(floor.boundary?.points ?? []) || defaultFloorArea,
     );
-    const slabThicknessMm = floor.slabThicknessMm ?? 150;
-    const dlIntensityKpa = (slabThicknessMm / 1000) * 25 + 2.0; // slab + finishes/partitions
-    const llIntensityKpa = isRoof ? 1.5 : 2.0; // IS 875 Part 2
+    const slabThicknessMm = options.slabThicknessMm !== undefined ? slabThicknessInputMm : (floor.slabThicknessMm ?? slabThicknessInputMm);
+    const slabSelfKnM2 = (slabThicknessMm / 1000) * concreteDensityKnM3;
+    const partitionAllowanceKnM2 = isRoof ? 0 : 0.75 * masonryRatio;
+    const dlIntensityKpa = slabSelfKnM2 + floorFinishKnM2 + partitionAllowanceKnM2;
+    const llIntensityKpa = isRoof ? Math.min(liveLoadKnM2, 1.5) : liveLoadKnM2;
 
     const floorNodeIds: string[] = [];
     const nodeWeightsKn: number[] = [];
-    const colStiffnesses: number[] = [];
+    const colStiffnessesX: number[] = [];
+    const colStiffnessesY: number[] = [];
     const avgTrib = tribAreas.reduce((a, b) => a + b, 0) / Math.max(1, tribAreas.length);
 
     for (let c = 0; c < cols.length; c++) {
@@ -577,7 +927,12 @@ export function buildingToFrame(
       const endNodeId = nodeId(l, c);
       const baseNodeId = nodeId(0, c);
       floorNodeIds.push(endNodeId);
-      colStiffnesses.push((widthMm * Math.pow(depthMm, 3) + depthMm * Math.pow(widthMm, 3)) / Math.pow(hMm, 3));
+
+      // Lateral column stiffness 12EI / h^3 in kN/mm along X (depth) and Y (width)
+      const ix = (widthMm * Math.pow(depthMm, 3)) / 12;
+      const iy = (depthMm * Math.pow(widthMm, 3)) / 12;
+      colStiffnessesX.push(((12 * elasticModulusMpa * ix) / Math.pow(hMm, 3)) / 1000);
+      colStiffnessesY.push(((12 * elasticModulusMpa * iy) / Math.pow(hMm, 3)) / 1000);
 
       elements.push({
         id: colId,
@@ -609,14 +964,44 @@ export function buildingToFrame(
       });
 
       const trib = tribAreas[c]!;
-      const colSelfWeightKn = (widthMm / 1000) * (depthMm / 1000) * hM * 25;
+      const colSelfWeightKn = (widthMm / 1000) * (depthMm / 1000) * hM * concreteDensityKnM3;
       const dlKn = trib * dlIntensityKpa + colSelfWeightKn;
       const llKn = trib * llIntensityKpa;
       addLoad(dlLoads, endNodeId, [0, 0, -dlKn * 1000, 0, 0, 0]);
       addLoad(llLoads, endNodeId, [0, 0, -llKn * 1000, 0, 0, 0]);
 
-      const seismicFactor = isRoof ? 0 : 0.25;
+      const seismicFactor = isRoof ? 0 : (llIntensityKpa > 3.0 ? 0.50 : 0.25);
       nodeWeightsKn.push(dlKn + seismicFactor * llKn);
+    }
+
+    // Lift-core & stair-core shear walls for this story
+    const storyShearWalls = buildCoreWallSegments(
+      coreBoxes,
+      shearWallThicknessMm,
+      shearWallOverrides,
+      cols,
+      s,
+      l,
+      floor.name || `Level ${l}`,
+      baseZMm,
+      zMm,
+      hMm,
+      elasticModulusMpa,
+      concreteDensityKnM3,
+    );
+    let swStiffnessXKnMm = 0;
+    let swStiffnessYKnMm = 0;
+    for (const sw of storyShearWalls) {
+      shearWalls.push(sw);
+      swStiffnessXKnMm += sw.stiffnessXKnMm;
+      swStiffnessYKnMm += sw.stiffnessYKnMm;
+      const wHalfN = (sw.selfWeightKn * 1000) / 2;
+      addLoad(dlLoads, sw.supportNodeIds[0], [0, 0, -wHalfN, 0, 0, 0]);
+      addLoad(dlLoads, sw.supportNodeIds[1], [0, 0, -wHalfN, 0, 0, 0]);
+      const cA = Number(sw.supportNodeIds[0].split('_C')[1] ?? 0);
+      const cB = Number(sw.supportNodeIds[1].split('_C')[1] ?? 0);
+      if (nodeWeightsKn[cA] !== undefined) nodeWeightsKn[cA]! += sw.selfWeightKn / 2;
+      if (nodeWeightsKn[cB] !== undefined) nodeWeightsKn[cB]! += sw.selfWeightKn / 2;
     }
 
     const pairs = beamPairSets[s]!;
@@ -654,20 +1039,18 @@ export function buildingToFrame(
       });
       totalElements++;
 
-      const beamSelfKnPerM = (widthMm / 1000) * (depthMm / 1000) * 25;
-      const wallMasonryKnPerM = isRoof ? 1.2 : 3.5; // lightweight AAC/brick infill wall allowance
-      // Two-way slab tributary triangle/trapezoid equivalent uniform line width (w * L / 3)
+      const beamSelfKnPerM = (widthMm / 1000) * (depthMm / 1000) * concreteDensityKnM3;
+      const baseMasonryKnPerM = floor.floorUse === 'STILT_PARKING' ? 0.6 : isRoof ? 1.2 : 3.5;
+      const wallMasonryKnPerM = baseMasonryKnPerM * masonryRatio;
       const tribStripWidthM = Math.min(2.2, Math.max(0.9, spanM * 0.34));
       const slabDlOnBeamKnPerM = dlIntensityKpa * tribStripWidthM * 0.5;
       const serviceDlKnPerM = beamSelfKnPerM + wallMasonryKnPerM + slabDlOnBeamKnPerM;
       const serviceLlKnPerM = llIntensityKpa * tribStripWidthM * 0.5;
       const factoredUdlKnPerM = 1.5 * (serviceDlKnPerM + serviceLlKnPerM);
 
-      // Apply beam self-weight + masonry wall load vertically and consistent fixed-end moments at end nodes
       const totalBeamDlN = (beamSelfKnPerM + wallMasonryKnPerM) * spanM * 1000;
       const ux = dx / spanMm;
       const uy = dy / spanMm;
-      // localY = (-uy, ux, 0) for horizontal beam; fixed-end moment M = w L^2 / 12 (N-mm)
       const femDlNmm = ((beamSelfKnPerM + wallMasonryKnPerM) * spanM * spanMm * 1000) / 12;
       const femLlNmm = (serviceLlKnPerM * spanM * spanMm * 1000) / 12;
 
@@ -705,28 +1088,36 @@ export function buildingToFrame(
       storyName: floor.name || `Level ${l}`,
       levelElevationMm: zMm,
       floorHeightMm: hMm,
+      floorUse: floor.floorUse,
       nodeIds: floorNodeIds,
       seismicWeightKn: levelSeismicWeightKn,
       floorAreaM2,
       slabThicknessMm,
       nodeWeightsKn,
-      colStiffnesses,
+      colStiffnessesX,
+      colStiffnessesY,
+      swStiffnessXKnMm,
+      swStiffnessYKnMm,
     });
   }
 
-  // IS 1893:2016 Seismic Lateral Force Calculation
+  // IS 1893:2016 Seismic Lateral Force Calculation + IS 875 Part 3 Wind Force Calculation
   const totalHeightM = elevationsMm[elevationsMm.length - 1]! / 1000;
   const fundamentalPeriodSec = 0.075 * Math.pow(Math.max(3, totalHeightM), 0.75);
-  const saOverG = fundamentalPeriodSec <= 0.10
-    ? 1 + 15 * fundamentalPeriodSec
-    : fundamentalPeriodSec <= 0.55
-      ? 2.5
-      : fundamentalPeriodSec <= 4.0
-        ? 1.36 / fundamentalPeriodSec
-        : 0.34;
+  const saOverG = computeIs1893SaOverG(fundamentalPeriodSec, soilType);
   const zoneFactorZ = SEISMIC_ZONE_Z[seismicZone];
-  const importanceFactorI = sortedFloors.length >= 2 ? 1.2 : 1.0;
-  const responseReductionR = 5.0; // SMRF
+  const importanceFactorI = clampNum(
+    options.importanceFactor,
+    sortedFloors.length >= 2 ? 1.2 : 1.0,
+    1.0,
+    1.5,
+  );
+  const responseReductionR = clampNum(
+    options.responseReductionFactor,
+    5.0,
+    3.0,
+    5.0,
+  );
   const seismicCoeffAh = Math.max(0.01, (zoneFactorZ / 2) * (importanceFactorI / responseReductionR) * saOverG);
   const seismicWeightKn = levelMetasDraft.reduce((sum, lvl) => sum + lvl.seismicWeightKn, 0);
   const baseShearKn = seismicCoeffAh * seismicWeightKn;
@@ -738,35 +1129,70 @@ export function buildingToFrame(
 
   const eqxLoads = new Map<string, [number, number, number, number, number, number]>();
   const eqyLoads = new Map<string, [number, number, number, number, number, number]>();
+  const wlxLoads = new Map<string, [number, number, number, number, number, number]>();
+  const wlyLoads = new Map<string, [number, number, number, number, number, number]>();
   for (const n of nodes) {
     eqxLoads.set(n.id, [0, 0, 0, 0, 0, 0]);
     eqyLoads.set(n.id, [0, 0, 0, 0, 0, 0]);
+    wlxLoads.set(n.id, [0, 0, 0, 0, 0, 0]);
+    wlyLoads.set(n.id, [0, 0, 0, 0, 0, 0]);
   }
+
+  const planWidthM = Math.max(4, (boundsMm.maxX - boundsMm.minX) / 1000);
+  const planDepthM = Math.max(4, (boundsMm.maxY - boundsMm.minY) / 1000);
+  let windBaseShearKn = 0;
 
   const levels: FrameLevelMeta[] = levelMetasDraft.map(lvl => {
     const wh2 = lvl.seismicWeightKn * Math.pow(lvl.levelElevationMm / 1000, 2);
     const qiKn = wh2Sum > 0 ? baseShearKn * (wh2 / wh2Sum) : baseShearKn / levelMetasDraft.length;
+
+    // IS 875 Part 3 wind load on story exposed projected area
+    const zM = lvl.levelElevationMm / 1000;
+    const hM = lvl.floorHeightMm / 1000;
+    const k2 = Math.min(1.18, Math.max(0.94, 0.91 + 0.011 * zM));
+    const vz = basicWindSpeedMs * k2;
+    const pzKnM2 = (0.6 * vz * vz) / 1000;
+    const cf = 1.2;
+    const windForceXKn = pzKnM2 * cf * planDepthM * hM;
+    const windForceYKn = pzKnM2 * cf * planWidthM * hM;
+    windBaseShearKn += Math.max(windForceXKn, windForceYKn);
+
+    // Frame columns carry F * K_frame / (K_frame + K_shear_wall) while lift-core shear walls resist remaining lateral shear
+    const frameKx = Math.max(1e-6, lvl.colStiffnessesX.reduce((a, b) => a + b, 0));
+    const frameKy = Math.max(1e-6, lvl.colStiffnessesY.reduce((a, b) => a + b, 0));
+    const frameShareX = frameKx / (frameKx + lvl.swStiffnessXKnMm);
+    const frameShareY = frameKy / (frameKy + lvl.swStiffnessYKnMm);
     const totalLvlW = Math.max(1e-6, lvl.seismicWeightKn);
-    const totalStiff = Math.max(1e-6, lvl.colStiffnesses.reduce((a, b) => a + b, 0));
+
     lvl.nodeIds.forEach((nId, idx) => {
-      // Rigid diaphragm seismic shear share weighted 70% by column lateral stiffness (EI/h^3) + 30% tributary weight
       const wShare = lvl.nodeWeightsKn[idx]! / totalLvlW;
-      const kShare = (lvl.colStiffnesses[idx] ?? 0) / totalStiff;
-      const share = 0.7 * kShare + 0.3 * wShare;
-      const fN = qiKn * share * 1000;
-      addLoad(eqxLoads, nId, [fN, 0, 0, 0, 0, 0]);
-      addLoad(eqyLoads, nId, [0, fN, 0, 0, 0, 0]);
+      const kShareX = (lvl.colStiffnessesX[idx] ?? 0) / frameKx;
+      const kShareY = (lvl.colStiffnessesY[idx] ?? 0) / frameKy;
+      const shareX = 0.7 * kShareX + 0.3 * wShare;
+      const shareY = 0.7 * kShareY + 0.3 * wShare;
+      addLoad(eqxLoads, nId, [qiKn * frameShareX * shareX * 1000, 0, 0, 0, 0, 0]);
+      addLoad(eqyLoads, nId, [0, qiKn * frameShareY * shareY * 1000, 0, 0, 0, 0]);
+      addLoad(wlxLoads, nId, [windForceXKn * frameShareX * shareX * 1000, 0, 0, 0, 0, 0]);
+      addLoad(wlyLoads, nId, [0, windForceYKn * frameShareY * shareY * 1000, 0, 0, 0, 0]);
     });
+
     return {
       storyIndex: lvl.storyIndex,
       storyName: lvl.storyName,
       levelElevationMm: lvl.levelElevationMm,
       floorHeightMm: lvl.floorHeightMm,
+      floorUse: lvl.floorUse,
       nodeIds: lvl.nodeIds,
       seismicWeightKn: lvl.seismicWeightKn,
       lateralForceKn: qiKn,
+      windForceXKn,
+      windForceYKn,
       floorAreaM2: lvl.floorAreaM2,
       slabThicknessMm: lvl.slabThicknessMm,
+      frameStiffnessXKnMm: frameKx,
+      frameStiffnessYKnMm: frameKy,
+      shearWallStiffnessXKnMm: lvl.swStiffnessXKnMm,
+      shearWallStiffnessYKnMm: lvl.swStiffnessYKnMm,
     };
   });
 
@@ -794,9 +1220,15 @@ export function buildingToFrame(
       { id: 'LL', nodalLoads: toNodalLoadList(llLoads) },
       { id: 'EQX', nodalLoads: toNodalLoadList(eqxLoads) },
       { id: 'EQY', nodalLoads: toNodalLoadList(eqyLoads) },
+      { id: 'WLX', nodalLoads: toNodalLoadList(wlxLoads) },
+      { id: 'WLY', nodalLoads: toNodalLoadList(wlyLoads) },
       { id: '1.5(DL+LL)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: llLoads, factor: 1.5 }]) },
       { id: '1.2(DL+LL+EQX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqxLoads, factor: 1.2 }]) },
       { id: '1.2(DL+LL+EQY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqyLoads, factor: 1.2 }]) },
+      { id: '1.5(DL+EQX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: eqxLoads, factor: 1.5 }]) },
+      { id: '1.5(DL+EQY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: eqyLoads, factor: 1.5 }]) },
+      { id: '1.5(DL+WLX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: wlxLoads, factor: 1.5 }]) },
+      { id: '1.5(DL+WLY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: wlyLoads, factor: 1.5 }]) },
     ],
   };
 
@@ -809,26 +1241,54 @@ export function buildingToFrame(
     yMm: col.y,
   }));
 
+  const repResFloor = sortedFloors.find(f => f.floorUse === 'RESIDENTIAL') ?? sortedFloors[0]!;
+  const buildingShape = String(
+    building.metadata?.generationBrief?.buildingShape ??
+    building.metadata?.generationBrief?.buildingMassingShape ??
+    repResFloor.buildingShape ??
+    'RECTANGULAR',
+  );
+  const { reEntrantRatioX, reEntrantRatioY } = computeReEntrantRatios(repResFloor, boundsMm);
+
   return {
     frame,
     designCode,
     seismicZone,
+    soilType,
     concreteGrade,
     steelGrade,
     fckMpa,
     fyMpa,
     elasticModulusMpa,
+    concreteDensityKnM3,
+    steelDensityKgM3,
+    masonryDensityKnM3,
+    slabThicknessMm: slabThicknessInputMm,
+    shearWallThicknessMm,
+    clearCoverBeamMm,
+    clearCoverColumnMm,
+    clearCoverFootingMm,
+    liveLoadKnM2,
+    floorFinishKnM2,
+    basicWindSpeedMs,
+    sbcKnM2,
     seismicCoeffAh,
+    saOverG,
     baseShearKn,
+    windBaseShearKn,
     seismicWeightKn,
     zoneFactorZ,
     importanceFactorI,
     responseReductionR,
     fundamentalPeriodSec,
+    buildingShape,
+    reEntrantRatioX,
+    reEntrantRatioY,
     boundsMm,
     levels,
     columns: columnMetas,
     beams: beamMetas,
+    shearWalls,
     baseColumnNodes,
   };
 }

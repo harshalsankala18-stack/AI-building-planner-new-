@@ -22,6 +22,7 @@ import { drawFurnitureSymbol } from './furniture-symbol.js';
 
 export { drawFurnitureSymbol } from './furniture-symbol.js';
 export { inspectDxf } from './inspect-dxf.js';
+export { structuralDetailingToDxf, type StructuralDetailingDxfInput } from './structural-detailing-to-dxf.js';
 
 function drawWall(
   d: FloorDrawing,

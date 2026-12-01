@@ -51,6 +51,36 @@ export interface StructuralSlab extends Provenance {
   thicknessMm: number;
   formulation: "SHELL_THIN" | "SHELL_THICK" | "MEMBRANE";
 }
+export type StructuralConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35' | 'M40' | 'M45' | 'M50';
+export type StructuralSteelGrade = 'Fe415' | 'Fe500' | 'Fe550';
+export type StructuralDesignCodeInput = 'IS_456_2000' | 'IS_456_1893' | 'ACI_318_19' | 'ACI_318' | 'EUROCODE_2';
+export type StructuralSeismicZoneInput = 'II' | 'III' | 'IV' | 'V';
+export type StructuralSoilTypeInput = 'I' | 'II' | 'III';
+export type StructuralSolverBackendInput = 'auto' | 'pynite' | 'builtin-fea' | 'opensees';
+
+export interface StructuralAnalysisInput {
+  readonly concreteDensityKnM3?: number;
+  readonly steelDensityKgM3?: number;
+  readonly masonryDensityKnM3?: number;
+  readonly concreteGrade?: StructuralConcreteGrade | string;
+  readonly steelGrade?: StructuralSteelGrade | string;
+  readonly slabThicknessMm?: number;
+  readonly shearWallThicknessMm?: number;
+  readonly clearCoverBeamMm?: number;
+  readonly clearCoverColumnMm?: number;
+  readonly clearCoverFootingMm?: number;
+  readonly designCode?: StructuralDesignCodeInput | string;
+  readonly liveLoadKnM2?: number;
+  readonly floorFinishKnM2?: number;
+  readonly seismicZone?: StructuralSeismicZoneInput | string;
+  readonly soilType?: StructuralSoilTypeInput | string;
+  readonly importanceFactor?: number;
+  readonly responseReductionFactor?: number;
+  readonly basicWindSpeedMs?: number;
+  readonly sbcKnM2?: number;
+  readonly solverBackend?: StructuralSolverBackendInput;
+}
+
 export interface StructuralLoadCase extends Provenance {
   patternType: 'DEAD' | 'LIVE' | 'WIND' | 'QUAKE' | 'OTHER';
   name: string;

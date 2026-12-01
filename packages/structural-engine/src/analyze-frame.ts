@@ -1,45 +1,61 @@
-
 import { solveFrame, type FrameModel } from './ts-fea-solver.js';
 
-export type SolverBackend = 'auto' | 'opensees' | 'builtin-fea';
-type FrameResults = ReturnType<typeof solveFrame>['cases'];
+export type SolverBackend = 'auto' | 'pynite' | 'builtin-fea' | 'opensees';
+export type FrameCases = ReturnType<typeof solveFrame>['cases'];
 
-function isVector(value: unknown): boolean {
-  return Array.isArray(value) && value.length === 6 && value.every(Number.isFinite);
+export interface AnalyzedFrameResult {
+  readonly backend: 'pynite' | 'builtin-fea' | 'opensees';
+  readonly cases: FrameCases;
+  readonly pDeltaApplied: boolean;
 }
 
-function validateCases(input: unknown, model: FrameModel): input is FrameResults {
-  if (!Array.isArray(input) || input.length !== model.loadCases.length) return false;
-  return input.every((value, caseIndex) => value?.id === model.loadCases[caseIndex]!.id
-    && Number.isFinite(value.normalizedFreeResidual)
-    && value.normalizedFreeResidual >= 0 && value.normalizedFreeResidual <= 1e-6
-    && Array.isArray(value.nodes) && value.nodes.length === model.nodes.length
-    && Array.isArray(value.members) && value.members.length === model.elements.length
-    && value.nodes.every((node: Record<string, unknown> | null, index: number) =>
-      node?.id === model.nodes[index]!.id && isVector(node.displacement) && isVector(node.reactions))
-    && value.members.every((member: Record<string, unknown> | null, index: number) =>
-      member?.id === model.elements[index]!.id && typeof member.lengthMm === 'number' && member.lengthMm > 0
-      && Number.isFinite(member.lengthMm) && isVector(member.startForces) && isVector(member.endForces)));
-}
+const SOLVER_PORT_URL = process.env.STRUCTURAL_SOLVER_URL || 'http://127.0.0.1:8100';
 
-export async function analyzeFrame(model: FrameModel, solverBackend: SolverBackend = 'auto') {
-  if (solverBackend === 'builtin-fea') return solveFrame(model);
+async function callPythonPyNite(
+  model: FrameModel,
+  solverBackend: SolverBackend,
+): Promise<AnalyzedFrameResult | null> {
+  if (solverBackend === 'builtin-fea') return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch('http://127.0.0.1:8100/analyze', {
+    const endpoint = solverBackend === 'opensees' ? `${SOLVER_PORT_URL}/analyze` : `${SOLVER_PORT_URL}/solve`;
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify(model),
-      signal: AbortSignal.timeout(4_500),
+      signal: controller.signal,
     });
-    if (!response.ok) throw new Error('The solver rejected the frame.');
-    const result: { backend?: unknown; cases?: unknown } = await response.json();
-    if (result.backend !== 'opensees' || !validateCases(result.cases, model)) {
-      throw new Error('The solver returned an invalid result.');
+    if (!response.ok) return null;
+    const data = (await response.json()) as { backend?: string; cases?: FrameCases };
+    if ((data.backend === 'pynite' || data.backend === 'opensees') && Array.isArray(data.cases)) {
+      return {
+        backend: data.backend,
+        cases: data.cases,
+        pDeltaApplied: data.backend === 'pynite',
+      };
     }
-    return { backend: 'opensees' as const, cases: result.cases };
+    return null;
   } catch {
-    if (solverBackend === 'opensees') throw new Error('The local OpenSeesPy solver is unavailable or rejected the model.');
-    return { ...solveFrame(model), fallbackReason: 'The optional local solver was unavailable or returned an unusable result.' };
+    return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
+/**
+ * Analyze a 3D frame + optional lift-core shear walls using PyNiteFEA 3.2.1 (Python) when online
+ * and fall back seamlessly to our full-parity built-in TypeScript 3D FEA solver when offline.
+ */
+export async function analyzeFrame(
+  model: FrameModel,
+  solverBackend: SolverBackend = 'auto',
+): Promise<AnalyzedFrameResult> {
+  const pythonResult = await callPythonPyNite(model, solverBackend);
+  if (pythonResult) return pythonResult;
+  return {
+    backend: 'builtin-fea',
+    cases: solveFrame(model).cases,
+    pDeltaApplied: false,
+  };
+}

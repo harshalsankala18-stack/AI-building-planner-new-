@@ -242,7 +242,23 @@ export * from './residential-cad-export';
 export * from './architectural-elements';
 
 export type * as StructuralAnalysis from './structural-analysis';
-export type { StructuralProject, StructuralLevel, StructuralNode, StructuralColumn, StructuralSlab, StructuralMaterial, StructuralLoadCase, StructuralLoadCombination } from './structural-analysis';
+export type {
+  StructuralProject,
+  StructuralLevel,
+  StructuralNode,
+  StructuralColumn,
+  StructuralSlab,
+  StructuralMaterial,
+  StructuralLoadCase,
+  StructuralLoadCombination,
+  StructuralConcreteGrade,
+  StructuralSteelGrade,
+  StructuralDesignCodeInput,
+  StructuralSeismicZoneInput,
+  StructuralSoilTypeInput,
+  StructuralSolverBackendInput,
+  StructuralAnalysisInput,
+} from './structural-analysis';
 export * from './etabs-connector';
 export * from './etabs-structural-export';
 export * from './structural-drawings';

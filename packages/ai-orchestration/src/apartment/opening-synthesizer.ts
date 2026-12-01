@@ -278,7 +278,9 @@ export function synthesizeFloorOpenings(floor: Floor): {
   synthesizedWindows: number;
 } {
   const rooms = [...(floor.rooms ?? [])];
-  if (rooms.length === 0) {
+  // Roof access is already placed by the terrace planner. Equipment zones and
+  // outdoor decks do not need residential doors or ventilation windows.
+  if (rooms.length === 0 || floor.floorUse === 'ROOF' || /TERRACE|ROOF/i.test(floor.name ?? '')) {
     return {
       floor,
       doorlessRoomCount: 0,

@@ -3,6 +3,8 @@
  * Strictly adheres to project envelope versioning and domain validation.
  */
 
+import { readCachedBuilding } from './cached-building';
+import { generateApartmentWalls, openingFitsApartmentWall } from '@ai-floor-planner/geometry-engine';
 import type {
   Building,
   BuildingBudgetIntent,
@@ -21,13 +23,12 @@ import {
 } from './durable-project-store';
 import {
   serializeBuilding,
-  deserializeBuilding,
   validateBuildingSchema,
   createBuilding,
   addRoom,
   addDoor,
   addWindow,
-  addWall,
+  createWall,
   RoomType,
   DoorType,
   WindowType,
@@ -322,7 +323,7 @@ export class LocalStorageProjectStorage {
       const raw = projectStore.read(projectId);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      const building = deserializeBuilding(JSON.stringify(parsed.building));
+      const building = readCachedBuilding(parsed.building);
       const category = normalizeBuildingCategory(parsed.category);
       const savedProgram = parsed.spaceProgram as SpaceProgram | undefined;
       const savedFootprint = parsed.footprintIntent as FootprintIntent | undefined;
@@ -345,7 +346,7 @@ export class LocalStorageProjectStorage {
           ...savedGeneration,
           candidates: savedGeneration.candidates.map(candidate => ({
             ...candidate,
-            building: deserializeBuilding(JSON.stringify(candidate.building)),
+            building: readCachedBuilding(candidate.building),
           })),
         } : undefined,
         floorPlanImage: normalizeFloorPlanImageSession(parsed.floorPlanImage),
@@ -545,12 +546,22 @@ export function parseAndValidateProjectJson(jsonString: string): ProjectEnvelope
   }
 
   const buildingData = (record.building ?? record) as Record<string, unknown>;
+  let building: Building;
   const validationErrors = validateBuildingSchema(buildingData);
   if (validationErrors.length > 0) {
-    throw new Error(`Building schema validation failed: ${validationErrors.map((e: any) => `${e.path}: ${e.message}`).join(', ')}`);
+    try {
+      const repaired = readCachedBuilding(buildingData as unknown as Building);
+      const recheck = validateBuildingSchema(repaired);
+      if (recheck.length > 0) {
+        throw new Error(`Building schema validation failed: ${recheck.map((e: any) => `${e.path}: ${e.message}`).join(', ')}`);
+      }
+      building = repaired;
+    } catch {
+      throw new Error(`Building schema validation failed: ${validationErrors.map((e: any) => `${e.path}: ${e.message}`).join(', ')}`);
+    }
+  } else {
+    building = readCachedBuilding(buildingData as unknown as Building);
   }
-
-  const building = deserializeBuilding(JSON.stringify(buildingData));
   const projectId = (record.projectId as string) ?? building.id;
   const name = (record.name as string) ?? building.name;
 
@@ -580,7 +591,7 @@ export function parseAndValidateProjectJson(jsonString: string): ProjectEnvelope
       ...importedGeneration,
       candidates: importedGeneration.candidates.map(candidate => ({
         ...candidate,
-        building: deserializeBuilding(JSON.stringify(candidate.building)),
+        building: readCachedBuilding(candidate.building),
       })),
     } : undefined,
     generationControl: validateGenerationControl(importedControl, building).state,
@@ -641,20 +652,7 @@ export function createCanonical30x50_2BHK(
 
   const floor0 = building.floors[0]!;
   const floorId = floor0.id;
-  (floor0 as any).apartmentUnits = [
-    {
-      id: 'unit-1',
-      unitType: '2BHK',
-      boundary: {
-        points: [
-          { x: 1000, y: 1500 },
-          { x: 8144, y: 1500 },
-          { x: 8144, y: 14240 },
-          { x: 1000, y: 14240 },
-        ],
-      },
-    },
-  ];
+  // This detached house has a street entrance and no shared apartment lobby.
 
   // Add Rooms
   let b = addRoom(building, floorId, {
@@ -717,73 +715,36 @@ export function createCanonical30x50_2BHK(
     height: 2200,
   });
 
-  // Exterior Perimeter Walls
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 1000, y: 1500 },
-    endPoint: { x: 8144, y: 1500 },
-    type: WallType.External,
-    thickness: 230,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 8144, y: 1500 },
-    endPoint: { x: 8144, y: 14240 },
-    type: WallType.External,
-    thickness: 230,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 8144, y: 14240 },
-    endPoint: { x: 1000, y: 14240 },
-    type: WallType.External,
-    thickness: 230,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 1000, y: 14240 },
-    endPoint: { x: 1000, y: 1500 },
-    type: WallType.External,
-    thickness: 230,
-  });
-
-  // Interior Dividing Walls
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 5000, y: 1500 },
-    endPoint: { x: 5000, y: 14240 },
-    type: WallType.Internal,
-    thickness: 115,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 5000, y: 9500 },
-    endPoint: { x: 8144, y: 9500 },
-    type: WallType.Internal,
-    thickness: 115,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 1000, y: 6300 },
-    endPoint: { x: 8144, y: 6300 },
-    type: WallType.Internal,
-    thickness: 115,
-  });
-  b = addWall(b, floorId, {
-    floorId,
-    startPoint: { x: 1000, y: 10300 },
-    endPoint: { x: 8144, y: 10300 },
-    type: WallType.Internal,
-    thickness: 115,
-  });
-
-  const wallList = b.floors[0]!.walls;
-  const frontWallId = wallList[0]?.id || 'ext_wall_north';
+  const rooms = b.floors[0]!.rooms;
+  // The stair occupies the rear corner outside the six-room program. Split the
+  // room edges at their junctions, and complete the two rear perimeter runs.
+  const onPerimeter = (a: { x: number; y: number }, z: { x: number; y: number }) =>
+    (a.x === z.x && (a.x === 1000 || a.x === 8144)) ||
+    (a.y === z.y && (a.y === 1500 || a.y === 14240));
+  const walls = generateApartmentWalls(rooms, floorId, floor0.boundary).map(wall =>
+    wall.type === WallType.External && !onPerimeter(wall.startPoint, wall.endPoint)
+      ? { ...wall, type: WallType.Internal, thickness: 115, wallUse: 'INTERNAL_PARTITION' as const }
+      : wall,
+  );
+  for (const startPoint of [{ x: 5000, y: 14240 }, { x: 8144, y: 11700 }]) {
+    walls.push({
+      ...createWall({ floorId, startPoint, endPoint: { x: 8144, y: 14240 }, type: WallType.External, thickness: 230 }),
+      wallUse: 'EXTERNAL',
+    });
+  }
+  b = { ...b, floors: [{ ...b.floors[0]!, walls, floorUse: 'RESIDENTIAL' }] };
+  function hostAt(position: { x: number; y: number }, width: number, ...roomIds: string[]) {
+    const host = walls.find(wall =>
+      roomIds.every(id => wall.roomIds.includes(id)) && openingFitsApartmentWall(wall, position, width),
+    );
+    if (!host) throw new Error(`Missing fixture opening host at ${position.x}, ${position.y}`);
+    return host.id;
+  }
 
   // Add Doors & Windows
   b = addDoor(b, floorId, {
     floorId,
-    wallId: frontWallId,
+    wallId: hostAt({ x: 3000, y: 1500 }, 1050, rooms[0]!.id),
     position: { x: 3000, y: 1500 },
     width: 1050,
     height: 2100,
@@ -795,9 +756,7 @@ export function createCanonical30x50_2BHK(
     connectsRooms: ['__outside__', b.floors[0]!.rooms[0]!.id],
   });
 
-  const rooms = b.floors[0]!.rooms;
   const addInternalDoor = (
-    wallId: string,
     position: { x: number; y: number },
     roomA: number,
     roomB: number,
@@ -805,7 +764,7 @@ export function createCanonical30x50_2BHK(
   ) => {
     b = addDoor(b, floorId, {
       floorId,
-      wallId,
+      wallId: hostAt(position, opts.width ?? 900, rooms[roomA]!.id, rooms[roomB]!.id),
       position,
       width: opts.width ?? 900,
       height: 2100,
@@ -817,15 +776,15 @@ export function createCanonical30x50_2BHK(
       connectsRooms: [rooms[roomA]!.id, rooms[roomB]!.id],
     });
   };
-  addInternalDoor(wallList[4]!.id, { x: 5000, y: 2500 }, 0, 1, { category: 'cased_archway', width: 1200, type: DoorType.OpenPassage, style: 'Molded Archway Opening' });
-  addInternalDoor(wallList[6]!.id, { x: 2000, y: 6300 }, 0, 3, { category: 'bedroom_hinged', width: 900, type: DoorType.Single, style: 'Flush Panel Bedroom Door' });
-  addInternalDoor(wallList[6]!.id, { x: 6000, y: 6300 }, 1, 2, { category: 'pocket_sliding', width: 900, type: DoorType.Sliding, style: 'Glass Pocket Door' });
-  addInternalDoor(wallList[7]!.id, { x: 2000, y: 10300 }, 3, 4, { category: 'bedroom_hinged', width: 900, type: DoorType.Single, style: 'Flush Panel Bedroom Door' });
-  addInternalDoor(wallList[5]!.id, { x: 6000, y: 9500 }, 2, 5, { category: 'bathroom_flush', width: 750, type: DoorType.Single, style: 'Waterproof Flush Door' });
+  addInternalDoor({ x: 5000, y: 2500 }, 0, 1, { category: 'cased_archway', width: 1200, type: DoorType.OpenPassage, style: 'Molded Archway Opening' });
+  addInternalDoor({ x: 2000, y: 6300 }, 0, 3, { category: 'bedroom_hinged', width: 900, type: DoorType.Single, style: 'Flush Panel Bedroom Door' });
+  addInternalDoor({ x: 6000, y: 6300 }, 1, 2, { category: 'pocket_sliding', width: 900, type: DoorType.Sliding, style: 'Glass Pocket Door' });
+  addInternalDoor({ x: 2000, y: 10300 }, 3, 4, { category: 'bedroom_hinged', width: 900, type: DoorType.Single, style: 'Flush Panel Bedroom Door' });
+  addInternalDoor({ x: 6000, y: 9500 }, 2, 5, { category: 'bathroom_flush', width: 750, type: DoorType.Single, style: 'Waterproof Flush Door' });
 
   b = addWindow(b, floorId, {
     floorId,
-    wallId: wallList[3]?.id || 'ext_wall_west',
+    wallId: hostAt({ x: 1000, y: 3500 }, 1800, rooms[0]!.id),
     position: { x: 1000, y: 3500 },
     width: 1800,
     height: 1200,
@@ -837,10 +796,10 @@ export function createCanonical30x50_2BHK(
     roomId: b.floors[0]!.rooms[0]!.id,
   });
 
-  const addExteriorWindow = (wallId: string, position: { x: number; y: number }, roomIndex: number, opts: { category?: any; width?: number; height?: number; sillHeight?: number; type?: WindowType } = {}) => {
+  const addExteriorWindow = (position: { x: number; y: number }, roomIndex: number, opts: { category?: any; width?: number; height?: number; sillHeight?: number; type?: WindowType } = {}) => {
     b = addWindow(b, floorId, {
       floorId,
-      wallId,
+      wallId: hostAt(position, opts.width ?? 1200, rooms[roomIndex]!.id),
       position,
       width: opts.width ?? 1200,
       height: opts.height ?? 1200,
@@ -852,11 +811,11 @@ export function createCanonical30x50_2BHK(
       roomId: rooms[roomIndex]!.id,
     });
   };
-  addExteriorWindow(wallList[1]!.id, { x: 8144, y: 2500 }, 1, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
-  addExteriorWindow(wallList[1]!.id, { x: 8144, y: 7000 }, 2, { category: 'kitchen_casement', width: 1050, height: 1050, sillHeight: 1050 });
-  addExteriorWindow(wallList[3]!.id, { x: 1000, y: 7000 }, 3, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
-  addExteriorWindow(wallList[3]!.id, { x: 1000, y: 11000 }, 4, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
-  addExteriorWindow(wallList[1]!.id, { x: 8144, y: 10000 }, 5, { category: 'bath_ventilator', width: 600, height: 600, sillHeight: 1650, type: WindowType.Ventilator });
+  addExteriorWindow({ x: 8144, y: 2500 }, 1, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
+  addExteriorWindow({ x: 8144, y: 7000 }, 2, { category: 'kitchen_casement', width: 1050, height: 1050, sillHeight: 1050 });
+  addExteriorWindow({ x: 1000, y: 7000 }, 3, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
+  addExteriorWindow({ x: 1000, y: 11000 }, 4, { category: 'casement_double', width: 1200, height: 1200, sillHeight: 900 });
+  addExteriorWindow({ x: 8144, y: 10000 }, 5, { category: 'bath_ventilator', width: 600, height: 600, sillHeight: 1650, type: WindowType.Ventilator });
 
   const colCoords = [
     { x: 1000, y: 1500 }, { x: 5000, y: 1500 }, { x: 8144, y: 1500 },
@@ -1214,10 +1173,9 @@ export function createCanonical30x50_2BHK(
     },
   ];
 
-  b = {
-    ...b,
-    floors: b.floors.map(f => f.id === floorId ? { ...f, columns, stairs, furniture } : f),
-  };
+  const floor = b.floors[0]!;
+  const hosts = new Set([...floor.doors, ...floor.windows].map(opening => opening.wallId));
+  b = { ...b, floors: [{ ...floor, columns, stairs, furniture, walls: walls.map(wall => ({ ...wall, hasOpening: hosts.has(wall.id) })) }] };
 
   (b as any).metadata = {
     ...b.metadata,
