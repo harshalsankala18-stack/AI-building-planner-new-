@@ -14,9 +14,16 @@ import {
 } from '@ai-floor-planner/interop/bridge';
 import { createStarterScene } from './starter-scene';
 import { ArchitecturalEnvironment } from './scene/ArchitecturalEnvironment';
+import { studioStageStore } from './scene/studio-stage-store';
+import {
+  INTERIOR_THEMES,
+  resolveRoomFloorMaterial,
+  resolveRoomWallMaterial,
+  type InteriorThemeId,
+} from './materials/pbr-library';
 
 /**
- * Fast deterministic hash of user-editable scene elements (items, walls, doors, windows, zones).
+ * Fast deterministic hash of user-editable scene elements (items, walls, doors, windows, zones, customization).
  * Ignores internal non-geometric state so unsolicited internal dirty flags never trigger mutations.
  */
 function computeSceneContentHash(nodes: Record<string, any> | undefined): string {
@@ -25,24 +32,33 @@ function computeSceneContentHash(nodes: Record<string, any> | undefined): string
   for (const [id, node] of Object.entries(nodes)) {
     if (!node || typeof node !== 'object') continue;
     const type = (node as any).type;
-    if (type === 'item') {
+    const meta = (node as any).metadata ?? {};
+    if (type === 'building') {
+      if (meta.interiorTheme) entries.push(`${id}:bldg:theme=${meta.interiorTheme}`);
+    } else if (type === 'item') {
       const pos = (node as any).position ?? [];
       const rot = (node as any).rotation ?? [];
-      entries.push(`${id}:item:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${rot.map((v: number) => Math.round(v * 100)).join(',')}`);
+      const ff = meta.furnitureFinish ?? '';
+      entries.push(`${id}:item:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${rot.map((v: number) => Math.round(v * 100)).join(',')}:${ff}`);
     } else if (type === 'wall') {
       const s = (node as any).start ?? [];
       const e = (node as any).end ?? [];
       const th = Math.round(((node as any).thickness ?? 0) * 100);
-      entries.push(`${id}:wall:${s.map((v: number) => Math.round(v * 100)).join(',')}:${e.map((v: number) => Math.round(v * 100)).join(',')}:${th}`);
+      const wm = meta.wallMaterial ?? '';
+      entries.push(`${id}:wall:${s.map((v: number) => Math.round(v * 100)).join(',')}:${e.map((v: number) => Math.round(v * 100)).join(',')}:${th}:${wm}`);
     } else if (type === 'door' || type === 'window') {
       const pos = (node as any).position ?? [];
       const wId = (node as any).wallId ?? '';
       const w = Math.round(((node as any).width ?? 0) * 100);
-      entries.push(`${id}:${type}:${wId}:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${w}`);
+      const cust =
+        type === 'door'
+          ? `${meta.doorStyle ?? ''}:${meta.doorFinish ?? ''}:${meta.doorHardware ?? ''}:${(node as any).swingDirection ?? ''}`
+          : `${meta.windowStyle ?? ''}:${meta.windowFrameFinish ?? ''}:${meta.windowGlassTint ?? ''}:${meta.windowMullions ?? ''}:${Math.round(((node as any).sillHeight ?? 0) * 100)}`;
+      entries.push(`${id}:${type}:${wId}:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${w}:${cust}`);
     } else if (type === 'zone') {
       const poly = (node as any).polygon ?? [];
       const pts = poly.map((pt: [number, number]) => `${Math.round(pt[0] * 100)},${Math.round(pt[1] * 100)}`).join(';');
-      entries.push(`${id}:zone:${pts}`);
+      entries.push(`${id}:zone:${pts}:${meta.floorMaterial ?? ''}:${meta.wallMaterial ?? ''}`);
     }
   }
   entries.sort();
@@ -156,7 +172,21 @@ export const App: React.FC = () => {
   const isHydratingRef = useRef(false);
   const mutationDebounceTimerRef = useRef<any>(null);
   const userEditActiveRef = useRef(false);
+  const mutationEpochRef = useRef(0);
   const lastSyncedHashRef = useRef<string>('');
+  const undoStackRef = useRef<Array<Record<string, any>>>([]);
+
+  const pushUndoSnapshot = (nodeIds: string[]) => {
+    const stateNodes = useScene.getState().nodes;
+    const snap: Record<string, any> = {};
+    for (const nid of nodeIds) {
+      if (stateNodes[nid]) snap[nid] = structuredClone(stateNodes[nid]);
+    }
+    if (Object.keys(snap).length > 0) {
+      undoStackRef.current.push(snap);
+      if (undoStackRef.current.length > 25) undoStackRef.current.shift();
+    }
+  };
 
   const publishSyncStatus = (nodesMap: Record<string, any>) => {
     try {
@@ -490,10 +520,13 @@ export const App: React.FC = () => {
               type: 'SCENE_LOADED',
               nodeCount: Object.keys(culled.nodes).length,
             });
+            const loadHydrationEpoch = mutationEpochRef.current;
             setTimeout(() => {
               isHydratingRef.current = false;
-              lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
-              userEditActiveRef.current = false;
+              if (mutationEpochRef.current === loadHydrationEpoch) {
+                lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
+                userEditActiveRef.current = false;
+              }
             }, 350);
             break;
           }
@@ -539,10 +572,13 @@ export const App: React.FC = () => {
                 console.warn('Error setting level selection on viewer:', e);
               }
               publishSyncStatus(fullSceneNodesRef.current);
+              const selectLevelEpoch = mutationEpochRef.current;
               setTimeout(() => {
                 isHydratingRef.current = false;
-                lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
-                userEditActiveRef.current = false;
+                if (mutationEpochRef.current === selectLevelEpoch) {
+                  lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
+                  userEditActiveRef.current = false;
+                }
               }, 250);
             }
             break;
@@ -568,10 +604,13 @@ export const App: React.FC = () => {
               useViewer.getState().setLevelMode(mode);
               useViewer.getState().setWallMode('up');
               publishSyncStatus(fullSceneNodesRef.current);
+              const setModeEpoch = mutationEpochRef.current;
               setTimeout(() => {
                 isHydratingRef.current = false;
-                lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
-                userEditActiveRef.current = false;
+                if (mutationEpochRef.current === setModeEpoch) {
+                  lastSyncedHashRef.current = computeSceneContentHash(useScene.getState().nodes);
+                  userEditActiveRef.current = false;
+                }
               }, 250);
             } catch (e) {
               console.warn('Error setting level mode:', e);
@@ -858,6 +897,7 @@ export const App: React.FC = () => {
             const state = useScene.getState();
             const node = state.nodes[nodeId];
             if (node) {
+              mutationEpochRef.current += 1;
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
               const mergedMetadata = patch.metadata
@@ -875,6 +915,7 @@ export const App: React.FC = () => {
             const state = useScene.getState();
             const node = state.nodes[nodeId];
             if (node) {
+              mutationEpochRef.current += 1;
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
               const newNodes = { ...state.nodes };
@@ -922,6 +963,231 @@ export const App: React.FC = () => {
             setViewMode(message.mode);
             break;
           }
+
+          case 'SET_LIGHTING_PRESET': {
+            studioStageStore.setLightingPreset(message.preset);
+            sendToHost({ type: 'LIGHTING_PRESET_CHANGED', preset: message.preset });
+            break;
+          }
+
+          case 'TOGGLE_HIERARCHY_DRAWER': {
+            document.documentElement.dataset.hierarchyOpen = message.open ? 'true' : 'false';
+            break;
+          }
+
+          case 'CAPTURE_STUDIO_RENDER': {
+            studioStageStore.requestCaptureRender({
+              requestId: message.requestId,
+              width: message.width ?? 1920,
+              height: message.height ?? 1080,
+            });
+            break;
+          }
+
+          case 'APPLY_CUSTOMIZATION': {
+            const { nodeId, nodeType, patch } = message;
+            const state = useScene.getState();
+            const targetIds = [nodeId];
+            const node = state.nodes[nodeId] as any;
+            if (node) {
+              pushUndoSnapshot(targetIds);
+              mutationEpochRef.current += 1;
+              isHydratingRef.current = false;
+              userEditActiveRef.current = true;
+              const nextMeta = { ...(node.metadata ?? {}) };
+              const topPatch: Record<string, any> = {};
+
+              if (nodeType === 'room') {
+                if (patch.floorMaterial !== undefined) nextMeta.floorMaterial = patch.floorMaterial;
+                if (patch.wallMaterial !== undefined) nextMeta.wallMaterial = patch.wallMaterial;
+              } else if (nodeType === 'door') {
+                if (patch.doorStyle !== undefined) nextMeta.doorStyle = patch.doorStyle;
+                if (patch.style !== undefined) nextMeta.doorStyle = patch.style;
+                if (patch.doorFinish !== undefined) nextMeta.doorFinish = patch.doorFinish;
+                if (patch.doorHardware !== undefined) nextMeta.doorHardware = patch.doorHardware;
+                if (patch.width !== undefined) topPatch.width = Number(patch.width) / 1000;
+                if (patch.height !== undefined) topPatch.height = Number(patch.height) / 1000;
+                if (patch.type !== undefined) {
+                  topPatch.doorType =
+                    patch.type === 'sliding' ? 'sliding' : patch.type === 'double' ? 'double' : 'hinged';
+                }
+                if (patch.leafCount !== undefined) topPatch.leafCount = Number(patch.leafCount);
+                if (patch.swingDirection !== undefined) {
+                  topPatch.swingDirection = String(patch.swingDirection).toLowerCase() === 'outward' ? 'outward' : 'inward';
+                }
+              } else if (nodeType === 'window') {
+                if (patch.windowStyle !== undefined) nextMeta.windowStyle = patch.windowStyle;
+                if (patch.style !== undefined) nextMeta.windowStyle = patch.style;
+                if (patch.windowFrameFinish !== undefined) nextMeta.windowFrameFinish = patch.windowFrameFinish;
+                if (patch.windowGlassTint !== undefined) nextMeta.windowGlassTint = patch.windowGlassTint;
+                if (patch.windowMullions !== undefined) nextMeta.windowMullions = Boolean(patch.windowMullions);
+                if (patch.type !== undefined) {
+                  topPatch.windowType =
+                    patch.type === 'sliding'
+                      ? 'sliding'
+                      : patch.type === 'ventilator'
+                        ? 'louvered'
+                        : patch.type === 'fixed'
+                          ? 'fixed'
+                          : 'casement';
+                }
+                if (patch.width !== undefined) topPatch.width = Number(patch.width) / 1000;
+                if (patch.height !== undefined) topPatch.height = Number(patch.height) / 1000;
+                if (patch.sillHeight !== undefined) {
+                  topPatch.sillHeight = Number(patch.sillHeight) / 1000;
+                  nextMeta.sillHeightMm = Number(patch.sillHeight);
+                }
+              } else if (nodeType === 'item') {
+                if (patch.furnitureFinish !== undefined) nextMeta.furnitureFinish = patch.furnitureFinish;
+                if (patch.rotationDeg !== undefined) {
+                  topPatch.rotation = [0, (Number(patch.rotationDeg) * Math.PI) / 180, 0];
+                  nextMeta.rotationDeg = Number(patch.rotationDeg);
+                }
+                if (patch.elevationMm !== undefined) {
+                  const curPos = Array.isArray(node.position) ? [...node.position] : [0, 0, 0];
+                  curPos[1] = Number(patch.elevationMm) / 1000;
+                  topPatch.position = curPos;
+                  nextMeta.elevationMm = Number(patch.elevationMm);
+                }
+              }
+
+              const updatedNode = { ...node, ...topPatch, metadata: nextMeta };
+              const nextNodes = { ...state.nodes, [nodeId]: updatedNode };
+              if (fullSceneNodesRef.current[nodeId]) {
+                fullSceneNodesRef.current[nodeId] = structuredClone(updatedNode);
+              }
+              useScene.setState({
+                nodes: nextNodes,
+                dirtyNodes: new Set([...(state.dirtyNodes ?? []), nodeId]),
+              });
+              studioStageStore.bumpCustomizationVersion();
+            }
+            break;
+          }
+
+          case 'BULK_CUSTOMIZE': {
+            const { scope, roomType, patch } = message;
+            const state = useScene.getState();
+            const matchPredicate = (n: any) =>
+              n &&
+              ((scope === 'all_doors' && n.type === 'door') ||
+                (scope === 'all_windows' && n.type === 'window') ||
+                (scope === 'room_type' &&
+                  n.type === 'zone' &&
+                  (!roomType || String(n.metadata?.type || '').toLowerCase() === String(roomType).toLowerCase())));
+
+            const matchedIds: string[] = [];
+            for (const [nid, raw] of Object.entries(state.nodes)) {
+              if (matchPredicate(raw)) matchedIds.push(nid);
+            }
+            for (const [nid, raw] of Object.entries(fullSceneNodesRef.current)) {
+              if (matchPredicate(raw)) {
+                const n = raw as any;
+                fullSceneNodesRef.current[nid] = { ...n, metadata: { ...(n.metadata ?? {}), ...patch } };
+              }
+            }
+            if (matchedIds.length > 0) {
+              pushUndoSnapshot(matchedIds);
+              mutationEpochRef.current += 1;
+              isHydratingRef.current = false;
+              userEditActiveRef.current = true;
+              const nextNodes = { ...state.nodes };
+              const dirty = new Set<string>(state.dirtyNodes ?? []);
+              for (const nid of matchedIds) {
+                const n = nextNodes[nid] as any;
+                const nextMeta = { ...(n.metadata ?? {}), ...patch };
+                const updated = { ...n, metadata: nextMeta };
+                nextNodes[nid] = updated;
+                dirty.add(nid);
+              }
+              useScene.setState({ nodes: nextNodes, dirtyNodes: dirty });
+              studioStageStore.bumpCustomizationVersion();
+            }
+            break;
+          }
+
+          case 'SET_INTERIOR_THEME': {
+            const themeId = message.themeId as InteriorThemeId;
+            const theme = INTERIOR_THEMES[themeId];
+            if (theme) {
+              const applyThemeToMap = (map: Record<string, any>): string[] => {
+                const touched: string[] = [];
+                for (const [nid, raw] of Object.entries(map)) {
+                  const n = raw as any;
+                  if (!n) continue;
+                  if (n.type === 'building') {
+                    touched.push(nid);
+                    map[nid] = { ...n, metadata: { ...(n.metadata ?? {}), interiorTheme: themeId } };
+                  } else if (n.type === 'zone') {
+                    touched.push(nid);
+                    const rType = String(n.metadata?.type || n.name || '');
+                    map[nid] = {
+                      ...n,
+                      metadata: {
+                        ...(n.metadata ?? {}),
+                        floorMaterial: resolveRoomFloorMaterial(rType, undefined, themeId),
+                        wallMaterial: resolveRoomWallMaterial(rType, undefined, themeId),
+                      },
+                    };
+                  } else if (n.type === 'door') {
+                    touched.push(nid);
+                    map[nid] = {
+                      ...n,
+                      metadata: { ...(n.metadata ?? {}), doorFinish: theme.doorFinish, doorHardware: theme.doorHardware },
+                    };
+                  } else if (n.type === 'window') {
+                    touched.push(nid);
+                    map[nid] = {
+                      ...n,
+                      metadata: { ...(n.metadata ?? {}), windowFrameFinish: theme.windowFrameFinish, windowGlassTint: theme.windowGlassTint },
+                    };
+                  } else if (n.type === 'item') {
+                    touched.push(nid);
+                    map[nid] = {
+                      ...n,
+                      metadata: { ...(n.metadata ?? {}), furnitureFinish: theme.furnitureFinish },
+                    };
+                  }
+                }
+                return touched;
+              };
+
+              applyThemeToMap(fullSceneNodesRef.current);
+              const state = useScene.getState();
+              const nextNodes = { ...state.nodes };
+              const touchedIds = applyThemeToMap(nextNodes);
+              if (touchedIds.length > 0) {
+                pushUndoSnapshot(touchedIds);
+                mutationEpochRef.current += 1;
+                isHydratingRef.current = false;
+                userEditActiveRef.current = true;
+                const dirty = new Set<string>(state.dirtyNodes ?? []);
+                for (const tid of touchedIds) dirty.add(tid);
+                useScene.setState({ nodes: nextNodes, dirtyNodes: dirty });
+                studioStageStore.bumpCustomizationVersion();
+              }
+            }
+            break;
+          }
+
+          case 'UNDO_3D': {
+            const snap = undoStackRef.current.pop();
+            if (snap) {
+              const state = useScene.getState();
+              const nextNodes = { ...state.nodes };
+              const dirty = new Set<string>(state.dirtyNodes ?? []);
+              for (const [nid, origNode] of Object.entries(snap)) {
+                nextNodes[nid] = origNode;
+                if (fullSceneNodesRef.current[nid]) fullSceneNodesRef.current[nid] = structuredClone(origNode);
+                dirty.add(nid);
+              }
+              mutationEpochRef.current += 1;
+              userEditActiveRef.current = true;
+              useScene.setState({ nodes: nextNodes, dirtyNodes: dirty });
+              studioStageStore.bumpCustomizationVersion();
+            }
+            break;
+          }
         }
       } catch (err: unknown) {
         console.error('Error processing host message:', err);
@@ -936,8 +1202,19 @@ export const App: React.FC = () => {
 
     window.addEventListener('message', handleMessage);
 
+    // Stage S: Collapse Pascal's left project_site sidebar by default and relay R3F scene picking/render events to host
+    document.documentElement.dataset.hierarchyOpen = 'false';
+    const onStageSEmit = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail;
+      if (detail && typeof detail.type === 'string') {
+        sendToHost(detail as StudioToHostMessage);
+      }
+    };
+    window.addEventListener('stage-s-bridge-emit', onStageSEmit);
+
     // Track user active editing intent (pointer interaction or keydown on canvas)
     const onUserInteraction = () => {
+      mutationEpochRef.current += 1;
       userEditActiveRef.current = true;
     };
     window.addEventListener('pointerdown', onUserInteraction, { capture: true });
@@ -1029,6 +1306,7 @@ export const App: React.FC = () => {
     return () => {
       mounted = false;
       window.removeEventListener('message', handleMessage);
+      window.removeEventListener('stage-s-bridge-emit', onStageSEmit);
       window.removeEventListener('pointerdown', onUserInteraction, { capture: true });
       window.removeEventListener('keydown', onUserInteraction, { capture: true });
       unsubscribeDirty();

@@ -39,6 +39,14 @@ export function pascalToCanonicalPatch(
 
   const nodes = pascalScene.nodes || {};
 
+  // Extract building-level customization metadata (e.g., interiorTheme)
+  const buildingNode = Object.values(nodes).find(
+    (n: any) => n.type === 'building' || n.id?.startsWith('building_'),
+  ) as any;
+  if (typeof buildingNode?.metadata?.interiorTheme === 'string') {
+    cloned.metadata.interiorTheme = buildingNode.metadata.interiorTheme;
+  }
+
   // Find all level nodes
   const levelNodes = Object.values(nodes).filter(
     (n: any) => n.type === 'level' || n.id?.startsWith('level_'),
@@ -199,6 +207,8 @@ export function pascalToCanonicalPatch(
           placement: existingDoor?.placement ?? 'interior',
           leafCount: dn.leafCount ?? existingDoor?.leafCount ?? 1,
           style: dn.metadata?.doorStyle || dn.metadata?.style || existingDoor?.style,
+          doorFinish: dn.metadata?.doorFinish ?? existingDoor?.doorFinish,
+          doorHardware: dn.metadata?.doorHardware ?? existingDoor?.doorHardware,
         });
       }
       floor.doors = Array.from(updatedDoorsMap.values());
@@ -269,6 +279,9 @@ export function pascalToCanonicalPatch(
           placement: existingWindow?.placement ?? 'exterior',
           leafCount: wn.leafCount ?? existingWindow?.leafCount ?? 2,
           style: wn.metadata?.windowStyle || wn.metadata?.style || existingWindow?.style,
+          windowFrameFinish: wn.metadata?.windowFrameFinish ?? existingWindow?.windowFrameFinish,
+          windowGlassTint: wn.metadata?.windowGlassTint ?? existingWindow?.windowGlassTint,
+          windowMullions: wn.metadata?.windowMullions !== undefined ? Boolean(wn.metadata.windowMullions) : existingWindow?.windowMullions,
         });
       }
       floor.windows = Array.from(updatedWindowsMap.values());
@@ -395,6 +408,12 @@ export function pascalToCanonicalPatch(
           ventilationRequired: existingRoom?.ventilationRequired ?? true,
           isFixed: existingRoom?.isFixed ?? false,
           boundary: { points },
+          ...(zn.metadata?.floorMaterial ?? existingRoom?.floorMaterial
+            ? { floorMaterial: zn.metadata?.floorMaterial ?? existingRoom?.floorMaterial }
+            : {}),
+          ...(zn.metadata?.wallMaterial ?? existingRoom?.wallMaterial
+            ? { wallMaterial: zn.metadata?.wallMaterial ?? existingRoom?.wallMaterial }
+            : {}),
         });
       }
 
@@ -465,6 +484,9 @@ export function pascalToCanonicalPatch(
           rotationDeg,
           layer: 'A-FURN',
           locked: inItem.metadata?.locked ?? existingItem?.locked ?? false,
+          ...(inItem.metadata?.furnitureFinish ?? existingItem?.furnitureFinish
+            ? { furnitureFinish: inItem.metadata?.furnitureFinish ?? existingItem?.furnitureFinish }
+            : {}),
         });
       }
 

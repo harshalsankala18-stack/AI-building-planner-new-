@@ -587,6 +587,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               }}
               onSyncStatusChange={setSyncStatus}
               activeFloorId={editor.activeFloor.id}
+              onActiveFloorChange={editor.switchFloor}
               reloadKey={sync3dCount}
               paused={activeTab !== '3d-studio'}
               onFallbackToStandard={() => setStudioEngine('standard')}

@@ -1791,3 +1791,32 @@ Version 3, 29 June 2007
 Copyright (C) IfcOpenShell Contributors (https://ifcopenshell.org)
 
 Used strictly as a dynamically linked runtime microservice (`packages/structural-engine/python-solver/app.py` on port `8100` over local HTTP+JSON) for OpenBIM IFC4 authoring and STEP inspection. Users may inspect, upgrade, or replace the installed `ifcopenshell` package independently inside the solver `.venv` without linking into core application bundles.
+
+
+---
+
+## Stage S Photorealistic 3D Rendering Packages
+
+### n8ao 2.1.0 (ISC)
+
+ISC License
+
+Copyright (c) N8python (https://github.com/N8python/n8ao)
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### postprocessing 6.39.6 (Zlib)
+
+zlib License
+
+Copyright (c) 2015 Raoul van Rüschen
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in your product, an acknowledgment in the product documentation would be appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.

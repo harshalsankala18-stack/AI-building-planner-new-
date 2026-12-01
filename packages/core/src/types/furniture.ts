@@ -93,6 +93,7 @@ export interface CanonicalFurnitureItem {
   readonly layer: 'A-FURN';
   readonly styleId?: string;
   readonly materialId?: string;
+  readonly furnitureFinish?: string;
   readonly heightMm?: number;
   readonly elevationMm?: number;
   readonly color?: string;

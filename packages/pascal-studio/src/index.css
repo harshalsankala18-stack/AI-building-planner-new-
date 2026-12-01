@@ -25,3 +25,56 @@ html:not([data-zone-tool-active="true"]) [data-room-label][data-room-label-tier=
   opacity: 0 !important;
   pointer-events: none !important;
 }
+
+/* Stage S: Minimalist canvas-first 3D workspace — collapse Pascal's left project_site sidebar by default and remove outer grey padding */
+#root > div > div.flex.h-full.w-full {
+  padding: 0 !important;
+  gap: 0 !important;
+  background-color: #0b0f17 !important;
+}
+
+#root > div > div.flex.h-full.w-full > div.flex-1 {
+  border-radius: 0 !important;
+}
+
+html:not([data-hierarchy-open="true"]) #root > div > div.flex.h-full.w-full > div:first-child,
+html:not([data-hierarchy-open="true"]) [data-slot="sidebar"],
+html:not([data-hierarchy-open="true"]) [data-slot="sidebar-gap"],
+html:not([data-hierarchy-open="true"]) [data-slot="sidebar-container"],
+html:not([data-hierarchy-open="true"]) [data-surface="level-selector"] {
+  display: none !important;
+  width: 0 !important;
+  pointer-events: none !important;
+}
+
+html[data-hierarchy-open="true"] #root > div > div.flex.h-full.w-full > div:first-child,
+html[data-hierarchy-open="true"] [data-slot="sidebar-container"] {
+  position: fixed !important;
+  top: 62px !important;
+  left: 14px !important;
+  bottom: 84px !important;
+  width: 310px !important;
+  height: auto !important;
+  z-index: 45 !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.5) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-hierarchy-open="true"] [data-slot="sidebar-gap"] {
+  display: none !important;
+  width: 0 !important;
+}
+
+html[data-hierarchy-open="true"] [data-surface="level-selector"] {
+  top: 62px !important;
+  left: 336px !important;
+}
+
+/* Hide Pascal's default light-grey bottom tool dock & redundant SkyControl chip — replaced by Stage S high-contrast HUD & dock */
+[data-surface="tool-dock"],
+div[style*="left: 52px"]:not([data-testid]) {
+  display: none !important;
+  pointer-events: none !important;
+}

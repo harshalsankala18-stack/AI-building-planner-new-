@@ -3,67 +3,56 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PMREMGenerator as WebGPUPMREMGenerator } from 'three/webgpu';
+import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
+import { N8AOPostPass } from 'n8ao';
 import { getLevelElevations, useScene } from '@pascal-app/core';
 import { SceneGroundReplacement, useViewer } from '@pascal-app/viewer';
 import {
-  getProceduralFloorMaps,
   createProceduralStuccoBumpTexture,
   createProceduralGrassTexture,
   createProceduralPavingTexture,
-  createSkyDomeTexture,
-  buildProceduralDaylightEquirectTexture,
-  type FloorTextureKind,
+  createSkyDomeTextureForPreset,
+  buildEquirectForPreset,
+  type LightingPresetName,
 } from './procedural-textures';
+import {
+  getFloorPBRMaterial,
+  getWallPBRMaterial,
+  getDoorPBRMaterial,
+  getDoorHardwareMaterial,
+  getWindowFrameMaterial,
+  getWindowGlassMaterial,
+  getFurniturePBRMaterial,
+  resolveRoomFloorMaterial,
+  resolveRoomWallMaterial,
+  INTERIOR_THEMES,
+  type InteriorThemeId,
+} from '../materials/pbr-library';
+import { studioStageStore, useStudioStageStore } from './studio-stage-store';
 
-function resolveFloorKind(typeLower: string): FloorTextureKind {
-  if (
-    typeLower.includes('balcony') ||
-    typeLower.includes('terrace') ||
-    typeLower.includes('deck') ||
-    typeLower.includes('verandah')
-  ) {
-    return 'weathered_teak';
+function emitStageSBridgeEvent(payload: Record<string, unknown>): void {
+  window.dispatchEvent(new CustomEvent('stage-s-bridge-emit', { detail: payload }));
+}
+
+function resolvePascalNodeIdFromObject(
+  obj: THREE.Object3D | null,
+  nodes: Record<string, any>,
+): { nodeId: string; node: any; isZoneFloor: boolean } | null {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.userData?.isZoneFloor && typeof cur.userData?.nodeId === 'string' && nodes[cur.userData.nodeId]) {
+      return { nodeId: cur.userData.nodeId, node: nodes[cur.userData.nodeId], isZoneFloor: true };
+    }
+    const uid = typeof cur.userData?.nodeId === 'string' ? cur.userData.nodeId : null;
+    if (uid && nodes[uid]) {
+      return { nodeId: uid, node: nodes[uid], isZoneFloor: false };
+    }
+    if (cur.name && nodes[cur.name]) {
+      return { nodeId: cur.name, node: nodes[cur.name], isZoneFloor: false };
+    }
+    cur = cur.parent;
   }
-  if (
-    typeLower.includes('bath') ||
-    typeLower.includes('toilet') ||
-    typeLower.includes('wc') ||
-    typeLower.includes('powder') ||
-    typeLower.includes('shower') ||
-    typeLower.includes('laundry')
-  ) {
-    return 'charcoal_slate';
-  }
-  if (
-    typeLower.includes('kitchen') ||
-    typeLower.includes('utility') ||
-    typeLower.includes('pantry') ||
-    typeLower.includes('wash') ||
-    typeLower.includes('store')
-  ) {
-    return 'porcelain_kitchen';
-  }
-  if (
-    typeLower.includes('foyer') ||
-    typeLower.includes('entry') ||
-    typeLower.includes('porch') ||
-    typeLower.includes('corridor') ||
-    typeLower.includes('lobby') ||
-    typeLower.includes('passage') ||
-    typeLower.includes('stair')
-  ) {
-    return 'terrazzo';
-  }
-  if (
-    typeLower.includes('bed') ||
-    typeLower.includes('master') ||
-    typeLower.includes('guest') ||
-    typeLower.includes('kids') ||
-    typeLower.includes('study')
-  ) {
-    return 'white_oak';
-  }
-  return 'travertine';
+  return null;
 }
 
 function pointInPoly2D(px: number, pz: number, poly: Array<[number, number]>): boolean {
@@ -81,37 +70,48 @@ function pointInPoly2D(px: number, pz: number, poly: Array<[number, number]>): b
 }
 
 /**
- * Room Floor Plates Subcomponent:
- * Renders distinct PBR room flooring materials at y = +0.005m (+5mm above slab)
- * matching architectural room specifications:
- * - Living/Dining/Bedrooms: #D8C3A5 (warm oak finish)
- * - Kitchen/Baths/Utility: #E2E6EA (ceramic tile finish)
- * - Corridors/Porch/Foyer: #E8E2D8 (travertine finish)
- * - Balconies: #C8CCD0 (slate finish)
+ * Room Floor Plates Subcomponent (Stage S):
+ * Merges floor plates by resolved PBR material ID (~5-7 draw calls total for 50 FPS)
+ * while resolving exact clicked/hovered rooms via 2D point-in-polygon hit coordinate lookup.
  */
 export const RoomFloorPlates: React.FC = () => {
   const nodes = useScene((s) => s.nodes);
   const selectedLevelId = useViewer((v) => v.selection?.levelId);
   const levelMode = useViewer((v) => v.levelMode);
+  const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
+
+  const buildingTheme = useMemo(() => {
+    const bldg = Object.values(nodes).find((n: any) => n && n.type === 'building') as any;
+    return bldg?.metadata?.interiorTheme as string | undefined;
+  }, [nodes, customizationVersion]);
 
   const floorPlates = useMemo(() => {
     const plates: Array<{
       id: string;
       levelElevation: number;
       shape: THREE.Shape;
-      kind: FloorTextureKind;
-      name: string;
+      explicitFloor?: string;
+      roomType: string;
       levelId: string;
     }> = [];
 
+    const sortedLevels = Object.values(nodes)
+      .filter((n: any) => n && n.type === 'level')
+      .sort((a: any, b: any) => (a.level ?? 0) - (b.level ?? 0));
     const pascalLevelElevs = getLevelElevations(nodes);
+    const levelElevMap = new Map<string, number>();
+    sortedLevels.forEach((lvl: any, idx: number) => {
+      const base = pascalLevelElevs.get(lvl.id)?.baseY ?? 0;
+      const explodedOffset = levelMode === 'exploded' ? idx * 2.2 : 0;
+      levelElevMap.set(lvl.id, base + explodedOffset);
+    });
 
     for (const node of Object.values(nodes)) {
       if ((node as any).type !== 'zone') continue;
       const zone = node as any;
       if (!Array.isArray(zone.polygon) || zone.polygon.length < 3) continue;
 
-      const levelElevation = pascalLevelElevs.get(zone.parentId)?.baseY ?? 0;
+      const levelElevation = levelElevMap.get(zone.parentId) ?? pascalLevelElevs.get(zone.parentId)?.baseY ?? 0;
 
       const shape = new THREE.Shape();
       zone.polygon.forEach((pt: [number, number], idx: number) => {
@@ -120,21 +120,18 @@ export const RoomFloorPlates: React.FC = () => {
       });
       shape.closePath();
 
-      const type = ((zone.metadata?.type || zone.name || '') as string).toLowerCase();
-      const kind = resolveFloorKind(type);
-
       plates.push({
         id: zone.id,
         levelElevation,
         shape,
-        kind,
-        name: zone.name || zone.id,
+        explicitFloor: zone.metadata?.floorMaterial as string | undefined,
+        roomType: String(zone.metadata?.type || zone.name || 'living'),
         levelId: zone.parentId,
       });
     }
 
     return plates;
-  }, [nodes]);
+  }, [nodes, levelMode]);
 
   const visiblePlates = useMemo(() => {
     if (levelMode === 'solo' && selectedLevelId) {
@@ -143,60 +140,193 @@ export const RoomFloorPlates: React.FC = () => {
     return floorPlates;
   }, [floorPlates, levelMode, selectedLevelId]);
 
-  const floorMaterialLookup = useMemo(() => {
-    const specs: Array<[FloorTextureKind, { map: THREE.Texture; roughness: number }]> = [
-      ['travertine', getProceduralFloorMaps('travertine')],
-      ['white_oak', getProceduralFloorMaps('white_oak')],
-      ['charcoal_slate', getProceduralFloorMaps('charcoal_slate')],
-      ['porcelain_kitchen', getProceduralFloorMaps('porcelain_kitchen')],
-      ['weathered_teak', getProceduralFloorMaps('weathered_teak')],
-      ['terrazzo', getProceduralFloorMaps('terrazzo')],
-    ];
-    const mats = {} as Record<FloorTextureKind, THREE.MeshStandardMaterial>;
-    for (const [kind, cfg] of specs) {
-      mats[kind] = new THREE.MeshStandardMaterial({
-        map: cfg.map,
-        roughness: cfg.roughness,
-        metalness: 0.04,
-        envMapIntensity: 0.78,
-      });
-    }
-    return mats;
-  }, []);
-
-  const mergedFloorBatches = useMemo(() => {
-    const byKind = new Map<FloorTextureKind, THREE.BufferGeometry[]>();
+  const mergedBatches = useMemo(() => {
+    const byMatId = new Map<string, THREE.BufferGeometry[]>();
     for (const plate of visiblePlates) {
+      const liveZone = (nodes[plate.id] as any) ?? {};
+      const matId = resolveRoomFloorMaterial(
+        plate.roomType,
+        liveZone.metadata?.floorMaterial ?? plate.explicitFloor,
+        buildingTheme,
+      );
       const g = new THREE.ShapeGeometry(plate.shape);
       g.rotateX(-Math.PI / 2);
       g.translate(0, plate.levelElevation + 0.005, 0);
-      const list = byKind.get(plate.kind) ?? [];
+      const list = byMatId.get(matId) ?? [];
       list.push(g);
-      byKind.set(plate.kind, list);
+      byMatId.set(matId, list);
     }
-    const batches: Array<{ kind: FloorTextureKind; geometry: THREE.BufferGeometry }> = [];
-    for (const [kind, geos] of byKind.entries()) {
+    const out: Array<{ matId: string; geometry: THREE.BufferGeometry }> = [];
+    for (const [matId, geos] of byMatId.entries()) {
       const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
-      if (merged) batches.push({ kind, geometry: merged });
+      if (merged) out.push({ matId, geometry: merged });
     }
-    return batches;
-  }, [visiblePlates]);
+    return out;
+  }, [visiblePlates, nodes, buildingTheme, customizationVersion]);
 
   return (
-    <group name="RoomFloorPlates" raycast={() => null}>
-      {mergedFloorBatches.map((batch) => (
+    <group name="RoomFloorPlates">
+      {mergedBatches.map((batch) => (
         <mesh
-          key={batch.kind}
-          name={`zone-floor-${batch.kind}`}
+          key={batch.matId}
+          name={`zone-floor-${batch.matId}`}
           geometry={batch.geometry}
-          material={floorMaterialLookup[batch.kind]}
+          material={getFloorPBRMaterial(batch.matId)}
           receiveShadow
-          raycast={() => null}
-          userData={{ isZoneFloor: true, floorKind: batch.kind }}
+          userData={{
+            isZoneFloor: true,
+            floorKind: batch.matId,
+          }}
         />
       ))}
     </group>
   );
+};
+
+interface N8AOPostProcessingProps {
+  composerRef: React.MutableRefObject<EffectComposer | null>;
+}
+
+function isHardwareWebGLRenderer(gl: any): boolean {
+  if (!gl || Boolean(gl?.isWebGPURenderer) || !(gl instanceof THREE.WebGLRenderer)) {
+    return false;
+  }
+  try {
+    const ctx = gl.getContext?.();
+    if (!ctx) return false;
+    const dbg = ctx.getExtension('WEBGL_debug_renderer_info');
+    const rendererStr = String(
+      dbg ? ctx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : ctx.getParameter(ctx.RENDERER) ?? '',
+    );
+    if (/swiftshader|llvmpipe|mesa offscreen|software|microsoft basic render/i.test(rendererStr)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const N8AOComposerRunner: React.FC<N8AOPostProcessingProps> = ({ composerRef }) => {
+  const { gl, scene, camera, size } = useThree();
+  const activeRef = useRef(false);
+
+  useEffect(() => {
+    if (size.width <= 0 || size.height <= 0) {
+      composerRef.current?.dispose();
+      composerRef.current = null;
+      activeRef.current = false;
+      (window as any).__STAGE_S_AO_ACTIVE__ = false;
+      return;
+    }
+
+    let disposed = false;
+    let localComposer: EffectComposer | null = null;
+    try {
+      const composer = new EffectComposer(gl, {
+        frameBufferType: THREE.HalfFloatType,
+        multisampling: 0,
+      });
+      const renderPass = new RenderPass(scene, camera);
+      const n8aoPass = new N8AOPostPass(scene, camera, size.width, size.height);
+      n8aoPass.configuration.halfRes = true;
+      n8aoPass.configuration.aoRadius = 1.65;
+      n8aoPass.configuration.distanceFalloff = 1.1;
+      n8aoPass.configuration.intensity = 1.65;
+      n8aoPass.configuration.aoSamples = 8;
+      n8aoPass.configuration.denoiseSamples = 4;
+      n8aoPass.configuration.denoiseRadius = 8;
+      n8aoPass.configuration.denoiseIterations = 1;
+      n8aoPass.configuration.gammaCorrection = false;
+      n8aoPass.configuration.transparencyAware = true;
+
+      const tonePass = new EffectPass(
+        camera,
+        new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
+      );
+
+      composer.addPass(renderPass);
+      composer.addPass(n8aoPass);
+      composer.addPass(tonePass);
+      composer.setSize(size.width, size.height);
+
+      if (!disposed) {
+        localComposer = composer;
+        composerRef.current = composer;
+        activeRef.current = true;
+        (window as any).__STAGE_S_AO_ACTIVE__ = true;
+      } else {
+        composer.dispose();
+      }
+    } catch (err) {
+      console.warn('[Stage S] N8AO initialization skipped, falling back to standard PBR:', err);
+      composerRef.current = null;
+      activeRef.current = false;
+      (window as any).__STAGE_S_AO_ACTIVE__ = false;
+    }
+
+    return () => {
+      disposed = true;
+      activeRef.current = false;
+      if (localComposer) {
+        if (composerRef.current === localComposer) {
+          composerRef.current = null;
+        }
+        try {
+          localComposer.dispose();
+        } catch {
+          // ignore
+        }
+      }
+      (window as any).__STAGE_S_AO_ACTIVE__ = false;
+    };
+  }, [gl, scene, camera, composerRef]);
+
+  useEffect(() => {
+    if (composerRef.current && size.width > 0 && size.height > 0) {
+      try {
+        composerRef.current.setSize(size.width, size.height);
+      } catch {
+        // ignore
+      }
+    }
+  }, [size.width, size.height, composerRef]);
+
+  useFrame((_, delta) => {
+    const composer = composerRef.current;
+    if (!composer || !activeRef.current) return;
+    try {
+      composer.render(delta);
+    } catch {
+      activeRef.current = false;
+      composerRef.current = null;
+      (window as any).__STAGE_S_AO_ACTIVE__ = false;
+      gl.render(scene, camera);
+    }
+  }, 1);
+
+  return null;
+};
+
+const N8AOPostProcessing: React.FC<N8AOPostProcessingProps> = ({ composerRef }) => {
+  const { gl } = useThree();
+  const aoEnabled = useStudioStageStore((s) => s.aoEnabled);
+
+  const isHardwareWebGL = useMemo(() => isHardwareWebGLRenderer(gl), [gl]);
+
+  useEffect(() => {
+    if (!isHardwareWebGL || !aoEnabled) {
+      composerRef.current?.dispose();
+      composerRef.current = null;
+      (window as any).__STAGE_S_AO_ACTIVE__ = false;
+    }
+  }, [isHardwareWebGL, aoEnabled, composerRef]);
+
+  if (!isHardwareWebGL || !aoEnabled) {
+    return null;
+  }
+
+  return <N8AOComposerRunner composerRef={composerRef} />;
 };
 
 /**
@@ -364,7 +494,7 @@ const ArchitecturalCapsAndFascia: React.FC = () => {
         'caps',
         capMaterial,
         false,
-        3,
+        5,
       ),
       ...buildChunks(
         slabBands.map((b) => ({ cx: b.cx, y: b.y, cz: b.cz, len: b.len, h: b.height, d: 0.085, angle: b.angle })),
@@ -400,9 +530,84 @@ const ArchitecturalCapsAndFascia: React.FC = () => {
   );
 };
 
+const LIGHTING_CONFIGS: Record<
+  LightingPresetName,
+  {
+    exposure: number;
+    fogColor: string;
+    envIntensity: number;
+    sunPos: [number, number, number];
+    sunColor: string;
+    sunIntensity: number;
+    hemiSky: string;
+    hemiGround: string;
+    hemiIntensity: number;
+    interiorGlow: boolean;
+    pascalTimeOfDay: 'dawn' | 'midday' | 'golden' | 'night';
+  }
+> = {
+  morning: {
+    exposure: 1.04,
+    fogColor: '#DCE5F2',
+    envIntensity: 0.9,
+    sunPos: [48, 28, 22],
+    sunColor: '#FFF0DF',
+    sunIntensity: 1.35,
+    hemiSky: '#B8D4F5',
+    hemiGround: '#8B7D6B',
+    hemiIntensity: 0.55,
+    interiorGlow: false,
+    pascalTimeOfDay: 'dawn',
+  },
+  midday: {
+    exposure: 1.02,
+    fogColor: '#C8E4FA',
+    envIntensity: 0.85,
+    sunPos: [36, 48, 30],
+    sunColor: '#FFFDF7',
+    sunIntensity: 1.2,
+    hemiSky: '#DCEEFF',
+    hemiGround: '#8A8072',
+    hemiIntensity: 0.5,
+    interiorGlow: false,
+    pascalTimeOfDay: 'midday',
+  },
+  golden: {
+    exposure: 1.06,
+    fogColor: '#E8B88C',
+    envIntensity: 0.92,
+    sunPos: [-44, 16, 36],
+    sunColor: '#FFB870',
+    sunIntensity: 1.65,
+    hemiSky: '#F0B88A',
+    hemiGround: '#6B5546',
+    hemiIntensity: 0.48,
+    interiorGlow: true,
+    pascalTimeOfDay: 'golden',
+  },
+  evening: {
+    exposure: 1.15,
+    fogColor: '#263452',
+    envIntensity: 0.72,
+    sunPos: [-28, 38, -40],
+    sunColor: '#9FB6E8',
+    sunIntensity: 0.65,
+    hemiSky: '#3A4F7A',
+    hemiGround: '#1F2430',
+    hemiIntensity: 0.35,
+    interiorGlow: true,
+    pascalTimeOfDay: 'night',
+  },
+};
+
 export const ArchitecturalEnvironment: React.FC = () => {
-  const { scene, camera, gl, controls } = useThree();
+  const { scene, camera, gl, controls, size } = useThree();
   const nodes = useScene((s) => s.nodes);
+  const lightingPreset = useStudioStageStore((s) => s.lightingPreset);
+  const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
+  const pendingRenderRequest = useStudioStageStore((s) => s.pendingRenderRequest);
+
+  const composerRef = useRef<EffectComposer | null>(null);
   const sweepFnRef = useRef<(() => void) | null>(null);
   const warmupRef = useRef({
     lastMs: 0,
@@ -435,9 +640,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
   }, [nodes, gl, scene, camera]);
 
   useFrame(() => {
-    // Apply the architectural daylight profile after the editor updates its atmosphere.
+    const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.02;
+    gl.toneMappingExposure = cfg.exposure;
+    (window as any).__STAGE_S_LIGHTING__ = lightingPreset;
 
     const w = warmupRef.current;
     if (!w.done) {
@@ -567,25 +773,35 @@ export const ArchitecturalEnvironment: React.FC = () => {
   // Cached offline procedural textures
   const { colorMap: grassColor, roughnessMap: grassRough } = useMemo(() => createProceduralGrassTexture(), []);
   const pavingTexture = useMemo(() => createProceduralPavingTexture(), []);
-  const skyTexture = useMemo(() => createSkyDomeTexture(), []);
+  const skyTexture = useMemo(() => createSkyDomeTextureForPreset(lightingPreset), [lightingPreset]);
   const stuccoBumpTexture = useMemo(() => createProceduralStuccoBumpTexture(), []);
 
-  // Configure Offline Daylight IBL (PMREM), ACESFilmic Tone Mapping, DPR Clamp, Shadows & Fog
+  // Configure Offline Daylight/Preset IBL (PMREM), ACESFilmic Tone Mapping, DPR Clamp, Shadows & Fog
   const levelMode = useViewer((v) => v.levelMode);
   const wallMode = useViewer((v) => v.wallMode);
+  const selectedLevelId = useViewer((v) => v.selection?.levelId);
+  const walkthroughMode = useViewer((v) => v.walkthroughMode);
+  const showMeasurements = useViewer((v) => v.showMeasurements);
 
   useEffect(() => {
     gl.shadowMap.needsUpdate = true;
-  }, [gl, nodes, levelMode, wallMode]);
+  }, [gl, nodes, levelMode, wallMode, lightingPreset, customizationVersion]);
 
   useEffect(() => {
+    const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
+    try {
+      (useViewer.getState() as any).setTimeOfDay?.(cfg.pascalTimeOfDay);
+    } catch {
+      // ignore if viewer does not expose setTimeOfDay
+    }
+
     gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     gl.shadowMap.enabled = true;
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
     gl.shadowMap.type = THREE.PCFShadowMap;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.02;
+    gl.toneMappingExposure = cfg.exposure;
 
     if (camera instanceof THREE.PerspectiveCamera) {
       if (camera.far < 850) {
@@ -594,8 +810,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
       }
     }
 
-    // Offline Procedural Daylight IBL Environment
-    const equirectTex = buildProceduralDaylightEquirectTexture();
+    // Offline Procedural Preset IBL Environment
+    const equirectTex = buildEquirectForPreset(lightingPreset);
     let envTex: THREE.Texture = equirectTex;
     let pmremTarget: THREE.RenderTarget | null = null;
     let pmremGen: { dispose?: () => void } | null = null;
@@ -620,11 +836,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
 
     scene.environment = envTex;
     if ('environmentIntensity' in scene) {
-      (scene as any).environmentIntensity = 0.85;
+      (scene as any).environmentIntensity = cfg.envIntensity;
     }
 
-    // Distance fog matched cleanly outside plot bounds so grass fades smoothly into sky
-    const fog = new THREE.Fog('#c8e4fa', 140, 380);
+    const fog = new THREE.Fog(cfg.fogColor, 140, 380);
     scene.fog = fog;
 
     return () => {
@@ -636,12 +851,278 @@ export const ArchitecturalEnvironment: React.FC = () => {
       equirectTex.dispose();
       scene.fog = null;
     };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, lightingPreset]);
 
-  // Performance + Visual Polish Sweep:
+  // Stage S dynamic lighting relies cleanly on sky dome, PMREM environment, and warm interior material bounce (zero dynamic light node recompiles)
+  void LIGHTING_CONFIGS;
+
+  // 1-Click 1920x1080 Studio Photo Render Capture Handler
+  useEffect(() => {
+    if (!pendingRenderRequest) return;
+    const { requestId, width, height } = pendingRenderRequest;
+    const targetW = width || 1920;
+    const targetH = height || 1080;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const origSize = new THREE.Vector2();
+      gl.getSize(origSize);
+      const origW = Math.max(1, Math.round(origSize.x || size.width || 1280));
+      const origH = Math.max(1, Math.round(origSize.y || size.height || 720));
+      const origPixelRatio = gl.getPixelRatio();
+      const origExposure = gl.toneMappingExposure;
+      const persp = camera instanceof THREE.PerspectiveCamera ? camera : null;
+      const origAspect = persp ? persp.aspect : targetW / targetH;
+
+      try {
+        sweepFnRef.current?.();
+        gl.shadowMap.needsUpdate = true;
+        gl.setPixelRatio(1);
+        gl.setSize(targetW, targetH, false);
+        if (persp) {
+          persp.aspect = targetW / targetH;
+          persp.updateProjectionMatrix();
+        }
+        gl.toneMappingExposure = Math.min(1.25, origExposure + 0.04);
+
+        if (composerRef.current) {
+          composerRef.current.setSize(targetW, targetH);
+          composerRef.current.render(0.016);
+        } else {
+          gl.render(scene, camera);
+        }
+
+        const dataUrl = gl.domElement.toDataURL('image/png');
+        const b64Len = Math.max(0, dataUrl.length - 'data:image/png;base64,'.length);
+        const byteSize = Math.round(b64Len * 0.75);
+
+        emitStageSBridgeEvent({
+          type: 'STUDIO_RENDER_READY',
+          requestId,
+          dataUrl,
+          width: targetW,
+          height: targetH,
+          byteSize,
+          lightingPreset,
+        });
+      } catch (err) {
+        emitStageSBridgeEvent({
+          type: 'STUDIO_RENDER_READY',
+          requestId,
+          dataUrl: '',
+          width: targetW,
+          height: targetH,
+          byteSize: 0,
+          lightingPreset,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        try {
+          gl.toneMappingExposure = origExposure;
+          gl.setPixelRatio(origPixelRatio);
+          gl.setSize(origW, origH, false);
+          if (persp) {
+            persp.aspect = origAspect;
+            persp.updateProjectionMatrix();
+          }
+          if (composerRef.current) {
+            composerRef.current.setSize(origW, origH);
+            composerRef.current.render(0.016);
+          } else {
+            gl.render(scene, camera);
+          }
+        } catch {
+          // ignore restore failure
+        }
+        studioStageStore.clearCaptureRender();
+      }
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pendingRenderRequest, gl, scene, camera, size.width, size.height, lightingPreset]);
+
+  // Stage S Pointer Hover Highlight + Click-to-Select Picking (Doors, Windows, Rooms, Furniture)
+  useEffect(() => {
+    const dom = gl.domElement;
+    if (!dom) return;
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+    let lastHoverEmitAt = 0;
+    let lastHoveredId: string | null = null;
+    const hoveredSwaps: Array<{ mesh: THREE.Mesh; origMat: THREE.Material | THREE.Material[]; cloneMat: THREE.Material }> = [];
+
+    const clearHoverHighlight = () => {
+      for (const item of hoveredSwaps) {
+        item.mesh.material = item.origMat;
+        item.cloneMat.dispose();
+      }
+      hoveredSwaps.length = 0;
+    };
+
+    const applyHoverHighlight = (root: THREE.Object3D) => {
+      clearHoverHighlight();
+      const tintMesh = (m: THREE.Mesh) => {
+        if (Array.isArray(m.material)) return;
+        const std = m.material as THREE.MeshStandardMaterial;
+        if (!std || !std.isMeshStandardMaterial) return;
+        const cloned = std.clone();
+        cloned.emissive = new THREE.Color('#D97706');
+        cloned.emissiveIntensity = 0.24;
+        hoveredSwaps.push({ mesh: m, origMat: m.material, cloneMat: cloned });
+        m.material = cloned;
+      };
+      if (root instanceof THREE.Mesh) {
+        tintMesh(root);
+      } else {
+        root.traverse((child) => {
+          if (child instanceof THREE.Mesh && hoveredSwaps.length < 12) tintMesh(child);
+        });
+      }
+    };
+
+    const pickAtPointer = (clientX: number, clientY: number) => {
+      const rect = dom.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObjects(scene.children, true);
+      for (const hit of hits) {
+        if (!hit.object.visible) continue;
+        // Skip ArchitecturalEnvironment helpers (except RoomFloorPlates)
+        let p: THREE.Object3D | null = hit.object;
+        let isEnvNonFloor = false;
+        while (p) {
+          if (p.name === 'ArchitecturalSkyDome' || p.name === 'ArchitecturalGrassTerrain' || p.name === 'ArchitecturalCapsAndFascia') {
+            isEnvNonFloor = true;
+            break;
+          }
+          p = p.parent;
+        }
+        if (isEnvNonFloor) continue;
+
+        if (hit.object.userData?.isZoneFloor) {
+          // Resolve exact room polygon at hit.point (x, z)
+          const activeZones = Object.values(nodes).filter(
+            (n: any) =>
+              n &&
+              n.type === 'zone' &&
+              Array.isArray(n.polygon) &&
+              n.polygon.length >= 3 &&
+              (levelMode !== 'solo' || !selectedLevelId || n.parentId === selectedLevelId),
+          ) as any[];
+          const matchedZone = activeZones.find((z) => pointInPoly2D(hit.point.x, hit.point.z, z.polygon));
+          if (matchedZone) {
+            return { nodeId: matchedZone.id, node: matchedZone, isZoneFloor: true, nType: 'room', hitObject: hit.object };
+          }
+          continue;
+        }
+
+        const resolved = resolvePascalNodeIdFromObject(hit.object, nodes);
+        if (!resolved) continue;
+        const nType = resolved.isZoneFloor ? 'room' : String(resolved.node?.type || '');
+        if (nType === 'door' || nType === 'window' || nType === 'item' || nType === 'room' || nType === 'wall') {
+          return { ...resolved, nType, hitObject: hit.object };
+        }
+      }
+      return null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (walkthroughMode || showMeasurements || e.button !== 0) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      const picked = pickAtPointer(e.clientX, e.clientY);
+      if (!picked) return;
+      emitStageSBridgeEvent({
+        type: 'NODE_SELECTED',
+        nodeId: picked.nodeId,
+        nodeType: picked.nType === 'room' ? 'zone' : picked.nType,
+        nodeData: picked.node,
+      });
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (walkthroughMode || showMeasurements || e.buttons !== 0) {
+        if (lastHoveredId) {
+          lastHoveredId = null;
+          clearHoverHighlight();
+          emitStageSBridgeEvent({ type: 'HOVER_NODE', nodeId: null });
+        }
+        return;
+      }
+      const now = performance.now();
+      if (now - lastHoverEmitAt < 40) return;
+      lastHoverEmitAt = now;
+
+      const picked = pickAtPointer(e.clientX, e.clientY);
+      if (!picked) {
+        if (lastHoveredId !== null) {
+          lastHoveredId = null;
+          clearHoverHighlight();
+          dom.style.cursor = '';
+          emitStageSBridgeEvent({ type: 'HOVER_NODE', nodeId: null });
+        }
+        return;
+      }
+
+      if (picked.nodeId !== lastHoveredId) {
+        lastHoveredId = picked.nodeId;
+        if (picked.isZoneFloor) {
+          clearHoverHighlight();
+        } else {
+          applyHoverHighlight(scene.getObjectByName(picked.nodeId) || picked.hitObject);
+        }
+      }
+      dom.style.cursor = 'pointer';
+
+      const rect = dom.getBoundingClientRect();
+      const rawName = String(picked.node?.name || picked.node?.metadata?.kind || picked.nodeId);
+      const label =
+        picked.nType === 'room'
+          ? `${rawName} · Floor & Walls`
+          : picked.nType === 'door'
+            ? `Door · ${picked.node?.metadata?.doorFinish || 'Click to customize'}`
+            : picked.nType === 'window'
+              ? `Window · ${picked.node?.metadata?.windowFrameFinish || 'Click to customize'}`
+              : picked.nType === 'item'
+                ? `${rawName} · Finish & Placement`
+                : `Wall · Surface`;
+
+      emitStageSBridgeEvent({
+        type: 'HOVER_NODE',
+        nodeId: picked.nodeId,
+        nodeType: picked.nType,
+        label,
+        screenX: e.clientX - rect.left,
+        screenY: e.clientY - rect.top,
+        summary: 'Click to customize in 3D',
+      });
+    };
+
+    dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointermove', onPointerMove);
+    return () => {
+      clearHoverHighlight();
+      dom.style.cursor = '';
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointermove', onPointerMove);
+    };
+  }, [gl, scene, camera, nodes, walkthroughMode, showMeasurements]);
+
+  // Performance + Live PBR Customization Sweep:
   // 1) Disable shadow casting on small interior clutter / ceiling downlights
   // 2) Suppress unintended debug sphere / ground helper artifacts inside Pascal viewer
-  // 3) Apply subtle mineral stucco bump + crisp reflective glass specular response
+  // 3) Apply live PBR materials for customized Doors, Windows, Interior Walls, and Furniture
   // 4) Runtime safety guard clamping any StairNode mesh within stairRoomBoundsM
   useEffect(() => {
     const runSweep = () => {
@@ -649,11 +1130,23 @@ export const ArchitecturalEnvironment: React.FC = () => {
       const size = new THREE.Vector3();
       const stairMetaById = new Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>();
       const itemNodeIds = new Set<string>();
+
+      const bldgNode = Object.values(nodes).find((n: any) => n && n.type === 'building') as any;
+      const activeThemeId = bldgNode?.metadata?.interiorTheme as InteriorThemeId | undefined;
+      const activeTheme = activeThemeId ? INTERIOR_THEMES[activeThemeId] : undefined;
+
+      // Map canonical roomId -> zone node for wall material lookup
+      const zoneByRoomId = new Map<string, any>();
       for (const n of Object.values(nodes)) {
         if ((n as any)?.type === 'stair' && (n as any).metadata?.stairRoomBoundsM) {
           stairMetaById.set((n as any).id, (n as any).metadata.stairRoomBoundsM);
         } else if ((n as any)?.type === 'item' && (n as any).id) {
           itemNodeIds.add((n as any).id);
+        } else if ((n as any)?.type === 'zone') {
+          const z = n as any;
+          const rid = z.metadata?.canonicalRoomId || z.id;
+          zoneByRoomId.set(rid, z);
+          zoneByRoomId.set(z.id, z);
         }
       }
 
@@ -713,6 +1206,85 @@ export const ArchitecturalEnvironment: React.FC = () => {
           }
         }
 
+        // Apply live Stage S customization materials based on owning Pascal node
+        const owner = !obj.userData?.isZoneFloor ? resolvePascalNodeIdFromObject(obj, nodes) : null;
+        if (owner && owner.node) {
+          const pNode = owner.node as any;
+          const pMeta = pNode.metadata ?? {};
+          const singleMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          const isNodeMat = Boolean((singleMat as any)?.isNodeMaterial);
+
+          if (pNode.type === 'door' && !isNodeMat) {
+            const finish = pMeta.doorFinish || activeTheme?.doorFinish;
+            const dStyle = pMeta.doorStyle || pMeta.style;
+            const hardware = pMeta.doorHardware || activeTheme?.doorHardware;
+            const isGlassMat = Boolean(singleMat?.transparent && singleMat.opacity < 0.85);
+            if (isGlassMat || ((dStyle === 'french_double_glass' || dStyle === 'sliding_glass_patio') && nameLower.includes('glass'))) {
+              obj.material = getWindowGlassMaterial('clear');
+            } else if (finish || dStyle || hardware) {
+              box.setFromObject(obj);
+              box.getSize(size);
+              const diag = size.length();
+              if (hardware && (diag < 0.25 || nameLower.includes('handle') || (singleMat?.metalness ?? 0) > 0.5)) {
+                obj.material = getDoorHardwareMaterial(hardware);
+              } else if (finish || dStyle) {
+                obj.material = getDoorPBRMaterial(finish, dStyle);
+              }
+            }
+          } else if (pNode.type === 'window' && !isNodeMat) {
+            const frameFin = pMeta.windowFrameFinish || activeTheme?.windowFrameFinish;
+            const glassTint = pMeta.windowGlassTint || activeTheme?.windowGlassTint;
+            const isGlass = Boolean(singleMat?.transparent && singleMat.opacity < 0.85) || nameLower.includes('glass');
+            if (isGlass && glassTint) {
+              obj.material = getWindowGlassMaterial(glassTint);
+            } else if (!isGlass && frameFin) {
+              obj.material = getWindowFrameMaterial(frameFin);
+            }
+          } else if (pNode.type === 'wall' && !isNodeMat) {
+            const wallUse = String(pMeta.wallUse || '');
+            const isInternal = wallUse !== 'EXTERNAL' && wallUse !== 'PARAPET' && wallUse !== 'BALCONY';
+            if (isInternal) {
+              let explicitWallMat = pMeta.wallMaterial as string | undefined;
+              let roomTypeHint: string | undefined;
+              if (!explicitWallMat && Array.isArray(pMeta.roomIds)) {
+                for (const rid of pMeta.roomIds) {
+                  const z = zoneByRoomId.get(rid);
+                  if (z?.metadata?.wallMaterial) {
+                    explicitWallMat = z.metadata.wallMaterial;
+                    roomTypeHint = z.metadata?.type;
+                    break;
+                  }
+                  if (z?.metadata?.type && !roomTypeHint) {
+                    roomTypeHint = z.metadata.type;
+                  }
+                }
+              }
+              if (explicitWallMat || activeThemeId) {
+                const resolvedWallId = resolveRoomWallMaterial(roomTypeHint, explicitWallMat, activeThemeId);
+                obj.material = getWallPBRMaterial(resolvedWallId);
+              }
+            }
+          } else if (pNode.type === 'item' && !isNodeMat) {
+            const furnFin = pMeta.furnitureFinish || activeTheme?.furnitureFinish;
+            const kindLower = String(pMeta.kind || pNode.asset?.id || '').toLowerCase();
+            const isSanitaryOrAppliance =
+              kindLower.includes('toilet') ||
+              kindLower.includes('wc') ||
+              kindLower.includes('basin') ||
+              kindLower.includes('shower') ||
+              kindLower.includes('fridge') ||
+              kindLower.includes('washing') ||
+              kindLower.includes('light') ||
+              kindLower.includes('fan');
+            if (furnFin && !isSanitaryOrAppliance) {
+              const std = singleMat as THREE.MeshStandardMaterial | undefined;
+              if (std && std.isMeshStandardMaterial && !std.transparent && (std.metalness ?? 0) < 0.45) {
+                obj.material = getFurniturePBRMaterial(furnFin);
+              }
+            }
+          }
+        }
+
         // Architectural PBR material polish (stucco micro-bump + crisp reflective glazing)
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
@@ -762,16 +1334,12 @@ export const ArchitecturalEnvironment: React.FC = () => {
       gl.shadowMap.needsUpdate = true;
     };
     sweepFnRef.current = runSweep;
-    const timer = window.setTimeout(runSweep, 250);
-    const lateTimer = window.setTimeout(runSweep, 2200);
-    const lateTimer2 = window.setTimeout(runSweep, 4500);
+    const timer = window.setTimeout(runSweep, 80);
     return () => {
       sweepFnRef.current = null;
       window.clearTimeout(timer);
-      window.clearTimeout(lateTimer);
-      window.clearTimeout(lateTimer2);
     };
-  }, [scene, nodes, stuccoBumpTexture]);
+  }, [scene, nodes, stuccoBumpTexture, customizationVersion]);
 
   // Undulating Terrain Geometry (420m x 420m, 32x32 lean mesh, flat at y = -0.15m under plot,
   // perimeter hills rise STRICTLY above -0.15m so zero negative dips intersect Pascal y=0 plane)
@@ -1035,13 +1603,13 @@ export const ArchitecturalEnvironment: React.FC = () => {
   }, [trunkMatrices, lowerCanopyMatrices, upperCanopyMatrices, hedgeMatrices]);
 
   const trunkGeo = useMemo(() => {
-    const geo = new THREE.CylinderGeometry(0.18, 0.34, 3.3, 8);
+    const geo = new THREE.CylinderGeometry(0.14, 0.34, 3.3, 10);
     geo.translate(0, 1.65, 0);
     return geo;
   }, []);
 
   const canopyClusterGeo = useMemo(() => {
-    return new THREE.IcosahedronGeometry(1.45, 0);
+    return new THREE.DodecahedronGeometry(1.42, 1);
   }, []);
 
   const hedgeGeo = useMemo(() => {
@@ -1061,8 +1629,32 @@ export const ArchitecturalEnvironment: React.FC = () => {
     [],
   );
 
+  // Sync subtle warm architectural glow on PBR interior floor plates during Golden/Evening at zero shader cost
+  useEffect(() => {
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.userData?.isZoneFloor) return;
+      const mat = obj.material as THREE.MeshStandardMaterial | undefined;
+      if (!mat || !mat.isMeshStandardMaterial) return;
+      if (lightingPreset === 'evening') {
+        mat.emissive.set('#FFD08A');
+        mat.emissiveIntensity = 0.14;
+      } else if (lightingPreset === 'golden') {
+        mat.emissive.set('#FFCE84');
+        mat.emissiveIntensity = 0.06;
+      } else {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    });
+  }, [scene, lightingPreset, customizationVersion]);
+
+  const lightCfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
+
   return (
     <group name="ArchitecturalEnvironment" raycast={() => null}>
+      {/* Stage S N8AO Real-Time Ambient Occlusion + ACES Filmic Post-Processing (WebGL2) */}
+      <N8AOPostProcessing composerRef={composerRef} />
+
       {/* Suppress Pascal's default horizon fill plane & expand orbit range cleanly */}
       <SceneGroundReplacement />
 

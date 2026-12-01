@@ -108,6 +108,58 @@ export interface Site {
   readonly siteZones?: readonly SiteZone[];
 }
 
+// ─── Stage S Interior Customization Types ───────────────────────────────────
+
+export type InteriorThemeId =
+  | 'warm_minimalist'
+  | 'italian_marble_luxury'
+  | 'japandi_oak'
+  | 'modern_dark_accent';
+
+export type FloorMaterialId =
+  | 'italian_marble'
+  | 'herringbone_oak'
+  | 'walnut_plank'
+  | 'warm_travertine'
+  | 'slate_ceramic'
+  | 'terrazzo_lobby'
+  | 'teak_deck';
+
+export type WallMaterialId =
+  | 'warm_plaster'
+  | 'linen_greige'
+  | 'sage_accent'
+  | 'terracotta_warm'
+  | 'fluted_oak'
+  | 'charcoal_modern';
+
+export type DoorFinishId =
+  | 'teak'
+  | 'walnut'
+  | 'natural_oak'
+  | 'matte_white'
+  | 'charcoal_matte';
+
+export type DoorHardwareId = 'brushed_brass' | 'matte_black' | 'satin_chrome';
+
+export type WindowFrameFinishId =
+  | 'anodized_black'
+  | 'champagne_bronze'
+  | 'white_upvc'
+  | 'warm_timber';
+
+export type WindowGlassTintId = 'clear' | 'solar_grey' | 'blue_green';
+
+export type FurnitureFinishId =
+  | 'warm_linen'
+  | 'cognac_leather'
+  | 'charcoal_boucle'
+  | 'sage_velvet'
+  | 'natural_oak'
+  | 'walnut_espresso';
+
+export type LightingPresetId = 'morning' | 'midday' | 'golden' | 'evening';
+
 // ─── Room ───────────────────────────────────────────────────────────────────
 
 /** Adjacency requirement for a room. */
@@ -148,6 +200,8 @@ export interface Room {
   readonly ventilationRequired: boolean;
   readonly isFixed: boolean;
   readonly locked?: boolean;
+  readonly floorMaterial?: FloorMaterialId | string;
+  readonly wallMaterial?: WallMaterialId | string;
 }
 
 // ─── Wall ───────────────────────────────────────────────────────────────────
@@ -198,6 +252,8 @@ export interface Door {
   readonly style?: string;
   readonly leafCount?: number;
   readonly materialId?: string;
+  readonly doorFinish?: DoorFinishId | string;
+  readonly doorHardware?: DoorHardwareId | string;
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
@@ -225,6 +281,9 @@ export interface Window {
   readonly style?: string;
   readonly leafCount?: number;
   readonly materialId?: string;
+  readonly windowFrameFinish?: WindowFrameFinishId | string;
+  readonly windowGlassTint?: WindowGlassTintId | string;
+  readonly windowMullions?: boolean;
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
@@ -344,6 +403,7 @@ export interface BuildingMetadata {
   };
   readonly description?: string;
   readonly tags?: readonly string[];
+  readonly interiorTheme?: InteriorThemeId | string;
 }
 
 export interface ArchitecturalQualityPillar {

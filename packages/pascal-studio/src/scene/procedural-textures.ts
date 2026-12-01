@@ -39,7 +39,6 @@ export interface FloorMaterialMaps {
 const cachedFloorMaps = new Map<FloorTextureKind, FloorMaterialMaps>();
 let cachedGrassMaps: { colorMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } | null = null;
 let cachedPavingTexture: THREE.CanvasTexture | null = null;
-let cachedSkyTexture: THREE.CanvasTexture | null = null;
 let cachedStuccoBump: THREE.CanvasTexture | null = null;
 
 function finalizeTileTexture(canvas: HTMLCanvasElement, repeatX: number, repeatY: number, isColor = true): THREE.CanvasTexture {
@@ -355,25 +354,55 @@ export function createProceduralPavingTexture(): THREE.CanvasTexture {
   return cachedPavingTexture;
 }
 
+const presetSkyCache = new Map<string, THREE.CanvasTexture>();
+
+export type LightingPresetName = 'morning' | 'midday' | 'golden' | 'evening';
+
 export function createSkyDomeTexture(): THREE.CanvasTexture {
-  if (cachedSkyTexture) return cachedSkyTexture;
+  return createSkyDomeTextureForPreset('midday');
+}
+
+export function createSkyDomeTextureForPreset(preset: LightingPresetName): THREE.CanvasTexture {
+  const existing = presetSkyCache.get(preset);
+  if (existing) return existing;
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#1D74CC');
-  grad.addColorStop(0.42, '#62B0F0');
-  grad.addColorStop(0.76, '#C4E0F7');
-  grad.addColorStop(0.89, '#EAF3FB');
-  grad.addColorStop(1.0, '#8596A1');
+  if (preset === 'morning') {
+    grad.addColorStop(0, '#3668B8');
+    grad.addColorStop(0.42, '#82B6EA');
+    grad.addColorStop(0.76, '#E4D8DF');
+    grad.addColorStop(0.9, '#F7DFCF');
+    grad.addColorStop(1.0, '#8A939E');
+  } else if (preset === 'golden') {
+    grad.addColorStop(0, '#2C4980');
+    grad.addColorStop(0.4, '#6E7EAA');
+    grad.addColorStop(0.72, '#D99364');
+    grad.addColorStop(0.89, '#F7BC74');
+    grad.addColorStop(1.0, '#6F584A');
+  } else if (preset === 'evening') {
+    grad.addColorStop(0, '#0C1429');
+    grad.addColorStop(0.45, '#1D2D52');
+    grad.addColorStop(0.78, '#3B4F7A');
+    grad.addColorStop(0.92, '#576285');
+    grad.addColorStop(1.0, '#1D2434');
+  } else {
+    grad.addColorStop(0, '#1D74CC');
+    grad.addColorStop(0.42, '#62B0F0');
+    grad.addColorStop(0.76, '#C4E0F7');
+    grad.addColorStop(0.89, '#EAF3FB');
+    grad.addColorStop(1.0, '#8596A1');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  cachedSkyTexture = new THREE.CanvasTexture(canvas);
-  cachedSkyTexture.colorSpace = THREE.SRGBColorSpace;
-  return cachedSkyTexture;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  presetSkyCache.set(preset, tex);
+  return tex;
 }
 
 /**
@@ -381,15 +410,27 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
  * DataTexture (zero network fetch) and runs PMREM when supported by the renderer.
  */
 export function buildProceduralDaylightEquirectTexture(): THREE.DataTexture {
+  return buildEquirectForPreset('midday');
+}
+
+export function buildEquirectForPreset(preset: LightingPresetName): THREE.DataTexture {
   const width = 128;
   const height = 64;
   const data = new Float32Array(width * height * 4);
-  const sunDir = new THREE.Vector3(0.48, 0.65, 0.58).normalize();
+
+  const sunDir =
+    preset === 'morning'
+      ? new THREE.Vector3(0.78, 0.36, 0.42).normalize()
+      : preset === 'golden'
+        ? new THREE.Vector3(-0.76, 0.24, 0.58).normalize()
+        : preset === 'evening'
+          ? new THREE.Vector3(-0.35, 0.52, -0.75).normalize()
+          : new THREE.Vector3(0.48, 0.65, 0.58).normalize();
   const dir = new THREE.Vector3();
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const phi = (1 - v) * Math.PI; // 0 = zenith, pi = nadir
+    const phi = (1 - v) * Math.PI;
     const sinPhi = Math.sin(phi);
     const cosPhi = Math.cos(phi);
 
@@ -403,24 +444,44 @@ export function buildProceduralDaylightEquirectTexture(): THREE.DataTexture {
       let b: number;
 
       if (cosPhi <= 0) {
-        // Warm architectural ground bounce (terracotta/sandstone + soft meadow)
         const k = 1 + cosPhi * 0.3;
-        r = 0.44 * k;
-        g = 0.40 * k;
-        b = 0.34 * k;
+        if (preset === 'evening') {
+          r = 0.08 * k; g = 0.09 * k; b = 0.14 * k;
+        } else if (preset === 'golden') {
+          r = 0.42 * k; g = 0.31 * k; b = 0.22 * k;
+        } else {
+          r = 0.44 * k; g = 0.40 * k; b = 0.34 * k;
+        }
       } else {
-        // Sky dome: cool azure zenith -> soft crisp daylight horizon
         const t = Math.pow(cosPhi, 0.6);
-        r = 0.96 + (0.36 - 0.96) * t;
-        g = 0.91 + (0.58 - 0.91) * t;
-        b = 0.84 + (0.86 - 0.84) * t;
+        if (preset === 'morning') {
+          r = 0.98 + (0.42 - 0.98) * t;
+          g = 0.88 + (0.64 - 0.88) * t;
+          b = 0.84 + (0.92 - 0.84) * t;
+        } else if (preset === 'golden') {
+          r = 1.05 + (0.34 - 1.05) * t;
+          g = 0.72 + (0.45 - 0.72) * t;
+          b = 0.44 + (0.70 - 0.44) * t;
+        } else if (preset === 'evening') {
+          r = 0.18 + (0.07 - 0.18) * t;
+          g = 0.24 + (0.11 - 0.24) * t;
+          b = 0.40 + (0.24 - 0.40) * t;
+        } else {
+          r = 0.96 + (0.36 - 0.96) * t;
+          g = 0.91 + (0.58 - 0.91) * t;
+          b = 0.84 + (0.86 - 0.84) * t;
+        }
 
-        // Solar disc & warm atmospheric sun-bounce glow
         const sunDot = Math.max(0, dir.dot(sunDir));
-        const glow = Math.pow(sunDot, 16) * 0.9 + Math.pow(sunDot, 180) * 3.5;
-        r += glow * 1.05;
-        g += glow * 0.95;
-        b += glow * 0.78;
+        const glowScale = preset === 'evening' ? 0.25 : 1.0;
+        const glow = (Math.pow(sunDot, 16) * 0.9 + Math.pow(sunDot, 180) * 3.5) * glowScale;
+        if (preset === 'golden') {
+          r += glow * 1.25; g += glow * 0.78; b += glow * 0.42;
+        } else if (preset === 'evening') {
+          r += glow * 0.55; g += glow * 0.68; b += glow * 1.0;
+        } else {
+          r += glow * 1.05; g += glow * 0.95; b += glow * 0.78;
+        }
       }
 
       const idx = (y * width + x) * 4;

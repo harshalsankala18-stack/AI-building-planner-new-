@@ -1,28 +1,40 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { Building, Door, Window, CanonicalFurnitureItem } from '@ai-floor-planner/core';
-import { SwingDirection } from '@ai-floor-planner/core';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  Building,
+  CanonicalFurnitureItem,
+  Door,
+  InteriorThemeId,
+  LightingPresetId,
+  Room,
+  Window,
+} from '@ai-floor-planner/core';
 import {
-  AlertTriangle,
   Boxes,
+  Camera,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  FileUp,
   Footprints,
+  Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Paintbrush,
+  Palette,
   RotateCcw,
-  Ruler,
   Save,
-  Sliders,
   Sparkles,
+  Sun,
+  Sunrise,
+  Sunset,
+  Moon,
+  Undo2,
 } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Ai3DEditDrawer } from './Ai3DEditDrawer';
 import { ElementsCatalogDrawer, type CatalogPlacementItem } from './ElementsCatalogDrawer';
-import {
-  ElementPropertiesInspector,
-  type SelectedNodeInfo,
-} from './ElementPropertiesInspector';
+import type { SelectedNodeInfo } from './ElementPropertiesInspector';
+import { InteriorCustomizerPanel } from './InteriorCustomizerPanel';
+import { InteriorThemesDrawer } from './InteriorThemesDrawer';
+import { StudioPhotoRenderModal } from './StudioPhotoRenderModal';
 import {
   isStudioMessage,
   isValidBridgeOrigin,
@@ -39,7 +51,18 @@ export interface PascalStudioFrameProps {
   readonly onFallbackToStandard?: () => void;
   readonly reloadKey?: number;
   readonly activeFloorId?: string;
+  readonly onActiveFloorChange?: (floorId: string) => void;
   readonly paused?: boolean;
+}
+
+function getShortFloorBadge(name: string, level: number): string {
+  const n = (name || '').toLowerCase();
+  if (n.includes('terrace') || n.includes('roof')) return 'TERR';
+  if (n.includes('stilt') || n.includes('parking')) return 'STILT';
+  if (n.includes('ground')) return 'GF';
+  const match = n.match(/(\d+)/);
+  if (match) return `${match[1]}F`;
+  return level === 0 ? '1F' : `${level + 1}F`;
 }
 
 export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
@@ -48,15 +71,16 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   syncSource = 'init',
   onBuildingUpdate,
   onSyncStatusChange,
-  onFallbackToStandard,
+  onFallbackToStandard: _onFallbackToStandard,
   reloadKey,
   activeFloorId,
+  onActiveFloorChange,
   paused = false,
 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [hasWebGpu, setHasWebGpu] = useState<boolean>(true);
   const [studioReady, setStudioReady] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,19 +88,46 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
-  const [isPropertiesOpen, setIsPropertiesOpen] = useState(false);
+  const [isHierarchyOpen, setIsHierarchyOpen] = useState(false);
+  const [isThemesOpen, setIsThemesOpen] = useState(false);
+  const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [lightingPreset, setLightingPreset] = useState<LightingPresetId>('midday');
   const [selectedNode, setSelectedNode] = useState<SelectedNodeInfo | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{
+    nodeId: string;
+    label: string;
+    summary?: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [levelMode, setLevelMode] = useState<'solo' | 'stacked' | 'exploded'>('solo');
   const [wallMode, setWallMode] = useState<'cutaway' | 'up'>('cutaway');
   const [walkthroughActive, setWalkthroughActive] = useState(false);
-  const [measureActive, setMeasureActive] = useState(false);
+  const [_measureActive, setMeasureActive] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [warningsExpanded, setWarningsExpanded] = useState(false);
+
+  // Studio Photo Render modal state
+  const [renderModalOpen, setRenderModalOpen] = useState(false);
+  const [isRenderingPhoto, setIsRenderingPhoto] = useState(false);
+  const [renderedPhoto, setRenderedPhoto] = useState<{
+    dataUrl: string | null;
+    width: number;
+    height: number;
+    byteSize: number;
+    lightingPreset: string;
+    error?: string | null;
+  }>({
+    dataUrl: null,
+    width: 1920,
+    height: 1080,
+    byteSize: 0,
+    lightingPreset: 'midday',
+    error: null,
+  });
 
   // Phase 4: 3D AI editing state
   const [aiEditing3d, setAiEditing3d] = useState(false);
-  const [, setAppliedOpsCount] = useState<number | null>(null);
 
   const buildingRef = useRef(building);
   useEffect(() => {
@@ -93,11 +144,6 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     levelModeRef.current = levelMode;
   }, [levelMode]);
 
-  const wallModeRef = useRef(wallMode);
-  useEffect(() => {
-    wallModeRef.current = wallMode;
-  }, [wallMode]);
-
   const isSyncingFrom3dRef = useRef(false);
   const isLoadingSceneRef = useRef(false);
   const lastLoadedSceneKeyRef = useRef<string>('');
@@ -109,14 +155,6 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const wasPausedRef = useRef(paused);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-
-  // Check WebGPU availability at mount
-  useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      const gpu = Boolean((navigator as any).gpu);
-      setHasWebGpu(gpu);
-    }
-  }, []);
 
   const postToStudio = useCallback((message: HostToStudioMessage) => {
     if (iframeRef.current?.contentWindow) {
@@ -132,75 +170,75 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     }
   }, []);
 
-  const loadSceneFromBackend = useCallback(async (force = false) => {
-    if (pausedRef.current && !force) return;
-    if (isLoadingSceneRef.current) return;
-    if (isSyncingFrom3dRef.current && !force) return;
+  const loadSceneFromBackend = useCallback(
+    async (force = false) => {
+      if (pausedRef.current && !force) return;
+      if (isLoadingSceneRef.current) return;
+      if (isSyncingFrom3dRef.current && !force) return;
 
-    const currentBuilding = buildingRef.current;
-    const revisionKey = `${currentBuilding?.projectId ?? projectId}_${currentBuilding?.version ?? 0}_${currentBuilding?.updatedAt ?? ''}`;
-    if (
-      !force &&
-      syncSourceRef.current === '3d' &&
-      currentBuilding?.version !== undefined &&
-      last3dPatchedRevisionRef.current === currentBuilding.version
-    ) {
-      lastLoadedSceneKeyRef.current = revisionKey;
-      onSyncStatusChange?.('synced');
-      return;
-    }
-    if (!force && lastLoadedSceneKeyRef.current === revisionKey && lastLoadedSceneKeyRef.current !== '') {
-      return;
-    }
-
-    try {
-      isLoadingSceneRef.current = true;
-      onSyncStatusChange?.('syncing');
-      setStatusMessage('Loading building scene...');
-      let res: Response;
-      if (currentBuilding) {
-        res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ building: currentBuilding }),
-        });
-      } else {
-        res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
-          credentials: 'include',
-        });
-      }
-      if (!res.ok) {
-        throw new Error(`Failed to load scene (${res.status})`);
-      }
-      const data = await res.json() as any;
-      if (Array.isArray(data.warnings)) {
-        setWarnings(data.warnings);
-      }
-      if (data.scene) {
+      const currentBuilding = buildingRef.current;
+      const revisionKey = `${currentBuilding?.projectId ?? projectId}_${currentBuilding?.version ?? 0}_${currentBuilding?.updatedAt ?? ''}`;
+      if (
+        !force &&
+        syncSourceRef.current === '3d' &&
+        currentBuilding?.version !== undefined &&
+        last3dPatchedRevisionRef.current === currentBuilding.version
+      ) {
         lastLoadedSceneKeyRef.current = revisionKey;
-        const activeLevelId = activeFloorIdRef.current
-          ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-          : undefined;
-        postToStudio({
-          type: 'LOAD_SCENE',
-          projectId,
-          scene: data.scene,
-          activeLevelId,
-          revision: currentBuilding?.version ?? data.revision ?? 1,
-          forceSync: force,
-        });
         onSyncStatusChange?.('synced');
-        setStatusMessage(data.source === 'saved' ? 'Loaded saved scene' : 'Generated from 2D plan');
+        return;
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      onSyncStatusChange?.('error');
-      setStatusMessage(`Error loading scene: ${msg}`);
-    } finally {
-      isLoadingSceneRef.current = false;
-    }
-  }, [projectId, postToStudio, onSyncStatusChange]);
+      if (!force && lastLoadedSceneKeyRef.current === revisionKey && lastLoadedSceneKeyRef.current !== '') {
+        return;
+      }
+
+      try {
+        isLoadingSceneRef.current = true;
+        onSyncStatusChange?.('syncing');
+        setStatusMessage('Syncing 3D scene...');
+        let res: Response;
+        if (currentBuilding) {
+          res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ building: currentBuilding }),
+          });
+        } else {
+          res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
+            credentials: 'include',
+          });
+        }
+        if (!res.ok) {
+          throw new Error(`Failed to load scene (${res.status})`);
+        }
+        const data = (await res.json()) as any;
+        if (data.scene) {
+          lastLoadedSceneKeyRef.current = revisionKey;
+          const activeLevelId = activeFloorIdRef.current
+            ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+            : undefined;
+          postToStudio({
+            type: 'LOAD_SCENE',
+            projectId,
+            scene: data.scene,
+            activeLevelId,
+            revision: currentBuilding?.version ?? data.revision ?? 1,
+            forceSync: force,
+          });
+          onSyncStatusChange?.('synced');
+          setStatusMessage('Synced');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        onSyncStatusChange?.('error');
+        setStatusMessage(`Sync error: ${msg}`);
+      } finally {
+        isLoadingSceneRef.current = false;
+      }
+    },
+    [projectId, postToStudio, onSyncStatusChange],
+  );
 
   useEffect(() => {
     if (studioReady) {
@@ -245,23 +283,20 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   // Ping polling interval to ensure handshake completes quickly
   useEffect(() => {
     if (studioReady) return;
-
     let pingAttempts = 0;
     const interval = setInterval(() => {
       pingAttempts++;
       postToStudio({ type: 'PING' });
-      // If no response after 8 attempts (3.2 seconds), assume ready as fallback so buttons are never permanently disabled
       if (pingAttempts >= 8) {
         clearInterval(interval);
         setStudioReady(true);
         void loadSceneFromBackend();
       }
     }, 400);
-
     return () => clearInterval(interval);
   }, [studioReady, postToStudio, loadSceneFromBackend]);
 
-  // Handle postMessage events from the embedded sub-app
+  // Handle postMessage events from embedded Pascal Studio sub-app
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
       if (!isValidBridgeOrigin(event.origin)) return;
@@ -272,15 +307,27 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       switch (message.type) {
         case 'STUDIO_READY': {
           setStudioReady(true);
-          if (message.webgpuSupported === false) {
-            setHasWebGpu(false);
-          }
           await loadSceneFromBackend();
           break;
         }
 
         case 'SCENE_LOADED': {
-          setStatusMessage(`Scene loaded (${message.nodeCount} nodes)`);
+          setStatusMessage('Synced');
+          break;
+        }
+
+        case 'HOVER_NODE': {
+          if (message.nodeId && message.label) {
+            setHoverInfo({
+              nodeId: message.nodeId,
+              label: message.label,
+              summary: message.summary,
+              x: message.screenX ?? 16,
+              y: message.screenY ?? 16,
+            });
+          } else {
+            setHoverInfo(null);
+          }
           break;
         }
 
@@ -291,13 +338,32 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
               type: message.nodeType || '',
               data: message.nodeData,
             });
-            setIsPropertiesOpen(true);
+            setIsCustomizerOpen(true);
+            setIsThemesOpen(false);
           }
           break;
         }
 
         case 'SCENE_DIRTY': {
           setIsDirty(message.dirty);
+          break;
+        }
+
+        case 'LIGHTING_PRESET_CHANGED': {
+          setLightingPreset(message.preset);
+          break;
+        }
+
+        case 'STUDIO_RENDER_READY': {
+          setIsRenderingPhoto(false);
+          setRenderedPhoto({
+            dataUrl: message.dataUrl || null,
+            width: message.width,
+            height: message.height,
+            byteSize: message.byteSize,
+            lightingPreset: message.lightingPreset,
+            error: message.error ?? null,
+          });
           break;
         }
 
@@ -313,7 +379,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
                 body: JSON.stringify({ scene: message.scene }),
               });
               if (putRes.ok) {
-                const resData = await putRes.json() as any;
+                const resData = (await putRes.json()) as any;
                 if (resData.building) {
                   last3dPatchedRevisionRef.current = resData.building.version ?? null;
                   onBuildingUpdate?.(resData.building, '3d');
@@ -338,17 +404,19 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           try {
             const putRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
               method: 'PUT',
+              credentials: 'include',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ scene: message.scene }),
             });
             if (!putRes.ok) throw new Error(`Save failed (${putRes.status})`);
-            const resData = await putRes.json() as any;
+            const resData = (await putRes.json()) as any;
             if (resData.building) {
-              onBuildingUpdate?.(resData.building);
+              last3dPatchedRevisionRef.current = resData.building.version ?? null;
+              onBuildingUpdate?.(resData.building, '3d');
             }
             setIsDirty(false);
             setSaving(false);
-            setStatusMessage('3D scene saved & 2D plan updated');
+            setStatusMessage('Saved & synced to 2D');
           } catch (err) {
             setSaving(false);
             const msg = err instanceof Error ? err.message : String(err);
@@ -359,13 +427,14 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
         case 'IFC_IMPORTED': {
           setIsDirty(true);
-          setStatusMessage(`Imported ${message.fileName} (${message.nodeCount} nodes)`);
+          setStatusMessage(`Imported ${message.fileName}`);
           break;
         }
 
         case 'STUDIO_ERROR': {
           setStatusMessage(`Studio error: ${message.message}`);
           setSaving(false);
+          setIsRenderingPhoto(false);
           break;
         }
       }
@@ -373,7 +442,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [projectId, loadSceneFromBackend, postToStudio]);
+  }, [projectId, loadSceneFromBackend, postToStudio, onBuildingUpdate, onSyncStatusChange]);
 
   const handleToggleLevelMode = (mode: 'solo' | 'stacked' | 'exploded') => {
     setLevelMode(mode);
@@ -388,6 +457,18 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     }
   };
 
+  const handleSelectStoryFromRail = (floorId: string) => {
+    setLevelMode('solo');
+    setWallMode('cutaway');
+    onActiveFloorChange?.(floorId);
+    postToStudio({ type: 'SET_LEVEL_MODE', mode: 'solo' });
+    postToStudio({
+      type: 'SELECT_LEVEL',
+      levelId: `level_${floorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      isolate: true,
+    });
+  };
+
   const handleToggleWallMode = (mode: 'cutaway' | 'up') => {
     setWallMode(mode);
     postToStudio({ type: 'SET_WALL_MODE', mode });
@@ -397,7 +478,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setWalkthroughActive((prev) => {
       const next = !prev;
       postToStudio({ type: 'SET_WALKTHROUGH_MODE', enabled: next });
-      setStatusMessage(next ? 'First-person Walk Inside active (WASD + mouse, Esc/V to exit)' : 'Exited Walk Inside mode');
+      setStatusMessage(next ? 'Walk Inside (WASD + Mouse, Esc/V to exit)' : 'Synced');
       return next;
     });
   };
@@ -406,10 +487,35 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setMeasureActive((prev) => {
       const next = !prev;
       postToStudio({ type: 'SET_MEASURE_MODE', enabled: next });
-      setStatusMessage(next ? '3D Tape Measure active (Click two points to measure)' : 'Measure tool deactivated');
       return next;
     });
   };
+
+  const handleToggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      try {
+        if (next && typeof containerRef.current?.requestFullscreen === 'function' && !document.fullscreenElement) {
+          containerRef.current.requestFullscreen().catch(() => {});
+        } else if (!next && document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      } catch {
+        // CSS fixed fallback still activates seamlessly
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && isFullscreen) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [isFullscreen]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -420,49 +526,66 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         handleToggleMeasure();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        handleToggleFullscreen();
       } else if (e.key === 'Escape') {
         if (walkthroughActive) {
           handleToggleWalkthrough();
-        } else if (isPropertiesOpen) {
-          setIsPropertiesOpen(false);
+        } else if (isFullscreen) {
+          handleToggleFullscreen();
+        } else if (isCustomizerOpen) {
+          setIsCustomizerOpen(false);
+        } else if (isThemesOpen) {
+          setIsThemesOpen(false);
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [walkthroughActive, isPropertiesOpen]);
+  }, [walkthroughActive, isFullscreen, isCustomizerOpen, isThemesOpen, handleToggleFullscreen]);
 
+  const handleSetLightingPreset = (preset: LightingPresetId) => {
+    setLightingPreset(preset);
+    postToStudio({ type: 'SET_LIGHTING_PRESET', preset });
+  };
+
+  const handleToggleHierarchyDrawer = () => {
+    setIsHierarchyOpen((prev) => {
+      const next = !prev;
+      postToStudio({ type: 'TOGGLE_HIERARCHY_DRAWER', open: next });
+      return next;
+    });
+  };
+
+  const handleCaptureStudioRender = () => {
+    setRenderModalOpen(true);
+    setIsRenderingPhoto(true);
+    setRenderedPhoto((prev) => ({ ...prev, error: null }));
+    postToStudio({
+      type: 'CAPTURE_STUDIO_RENDER',
+      requestId: `render_${Date.now()}`,
+      width: 1920,
+      height: 1080,
+    });
+  };
+
+  // Customization handlers (live <50ms 3D update + canonical state sync)
   const handleUpdateDoor = (doorId: string, updates: Partial<Door>) => {
     if (!building) return;
     const updatedFloors = building.floors.map((floor) => ({
       ...floor,
       doors: floor.doors.map((d) => (d.id === doorId ? { ...d, ...updates } : d)),
     }));
-    const updatedBuilding = { ...building, floors: updatedFloors };
-    onBuildingUpdate?.(updatedBuilding);
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
     const pascalDoorId = `door_${doorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const nextPascalDoorType =
-      updates.type === 'sliding'
-        ? 'sliding'
-        : updates.type === 'double'
-          ? 'double'
-          : updates.type === 'single'
-            ? 'hinged'
-            : undefined;
     postToStudio({
-      type: 'UPDATE_NODE',
+      type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalDoorId,
-      patch: {
-        width: updates.width !== undefined ? updates.width / 1000 : undefined,
-        height: updates.height !== undefined ? updates.height / 1000 : undefined,
-        swingDirection: updates.swingDirection === SwingDirection.Outward ? 'outward' : 'inward',
-        ...(nextPascalDoorType ? { doorType: nextPascalDoorType } : {}),
-        ...(updates.category || updates.style
-          ? { metadata: { ...(updates.category ? { category: updates.category } : {}), ...(updates.style ? { doorStyle: updates.style } : {}) } }
-          : {}),
-      },
+      nodeType: 'door',
+      patch: updates as Record<string, unknown>,
     });
   };
 
@@ -472,19 +595,33 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       ...floor,
       windows: floor.windows.map((w) => (w.id === winId ? { ...w, ...updates } : w)),
     }));
-    const updatedBuilding = { ...building, floors: updatedFloors };
-    onBuildingUpdate?.(updatedBuilding);
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
     const pascalWinId = `window_${winId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     postToStudio({
-      type: 'UPDATE_NODE',
+      type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalWinId,
-      patch: {
-        width: updates.width !== undefined ? updates.width / 1000 : undefined,
-        height: updates.height !== undefined ? updates.height / 1000 : undefined,
-        sillHeight: updates.sillHeight !== undefined ? updates.sillHeight / 1000 : undefined,
-      },
+      nodeType: 'window',
+      patch: updates as Record<string, unknown>,
+    });
+  };
+
+  const handleUpdateRoom = (roomId: string, updates: Partial<Room>) => {
+    if (!building) return;
+    const updatedFloors = building.floors.map((floor) => ({
+      ...floor,
+      rooms: floor.rooms.map((r) => (r.id === roomId ? { ...r, ...updates } : r)),
+    }));
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
+    setIsDirty(true);
+
+    const pascalZoneId = `zone_${roomId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    postToStudio({
+      type: 'APPLY_CUSTOMIZATION',
+      nodeId: pascalZoneId,
+      nodeType: 'room',
+      patch: updates as Record<string, unknown>,
     });
   };
 
@@ -494,26 +631,91 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       ...floor,
       furniture: floor.furniture?.map((f) => (f.id === itemId ? { ...f, ...updates } : f)) ?? [],
     }));
-    const updatedBuilding = { ...building, floors: updatedFloors };
-    onBuildingUpdate?.(updatedBuilding);
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
     const pascalItemId = `item_${itemId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const patch: Record<string, any> = {};
-    if (updates.elevationMm !== undefined) {
-      patch.position = [undefined, updates.elevationMm / 1000, undefined];
-    }
-    if (updates.rotationDeg !== undefined) {
-      patch.rotation = [0, (updates.rotationDeg * Math.PI) / 180, 0];
-    }
-    if (updates.kind !== undefined) {
-      patch.asset = { id: updates.kind, src: `/pascal-studio/assets/furniture/${updates.kind}.glb` };
-    }
     postToStudio({
-      type: 'UPDATE_NODE',
+      type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalItemId,
-      patch,
+      nodeType: 'item',
+      patch: updates as Record<string, unknown>,
     });
+  };
+
+  const handleBulkApplyDoors = (updates: Partial<Door>) => {
+    if (!building) return;
+    const updatedFloors = building.floors.map((floor) => ({
+      ...floor,
+      doors: floor.doors.map((d) => ({ ...d, ...updates })),
+    }));
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
+    setIsDirty(true);
+    postToStudio({
+      type: 'BULK_CUSTOMIZE',
+      scope: 'all_doors',
+      patch: {
+        ...(updates.style ? { doorStyle: updates.style } : {}),
+        ...(updates.doorFinish ? { doorFinish: updates.doorFinish } : {}),
+        ...(updates.doorHardware ? { doorHardware: updates.doorHardware } : {}),
+      },
+    });
+    setStatusMessage('Applied style to all doors');
+  };
+
+  const handleBulkApplyWindows = (updates: Partial<Window>) => {
+    if (!building) return;
+    const updatedFloors = building.floors.map((floor) => ({
+      ...floor,
+      windows: floor.windows.map((w) => ({ ...w, ...updates })),
+    }));
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
+    setIsDirty(true);
+    postToStudio({
+      type: 'BULK_CUSTOMIZE',
+      scope: 'all_windows',
+      patch: {
+        ...(updates.style ? { windowStyle: updates.style } : {}),
+        ...(updates.windowFrameFinish ? { windowFrameFinish: updates.windowFrameFinish } : {}),
+        ...(updates.windowGlassTint ? { windowGlassTint: updates.windowGlassTint } : {}),
+        ...(updates.windowMullions !== undefined ? { windowMullions: updates.windowMullions } : {}),
+      },
+    });
+    setStatusMessage('Applied style to all windows');
+  };
+
+  const handleBulkApplyRoomType = (roomType: string, updates: Partial<Room>) => {
+    if (!building) return;
+    const updatedFloors = building.floors.map((floor) => ({
+      ...floor,
+      rooms: floor.rooms.map((r) =>
+        String(r.type).toLowerCase() === roomType.toLowerCase() ? { ...r, ...updates } : r,
+      ),
+    }));
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
+    setIsDirty(true);
+    postToStudio({
+      type: 'BULK_CUSTOMIZE',
+      scope: 'room_type',
+      roomType,
+      patch: updates as Record<string, unknown>,
+    });
+    setStatusMessage(`Applied finishes to all ${roomType.replace(/_/g, ' ')}s`);
+  };
+
+  const handleApplyTheme = (themeId: InteriorThemeId) => {
+    if (!building) return;
+    const updatedBuilding: Building = {
+      ...building,
+      metadata: {
+        ...building.metadata,
+        interiorTheme: themeId,
+      },
+    };
+    onBuildingUpdate?.(updatedBuilding);
+    setIsDirty(true);
+    postToStudio({ type: 'SET_INTERIOR_THEME', themeId });
+    setStatusMessage(`Applied theme: ${themeId.replace(/_/g, ' ')}`);
   };
 
   const handleDeleteElement = (elementId: string, elementType: string) => {
@@ -524,30 +726,16 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       windows: elementType === 'window' ? floor.windows.filter((w) => w.id !== elementId) : floor.windows,
       furniture: elementType === 'item' ? floor.furniture?.filter((f) => f.id !== elementId) : floor.furniture,
     }));
-    const updatedBuilding = { ...building, floors: updatedFloors };
-    onBuildingUpdate?.(updatedBuilding);
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
-
     const pascalId = `${elementType}_${elementId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    postToStudio({
-      type: 'DELETE_NODE',
-      nodeId: pascalId,
-    });
+    postToStudio({ type: 'DELETE_NODE', nodeId: pascalId });
     setSelectedNode(null);
-  };
-
-  const handleSelectNodeById = (nodeId: string, type: string) => {
-    setSelectedNode({ id: nodeId, type });
-    setIsPropertiesOpen(true);
-    postToStudio({
-      type: 'SELECT_LEVEL',
-      levelId: nodeId,
-    });
   };
 
   const handleSave = () => {
     setSaving(true);
-    setStatusMessage('Saving 3D scene...');
+    setStatusMessage('Saving 3D edits...');
     const requestId = `save_${Date.now()}`;
     postToStudio({ type: 'REQUEST_SAVE', requestId });
   };
@@ -559,26 +747,25 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const executeReset = async () => {
     setIsResetConfirmOpen(false);
     setResetting(true);
-    setStatusMessage('Resetting scene from 2D plan...');
+    setStatusMessage('Resetting from 2D plan...');
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene/reset`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ building }),
       });
       if (!res.ok) throw new Error(`Reset failed (${res.status})`);
-      const data = await res.json() as any;
-      if (Array.isArray(data.warnings)) {
-        setWarnings(data.warnings);
-      }
+      const data = (await res.json()) as any;
       if (data.scene) {
         postToStudio({
           type: 'LOAD_SCENE',
           projectId,
           scene: data.scene,
+          forceSync: true,
         });
         setIsDirty(false);
-        setStatusMessage('Scene reset from 2D plan');
+        setStatusMessage('Reset from 2D');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -591,17 +778,9 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const handleIfcFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setStatusMessage(`Importing ${file.name}...`);
     try {
       const buffer = await file.arrayBuffer();
-      postToStudio({
-        type: 'IMPORT_IFC_BUFFER',
-        fileName: file.name,
-        buffer,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setStatusMessage(`IFC reading error: ${msg}`);
+      postToStudio({ type: 'IMPORT_IFC_BUFFER', fileName: file.name, buffer });
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -609,38 +788,24 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
   const handleApplyAiEditPrompt = async (promptText: string): Promise<{ appliedCount: number }> => {
     setAiEditing3d(true);
-    setStatusMessage('Applying 3D AI edit...');
-
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai-edit/3d`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: promptText.trim() }),
       });
-
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData?.error?.message || `AI 3D edit request failed (${res.status})`);
+        throw new Error(errData?.error?.message || `AI 3D edit failed (${res.status})`);
       }
-
       const data = await res.json();
       if (data.status === 'applied') {
-        postToStudio({
-          type: 'LOAD_SCENE',
-          projectId,
-          scene: data.scene,
-        });
-
+        postToStudio({ type: 'LOAD_SCENE', projectId, scene: data.scene, forceSync: true });
         setIsDirty(true);
-        const ops = data.appliedOperations?.length || 1;
-        setAppliedOpsCount(ops);
-        setStatusMessage(`3D edit applied (${ops} operations)`);
-        return { appliedCount: ops };
-      } else {
-        const refusalMsg = data.refusals?.join('; ') || data.error || '3D edit could not be applied';
-        setStatusMessage('3D edit rejected');
-        throw new Error(refusalMsg);
+        return { appliedCount: data.appliedOperations?.length || 1 };
       }
+      throw new Error(data.refusals?.join('; ') || data.error || '3D edit could not be applied');
     } finally {
       setAiEditing3d(false);
     }
@@ -648,33 +813,17 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
   const handlePlaceCatalogItem = async (item: CatalogPlacementItem) => {
     if (!building) return;
-    setStatusMessage(`Placing ${item.name} in 3D...`);
-
-    const activeFloor = building.floors.find(f => f.id === activeFloorId) ?? building.floors[0];
+    const activeFloor = building.floors.find((f) => f.id === activeFloorId) ?? building.floors[0];
     if (!activeFloor) return;
-
-    let updatedBuilding: Building;
-
     if (item.type === 'interior') {
-      const targetRoom = activeFloor.rooms.find(r => {
-        const typeStr = String(r.type).toUpperCase();
-        if (item.kind?.includes('bed') && typeStr.includes('BED')) return true;
-        if (item.kind?.includes('sofa') && typeStr.includes('LIV')) return true;
-        if (item.kind?.includes('tv') && typeStr.includes('LIV')) return true;
-        if (item.kind?.includes('dining') && (typeStr.includes('DIN') || typeStr.includes('LIV'))) return true;
-        if (item.kind?.includes('kitchen') && typeStr.includes('KIT')) return true;
-        if ((item.kind?.includes('wc') || item.kind?.includes('shower') || item.kind?.includes('basin')) && typeStr.includes('BATH')) return true;
-        return false;
-      }) ?? activeFloor.rooms[0];
-
+      const targetRoom = activeFloor.rooms[0];
       const cx = targetRoom ? targetRoom.x + targetRoom.width / 2 : 5000;
       const cy = targetRoom ? targetRoom.y + targetRoom.height / 2 : 5000;
       const w = item.defaultWidthMm;
       const d = item.defaultDepthMm ?? 800;
-
-      const newFurniture = {
+      const newFurniture: CanonicalFurnitureItem = {
         id: `furn_${item.kind ?? item.id}_${Date.now().toString(36)}`,
-        type: (item.kind?.includes('bed') ? 'bed' : item.kind?.includes('sofa') ? 'sofa' : item.kind?.includes('toilet') || item.kind?.includes('wc') ? 'toilet' : item.kind?.includes('shower') ? 'shower' : item.kind?.includes('table') ? 'table' : item.kind?.includes('fan') ? 'ceiling_fan' : item.kind?.includes('light') ? 'downlight' : 'table') as any,
+        type: 'table',
         roomId: targetRoom?.id ?? 'room_1',
         floorId: activeFloor.id,
         category: (item.categoryType ?? 'furniture') as any,
@@ -688,357 +837,443 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         heightMm: item.defaultHeightMm ?? 800,
         elevationMm: item.mountType === 'ceiling' ? 2600 : 0,
         rotationDeg: 0,
-        layer: 'A-FURN' as const,
+        layer: 'A-FURN',
       };
-
-      const updatedFloors = building.floors.map(f =>
-        f.id === activeFloor.id ? { ...f, furniture: [...(f.furniture ?? []), newFurniture] } : f
+      const updatedFloors = building.floors.map((f) =>
+        f.id === activeFloor.id ? { ...f, furniture: [...(f.furniture ?? []), newFurniture] } : f,
       );
-      updatedBuilding = { ...building, floors: updatedFloors };
-    } else {
-      setStatusMessage(`Selected ${item.name} for placement`);
-      return;
-    }
-
-    onBuildingUpdate?.(updatedBuilding);
-
-    // Live sync to Pascal 3D scene
-    try {
+      const updatedBuilding = { ...building, floors: updatedFloors };
+      onBuildingUpdate?.(updatedBuilding);
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene/reset`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ building: updatedBuilding }),
       });
       if (res.ok) {
-        const data = await res.json() as any;
+        const data = (await res.json()) as any;
         if (data.scene) {
-          postToStudio({
-            type: 'LOAD_SCENE',
-            projectId,
-            scene: data.scene,
-          });
+          postToStudio({ type: 'LOAD_SCENE', projectId, scene: data.scene, forceSync: true });
           setIsDirty(true);
-          setStatusMessage(`Placed ${item.name} in 3D scene`);
         }
       }
-    } catch (err) {
-      console.warn('Failed to live-sync placed catalog item to 3D scene:', err);
     }
   };
 
+  const sortedFloorsDesc = useMemo(() => {
+    return [...(building?.floors ?? [])].sort((a, b) => b.level - a.level);
+  }, [building?.floors]);
+
   return (
-    <div className="relative flex flex-col w-full h-full bg-slate-950 text-slate-100 overflow-hidden">
-      {/* WebGPU fallback notice if not supported */}
-      {!hasWebGpu && (
-        <div className="flex items-center justify-between px-4 py-2 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs z-20">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              WebGPU is recommended for high-performance Pascal 3D rendering. If you experience performance limits, you can switch back to Standard 3D.
-            </span>
-          </div>
-          {onFallbackToStandard && (
-            <button
-              onClick={onFallbackToStandard}
-              className="px-2.5 py-1 text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded border border-amber-500/40 transition shrink-0 ml-4"
-            >
-              Switch to Standard 3D
-            </button>
-          )}
+    <div
+      ref={containerRef}
+      data-testid="3d-studio-root"
+      className={`${
+        isFullscreen ? 'fixed inset-0 z-50' : 'relative w-full h-full'
+      } bg-[#0B0F17] text-[#F8FAFC] overflow-hidden select-none`}
+    >
+      {/* Hidden IFC Upload input */}
+      <input type="file" ref={fileInputRef} onChange={handleIfcFileSelect} accept=".ifc" className="hidden" />
+
+      {/* 100% Full-Bleed 3D WebGL / PBR / N8AO Viewport */}
+      <iframe
+        ref={iframeRef}
+        src="/pascal-studio/"
+        title="Pascal 3D Studio"
+        className="w-full h-full border-0 block"
+        style={{ width: '100%', height: '100%', minHeight: '420px', border: 0 }}
+        allow="accelerometer; camera; encrypted-media; gyroscope; microphone; fullscreen"
+        onLoad={() => postToStudio({ type: 'PING' })}
+      />
+
+      {/* Live 3D Hover Tooltip */}
+      {hoverInfo && (
+        <div
+          data-testid="3d-hover-tooltip"
+          className="pointer-events-none fixed z-40 px-2.5 py-1.5 rounded-lg bg-[#1B1F24]/95 border border-amber-400/50 text-[#F8FAFC] shadow-xl backdrop-blur-md text-[11px]"
+          style={{
+            left: `${Math.min(window.innerWidth - 240, hoverInfo.x + 14)}px`,
+            top: `${Math.max(64, hoverInfo.y + 80)}px`,
+          }}
+        >
+          <div className="font-semibold text-amber-300 leading-tight">{hoverInfo.label}</div>
+          {hoverInfo.summary && <div className="text-[10px] text-slate-300">{hoverInfo.summary}</div>}
         </div>
       )}
 
-      {/* Pascal Studio Toolbar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800 text-xs z-10">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-semibold text-sky-400">
-            <Sparkles className="w-4 h-4 text-sky-400" />
-            <span>Pascal 3D Studio</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
-              Beta
-            </span>
-          </div>
+      {/* Slim Floating Top HUD — Left Controls */}
+      <div
+        data-testid="3d-top-hud-left"
+        className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
+      >
+        <button
+          type="button"
+          data-testid="3d-hierarchy-drawer-toggle"
+          onClick={handleToggleHierarchyDrawer}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+            isHierarchyOpen
+              ? 'bg-sky-600 text-white'
+              : 'hover:bg-white/10 text-slate-200'
+          }`}
+          title="Toggle Pascal Project Layers & Hierarchy"
+        >
+          <Layers className="w-3.5 h-3.5 text-sky-400" />
+          <span>Layers & Scene</span>
+        </button>
 
-          {statusMessage && (
-            <span className="text-slate-400 text-xs border-l border-slate-800 pl-3">
-              {statusMessage}
-            </span>
-          )}
-
-          {isDirty && (
-            <span className="px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800 text-[10px]">
-              Unsaved 3D edits
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Warnings Pill if non-empty */}
-          {warnings.length > 0 && (
-            <div className="relative">
-              <button
-                onClick={() => setWarningsExpanded(!warningsExpanded)}
-                className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-950/50 hover:bg-amber-900/60 text-amber-300 border border-amber-800/80 transition"
-                title="View translation notes"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                <span>{warnings.length} notice{warnings.length > 1 ? 's' : ''}</span>
-                {warningsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              </button>
-
-              {warningsExpanded && (
-                <div className="absolute right-0 top-full mt-1.5 w-80 p-3 bg-slate-900 border border-slate-800 rounded-lg shadow-xl text-xs text-slate-300 z-30 space-y-1.5">
-                  <div className="font-medium text-slate-200 border-b border-slate-800 pb-1">
-                    Canonical to Pascal Notices
-                  </div>
-                  <ul className="list-disc pl-4 space-y-1 text-slate-400 max-h-48 overflow-y-auto">
-                    {warnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Import IFC */}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleIfcFileSelect}
-            accept=".ifc"
-            className="hidden"
-          />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!studioReady}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 transition"
-            title="Import an IFC model buffer into Pascal scene"
-          >
-            <FileUp className="w-3.5 h-3.5 text-slate-400" />
-            <span>Import IFC</span>
-          </button>
-
-          {/* Reset from 2D Plan */}
-          <button
-            data-testid="pascal-reset-from-2d-btn"
-            onClick={handleReset}
-            disabled={resetting}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 transition"
-            title="Discard 3D edits and regenerate fresh from 2D plan"
-          >
-            {resetting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
-            ) : (
-              <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-            )}
-            <span>Reset from 2D</span>
-          </button>
-
-          {/* Save 3D Edits */}
-          <button
-            onClick={handleSave}
-            disabled={!studioReady || saving}
-            className={`flex items-center gap-1 px-3 py-1 rounded font-medium transition ${
-              isDirty
-                ? 'bg-sky-600 hover:bg-sky-500 text-white'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
-            } disabled:opacity-50`}
-            title="Save manual 3D adjustments"
-          >
-            {saving ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : isDirty ? (
-              <Save className="w-3.5 h-3.5" />
-            ) : (
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            )}
-            <span>Save 3D Edits</span>
-          </button>
-
-          {/* AI 3D Edit Drawer Button */}
-          <button
-            type="button"
-            data-testid="pascal-ai-3d-btn"
-            onClick={() => setIsAiDrawerOpen(true)}
-            disabled={!studioReady}
-            className="flex items-center gap-1.5 px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-bold transition shadow-xs cursor-pointer"
-            title="Open AI 3D Scene Mutation Drawer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>AI 3D Edit</span>
-          </button>
-
-          {/* Elements Catalog Drawer Button */}
-          <button
-            type="button"
-            data-testid="pascal-elements-catalog-btn"
-            onClick={() => setIsCatalogOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition cursor-pointer"
-            title="Open Doors, Windows & Staircase Elements Catalog"
-          >
-            <Boxes className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Elements Catalog</span>
-          </button>
-
-          {/* Floor Isolation Mode Pill */}
-          <div className="flex items-center rounded bg-slate-950 p-0.5 border border-slate-800 text-[11px]">
-            <button
-              data-testid="floor-mode-isolate"
-              type="button"
-              onClick={() => handleToggleLevelMode('solo')}
-              className={`px-2 py-0.5 rounded transition ${
-                levelMode === 'solo'
-                  ? 'bg-sky-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Isolate Active Floor (Hide other floors)"
-            >
-              Isolate Floor
-            </button>
-            <button
-              data-testid="floor-mode-stacked"
-              type="button"
-              onClick={() => handleToggleLevelMode('stacked')}
-              className={`px-2 py-0.5 rounded transition ${
-                levelMode === 'stacked'
-                  ? 'bg-sky-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Show All Floors Stacked"
-            >
-              All Floors
-            </button>
-            <button
-              data-testid="floor-mode-exploded"
-              type="button"
-              onClick={() => handleToggleLevelMode('exploded')}
-              className={`px-2 py-0.5 rounded transition ${
-                levelMode === 'exploded'
-                  ? 'bg-sky-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Exploded Floor View"
-            >
-              Exploded
-            </button>
-          </div>
-
-          {/* Wall Cutaway Mode Pill */}
-          <div className="flex items-center rounded bg-slate-950 p-0.5 border border-slate-800 text-[11px]">
-            <button
-              data-testid="wall-mode-cutaway"
-              type="button"
-              onClick={() => handleToggleWallMode('cutaway')}
-              className={`px-2 py-0.5 rounded transition ${
-                wallMode === 'cutaway'
-                  ? 'bg-sky-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Cutaway Walls for Interior Visibility"
-            >
-              Cutaway
-            </button>
-            <button
-              data-testid="wall-mode-full"
-              type="button"
-              onClick={() => handleToggleWallMode('up')}
-              className={`px-2 py-0.5 rounded transition ${
-                wallMode === 'up'
-                  ? 'bg-sky-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Full Height Walls"
-            >
-              Full Walls
-            </button>
-          </div>
-
-          {/* Walk Inside Button */}
-          <button
-            data-testid="walkthrough-btn"
-            type="button"
-            onClick={handleToggleWalkthrough}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition font-medium cursor-pointer ${
-              walkthroughActive
-                ? 'bg-amber-600 border-amber-500 text-white shadow-xs'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-            }`}
-            title="Walk Inside in First-Person (Press V)"
-          >
-            <Footprints className="w-3.5 h-3.5 text-amber-400" />
-            <span>Walk Inside</span>
-            <span className="text-[10px] text-slate-400 font-mono">V</span>
-          </button>
-
-          {/* Measure Tool Button */}
-          <button
-            data-testid="measure-btn"
-            type="button"
-            onClick={handleToggleMeasure}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition font-medium cursor-pointer ${
-              measureActive
-                ? 'bg-sky-600 border-sky-500 text-white'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-            }`}
-            title="3D Tape Measure (Press M)"
-          >
-            <Ruler className="w-3.5 h-3.5 text-sky-400" />
-            <span>Measure</span>
-            <span className="text-[10px] text-slate-400 font-mono">M</span>
-          </button>
-
-          {/* Properties Inspector Button */}
-          <button
-            data-testid="properties-inspector-btn"
-            type="button"
-            onClick={() => setIsPropertiesOpen(!isPropertiesOpen)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition font-medium cursor-pointer ${
-              isPropertiesOpen
-                ? 'bg-sky-600 border-sky-500 text-white'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-            }`}
-            title="Toggle 3D Element Properties Inspector"
-          >
-            <Sliders className="w-3.5 h-3.5 text-sky-400" />
-            <span>Properties</span>
-            {selectedNode && (
-              <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Embedded Pascal Studio Sub-App — 100% Full Bleed, Zero Bottom Overlays */}
-      <div className="relative flex-1 w-full h-full overflow-hidden">
-        <iframe
-          ref={iframeRef}
-          src="/pascal-studio/"
-          title="Pascal 3D Studio"
-          className="w-full h-full border-0"
-          style={{ width: '100%', height: '100%', minHeight: '600px', border: 0 }}
-          allow="accelerometer; camera; encrypted-media; gyroscope; microphone"
-          onLoad={() => {
-            postToStudio({ type: 'PING' });
+        <button
+          type="button"
+          data-testid="3d-themes-btn"
+          onClick={() => {
+            setIsThemesOpen((p) => !p);
+            setIsCustomizerOpen(false);
           }}
-        />
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+            isThemesOpen ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-white/10 text-slate-200'
+          }`}
+          title="1-Click Curated Interior Style Themes"
+        >
+          <Palette className="w-3.5 h-3.5 text-amber-400" />
+          <span>Interior Themes</span>
+        </button>
 
-        {/* 3D Element Properties Inspector (Scoped strictly to 3D Viewport) */}
-        <ElementPropertiesInspector
-          isOpen={isPropertiesOpen}
-          onClose={() => setIsPropertiesOpen(false)}
-          selectedNode={selectedNode}
-          building={building}
-          activeFloorId={activeFloorId}
-          onUpdateDoor={handleUpdateDoor}
-          onUpdateWindow={handleUpdateWindow}
-          onUpdateFurniture={handleUpdateFurniture}
-          onDeleteElement={handleDeleteElement}
-          onSelectNodeById={handleSelectNodeById}
-        />
+        <button
+          type="button"
+          data-testid="3d-catalog-btn"
+          onClick={() => setIsCatalogOpen(true)}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-white/10 text-slate-200 font-medium transition cursor-pointer"
+          title="Place 3D Furniture & Elements"
+        >
+          <Boxes className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Elements</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="pascal-ai-3d-btn"
+          onClick={() => setIsAiDrawerOpen(true)}
+          disabled={!studioReady}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
+          title="AI 3D Edit"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>AI 3D Edit</span>
+        </button>
+
+        <div
+          data-testid="3d-sync-pill"
+          className="hidden sm:flex items-center gap-1.5 pl-2 ml-0.5 border-l border-white/15 text-[10px] text-slate-300"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isDirty ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
+            }`}
+          />
+          <span>{isDirty ? 'Unsaved 3D edits' : statusMessage || 'Synced'}</span>
+        </div>
       </div>
 
-      {/* AI 3D Scene Edit Drawer (Collapsible Right Slide-Over, Zero Bottom Collision) */}
+      {/* Slim Floating Top HUD — Right Lighting & Fullscreen */}
+      <div
+        data-testid="3d-top-hud-right"
+        className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
+      >
+        <div className="flex items-center gap-0.5 bg-black/30 p-0.5 rounded-lg border border-white/10">
+          {(
+            [
+              { id: 'morning', label: 'Morning', Icon: Sunrise },
+              { id: 'midday', label: 'Midday', Icon: Sun },
+              { id: 'golden', label: 'Golden', Icon: Sunset },
+              { id: 'evening', label: 'Evening', Icon: Moon },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = lightingPreset === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-testid={`lighting-preset-${id}`}
+                onClick={() => handleSetLightingPreset(id)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md transition cursor-pointer ${
+                  active
+                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10'
+                }`}
+                title={`${label} Architectural Lighting`}
+              >
+                <Icon className="w-3 h-3" />
+                <span className="hidden md:inline">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          data-testid="3d-fullscreen-btn"
+          onClick={handleToggleFullscreen}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+            isFullscreen
+              ? 'bg-sky-600 border-sky-400 text-white'
+              : 'bg-white/5 border-white/15 hover:bg-white/10 text-slate-200'
+          }`}
+          title="Toggle Fullscreen Canvas (Press F)"
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          <span className="hidden lg:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
+        </button>
+      </div>
+
+      {/* Right-Edge Vertical Story Stack Rail */}
+      {sortedFloorsDesc.length > 0 && (
+        <div
+          data-testid="3d-story-rail"
+          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1 p-1.5 rounded-2xl bg-[#1B1F24]/92 border border-white/15 backdrop-blur-md shadow-2xl transition-all ${
+            isCustomizerOpen ? 'right-[344px]' : 'right-3'
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="story-rail-all"
+            onClick={() => handleToggleLevelMode('stacked')}
+            className={`px-2 py-1.5 rounded-xl text-[10px] font-bold tracking-wider transition cursor-pointer ${
+              levelMode === 'stacked'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+            title="Show All Stories Stacked"
+          >
+            ALL
+          </button>
+          <div className="h-px bg-white/10 mx-1" />
+          {sortedFloorsDesc.map((fl) => {
+            const isSel = levelMode !== 'stacked' && fl.id === activeFloorId;
+            return (
+              <button
+                key={fl.id}
+                type="button"
+                data-testid={`story-rail-${fl.id}`}
+                onClick={() => handleSelectStoryFromRail(fl.id)}
+                className={`px-2 py-1.5 rounded-xl text-[10px] font-bold tracking-wide transition cursor-pointer ${
+                  isSel
+                    ? 'bg-sky-500 text-white shadow'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+                title={`${fl.name} (Isolate Floor)`}
+              >
+                {getShortFloorBadge(fl.name, fl.level)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* High-Contrast Floating Charcoal Bottom Dock */}
+      <div
+        data-testid="3d-bottom-dock"
+        className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#1B1F24]/95 border border-white/15 text-[#F8FAFC] shadow-2xl backdrop-blur-xl text-[11px]"
+      >
+        {/* Wall Cutaway vs Full */}
+        <div className="flex items-center rounded-xl bg-black/35 p-0.5 border border-white/10">
+          <button
+            type="button"
+            data-testid="wall-mode-cutaway"
+            onClick={() => handleToggleWallMode('cutaway')}
+            className={`px-2 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+              wallMode === 'cutaway' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Cutaway
+          </button>
+          <button
+            type="button"
+            data-testid="wall-mode-full"
+            onClick={() => handleToggleWallMode('up')}
+            className={`px-2 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+              wallMode === 'up' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Full Walls
+          </button>
+        </div>
+
+        {/* Floor Modes */}
+        <div className="flex items-center rounded-xl bg-black/35 p-0.5 border border-white/10">
+          <button
+            type="button"
+            data-testid="floor-mode-isolate"
+            onClick={() => handleToggleLevelMode('solo')}
+            className={`px-2 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+              levelMode === 'solo' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Single Floor
+          </button>
+          <button
+            type="button"
+            data-testid="floor-mode-stacked"
+            onClick={() => handleToggleLevelMode('stacked')}
+            className={`px-2 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+              levelMode === 'stacked' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            All Floors
+          </button>
+          <button
+            type="button"
+            data-testid="floor-mode-exploded"
+            onClick={() => handleToggleLevelMode('exploded')}
+            className={`px-2 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+              levelMode === 'exploded' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Exploded
+          </button>
+        </div>
+
+        {/* Walk Inside */}
+        <button
+          type="button"
+          data-testid="walkthrough-btn"
+          onClick={handleToggleWalkthrough}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border transition cursor-pointer whitespace-nowrap ${
+            walkthroughActive
+              ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+              : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-100'
+          }`}
+          title="First-Person Walk Inside (V)"
+        >
+          <Footprints className="w-3.5 h-3.5 text-amber-400" />
+          <span>Walk Inside</span>
+        </button>
+
+        <div className="h-5 w-px bg-white/15" />
+
+        {/* Customize */}
+        <button
+          type="button"
+          data-testid="3d-customize-btn"
+          onClick={() => {
+            setIsCustomizerOpen((p) => !p);
+            setIsThemesOpen(false);
+          }}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border transition cursor-pointer whitespace-nowrap ${
+            isCustomizerOpen
+              ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+              : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-100'
+          }`}
+          title="Customize Doors, Windows, Floors, Walls & Furniture"
+        >
+          <Paintbrush className="w-3.5 h-3.5 text-amber-400" />
+          <span>Customize</span>
+        </button>
+
+        {/* Studio Photo Render */}
+        <button
+          type="button"
+          data-testid="studio-photo-render-btn"
+          onClick={handleCaptureStudioRender}
+          disabled={!studioReady}
+          className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+          title="Render 1920×1080 Studio Photo"
+        >
+          <Camera className="w-3.5 h-3.5 text-amber-400" />
+          <span>Studio Render</span>
+        </button>
+
+        {/* Save 3D Edits */}
+        <button
+          type="button"
+          data-testid="3d-save-edits-btn"
+          onClick={handleSave}
+          disabled={!studioReady || saving}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+            isDirty
+              ? 'bg-emerald-500 hover:bg-emerald-400 border-emerald-400 text-slate-950'
+              : 'bg-white/5 hover:bg-white/10 border-white/15 text-slate-100'
+          }`}
+          title="Save 3D Edits to Canonical Building & 2D Plan"
+        >
+          {saving ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : isDirty ? (
+            <Save className="w-3.5 h-3.5" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          )}
+          <span>Save 3D Edits</span>
+        </button>
+
+        {/* Reset from 2D */}
+        <button
+          type="button"
+          data-testid="pascal-reset-from-2d-btn"
+          onClick={handleReset}
+          disabled={resetting}
+          className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+          title="Regenerate 3D scene from 2D floor plan"
+        >
+          {resetting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+          <span>Reset from 2D</span>
+        </button>
+
+        {/* Undo */}
+        <button
+          type="button"
+          data-testid="3d-undo-btn"
+          onClick={() => postToStudio({ type: 'UNDO_3D' })}
+          className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition cursor-pointer whitespace-nowrap"
+          title="Undo last 3D customization"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">Undo</span>
+        </button>
+      </div>
+
+      {/* Right Slide-Over Interior Customizer Panel */}
+      <InteriorCustomizerPanel
+        isOpen={isCustomizerOpen}
+        onClose={() => setIsCustomizerOpen(false)}
+        selectedNode={selectedNode}
+        building={building}
+        activeFloorId={activeFloorId}
+        onUpdateDoor={handleUpdateDoor}
+        onUpdateWindow={handleUpdateWindow}
+        onUpdateRoom={handleUpdateRoom}
+        onUpdateFurniture={handleUpdateFurniture}
+        onBulkApplyDoors={handleBulkApplyDoors}
+        onBulkApplyWindows={handleBulkApplyWindows}
+        onBulkApplyRoomType={handleBulkApplyRoomType}
+        onDeleteElement={handleDeleteElement}
+        onSelectElement={(nodeId, nodeType, nodeData) => {
+          setSelectedNode({ id: nodeId, type: nodeType, data: nodeData });
+          setIsCustomizerOpen(true);
+        }}
+      />
+
+      {/* Left Floating Interior Style Themes Drawer */}
+      <InteriorThemesDrawer
+        isOpen={isThemesOpen}
+        onClose={() => setIsThemesOpen(false)}
+        activeThemeId={building?.metadata?.interiorTheme}
+        onApplyTheme={handleApplyTheme}
+      />
+
+      {/* Studio Photo 1920x1080 Render Modal */}
+      <StudioPhotoRenderModal
+        isOpen={renderModalOpen}
+        isRendering={isRenderingPhoto}
+        dataUrl={renderedPhoto.dataUrl}
+        width={renderedPhoto.width}
+        height={renderedPhoto.height}
+        byteSize={renderedPhoto.byteSize}
+        lightingPreset={renderedPhoto.lightingPreset}
+        errorMessage={renderedPhoto.error}
+        onRerender={handleCaptureStudioRender}
+        onClose={() => setRenderModalOpen(false)}
+      />
+
+      {/* AI 3D Scene Edit Drawer */}
       <Ai3DEditDrawer
         isOpen={isAiDrawerOpen}
         onClose={() => setIsAiDrawerOpen(false)}
@@ -1048,14 +1283,14 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         onResetFrom2D={handleReset}
       />
 
-      {/* 3D Elements Catalog Drawer (Collapsible Right Slide-Over) */}
+      {/* 3D Elements Catalog Drawer */}
       <ElementsCatalogDrawer
         isOpen={isCatalogOpen}
         onClose={() => setIsCatalogOpen(false)}
         onPlaceElement={handlePlaceCatalogItem}
       />
 
-      {/* Reset Confirmation Themed Modal (No native browser alert) */}
+      {/* Reset Confirmation Themed Modal */}
       <ConfirmModal
         isOpen={isResetConfirmOpen}
         title="Reset 3D Scene to 2D Plan"

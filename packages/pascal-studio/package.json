@@ -22,6 +22,8 @@
     "@types/howler": "^2.2.13",
     "@types/use-sync-external-store": "^1.7.0",
     "howler": "^2.2.4",
+    "n8ao": "2.1.0",
+    "postprocessing": "6.39.6",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "three": "0.187.0",

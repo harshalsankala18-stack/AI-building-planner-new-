@@ -699,6 +699,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           areaSqMm: room.area,
           priority: room.priority,
           ventilationRequired: room.ventilationRequired,
+          ...(room.floorMaterial ? { floorMaterial: room.floorMaterial } : {}),
+          ...(room.wallMaterial ? { wallMaterial: room.wallMaterial } : {}),
         },
       });
 
@@ -1019,6 +1021,9 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             doorType: door.type,
             swingDirection: door.swingDirection,
             connectsRooms: door.connectsRooms,
+            ...(door.style ? { doorStyle: door.style } : {}),
+            ...(door.doorFinish ? { doorFinish: door.doorFinish } : {}),
+            ...(door.doorHardware ? { doorHardware: door.doorHardware } : {}),
           },
         });
 
@@ -1122,6 +1127,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             roomId: win.roomId,
             sillHeightMm: win.sillHeightMm,
             curveGroupId: win.curveGroupId,
+            ...(win.style ? { windowStyle: win.style } : {}),
+            ...(win.windowFrameFinish ? { windowFrameFinish: win.windowFrameFinish } : {}),
+            ...(win.windowGlassTint ? { windowGlassTint: win.windowGlassTint } : {}),
+            ...(win.windowMullions !== undefined ? { windowMullions: win.windowMullions } : {}),
           },
         });
 
@@ -1556,6 +1565,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           rotationDeg: item.rotationDeg,
           elevationMm: item.elevationMm,
           locked: item.locked,
+          ...(item.furnitureFinish ? { furnitureFinish: item.furnitureFinish } : {}),
         },
       });
 
@@ -1655,6 +1665,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       projectId: building.projectId,
       version: building.version,
       buildingShape,
+      ...(building.metadata?.interiorTheme ? { interiorTheme: building.metadata.interiorTheme } : {}),
       diagnostics: {
         livingEntryDoorCount: residentialEntryCounts.length ? Math.min(...residentialEntryCounts) : 0,
         stairOverhangMm: maxStairOverhangMm,

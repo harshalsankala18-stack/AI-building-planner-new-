@@ -74,6 +74,46 @@ export interface SetPausedMessage {
   paused: boolean;
 }
 
+export interface SetLightingPresetMessage {
+  type: 'SET_LIGHTING_PRESET';
+  preset: 'morning' | 'midday' | 'golden' | 'evening';
+}
+
+export interface SetInteriorThemeMessage {
+  type: 'SET_INTERIOR_THEME';
+  themeId: string;
+}
+
+export interface ApplyCustomizationMessage {
+  type: 'APPLY_CUSTOMIZATION';
+  nodeId: string;
+  nodeType: 'door' | 'window' | 'room' | 'wall' | 'item';
+  patch: Record<string, unknown>;
+}
+
+export interface BulkCustomizeMessage {
+  type: 'BULK_CUSTOMIZE';
+  scope: 'all_doors' | 'all_windows' | 'room_type';
+  roomType?: string;
+  patch: Record<string, unknown>;
+}
+
+export interface ToggleHierarchyDrawerMessage {
+  type: 'TOGGLE_HIERARCHY_DRAWER';
+  open: boolean;
+}
+
+export interface CaptureStudioRenderMessage {
+  type: 'CAPTURE_STUDIO_RENDER';
+  requestId: string;
+  width?: number;
+  height?: number;
+}
+
+export interface Undo3DMessage {
+  type: 'UNDO_3D';
+}
+
 export type HostToStudioMessage =
   | LoadSceneMessage
   | RequestSaveMessage
@@ -87,7 +127,17 @@ export type HostToStudioMessage =
   | SetMeasureModeMessage
   | UpdateNodeMessage
   | DeleteNodeMessage
-  | SetPausedMessage;
+  | SetPausedMessage
+  | SetLightingPresetMessage
+  | SetInteriorThemeMessage
+  | ApplyCustomizationMessage
+  | BulkCustomizeMessage
+  | ToggleHierarchyDrawerMessage
+  | CaptureStudioRenderMessage
+  | Undo3DMessage;
+
+/** Alias used by Stage S UI components and protocol docs */
+export type ParentToStudioMessage = HostToStudioMessage;
 
 export interface StudioReadyMessage {
   type: 'STUDIO_READY';
@@ -136,6 +186,32 @@ export interface NodeSelectedMessage {
   nodeData?: any;
 }
 
+export interface HoverNodeMessage {
+  type: 'HOVER_NODE';
+  nodeId: string | null;
+  nodeType?: string;
+  label?: string;
+  screenX?: number;
+  screenY?: number;
+  summary?: string;
+}
+
+export interface StudioRenderReadyMessage {
+  type: 'STUDIO_RENDER_READY';
+  requestId: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  lightingPreset: string;
+  error?: string;
+}
+
+export interface LightingPresetChangedMessage {
+  type: 'LIGHTING_PRESET_CHANGED';
+  preset: 'morning' | 'midday' | 'golden' | 'evening';
+}
+
 export type StudioToHostMessage =
   | StudioReadyMessage
   | SceneLoadedMessage
@@ -144,7 +220,13 @@ export type StudioToHostMessage =
   | IfcImportedMessage
   | StudioErrorMessage
   | SceneMutatedMessage
-  | NodeSelectedMessage;
+  | NodeSelectedMessage
+  | HoverNodeMessage
+  | StudioRenderReadyMessage
+  | LightingPresetChangedMessage;
+
+/** Alias used by Stage S UI components and protocol docs */
+export type StudioToParentMessage = StudioToHostMessage;
 
 const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['type']>([
   'LOAD_SCENE',
@@ -160,6 +242,13 @@ const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['typ
   'UPDATE_NODE',
   'DELETE_NODE',
   'SET_PAUSED',
+  'SET_LIGHTING_PRESET',
+  'SET_INTERIOR_THEME',
+  'APPLY_CUSTOMIZATION',
+  'BULK_CUSTOMIZE',
+  'TOGGLE_HIERARCHY_DRAWER',
+  'CAPTURE_STUDIO_RENDER',
+  'UNDO_3D',
 ]);
 
 const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['type']>([
@@ -171,6 +260,9 @@ const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['t
   'STUDIO_ERROR',
   'SCENE_MUTATED',
   'NODE_SELECTED',
+  'HOVER_NODE',
+  'STUDIO_RENDER_READY',
+  'LIGHTING_PRESET_CHANGED',
 ]);
 
 export function isHostMessage(data: unknown): data is HostToStudioMessage {

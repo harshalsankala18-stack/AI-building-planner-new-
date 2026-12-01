@@ -61,6 +61,15 @@ export type {
 
 // Building model
 export type {
+  InteriorThemeId,
+  FloorMaterialId,
+  WallMaterialId,
+  DoorFinishId,
+  DoorHardwareId,
+  WindowFrameFinishId,
+  WindowGlassTintId,
+  FurnitureFinishId,
+  LightingPresetId,
   Setbacks,
   AccessPoint,
   SiteInputProvenance,
