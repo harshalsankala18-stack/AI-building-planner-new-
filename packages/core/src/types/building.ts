@@ -254,6 +254,9 @@ export interface Door {
   readonly materialId?: string;
   readonly doorFinish?: DoorFinishId | string;
   readonly doorHardware?: DoorHardwareId | string;
+  readonly openAngleDeg?: number;
+  readonly flipSwing?: boolean;
+  readonly colorHex?: string;
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
@@ -284,6 +287,7 @@ export interface Window {
   readonly windowFrameFinish?: WindowFrameFinishId | string;
   readonly windowGlassTint?: WindowGlassTintId | string;
   readonly windowMullions?: boolean;
+  readonly colorHex?: string;
   readonly widthMm?: number;
   readonly heightMm?: number;
   readonly sillHeightMm?: number;

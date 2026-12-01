@@ -653,6 +653,23 @@ function renderWalls(floor: Floor, transform: ViewTransform): string {
     ) {
       continue;
     }
+    // Omit interior partition walls between same-unit Kitchen <-> Dining/Living when connected by OpenPassage
+    if (
+      wall.type !== WallType.External &&
+      wall.wallUse !== 'EXTERNAL' &&
+      wall.roomIds.length >= 2 &&
+      wall.roomIds.every(rid => {
+        const rm = roomMap.get(rid);
+        return Boolean(rm && (rm.type === RoomType.Kitchen || rm.type === RoomType.Dining || rm.type === RoomType.Living));
+      }) &&
+      floor.doors.some(
+        d =>
+          (d.type === DoorType.OpenPassage || d.category === 'open_kitchen_archway' || d.category === 'open_kitchen_counter') &&
+          wall.roomIds.every(rid => d.connectsRooms.includes(rid)),
+      )
+    ) {
+      continue;
+    }
     const start = worldToScreen(wall.startPoint, transform);
     if (wall.boundaryRole === 'PARAPET' || wall.boundaryRole === 'GUARDRAIL') {
       const end = worldToScreen(wall.endPoint, transform);
@@ -830,6 +847,23 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
     const pos = worldToScreen(door.position, transform);
     const scaledWidth = scaleToScreen(door.width, transform);
     if (!wall || !frame || !interval) {
+      if (door.type === DoorType.OpenPassage) {
+        const halfW = scaledWidth / 2;
+        const r0 = door.connectsRooms?.[0] ? roomMap.get(door.connectsRooms[0]) : undefined;
+        const r1 = door.connectsRooms?.[1] ? roomMap.get(door.connectsRooms[1]) : undefined;
+        const horiz = r0 && r1 ? Math.abs((r0.y + r0.height / 2) - (r1.y + r1.height / 2)) >= Math.abs((r0.x + r0.width / 2) - (r1.x + r1.width / 2)) : true;
+        const x1 = horiz ? pos.x - halfW : pos.x;
+        const y1 = horiz ? pos.y : pos.y - halfW;
+        const x2 = horiz ? pos.x + halfW : pos.x;
+        const y2 = horiz ? pos.y : pos.y + halfW;
+        elements.push(
+          `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="open_passage" data-door-tag="${getDoorTag(door)}">
+  <title>Open Kitchen / Passage (${getDoorTag(door)})</title>
+  <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="3,3"/>
+</g>`,
+        );
+        continue;
+      }
       elements.push(`<g data-entity-type="door" data-entity-id="${door.id}" data-invalid-host="true"><circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="3" fill="#0066cc" opacity="0.6"/><title>Opening ${door.id} (${door.width}mm)</title></g>`);
       continue;
     }

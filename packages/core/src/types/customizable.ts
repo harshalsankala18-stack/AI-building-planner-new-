@@ -28,7 +28,9 @@ export type DoorCategory =
   | 'bathroom_flush'
   | 'pocket_sliding'
   | 'interior_double'
-  | 'cased_archway';
+  | 'cased_archway'
+  | 'open_kitchen_archway'
+  | 'open_kitchen_counter';
 
 export type WindowCategory =
   | 'casement_double'

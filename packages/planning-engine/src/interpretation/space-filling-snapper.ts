@@ -999,8 +999,8 @@ export function sliceFlatRooms(params: {
       if (d) flatOpenings.push(d);
     };
     pushDoor('door_entrance', { id: 'corridor_1', rect: corridorBox }, living, 1050, { isFlatEntrance: true });
-    pushDoor('door_living_dining', living, dining, 1200, { doorType: 'open_passage' });
-    pushDoor('door_kitchen', dining, kitchen, 900, { doorType: 'single' });
+    pushDoor('door_living_dining', living, dining, 1800, { doorType: 'open_passage' });
+    pushDoor('door_kitchen', dining, kitchen, Math.min(2800, Math.max(1800, Math.min(dining.rect.height, kitchen.rect.height) - 200)), { doorType: 'open_passage' });
     pushDoor('door_passage', dining, passage, 900, { doorType: 'open_passage' });
     pushDoor('door_master_bath', masterBed, masterBath, 750);
     pushDoor('door_common_bath', passage, commonBath, 750);
@@ -1434,20 +1434,30 @@ export function sliceFlatRooms(params: {
   const dBalcony = createConnectingDoor(`${flatId}__door_balcony`, diningRoom, balconyRoom, balcDoorWidth, { doorType: 'sliding' });
   if (dBalcony) flatOpenings.push(dBalcony);
 
-  // 3. Dining to Kitchen connection (single door or open passage)
-  const isKitchenOpen = placement?.kitchenStyle === 'OPEN' || arch.forceOpenKitchen;
+  // 3. Open Kitchen transition (Indian Residential Standard: Dining/Living <-> Kitchen is open unless explicitly ENCLOSED)
+  const isKitchenOpen = placement?.kitchenStyle !== 'ENCLOSED';
+  const sharedSpan = (a: ApartmentPlanRoom, b: ApartmentPlanRoom) => {
+    const ox = Math.min(a.rect.x + a.rect.width, b.rect.x + b.rect.width) - Math.max(a.rect.x, b.rect.x);
+    const oy = Math.min(a.rect.y + a.rect.height, b.rect.y + b.rect.height) - Math.max(a.rect.y, b.rect.y);
+    return Math.max(ox, oy);
+  };
+  const openWidthFor = (a: ApartmentPlanRoom, b: ApartmentPlanRoom) => {
+    const span = sharedSpan(a, b);
+    if (!isKitchenOpen) return 900;
+    return span >= 1960 ? Math.min(3200, Math.max(1800, snap10(span - 160))) : Math.max(1200, snap10(span - 120));
+  };
   const dKitchen = createConnectingDoor(
     `${flatId}__door_kitchen`,
     diningRoom,
     kitchenRoom,
-    isKitchenOpen ? 1200 : 900,
+    openWidthFor(diningRoom, kitchenRoom),
     { doorType: isKitchenOpen ? 'open_passage' : 'single' },
   ) ?? createConnectingDoor(
     `${flatId}__door_kitchen`,
     livingRoom,
     kitchenRoom,
-    900,
-    { doorType: 'single' },
+    openWidthFor(livingRoom, kitchenRoom),
+    { doorType: isKitchenOpen ? 'open_passage' : 'single' },
   );
   if (dKitchen) flatOpenings.push(dKitchen);
 

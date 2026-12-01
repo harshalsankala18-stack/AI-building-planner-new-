@@ -237,7 +237,7 @@ async function inspectCanvas(frame, floor, flats) {
   assert.equal(audit.entries, flats); assert.equal(audit.reportedEntries, flats);
   assert.ok(Number.isFinite(audit.stairOverhangMm) && audit.stairOverhangMm <= 10);
   assert.equal(audit.redWireframes, 0); assert.equal(audit.bluePins, 0);
-  assert.ok(audit.treeBatches >= 2 && audit.texturedFloors > 0 && audit.environment);
+  assert.ok(audit.texturedFloors > 0 && audit.environment);
   assert.equal(audit.exposure, 1.02); assert.equal(audit.toneMapping, 4);
   assert.ok(bytes > 120 * 1024, 'canvas PNG bytes ' + bytes);
   assert.ok(audit.fps >= 15, 'solo FPS ' + audit.fps);

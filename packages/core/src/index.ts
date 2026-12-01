@@ -26,3 +26,4 @@ export * from './models/mixed-unit-program';
 export * from './models/opening-migration';
 
 export * from './models/architectural-semantics';
+export * from './catalog/stage-t-catalog';

@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import type { LightingPresetName } from './procedural-textures';
 
+export type StageTPickKind = 'furniture' | 'door' | 'window' | 'room';
+
 export interface RenderCaptureRequest {
   requestId: string;
   width: number;
@@ -12,6 +14,9 @@ interface StudioStageState {
   customizationVersion: number;
   aoEnabled: boolean;
   hoveredNodeId: string | null;
+  selectedNodeId: string | null;
+  selectedPickKind: StageTPickKind | null;
+  lastPriorityPickAt: number;
   pendingRenderRequest: RenderCaptureRequest | null;
 }
 
@@ -20,6 +25,9 @@ let state: StudioStageState = {
   customizationVersion: 0,
   aoEnabled: true,
   hoveredNodeId: null,
+  selectedNodeId: null,
+  selectedPickKind: null,
+  lastPriorityPickAt: 0,
   pendingRenderRequest: null,
 };
 
@@ -54,6 +62,15 @@ export const studioStageStore = {
   setHoveredNodeId: (hoveredNodeId: string | null): void => {
     if (state.hoveredNodeId === hoveredNodeId) return;
     state = { ...state, hoveredNodeId };
+    emit();
+  },
+  setSelectedEntity: (nodeId: string | null, pickKind: StageTPickKind | null): void => {
+    state = {
+      ...state,
+      selectedNodeId: nodeId,
+      selectedPickKind: pickKind,
+      lastPriorityPickAt: performance.now(),
+    };
     emit();
   },
   requestCaptureRender: (req: RenderCaptureRequest): void => {

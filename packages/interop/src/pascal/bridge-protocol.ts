@@ -114,6 +114,19 @@ export interface Undo3DMessage {
   type: 'UNDO_3D';
 }
 
+export interface DuplicateNodeMessage {
+  type: 'DUPLICATE_NODE';
+  nodeId: string;
+}
+
+export interface PlaceElementMessage {
+  type: 'PLACE_ELEMENT';
+  elementType: 'door' | 'window' | 'item';
+  roomId?: string;
+  wallId?: string;
+  item?: Record<string, unknown>;
+}
+
 export type HostToStudioMessage =
   | LoadSceneMessage
   | RequestSaveMessage
@@ -134,7 +147,9 @@ export type HostToStudioMessage =
   | BulkCustomizeMessage
   | ToggleHierarchyDrawerMessage
   | CaptureStudioRenderMessage
-  | Undo3DMessage;
+  | Undo3DMessage
+  | DuplicateNodeMessage
+  | PlaceElementMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type ParentToStudioMessage = HostToStudioMessage;
@@ -212,6 +227,15 @@ export interface LightingPresetChangedMessage {
   preset: 'morning' | 'midday' | 'golden' | 'evening';
 }
 
+export interface EntitySelectedMessage {
+  type: 'ENTITY_SELECTED';
+  pickKind: 'door' | 'window' | 'furniture' | 'room';
+  canonicalId?: string;
+  nodeId: string;
+  label: string;
+  currentProps?: Record<string, any>;
+}
+
 export type StudioToHostMessage =
   | StudioReadyMessage
   | SceneLoadedMessage
@@ -221,6 +245,7 @@ export type StudioToHostMessage =
   | StudioErrorMessage
   | SceneMutatedMessage
   | NodeSelectedMessage
+  | EntitySelectedMessage
   | HoverNodeMessage
   | StudioRenderReadyMessage
   | LightingPresetChangedMessage;
@@ -249,6 +274,8 @@ const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['typ
   'TOGGLE_HIERARCHY_DRAWER',
   'CAPTURE_STUDIO_RENDER',
   'UNDO_3D',
+  'DUPLICATE_NODE',
+  'PLACE_ELEMENT',
 ]);
 
 const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['type']>([
@@ -260,6 +287,7 @@ const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['t
   'STUDIO_ERROR',
   'SCENE_MUTATED',
   'NODE_SELECTED',
+  'ENTITY_SELECTED',
   'HOVER_NODE',
   'STUDIO_RENDER_READY',
   'LIGHTING_PRESET_CHANGED',

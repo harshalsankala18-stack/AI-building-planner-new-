@@ -97,6 +97,7 @@ export interface CanonicalFurnitureItem {
   readonly heightMm?: number;
   readonly elevationMm?: number;
   readonly color?: string;
+  readonly scaleFactor?: number;
   readonly locked?: boolean;
 }
 

@@ -39,7 +39,10 @@ function computeSceneContentHash(nodes: Record<string, any> | undefined): string
       const pos = (node as any).position ?? [];
       const rot = (node as any).rotation ?? [];
       const ff = meta.furnitureFinish ?? '';
-      entries.push(`${id}:item:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${rot.map((v: number) => Math.round(v * 100)).join(',')}:${ff}`);
+      const sid = meta.styleId ?? '';
+      const col = meta.color ?? '';
+      const sc = meta.scaleFactor ?? 1;
+      entries.push(`${id}:item:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${rot.map((v: number) => Math.round(v * 100)).join(',')}:${ff}:${sid}:${col}:${sc}`);
     } else if (type === 'wall') {
       const s = (node as any).start ?? [];
       const e = (node as any).end ?? [];
@@ -52,8 +55,8 @@ function computeSceneContentHash(nodes: Record<string, any> | undefined): string
       const w = Math.round(((node as any).width ?? 0) * 100);
       const cust =
         type === 'door'
-          ? `${meta.doorStyle ?? ''}:${meta.doorFinish ?? ''}:${meta.doorHardware ?? ''}:${(node as any).swingDirection ?? ''}`
-          : `${meta.windowStyle ?? ''}:${meta.windowFrameFinish ?? ''}:${meta.windowGlassTint ?? ''}:${meta.windowMullions ?? ''}:${Math.round(((node as any).sillHeight ?? 0) * 100)}`;
+          ? `${meta.doorStyle ?? ''}:${meta.doorFinish ?? ''}:${meta.doorHardware ?? ''}:${meta.openAngleDeg ?? ''}:${meta.flipSwing ?? ''}:${meta.colorHex ?? ''}:${(node as any).swingDirection ?? ''}`
+          : `${meta.windowStyle ?? ''}:${meta.windowFrameFinish ?? ''}:${meta.windowGlassTint ?? ''}:${meta.windowMullions ?? ''}:${meta.colorHex ?? ''}:${Math.round(((node as any).sillHeight ?? 0) * 100)}`;
       entries.push(`${id}:${type}:${wId}:${pos.map((v: number) => Math.round(v * 100)).join(',')}:${w}:${cust}`);
     } else if (type === 'zone') {
       const poly = (node as any).polygon ?? [];
@@ -239,6 +242,8 @@ export const App: React.FC = () => {
       if (!n || typeof n !== 'object') continue;
       if ((n as any).type === 'ceiling') {
         (n as any).visible = !hideCeilings;
+      } else if ((n as any).type === 'stair') {
+        (n as any).railingMode = visualMode === 'cutaway' ? 'none' : 'both';
       } else if ((n as any).type === 'wall' || (n as any).type === 'column') {
         const w = n as any;
         if (w.wallType === 'railing' || w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
@@ -477,7 +482,7 @@ export const App: React.FC = () => {
                 },
                 exposure: 1.02,
               } as any);
-              useViewer.setState({ hideLevelsAboveSelection: false, showZones: false } as any);
+              useViewer.setState({ hideLevelsAboveSelection: false, showZones: false, showMeasurements: false } as any);
               useViewer.getState().setWallMode('up');
               if (culled.activeLevelId) {
                 useViewer.getState().setSelection({ levelId: culled.activeLevelId });
@@ -903,9 +908,14 @@ export const App: React.FC = () => {
               const mergedMetadata = patch.metadata
                 ? { ...((node as any).metadata ?? {}), ...patch.metadata }
                 : (node as any).metadata;
-              state.nodes[nodeId] = { ...node, ...patch, ...(mergedMetadata ? { metadata: mergedMetadata } : {}) } as any;
+              const nextNode = { ...node, ...patch, ...(mergedMetadata ? { metadata: mergedMetadata } : {}) } as any;
+              state.nodes[nodeId] = nextNode;
+              if (fullSceneNodesRef.current[nodeId]) {
+                fullSceneNodesRef.current[nodeId] = structuredClone(nextNode);
+              }
               state.dirtyNodes = new Set([...(state.dirtyNodes ?? []), nodeId]);
               useScene.setState({ nodes: { ...state.nodes }, dirtyNodes: state.dirtyNodes });
+              studioStageStore.bumpCustomizationVersion();
             }
             break;
           }
@@ -1005,6 +1015,9 @@ export const App: React.FC = () => {
                 if (patch.style !== undefined) nextMeta.doorStyle = patch.style;
                 if (patch.doorFinish !== undefined) nextMeta.doorFinish = patch.doorFinish;
                 if (patch.doorHardware !== undefined) nextMeta.doorHardware = patch.doorHardware;
+                if (patch.openAngleDeg !== undefined) nextMeta.openAngleDeg = Number(patch.openAngleDeg);
+                if (patch.flipSwing !== undefined) nextMeta.flipSwing = Boolean(patch.flipSwing);
+                if (patch.colorHex !== undefined) nextMeta.colorHex = String(patch.colorHex);
                 if (patch.width !== undefined) topPatch.width = Number(patch.width) / 1000;
                 if (patch.height !== undefined) topPatch.height = Number(patch.height) / 1000;
                 if (patch.type !== undefined) {
@@ -1021,6 +1034,7 @@ export const App: React.FC = () => {
                 if (patch.windowFrameFinish !== undefined) nextMeta.windowFrameFinish = patch.windowFrameFinish;
                 if (patch.windowGlassTint !== undefined) nextMeta.windowGlassTint = patch.windowGlassTint;
                 if (patch.windowMullions !== undefined) nextMeta.windowMullions = Boolean(patch.windowMullions);
+                if (patch.colorHex !== undefined) nextMeta.colorHex = String(patch.colorHex);
                 if (patch.type !== undefined) {
                   topPatch.windowType =
                     patch.type === 'sliding'
@@ -1038,7 +1052,14 @@ export const App: React.FC = () => {
                   nextMeta.sillHeightMm = Number(patch.sillHeight);
                 }
               } else if (nodeType === 'item') {
+                if (patch.styleId !== undefined) nextMeta.styleId = String(patch.styleId);
                 if (patch.furnitureFinish !== undefined) nextMeta.furnitureFinish = patch.furnitureFinish;
+                if (patch.color !== undefined) nextMeta.color = String(patch.color);
+                if (patch.scaleFactor !== undefined) {
+                  const sf = Math.max(0.65, Math.min(1.6, Number(patch.scaleFactor) || 1));
+                  nextMeta.scaleFactor = sf;
+                  topPatch.scale = [sf, sf, sf];
+                }
                 if (patch.rotationDeg !== undefined) {
                   topPatch.rotation = [0, (Number(patch.rotationDeg) * Math.PI) / 180, 0];
                   nextMeta.rotationDeg = Number(patch.rotationDeg);
@@ -1188,6 +1209,131 @@ export const App: React.FC = () => {
             }
             break;
           }
+
+          case 'DUPLICATE_NODE': {
+            const { nodeId } = message;
+            const state = useScene.getState();
+            const orig = state.nodes[nodeId] as any;
+            if (orig && orig.type === 'item') {
+              mutationEpochRef.current += 1;
+              isHydratingRef.current = false;
+              userEditActiveRef.current = true;
+              const newId = `${nodeId}_copy_${Date.now().toString(36)}`;
+              const clone = structuredClone(orig);
+              clone.id = newId;
+              const pos = Array.isArray(clone.position) ? [...clone.position] : [0, 0, 0];
+              pos[0] = Number(pos[0] || 0) + 0.65;
+              clone.position = pos;
+              clone.metadata = {
+                ...(clone.metadata ?? {}),
+                canonicalItemId: `${clone.metadata?.canonicalItemId || nodeId}_copy_${Date.now().toString(36)}`,
+              };
+              const nextNodes = { ...state.nodes, [newId]: clone };
+              if (clone.parentId && nextNodes[clone.parentId]) {
+                const parent = { ...(nextNodes[clone.parentId] as any) };
+                parent.children = [...(parent.children ?? []), newId];
+                nextNodes[clone.parentId] = parent;
+              }
+              fullSceneNodesRef.current[newId] = structuredClone(clone);
+              useScene.setState({ nodes: nextNodes, dirtyNodes: new Set([...(state.dirtyNodes ?? []), newId]) });
+              studioStageStore.setSelectedEntity(newId, 'furniture');
+              studioStageStore.bumpCustomizationVersion();
+              sendToHost({
+                type: 'ENTITY_SELECTED',
+                pickKind: 'furniture',
+                canonicalId: clone.metadata?.canonicalItemId,
+                nodeId: newId,
+                label: String(clone.name || 'Duplicated Item'),
+                currentProps: clone,
+              });
+            }
+            break;
+          }
+
+          case 'PLACE_ELEMENT': {
+            const state = useScene.getState();
+            const activeLvl =
+              activeLevelIdRef.current ??
+              useViewer.getState().selection?.levelId ??
+              Object.values(state.nodes).find((n: any) => n?.type === 'level')?.id;
+            const itemSpec = (message.item ?? {}) as Record<string, any>;
+            if (message.elementType === 'item' && activeLvl && state.nodes[activeLvl]) {
+              mutationEpochRef.current += 1;
+              isHydratingRef.current = false;
+              userEditActiveRef.current = true;
+              const kind = String(itemSpec.kind || 'sofa_3seater');
+              const styleId = String(itemSpec.styleId || '');
+              const newId = `item_${kind}_${Date.now().toString(36)}`;
+              const zone =
+                (message.roomId
+                  ? Object.values(state.nodes).find(
+                      (n: any) => n?.type === 'zone' && (n.id === message.roomId || n.metadata?.canonicalRoomId === message.roomId),
+                    )
+                  : undefined) ??
+                Object.values(state.nodes).find(
+                  (n: any) => n?.type === 'zone' && n.parentId === activeLvl && /living|dining/i.test(n.name || ''),
+                ) ??
+                Object.values(state.nodes).find((n: any) => n?.type === 'zone' && n.parentId === activeLvl);
+              let cx = 4.0;
+              let cz = 4.0;
+              const poly = (zone as any)?.polygon;
+              if (Array.isArray(poly) && poly.length >= 3) {
+                cx = poly.reduce((s: number, p: [number, number]) => s + p[0], 0) / poly.length;
+                cz = poly.reduce((s: number, p: [number, number]) => s + p[1], 0) / poly.length;
+              }
+              const wM = Number(itemSpec.widthMm || 1600) / 1000;
+              const hM = Number(itemSpec.heightMm || 800) / 1000;
+              const dM = Number(itemSpec.depthMm || 850) / 1000;
+              const elevM = itemSpec.mountType === 'ceiling' ? 2.6 : 0;
+              const newItemNode = {
+                id: newId,
+                object: 'node',
+                type: 'item',
+                name: String(itemSpec.name || kind.replace(/_/g, ' ')),
+                parentId: activeLvl,
+                visible: true,
+                position: [cx, elevM, cz],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                asset: {
+                  id: kind,
+                  category: String(itemSpec.category || 'furniture'),
+                  name: String(itemSpec.name || kind),
+                  thumbnail: '',
+                  src: `/pascal-studio/assets/furniture/${kind}.glb`,
+                  dimensions: [wM, hM, dM],
+                  source: 'library',
+                },
+                children: [],
+                metadata: {
+                  canonicalItemId: `furn_${kind}_${Date.now().toString(36)}`,
+                  canonicalRoomId: (zone as any)?.metadata?.canonicalRoomId ?? (zone as any)?.id ?? 'room_1',
+                  kind,
+                  category: String(itemSpec.category || 'furniture'),
+                  mountType: String(itemSpec.mountType || 'floor'),
+                  ...(styleId ? { styleId } : {}),
+                  ...(itemSpec.furnitureFinish ? { furnitureFinish: itemSpec.furnitureFinish } : {}),
+                },
+              };
+              const nextNodes = { ...state.nodes, [newId]: newItemNode as any };
+              const parentLvl = { ...(nextNodes[activeLvl] as any) };
+              parentLvl.children = [...(parentLvl.children ?? []), newId];
+              nextNodes[activeLvl] = parentLvl;
+              fullSceneNodesRef.current[newId] = structuredClone(newItemNode);
+              useScene.setState({ nodes: nextNodes, dirtyNodes: new Set([...(state.dirtyNodes ?? []), newId]) });
+              studioStageStore.setSelectedEntity(newId, 'furniture');
+              studioStageStore.bumpCustomizationVersion();
+              sendToHost({
+                type: 'ENTITY_SELECTED',
+                pickKind: 'furniture',
+                canonicalId: newItemNode.metadata.canonicalItemId,
+                nodeId: newId,
+                label: newItemNode.name,
+                currentProps: newItemNode,
+              });
+            }
+            break;
+          }
         }
       } catch (err: unknown) {
         console.error('Error processing host message:', err);
@@ -1266,22 +1412,40 @@ export const App: React.FC = () => {
       }
     });
 
-    // Track selection changes and notify host
+    // Track selection changes and notify host (never allow Pascal's own floor/zone click to overwrite a priority pick)
     let prevSelectedId: string | null = null;
     const unsubscribeSelection = useViewer.subscribe((viewerState) => {
       const selIds = viewerState.selection?.selectedIds ?? [];
       const currentId = selIds[0] ?? null;
       if (currentId !== prevSelectedId) {
+        const stageState = studioStageStore.getState();
+        const justPriorityPicked = performance.now() - stageState.lastPriorityPickAt < 850;
+        if (justPriorityPicked && stageState.selectedNodeId && currentId !== stageState.selectedNodeId) {
+          return;
+        }
         prevSelectedId = currentId;
         if (currentId) {
           const node = useScene.getState().nodes[currentId];
+          if (node?.type === 'zone' && stageState.selectedPickKind && stageState.selectedPickKind !== 'room' && justPriorityPicked) {
+            return;
+          }
+          const pickKind =
+            node?.type === 'door'
+              ? 'door'
+              : node?.type === 'window'
+                ? 'window'
+                : node?.type === 'item'
+                  ? 'furniture'
+                  : 'room';
+          studioStageStore.setSelectedEntity(currentId, pickKind);
           sendToHost({
             type: 'NODE_SELECTED',
             nodeId: currentId,
             nodeType: node?.type,
             nodeData: node,
           });
-        } else {
+        } else if (!justPriorityPicked) {
+          studioStageStore.setSelectedEntity(null, null);
           sendToHost({
             type: 'NODE_SELECTED',
             nodeId: null,

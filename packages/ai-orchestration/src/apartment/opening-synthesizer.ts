@@ -372,10 +372,24 @@ export function synthesizeFloorOpenings(floor: Floor): {
       continue; // Merge contiguous passages cleanly without any door
     }
     const isSameUnit = Boolean(rA?.unitId && rB?.unitId && rA.unitId === rB.unitId);
+    const isKitchenOpenPair =
+      !explicitMainEntry &&
+      !touchesCommon &&
+      Boolean(rA && rB) &&
+      ((rA!.type === RoomType.Kitchen && (rB!.type === RoomType.Dining || rB!.type === RoomType.Living)) ||
+        (rB!.type === RoomType.Kitchen && (rA!.type === RoomType.Dining || rA!.type === RoomType.Living)));
     const normalizedDoor: Door =
-      !explicitMainEntry && !touchesCommon && isSameUnit && isOpenCirculationRoom(rA) && isOpenCirculationRoom(rB) && d.type !== DoorType.OpenPassage
-        ? { ...d, type: DoorType.OpenPassage, category: 'cased_archway', leafCount: 0 }
-        : d;
+      isKitchenOpenPair
+        ? {
+            ...d,
+            type: DoorType.OpenPassage,
+            category: 'open_kitchen_archway',
+            leafCount: 0,
+            width: Math.max(1800, d.width || 1800),
+          }
+        : !explicitMainEntry && !touchesCommon && isSameUnit && isOpenCirculationRoom(rA) && isOpenCirculationRoom(rB) && d.type !== DoorType.OpenPassage
+          ? { ...d, type: DoorType.OpenPassage, category: 'cased_archway', leafCount: 0 }
+          : d;
     const hw = wallMap.get(normalizedDoor.wallId);
     if (hw) {
       const len = dist(hw.startPoint, hw.endPoint);
@@ -678,9 +692,14 @@ export function synthesizeFloorOpenings(floor: Floor): {
             doorType = DoorType.Sliding;
             leafCount = 2;
             styleId = 'SLIDING_UPVC';
+          } else if (targetRoom.type === RoomType.Kitchen && (currentRoom.type === RoomType.Dining || currentRoom.type === RoomType.Living)) {
+            category = 'open_kitchen_archway';
+            doorWidth = wallLen >= 1960 ? Math.min(3200, Math.max(1800, snap(wallLen - 160))) : Math.max(1200, snap(wallLen - 120));
+            doorType = DoorType.OpenPassage;
+            leafCount = 0;
           } else if (targetRoom.type === RoomType.Kitchen) {
-            category = wallLen >= 1600 ? 'cased_archway' : 'bedroom_hinged';
-            doorWidth = wallLen >= 1600 ? 1200 : 900;
+            category = wallLen >= 1600 ? 'open_kitchen_archway' : 'bedroom_hinged';
+            doorWidth = wallLen >= 1600 ? Math.min(2400, Math.max(1800, snap(wallLen - 160))) : 900;
             doorType = wallLen >= 1600 ? DoorType.OpenPassage : DoorType.Single;
             leafCount = wallLen >= 1600 ? 0 : 1;
           }
@@ -752,17 +771,24 @@ export function synthesizeFloorOpenings(floor: Floor): {
           connectedRoomIds.add(r.id);
           continue;
         }
-        const openBetween =
+        const openKitchenPair =
           Boolean(r.unitId && r.unitId === otherRoom?.unitId) &&
-          isOpenCirculationRoom(r) &&
-          isOpenCirculationRoom(otherRoom);
+          ((r.type === RoomType.Kitchen && (otherRoom?.type === RoomType.Dining || otherRoom?.type === RoomType.Living)) ||
+            (otherRoom?.type === RoomType.Kitchen && (r.type === RoomType.Dining || r.type === RoomType.Living)));
+        const openBetween =
+          openKitchenPair ||
+          (Boolean(r.unitId && r.unitId === otherRoom?.unitId) &&
+            isOpenCirculationRoom(r) &&
+            isOpenCirculationRoom(otherRoom));
         const isBalcony = r.type === RoomType.Balcony || otherRoom?.type === RoomType.Balcony;
-        const doorWidth = openBetween
-          ? Math.min(1800, Math.max(1200, Math.round(wallLen - 300)))
-          : isBalcony
-            ? (wallLen >= 2000 ? 1800 : Math.max(1200, snap(wallLen - 200)))
-            : r.type === RoomType.Bathroom ? 750 : 900;
-        const clearance = isBalcony && wallLen <= doorWidth + 260 ? 80 : 150;
+        const doorWidth = openKitchenPair
+          ? (wallLen >= 1960 ? Math.min(3200, Math.max(1800, snap(wallLen - 160))) : Math.max(1200, snap(wallLen - 120)))
+          : openBetween
+            ? Math.min(1800, Math.max(1200, Math.round(wallLen - 300)))
+            : isBalcony
+              ? (wallLen >= 2000 ? 1800 : Math.max(1200, snap(wallLen - 200)))
+              : r.type === RoomType.Bathroom ? 750 : 900;
+        const clearance = (isBalcony || openKitchenPair) && wallLen <= doorWidth + 260 ? 80 : 150;
         const offset = findOpeningOffset(wallLen, doorWidth, intervals, 0.5, 'door', clearance);
 
         if (offset !== null) {
@@ -771,13 +797,15 @@ export function synthesizeFloorOpenings(floor: Floor): {
           const posX = snap(candidateSharedWall.startPoint.x + offset * dx);
           const posY = snap(candidateSharedWall.startPoint.y + offset * dy);
 
-          const category: DoorCategory = openBetween
-            ? 'cased_archway'
-            : isBalcony
-              ? 'balcony_sliding_glass'
-              : r.type === RoomType.Bathroom
-                ? 'bathroom_flush'
-                : 'bedroom_hinged';
+          const category: DoorCategory = openKitchenPair
+            ? ('open_kitchen_archway' as DoorCategory)
+            : openBetween
+              ? 'cased_archway'
+              : isBalcony
+                ? 'balcony_sliding_glass'
+                : r.type === RoomType.Bathroom
+                  ? 'bathroom_flush'
+                  : 'bedroom_hinged';
 
           const newDoor: Door = {
             id: `door_${floor.id}_${r.id}_${otherRoomId}_${doorSeq++}`,

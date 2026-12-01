@@ -24,17 +24,38 @@ function isOpenCircRoomForWalls(room?: Room): boolean {
   return OPEN_WALL_ROOM_RE.test(room.name ?? '') || OPEN_WALL_ROOM_RE.test(room.id ?? '');
 }
 
+function isKitchenOpenPair(r1?: Room, r2?: Room): boolean {
+  if (!r1 || !r2) return false;
+  if (isCommonRoomForWalls(r1) || isCommonRoomForWalls(r2)) return false;
+  if (r1.unitId && r2.unitId && r1.unitId !== r2.unitId) return false;
+  const t1 = (r1.type ?? '').toLowerCase();
+  const t2 = (r2.type ?? '').toLowerCase();
+  const isK1 = t1 === 'kitchen' || /\bkitchen\b/i.test(r1.name ?? '');
+  const isK2 = t2 === 'kitchen' || /\bkitchen\b/i.test(r2.name ?? '');
+  const isLD1 = t1 === 'living' || t1 === 'dining' || /\b(living|dining)\b/i.test(r1.name ?? '');
+  const isLD2 = t2 === 'living' || t2 === 'dining' || /\b(living|dining)\b/i.test(r2.name ?? '');
+  return (isK1 && isLD2) || (isK2 && isLD1);
+}
+
 function isOpenPortalDoor(door: Door, roomMap: Map<string, Room>): boolean {
   const cat = String(door.category ?? '');
   if (cat === 'main_entry_single' || cat === 'main_entry_double' || cat === 'main_entrance') {
     return false;
   }
-  if (String(door.type) === 'open_passage' || cat === 'cased_archway') return true;
+  if (
+    String(door.type) === 'open_passage' ||
+    cat === 'cased_archway' ||
+    cat === 'open_kitchen_archway' ||
+    cat === 'open_kitchen_counter'
+  ) {
+    return true;
+  }
   const r1 = door.connectsRooms?.[0] ? roomMap.get(door.connectsRooms[0]) : undefined;
   const r2 = door.connectsRooms?.[1] ? roomMap.get(door.connectsRooms[1]) : undefined;
   if (!r1 || !r2) return false;
   if (isCommonRoomForWalls(r1) || isCommonRoomForWalls(r2)) return false;
   if (r1.unitId && r2.unitId && r1.unitId !== r2.unitId) return false;
+  if (isKitchenOpenPair(r1, r2)) return true;
   return isOpenCircRoomForWalls(r1) && isOpenCircRoomForWalls(r2);
 }
 
@@ -353,17 +374,18 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
     const flushSpan = (span: AtomicSegment) => {
       const spanRoomIds = Array.from(span.roomIds);
       const spanRooms = spanRoomIds.map((rid) => roomById.get(rid)).filter((r): r is Room => Boolean(r));
-      // Merge contiguous passage zones cleanly (NO partition wall between Passage <-> Passage or Living <-> Dining)
+      // Merge contiguous passage zones cleanly (NO partition wall between Passage <-> Passage, Living <-> Dining, or Open Kitchen <-> Living/Dining)
       if (spanRooms.length >= 2) {
         if (spanRooms.every((r) => isPassageRoomForWalls(r))) {
           return;
         }
-        const onlyLivingDining = spanRooms.every((r) => {
+        const onlyLivingDiningOrKitchen = spanRooms.every((r) => {
           const t = (r.type ?? '').toLowerCase();
           const n = (r.name ?? '').toLowerCase();
-          return t === 'living' || t === 'dining' || /\b(living|dining)\b/i.test(n);
+          return t === 'living' || t === 'dining' || t === 'kitchen' || /\b(living|dining|kitchen)\b/i.test(n);
         });
-        if (onlyLivingDining) {
+        const sameUnitAll = spanRooms.every((r) => !spanRooms[0]?.unitId || r.unitId === spanRooms[0].unitId);
+        if (onlyLivingDiningOrKitchen && sameUnitAll) {
           return;
         }
       }

@@ -331,6 +331,23 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           break;
         }
 
+        case 'ENTITY_SELECTED': {
+          const mappedType =
+            message.pickKind === 'room'
+              ? 'zone'
+              : message.pickKind === 'furniture'
+                ? 'item'
+                : message.pickKind;
+          setSelectedNode({
+            id: message.nodeId,
+            type: mappedType,
+            data: message.currentProps,
+          });
+          setIsCustomizerOpen(true);
+          setIsThemesOpen(false);
+          break;
+        }
+
         case 'NODE_SELECTED': {
           if (message.nodeId) {
             setSelectedNode({
@@ -381,6 +398,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
               if (putRes.ok) {
                 const resData = (await putRes.json()) as any;
                 if (resData.building) {
+                  lastLoadedSceneKeyRef.current = `${resData.building.projectId ?? projectId}_${resData.building.version ?? 0}_${resData.building.updatedAt ?? ''}`;
                   last3dPatchedRevisionRef.current = resData.building.version ?? null;
                   onBuildingUpdate?.(resData.building, '3d');
                 }
@@ -411,6 +429,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
             if (!putRes.ok) throw new Error(`Save failed (${putRes.status})`);
             const resData = (await putRes.json()) as any;
             if (resData.building) {
+              lastLoadedSceneKeyRef.current = `${resData.building.projectId ?? projectId}_${resData.building.version ?? 0}_${resData.building.updatedAt ?? ''}`;
               last3dPatchedRevisionRef.current = resData.building.version ?? null;
               onBuildingUpdate?.(resData.building, '3d');
             }
@@ -634,7 +653,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
-    const pascalItemId = `item_${itemId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const pascalItemId =
+      selectedNode?.type === 'item' && selectedNode.id
+        ? selectedNode.id
+        : `item_${itemId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     postToStudio({
       type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalItemId,
@@ -716,6 +738,14 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setIsDirty(true);
     postToStudio({ type: 'SET_INTERIOR_THEME', themeId });
     setStatusMessage(`Applied theme: ${themeId.replace(/_/g, ' ')}`);
+  };
+
+  const handleDuplicateElement = (elementId: string, elementType: string) => {
+    if (elementType !== 'item') return;
+    const pascalId = `item_${elementId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    postToStudio({ type: 'DUPLICATE_NODE', nodeId: pascalId });
+    setIsDirty(true);
+    setStatusMessage('Duplicated 3D item');
   };
 
   const handleDeleteElement = (elementId: string, elementType: string) => {
@@ -816,7 +846,11 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     const activeFloor = building.floors.find((f) => f.id === activeFloorId) ?? building.floors[0];
     if (!activeFloor) return;
     if (item.type === 'interior') {
-      const targetRoom = activeFloor.rooms[0];
+      const targetRoomId =
+        selectedNode?.type === 'zone'
+          ? selectedNode.data?.metadata?.canonicalRoomId ?? selectedNode.id.replace(/^zone_/, '')
+          : activeFloor.rooms[0]?.id;
+      const targetRoom = activeFloor.rooms.find((r) => r.id === targetRoomId) ?? activeFloor.rooms[0];
       const cx = targetRoom ? targetRoom.x + targetRoom.width / 2 : 5000;
       const cy = targetRoom ? targetRoom.y + targetRoom.height / 2 : 5000;
       const w = item.defaultWidthMm;
@@ -842,21 +876,24 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       const updatedFloors = building.floors.map((f) =>
         f.id === activeFloor.id ? { ...f, furniture: [...(f.furniture ?? []), newFurniture] } : f,
       );
-      const updatedBuilding = { ...building, floors: updatedFloors };
-      onBuildingUpdate?.(updatedBuilding);
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene/reset`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ building: updatedBuilding }),
+      onBuildingUpdate?.({ ...building, floors: updatedFloors });
+      postToStudio({
+        type: 'PLACE_ELEMENT',
+        elementType: 'item',
+        roomId: targetRoom?.id,
+        item: {
+          kind: newFurniture.kind,
+          name: newFurniture.label,
+          category: newFurniture.category,
+          mountType: newFurniture.mountType,
+          widthMm: newFurniture.widthMm,
+          depthMm: newFurniture.depthMm,
+          heightMm: newFurniture.heightMm,
+        },
       });
-      if (res.ok) {
-        const data = (await res.json()) as any;
-        if (data.scene) {
-          postToStudio({ type: 'LOAD_SCENE', projectId, scene: data.scene, forceSync: true });
-          setIsDirty(true);
-        }
-      }
+      setIsCatalogOpen(false);
+      setIsDirty(true);
+      setStatusMessage(`Placed ${item.name}`);
     }
   };
 
@@ -982,7 +1019,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           {(
             [
               { id: 'morning', label: 'Morning', Icon: Sunrise },
-              { id: 'midday', label: 'Midday', Icon: Sun },
+              { id: 'midday', label: 'Studio Bright', Icon: Sun },
               { id: 'golden', label: 'Golden', Icon: Sunset },
               { id: 'evening', label: 'Evening', Icon: Moon },
             ] as const
@@ -1241,6 +1278,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         onUpdateWindow={handleUpdateWindow}
         onUpdateRoom={handleUpdateRoom}
         onUpdateFurniture={handleUpdateFurniture}
+        onDuplicateElement={handleDuplicateElement}
         onBulkApplyDoors={handleBulkApplyDoors}
         onBulkApplyWindows={handleBulkApplyWindows}
         onBulkApplyRoomType={handleBulkApplyRoomType}

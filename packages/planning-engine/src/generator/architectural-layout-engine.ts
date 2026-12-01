@@ -1118,8 +1118,9 @@ export class ArchitecturalLayoutEngine {
       });
     }
 
-    // Dining -> Kitchen Door
+    // Dining -> Kitchen Open Kitchen Transition
     if (dining && kitchen) {
+      const openW = Math.min(2600, Math.max(1800, kitchen.width - 300));
       building = addWall(building, floorId, {
         floorId,
         startPoint: { x: kitchen.x, y: kitchen.y },
@@ -1132,10 +1133,12 @@ export class ArchitecturalLayoutEngine {
       building = addDoor(building, floorId, {
         floorId,
         wallId: diningKitWall.id,
-        position: { x: openingCenter(kitchen.x, kitchen.width, DOOR_WIDTH_MM), y: kitchen.y },
-        width: DOOR_WIDTH_MM,
+        position: { x: openingCenter(kitchen.x, kitchen.width, openW), y: kitchen.y },
+        width: openW,
         height: 2100,
-        type: DoorType.Single,
+        type: DoorType.OpenPassage,
+        category: 'open_kitchen_archway',
+        leafCount: 0,
         connectsRooms: [dining.id, kitchen.id],
       });
     }

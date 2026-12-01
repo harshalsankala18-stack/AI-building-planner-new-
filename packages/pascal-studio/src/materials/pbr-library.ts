@@ -594,22 +594,36 @@ export function getWallPBRMaterial(idRaw: string): THREE.MeshStandardMaterial {
   return mat;
 }
 
-const DOOR_FINISH_SPECS: Record<string, { rgb: [number, number, number]; roughness: number; woodGrain: boolean }> = {
-  teak: { rgb: [139, 90, 50], roughness: 0.44, woodGrain: true },
-  walnut: { rgb: [82, 53, 35], roughness: 0.4, woodGrain: true },
-  natural_oak: { rgb: [199, 161, 116], roughness: 0.48, woodGrain: true },
-  matte_white: { rgb: [243, 242, 238], roughness: 0.38, woodGrain: false },
-  charcoal_matte: { rgb: [43, 48, 55], roughness: 0.42, woodGrain: false },
+const DOOR_FINISH_SPECS: Record<string, { rgb: [number, number, number]; roughness: number; woodGrain: boolean; metalness?: number }> = {
+  teak: { rgb: [143, 91, 52], roughness: 0.44, woodGrain: true },
+  natural_teak: { rgb: [143, 91, 52], roughness: 0.44, woodGrain: true },
+  walnut: { rgb: [79, 50, 34], roughness: 0.4, woodGrain: true },
+  dark_walnut: { rgb: [79, 50, 34], roughness: 0.4, woodGrain: true },
+  natural_oak: { rgb: [199, 162, 117], roughness: 0.48, woodGrain: true },
+  european_oak: { rgb: [199, 162, 117], roughness: 0.48, woodGrain: true },
+  honey_ash: { rgb: [216, 185, 139], roughness: 0.48, woodGrain: true },
+  matte_white: { rgb: [243, 242, 238], roughness: 0.42, woodGrain: false },
+  warm_greige: { rgb: [190, 182, 168], roughness: 0.50, woodGrain: false },
+  sage_green: { rgb: [125, 146, 125], roughness: 0.50, woodGrain: false },
+  navy_blue: { rgb: [40, 59, 82], roughness: 0.46, woodGrain: false },
+  charcoal_matte: { rgb: [42, 47, 54], roughness: 0.45, woodGrain: false },
+  brushed_black_steel: { rgb: [27, 31, 36], roughness: 0.34, woodGrain: false, metalness: 0.72 },
 };
 
-export function getDoorPBRMaterial(finishRaw?: string, styleRaw?: string): THREE.MeshStandardMaterial {
-  const finish = finishRaw || 'teak';
-  const style = styleRaw || 'flush_timber';
-  const key = `${finish}::${style}`;
+export function getDoorPBRMaterial(finishRaw?: string, styleRaw?: string, colorHex?: string): THREE.MeshStandardMaterial {
+  const finish = finishRaw || 'natural_teak';
+  const style = styleRaw || 'flush_modern';
+  const key = `${finish}::${style}::${colorHex || ''}`;
   const cached = doorMatCache.get(key);
   if (cached) return cached;
 
-  const spec = (DOOR_FINISH_SPECS[finish] ?? DOOR_FINISH_SPECS.teak)!;
+  const baseSpec = (DOOR_FINISH_SPECS[finish] ?? DOOR_FINISH_SPECS.natural_teak)!;
+  let customRgb: [number, number, number] | null = null;
+  if (colorHex && /^#[0-9a-f]{6}$/i.test(colorHex)) {
+    const c = new THREE.Color(colorHex);
+    customRgb = [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
+  }
+  const spec = customRgb ? { ...baseSpec, rgb: customRgb } : baseSpec;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -665,8 +679,8 @@ export function getDoorPBRMaterial(finishRaw?: string, styleRaw?: string): THREE
     normalMap,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: spec.roughness,
-    metalness: 0.06,
-    envMapIntensity: 0.5,
+    metalness: spec.metalness ?? 0.06,
+    envMapIntensity: 0.55,
   });
   doorMatCache.set(key, mat);
   return mat;
@@ -676,6 +690,7 @@ const HARDWARE_SPECS: Record<string, { hex: string; roughness: number; metalness
   brushed_brass: { hex: '#C9A35E', roughness: 0.24, metalness: 0.92 },
   matte_black: { hex: '#1E2228', roughness: 0.42, metalness: 0.75 },
   satin_chrome: { hex: '#CBD2D9', roughness: 0.2, metalness: 0.94 },
+  antique_bronze: { hex: '#6F523B', roughness: 0.32, metalness: 0.85 },
 };
 
 export function getDoorHardwareMaterial(hardwareRaw?: string): THREE.MeshStandardMaterial {
@@ -698,27 +713,32 @@ const WINDOW_FRAME_SPECS: Record<string, { hex: string; metalness: number; rough
   champagne_bronze: { hex: '#8E795E', metalness: 0.82, roughness: 0.28 },
   white_upvc: { hex: '#F3F4F6', metalness: 0.06, roughness: 0.35 },
   warm_timber: { hex: '#9A6A40', metalness: 0.05, roughness: 0.48 },
+  natural_teak: { hex: '#8F5B34', metalness: 0.05, roughness: 0.48 },
+  dark_walnut: { hex: '#4F3222', metalness: 0.05, roughness: 0.44 },
+  silver_aluminum: { hex: '#C6CDD4', metalness: 0.85, roughness: 0.26 },
 };
 
-export function getWindowFrameMaterial(finishRaw?: string): THREE.MeshStandardMaterial {
+export function getWindowFrameMaterial(finishRaw?: string, colorHex?: string): THREE.MeshStandardMaterial {
   const f = finishRaw || 'anodized_black';
-  const cached = frameMatCache.get(f);
+  const key = `${f}::${colorHex || ''}`;
+  const cached = frameMatCache.get(key);
   if (cached) return cached;
   const spec = (WINDOW_FRAME_SPECS[f] ?? WINDOW_FRAME_SPECS.anodized_black)!;
   const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(spec.hex),
+    color: new THREE.Color(colorHex && /^#[0-9a-f]{6}$/i.test(colorHex) ? colorHex : spec.hex),
     metalness: spec.metalness,
     roughness: spec.roughness,
     envMapIntensity: 0.85,
   });
-  frameMatCache.set(f, mat);
+  frameMatCache.set(key, mat);
   return mat;
 }
 
-const GLASS_TINT_SPECS: Record<string, { hex: string; opacity: number }> = {
+const GLASS_TINT_SPECS: Record<string, { hex: string; opacity: number; roughness?: number }> = {
   clear: { hex: '#DCECF7', opacity: 0.28 },
   solar_grey: { hex: '#5D6C79', opacity: 0.44 },
   blue_green: { hex: '#6BA1A8', opacity: 0.38 },
+  frosted_privacy: { hex: '#E5EBF0', opacity: 0.72, roughness: 0.45 },
 };
 
 export function getWindowGlassMaterial(tintRaw?: string): THREE.MeshPhysicalMaterial {
@@ -730,7 +750,7 @@ export function getWindowGlassMaterial(tintRaw?: string): THREE.MeshPhysicalMate
     color: new THREE.Color(spec.hex),
     transparent: true,
     opacity: spec.opacity,
-    roughness: 0.06,
+    roughness: spec.roughness ?? 0.06,
     metalness: 0.1,
     reflectivity: 0.92,
     ior: 1.52,
@@ -742,26 +762,33 @@ export function getWindowGlassMaterial(tintRaw?: string): THREE.MeshPhysicalMate
 }
 
 const FURNITURE_FINISH_SPECS: Record<string, { hex: string; roughness: number; metalness: number }> = {
-  warm_linen: { hex: '#DDD4C6', roughness: 0.85, metalness: 0.02 },
+  warm_linen: { hex: '#DDD4C6', roughness: 0.82, metalness: 0.02 },
+  boucle_cream: { hex: '#F1ECE2', roughness: 0.88, metalness: 0.02 },
   cognac_leather: { hex: '#9B5B34', roughness: 0.42, metalness: 0.05 },
-  charcoal_boucle: { hex: '#3B4048', roughness: 0.9, metalness: 0.02 },
-  sage_velvet: { hex: '#6E8272', roughness: 0.78, metalness: 0.04 },
+  charcoal_boucle: { hex: '#3B4048', roughness: 0.85, metalness: 0.02 },
+  sage_velvet: { hex: '#6E8272', roughness: 0.76, metalness: 0.04 },
+  terracotta_suede: { hex: '#B4684D', roughness: 0.74, metalness: 0.03 },
+  navy_velvet: { hex: '#283A54', roughness: 0.72, metalness: 0.04 },
   natural_oak: { hex: '#C29B6C', roughness: 0.46, metalness: 0.04 },
-  walnut_espresso: { hex: '#4A3122', roughness: 0.4, metalness: 0.06 },
+  walnut_espresso: { hex: '#4A3122', roughness: 0.40, metalness: 0.06 },
+  carrara_marble: { hex: '#EAE6DF', roughness: 0.24, metalness: 0.06 },
+  travertine_stone: { hex: '#D8CEBC', roughness: 0.54, metalness: 0.03 },
+  brushed_brass: { hex: '#C8A35A', roughness: 0.28, metalness: 0.85 },
 };
 
-export function getFurniturePBRMaterial(finishRaw?: string): THREE.MeshStandardMaterial {
+export function getFurniturePBRMaterial(finishRaw?: string, colorHex?: string): THREE.MeshStandardMaterial {
   const f = finishRaw || 'warm_linen';
-  const cached = furnitureMatCache.get(f);
+  const key = `${f}::${colorHex || ''}`;
+  const cached = furnitureMatCache.get(key);
   if (cached) return cached;
   const spec = (FURNITURE_FINISH_SPECS[f] ?? FURNITURE_FINISH_SPECS.warm_linen)!;
   const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(spec.hex),
+    color: new THREE.Color(colorHex && /^#[0-9a-f]{6}$/i.test(colorHex) ? colorHex : spec.hex),
     roughness: spec.roughness,
     metalness: spec.metalness,
-    envMapIntensity: 0.45,
+    envMapIntensity: 0.5,
   });
-  furnitureMatCache.set(f, mat);
+  furnitureMatCache.set(key, mat);
   return mat;
 }
 

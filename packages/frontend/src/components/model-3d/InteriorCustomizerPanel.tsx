@@ -1,12 +1,36 @@
-import React from 'react';
-import type { Building, CanonicalFurnitureItem, Door, Room, Window } from '@ai-floor-planner/core';
-import { DoorType, SwingDirection, WindowType } from '@ai-floor-planner/core';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  DOOR_FINISH_CATALOG,
+  DOOR_HARDWARE_CATALOG,
+  DOOR_STYLE_CATALOG,
+  DoorType,
+  FURNITURE_CATEGORY_META,
+  FURNITURE_STYLE_CATALOG,
+  FURNITURE_SWATCH_CATALOG,
+  getDefaultFurnitureStyleForKind,
+  inferFurnitureCategory,
+  SwingDirection,
+  WINDOW_FRAME_CATALOG,
+  WINDOW_GLASS_CATALOG,
+  WINDOW_STYLE_CATALOG,
+  WindowType,
+  type Building,
+  type CanonicalFurnitureItem,
+  type Door,
+  type DoorSubCategory,
+  type FurnitureCategoryId,
+  type Room,
+  type Window,
+} from '@ai-floor-planner/core';
 import {
   Check,
+  Copy,
   CopyCheck,
   DoorOpen,
+  FlipHorizontal2,
   Layers,
   Paintbrush,
+  RotateCw,
   Sofa,
   SquareDashedBottom,
   Trash2,
@@ -24,6 +48,7 @@ export interface InteriorCustomizerPanelProps {
   readonly onUpdateWindow: (winId: string, updates: Partial<Window>) => void;
   readonly onUpdateRoom: (roomId: string, updates: Partial<Room>) => void;
   readonly onUpdateFurniture: (itemId: string, updates: Partial<CanonicalFurnitureItem>) => void;
+  readonly onDuplicateElement?: (elementId: string, elementType: string) => void;
   readonly onBulkApplyDoors: (updates: Partial<Door>) => void;
   readonly onBulkApplyWindows: (updates: Partial<Window>) => void;
   readonly onBulkApplyRoomType: (roomType: string, updates: Partial<Room>) => void;
@@ -50,59 +75,14 @@ const WALL_SWATCHES = [
   { id: 'charcoal_modern', label: 'Charcoal', hex: '#343A42' },
 ] as const;
 
-const DOOR_STYLES = [
-  { id: 'flush_timber', label: 'Flush Timber', type: DoorType.Single },
-  { id: 'paneled_classic', label: 'Paneled Classic', type: DoorType.Single },
-  { id: 'french_double_glass', label: 'French Double Glass', type: DoorType.Double },
-  { id: 'sliding_glass_patio', label: 'Sliding Glass Patio', type: DoorType.Sliding },
-  { id: 'arch_framed', label: 'Arch Framed', type: DoorType.Single },
-] as const;
-
-const DOOR_FINISHES = [
-  { id: 'teak', label: 'Teak', hex: '#8B5A32' },
-  { id: 'walnut', label: 'Walnut', hex: '#523523' },
-  { id: 'natural_oak', label: 'Natural Oak', hex: '#C7A174' },
-  { id: 'matte_white', label: 'Matte White', hex: '#F3F2EE' },
-  { id: 'charcoal_matte', label: 'Charcoal Matte', hex: '#2B3037' },
-] as const;
-
-const DOOR_HARDWARE = [
-  { id: 'brushed_brass', label: 'Brushed Brass', hex: '#C9A35E' },
-  { id: 'matte_black', label: 'Matte Black', hex: '#1E2228' },
-  { id: 'satin_chrome', label: 'Satin Chrome', hex: '#CBD2D9' },
-] as const;
-
-const WINDOW_STYLES = [
-  { id: 'casement', label: 'Casement', type: WindowType.Casement, mullions: false },
-  { id: 'sliding_2_track', label: '2-Track Sliding', type: WindowType.Sliding, mullions: false },
-  { id: 'sliding_3_track', label: '3-Track Sliding', type: WindowType.Sliding, mullions: true },
-  { id: 'floor_to_ceiling_panoramic', label: 'Panoramic Full-Height', type: WindowType.Fixed, mullions: true },
-  { id: 'french_mullion', label: 'French Mullion', type: WindowType.Casement, mullions: true },
-  { id: 'bay_window', label: 'Bay Window', type: WindowType.Fixed, mullions: true },
-  { id: 'ventilator', label: 'Ventilator', type: WindowType.Ventilator, mullions: false },
-] as const;
-
-const WINDOW_FRAMES = [
-  { id: 'anodized_black', label: 'Anodized Black', hex: '#1F242B' },
-  { id: 'champagne_bronze', label: 'Champagne Bronze', hex: '#8E795E' },
-  { id: 'white_upvc', label: 'White uPVC', hex: '#F3F4F6' },
-  { id: 'warm_timber', label: 'Warm Timber', hex: '#9A6A40' },
-] as const;
-
-const WINDOW_GLASS_TINTS = [
-  { id: 'clear', label: 'Clear Low-E', hex: '#DCECF7' },
-  { id: 'solar_grey', label: 'Solar Grey', hex: '#697A88' },
-  { id: 'blue_green', label: 'Blue-Green', hex: '#6BA1A8' },
-] as const;
-
-const FURNITURE_FINISHES = [
-  { id: 'warm_linen', label: 'Warm Linen', hex: '#DDD4C6' },
-  { id: 'cognac_leather', label: 'Cognac Leather', hex: '#9B5B34' },
-  { id: 'charcoal_boucle', label: 'Charcoal Bouclé', hex: '#3B4048' },
-  { id: 'sage_velvet', label: 'Sage Velvet', hex: '#6E8272' },
-  { id: 'natural_oak', label: 'Natural Oak', hex: '#C29B6C' },
-  { id: 'walnut_espresso', label: 'Walnut Espresso', hex: '#4A3122' },
-] as const;
+const DOOR_FILTER_PILLS: ReadonlyArray<{ id: 'all' | DoorSubCategory; label: string }> = [
+  { id: 'all', label: 'All (24)' },
+  { id: 'hinged', label: 'Hinged' },
+  { id: 'double', label: 'Double' },
+  { id: 'sliding', label: 'Sliding' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'folding', label: 'Folding' },
+];
 
 export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = ({
   isOpen,
@@ -114,132 +94,226 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
   onUpdateWindow,
   onUpdateRoom,
   onUpdateFurniture,
+  onDuplicateElement,
   onBulkApplyDoors,
   onBulkApplyWindows,
   onBulkApplyRoomType,
   onDeleteElement,
   onSelectElement,
 }) => {
+  const [doorSubFilter, setDoorSubFilter] = useState<'all' | DoorSubCategory>('all');
+  const [furnCatTab, setFurnCatTab] = useState<FurnitureCategoryId>('sofa');
+
+  const activeFloor = useMemo(
+    () => building?.floors.find((f) => f.id === activeFloorId) ?? building?.floors[0],
+    [building?.floors, activeFloorId],
+  );
+
+  const selectedType = selectedNode?.type || '';
+  const selectedId = selectedNode?.id || '';
+  const meta = selectedNode?.data?.metadata;
+  const rawNodeType = String(selectedNode?.type || '').toLowerCase();
+  const canonicalId =
+    rawNodeType === 'item' || rawNodeType === 'furniture'
+      ? (meta?.canonicalItemId ?? meta?.canonicalId ?? selectedId.replace(/^item_/, ''))
+      : rawNodeType === 'door'
+        ? (meta?.canonicalDoorId ?? meta?.canonicalId ?? selectedId.replace(/^door_/, ''))
+        : rawNodeType === 'window'
+          ? (meta?.canonicalWindowId ?? meta?.canonicalId ?? selectedId.replace(/^window_/, ''))
+          : (meta?.canonicalRoomId ?? meta?.canonicalId ?? selectedId.replace(/^(door|window|zone|item|wall)_/, ''));
+
+  const kind: 'door' | 'window' | 'room' | 'furniture' | 'empty' = useMemo(() => {
+    if (!selectedNode) return 'empty';
+    if (selectedType === 'door' || selectedId.startsWith('door_')) return 'door';
+    if (selectedType === 'window' || selectedId.startsWith('window_')) return 'window';
+    if (selectedType === 'zone' || selectedType === 'room' || selectedId.startsWith('zone_')) return 'room';
+    if (selectedType === 'item' || selectedId.startsWith('item_')) return 'furniture';
+    return 'empty';
+  }, [selectedNode, selectedType, selectedId]);
+
+  const liveRoom = useMemo(() => {
+    if (kind !== 'room' || !activeFloor) return undefined;
+    return activeFloor.rooms.find(
+      (r) => r.id === canonicalId || `zone_${r.id.replace(/[^a-zA-Z0-9_-]/g, '_')}` === selectedId,
+    );
+  }, [kind, activeFloor, canonicalId, selectedId]);
+
+  const liveDoor = useMemo(() => {
+    if (kind !== 'door' || !activeFloor) return undefined;
+    return activeFloor.doors.find(
+      (d) => d.id === canonicalId || `door_${d.id.replace(/[^a-zA-Z0-9_-]/g, '_')}` === selectedId,
+    );
+  }, [kind, activeFloor, canonicalId, selectedId]);
+
+  const liveWindow = useMemo(() => {
+    if (kind !== 'window' || !activeFloor) return undefined;
+    return activeFloor.windows.find(
+      (w) => w.id === canonicalId || `window_${w.id.replace(/[^a-zA-Z0-9_-]/g, '_')}` === selectedId,
+    );
+  }, [kind, activeFloor, canonicalId, selectedId]);
+
+  const liveItem = useMemo(() => {
+    if (kind !== 'furniture' || !activeFloor?.furniture) return undefined;
+    return activeFloor.furniture.find(
+      (f) => f.id === canonicalId || `item_${f.id.replace(/[^a-zA-Z0-9_-]/g, '_')}` === selectedId,
+    );
+  }, [kind, activeFloor, canonicalId, selectedId]);
+
+  useEffect(() => {
+    if (kind === 'furniture') {
+      const hint = String(
+        liveItem?.styleId ||
+          liveItem?.kind ||
+          selectedNode?.data?.metadata?.styleId ||
+          selectedNode?.data?.metadata?.kind ||
+          selectedNode?.data?.name ||
+          '',
+      );
+      setFurnCatTab(inferFurnitureCategory(hint));
+    }
+  }, [kind, liveItem?.styleId, liveItem?.kind, selectedNode?.id]);
+
   if (!isOpen) return null;
 
-  const activeFloor = building?.floors.find((f) => f.id === activeFloorId) ?? building?.floors[0];
-  const allRooms = building?.floors.flatMap((f) => f.rooms) ?? [];
-  const allDoors = building?.floors.flatMap((f) => f.doors) ?? [];
-  const allWindows = building?.floors.flatMap((f) => f.windows) ?? [];
-  const allFurniture = building?.floors.flatMap((f) => f.furniture ?? []) ?? [];
+  const filteredDoorStyles =
+    doorSubFilter === 'all'
+      ? DOOR_STYLE_CATALOG
+      : DOOR_STYLE_CATALOG.filter((s) => s.subCategory === doorSubFilter);
 
-  const rawId = selectedNode?.id
-    ? selectedNode.id.replace(/^(door_|window_|wall_|item_|column_|stair_|zone_|slab_)/, '')
-    : '';
-  const metaCanonicalId =
-    selectedNode?.data?.metadata?.canonicalRoomId ||
-    selectedNode?.data?.metadata?.canonicalId ||
-    selectedNode?.data?.metadata?.canonicalItemId;
+  const visibleFurnStyles = FURNITURE_STYLE_CATALOG.filter((s) => s.category === furnCatTab);
 
-  const matchedRoom =
-    selectedNode?.type === 'zone' || selectedNode?.type === 'room'
-      ? allRooms.find((r) => r.id === metaCanonicalId || r.id === rawId || r.id === selectedNode?.id)
-      : undefined;
-  const matchedDoor =
-    selectedNode?.type === 'door' || !matchedRoom
-      ? allDoors.find((d) => d.id === metaCanonicalId || d.id === rawId || d.id === selectedNode?.id)
-      : undefined;
-  const matchedWindow =
-    selectedNode?.type === 'window' || (!matchedRoom && !matchedDoor)
-      ? allWindows.find((w) => w.id === metaCanonicalId || w.id === rawId || w.id === selectedNode?.id)
-      : undefined;
-  const matchedFurniture =
-    selectedNode?.type === 'item' || (!matchedRoom && !matchedDoor && !matchedWindow)
-      ? allFurniture.find((f) => f.id === metaCanonicalId || f.id === rawId || f.id === selectedNode?.id)
-      : undefined;
-
-  const kind: 'room' | 'door' | 'window' | 'item' | 'picker' = matchedRoom
-    ? 'room'
-    : matchedDoor
-      ? 'door'
-      : matchedWindow
-        ? 'window'
-        : matchedFurniture
-          ? 'item'
-          : 'picker';
+  const activeLabel =
+    kind === 'room'
+      ? liveRoom?.name || selectedNode?.data?.name || 'Room Surface'
+      : kind === 'door'
+        ? `Door · ${liveDoor?.category?.replace(/_/g, ' ') || selectedNode?.data?.name || canonicalId}`
+        : kind === 'window'
+          ? `Window · ${liveWindow?.category?.replace(/_/g, ' ') || canonicalId}`
+          : kind === 'furniture'
+            ? liveItem?.label || selectedNode?.data?.name || 'Furniture Element'
+            : 'Click any 3D element to customize';
 
   return (
     <aside
       data-testid="3d-customizer-panel"
-      className="fixed top-[106px] right-4 bottom-24 w-[320px] rounded-2xl border border-white/15 bg-[#1B1F24]/95 text-[#F8FAFC] shadow-2xl backdrop-blur-xl z-40 flex flex-col overflow-hidden"
+      className="fixed top-[98px] right-3 bottom-20 w-[332px] z-40 rounded-2xl bg-[#161A20]/95 border border-white/15 text-slate-100 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-black/25">
+      <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-white/5">
         <div className="flex items-center gap-2 min-w-0">
-          {kind === 'room' && <Layers className="w-4 h-4 text-amber-400 shrink-0" />}
-          {kind === 'door' && <DoorOpen className="w-4 h-4 text-amber-400 shrink-0" />}
-          {kind === 'window' && <SquareDashedBottom className="w-4 h-4 text-sky-400 shrink-0" />}
-          {kind === 'item' && <Sofa className="w-4 h-4 text-emerald-400 shrink-0" />}
-          {kind === 'picker' && <Paintbrush className="w-4 h-4 text-amber-400 shrink-0" />}
+          <span className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+            {kind === 'door' ? (
+              <DoorOpen className="w-4 h-4" />
+            ) : kind === 'window' ? (
+              <SquareDashedBottom className="w-4 h-4" />
+            ) : kind === 'furniture' ? (
+              <Sofa className="w-4 h-4" />
+            ) : (
+              <Paintbrush className="w-4 h-4" />
+            )}
+          </span>
           <div className="min-w-0">
-            <div className="text-xs font-semibold tracking-wide uppercase text-slate-200 truncate">
+            <div className="flex items-center gap-1.5">
+              <h3 data-testid="customizer-active-label" className="text-xs font-bold truncate text-white">
+                {activeLabel}
+              </h3>
+              <span
+                data-testid="customizer-active-kind"
+                className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[9px] font-bold uppercase text-amber-300 shrink-0"
+              >
+                {kind}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 uppercase tracking-wider">
               {kind === 'room'
-                ? matchedRoom!.name
+                ? 'Floors & Wall Finishes'
                 : kind === 'door'
-                  ? `Door · ${matchedDoor!.id}`
+                  ? '24 Door Styles · 10 Finishes · Hardware'
                   : kind === 'window'
-                    ? `Window · ${matchedWindow!.id}`
-                    : kind === 'item'
-                      ? matchedFurniture!.label || matchedFurniture!.kind || 'Furniture'
-                      : 'Interior Customizer'}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {kind === 'room'
-                ? `${String(matchedRoom!.type).replace(/_/g, ' ')} · ${(matchedRoom!.area / 1e6).toFixed(1)} m²`
-                : kind === 'picker'
-                  ? 'Click any room, door, window or furniture in 3D'
-                  : 'Instant live PBR material & geometry preview'}
-            </div>
+                    ? '12 Window Styles · Frames · Glass'
+                    : kind === 'furniture'
+                      ? '80 Parametric Styles · 12 Swatches'
+                      : 'Interactive 3D Inspector'}
+            </p>
           </div>
         </div>
         <button
           type="button"
-          data-testid="3d-customizer-close-btn"
+          data-testid="3d-customizer-close"
           onClick={onClose}
-          className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-          title="Close Customizer"
+          className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
-        {/* ROOM FLOOR & WALLS CUSTOMIZER */}
-        {kind === 'room' && matchedRoom && (
-          <div className="space-y-4">
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Floor Material
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        {/* EMPTY PICKING GUIDE + QUICK FLOOR SELECTOR */}
+        {kind === 'empty' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300 leading-relaxed">
+              Click any <span className="text-amber-300 font-semibold">Sofa</span>,{' '}
+              <span className="text-amber-300 font-semibold">Door</span>,{' '}
+              <span className="text-amber-300 font-semibold">Window</span>, or{' '}
+              <span className="text-amber-300 font-semibold">Room floor</span> in the 3D canvas to swap styles, colors, and finishes live.
+            </div>
+            {activeFloor && activeFloor.rooms.length > 0 && (
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-sky-400" /> Quick Room Select
+                </div>
+                <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                  {activeFloor.rooms.slice(0, 12).map((room) => (
+                    <button
+                      key={room.id}
+                      type="button"
+                      onClick={() =>
+                        onSelectElement(`zone_${room.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`, 'zone', {
+                          id: `zone_${room.id}`,
+                          type: 'zone',
+                          name: room.name,
+                          metadata: { canonicalRoomId: room.id, type: room.type, floorMaterial: room.floorMaterial },
+                        })
+                      }
+                      className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs flex items-center justify-between transition cursor-pointer"
+                    >
+                      <span className="truncate font-medium">{room.name}</span>
+                      <span className="text-[10px] text-slate-400 capitalize">{String(room.type)}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* ROOM CUSTOMIZER */}
+        {kind === 'room' && (
+          <>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Floor Material</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {FLOOR_SWATCHES.map((sw) => {
-                  const active = matchedRoom.floorMaterial === sw.id;
+                  const current = liveRoom?.floorMaterial ?? selectedNode?.data?.metadata?.floorMaterial;
+                  const active = current === sw.id;
                   return (
                     <button
                       key={sw.id}
                       type="button"
-                      data-testid={`floor-swatch-${sw.id}`}
-                      onClick={() => onUpdateRoom(matchedRoom.id, { floorMaterial: sw.id })}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
+                      data-testid={`room-floor-${sw.id}`}
+                      onClick={() => onUpdateRoom(canonicalId, { floorMaterial: sw.id })}
+                      className={`flex items-center gap-2 p-2 rounded-xl border text-left transition cursor-pointer ${
                         active
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
                       }`}
                     >
                       <span
-                        className="w-4 h-4 rounded-sm border border-white/25 shrink-0"
-                        style={{
-                          background: `linear-gradient(135deg, ${sw.hex} 0%, ${sw.accent} 100%)`,
-                        }}
+                        className="w-5 h-5 rounded-full border border-white/30 shrink-0 shadow-inner"
+                        style={{ background: `linear-gradient(135deg, ${sw.hex} 0%, ${sw.accent} 100%)` }}
                       />
-                      <span className="truncate text-[11px] font-medium">{sw.label}</span>
-                      {active && <Check className="w-3 h-3 text-amber-400 ml-auto shrink-0" />}
+                      <span className="text-[11px] font-medium leading-tight truncate">{sw.label}</span>
                     </button>
                   );
                 })}
@@ -247,29 +321,28 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Wall Finish
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Wall Finish</div>
+              <div className="grid grid-cols-3 gap-2">
                 {WALL_SWATCHES.map((sw) => {
-                  const active = matchedRoom.wallMaterial === sw.id;
+                  const current = liveRoom?.wallMaterial ?? selectedNode?.data?.metadata?.wallMaterial;
+                  const active = current === sw.id;
                   return (
                     <button
                       key={sw.id}
                       type="button"
-                      data-testid={`wall-swatch-${sw.id}`}
-                      onClick={() => onUpdateRoom(matchedRoom.id, { wallMaterial: sw.id })}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
+                      data-testid={`room-wall-${sw.id}`}
+                      onClick={() => onUpdateRoom(canonicalId, { wallMaterial: sw.id })}
+                      className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition cursor-pointer ${
                         active
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-300'
                       }`}
                     >
                       <span
-                        className="w-4 h-4 rounded-full border border-white/25 shrink-0"
+                        className="w-6 h-6 rounded-full border border-white/30 shadow"
                         style={{ backgroundColor: sw.hex }}
                       />
-                      <span className="truncate text-[11px] font-medium">{sw.label}</span>
+                      <span className="text-[10px] text-center leading-tight">{sw.label}</span>
                     </button>
                   );
                 })}
@@ -278,50 +351,77 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
 
             <button
               type="button"
-              data-testid="bulk-apply-room-type-btn"
+              data-testid="room-apply-all-btn"
               onClick={() =>
-                onBulkApplyRoomType(String(matchedRoom.type), {
-                  ...(matchedRoom.floorMaterial ? { floorMaterial: matchedRoom.floorMaterial } : {}),
-                  ...(matchedRoom.wallMaterial ? { wallMaterial: matchedRoom.wallMaterial } : {}),
+                onBulkApplyRoomType(String(liveRoom?.type || selectedNode?.data?.metadata?.type || 'living'), {
+                  ...(liveRoom?.floorMaterial ? { floorMaterial: liveRoom.floorMaterial } : {}),
+                  ...(liveRoom?.wallMaterial ? { wallMaterial: liveRoom.wallMaterial } : {}),
                 })
               }
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-amber-200 transition cursor-pointer"
+              className="w-full py-2 px-3 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
               <CopyCheck className="w-3.5 h-3.5" />
-              <span>Apply to All {String(matchedRoom.type).replace(/_/g, ' ')}s</span>
+              <span>Apply to All {String(liveRoom?.type || 'Matching').replace(/_/g, ' ')} Rooms</span>
             </button>
-          </div>
+          </>
         )}
 
-        {/* DOOR CUSTOMIZER */}
-        {kind === 'door' && matchedDoor && (
-          <div className="space-y-4">
+        {/* DOOR CUSTOMIZER — 24 STYLES + 10 FINISHES + 4 HARDWARE + SWING/OPEN/WIDTH */}
+        {kind === 'door' && (
+          <>
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Door Style
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Door Styles ({DOOR_STYLE_CATALOG.length})
+                </span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {DOOR_STYLES.map((st) => {
-                  const active = matchedDoor.style === st.id;
+              <div className="flex flex-wrap gap-1 mb-2">
+                {DOOR_FILTER_PILLS.map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    data-testid={`door-filter-${pill.id}`}
+                    onClick={() => setDoorSubFilter(pill.id)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                      doorSubFilter === pill.id
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {filteredDoorStyles.map((st) => {
+                  const cur = liveDoor?.style ?? selectedNode?.data?.metadata?.doorStyle;
+                  const active = cur === st.id;
+                  const nextCanonicalType =
+                    st.defaultPascalType === 'sliding' || st.defaultPascalType === 'pocket'
+                      ? DoorType.Sliding
+                      : st.defaultPascalType === 'double' || st.defaultPascalType === 'french'
+                        ? DoorType.Double
+                        : DoorType.Single;
                   return (
                     <button
                       key={st.id}
                       type="button"
-                      data-testid={`door-style-chip-${st.id}`}
+                      data-testid={`door-style-${st.id}`}
                       onClick={() =>
-                        onUpdateDoor(matchedDoor.id, {
+                        onUpdateDoor(canonicalId, {
                           style: st.id,
-                          type: st.type,
-                          leafCount: st.type === DoorType.Single ? 1 : 2,
+                          type: nextCanonicalType,
+                          leafCount: st.leafCount,
                         })
                       }
-                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 transition cursor-pointer ${
                         active
-                          ? 'border-amber-400 bg-amber-500/20 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
+                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
                       }`}
                     >
-                      {st.label}
+                      <span className="truncate">{st.label}</span>
+                      {active && <Check className="w-3 h-3 text-amber-400 shrink-0" />}
                     </button>
                   );
                 })}
@@ -329,29 +429,31 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Door Leaf Finish
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Door Finish ({DOOR_FINISH_CATALOG.length})
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {DOOR_FINISHES.map((df) => {
-                  const active = (matchedDoor.doorFinish || 'teak') === df.id;
+              <div className="grid grid-cols-5 gap-2">
+                {DOOR_FINISH_CATALOG.map((fin) => {
+                  const cur = liveDoor?.doorFinish ?? selectedNode?.data?.metadata?.doorFinish;
+                  const active = cur === fin.id;
                   return (
                     <button
-                      key={df.id}
+                      key={fin.id}
                       type="button"
-                      data-testid={`door-finish-${df.id}`}
-                      onClick={() => onUpdateDoor(matchedDoor.id, { doorFinish: df.id })}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
-                        active
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'
-                      }`}
+                      data-testid={`door-finish-${fin.id}`}
+                      onClick={() => onUpdateDoor(canonicalId, { doorFinish: fin.id, colorHex: fin.hex })}
+                      className="flex flex-col items-center gap-1 cursor-pointer group"
+                      title={fin.label}
                     >
                       <span
-                        className="w-4 h-4 rounded-sm border border-white/25 shrink-0"
-                        style={{ backgroundColor: df.hex }}
+                        className={`w-7 h-7 rounded-full border-2 transition ${
+                          active ? 'border-amber-400 scale-110' : 'border-white/25 group-hover:border-white/60'
+                        }`}
+                        style={{ backgroundColor: fin.hex }}
                       />
-                      <span className="truncate text-[11px] font-medium">{df.label}</span>
+                      <span className="text-[9px] text-slate-300 text-center leading-tight line-clamp-1">
+                        {fin.label.split(' ').slice(-1)[0]}
+                      </span>
                     </button>
                   );
                 })}
@@ -359,122 +461,157 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Hardware Handle
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {DOOR_HARDWARE.map((hw) => {
-                  const active = (matchedDoor.doorHardware || 'brushed_brass') === hw.id;
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Handle Metal (4)</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {DOOR_HARDWARE_CATALOG.map((hw) => {
+                  const cur = liveDoor?.doorHardware ?? selectedNode?.data?.metadata?.doorHardware;
+                  const active = cur === hw.id;
                   return (
                     <button
                       key={hw.id}
                       type="button"
                       data-testid={`door-hardware-${hw.id}`}
-                      onClick={() => onUpdateDoor(matchedDoor.id, { doorHardware: hw.id })}
-                      className={`flex flex-col items-center gap-1 px-2 py-2 rounded-lg border text-center transition cursor-pointer ${
-                        active
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300'
+                      onClick={() => onUpdateDoor(canonicalId, { doorHardware: hw.id })}
+                      className={`p-1.5 rounded-lg border text-[10px] flex items-center gap-1.5 cursor-pointer ${
+                        active ? 'bg-amber-500/20 border-amber-400 text-amber-200' : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
-                      <span
-                        className="w-4 h-4 rounded-full border border-white/30"
-                        style={{ backgroundColor: hw.hex }}
-                      />
-                      <span className="text-[10px] leading-tight">{hw.label}</span>
+                      <span className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0" style={{ backgroundColor: hw.hex }} />
+                      <span className="truncate">{hw.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
+            {/* Interactive Controls */}
             <div className="space-y-2 pt-1 border-t border-white/10">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-slate-400">Width</span>
-                <span className="font-mono text-white">{matchedDoor.width} mm</span>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-testid="door-flip-swing-btn"
+                  onClick={() => {
+                    const nextFlip = !(liveDoor?.flipSwing ?? Boolean(selectedNode?.data?.metadata?.flipSwing));
+                    const nextDir =
+                      (liveDoor?.swingDirection ?? SwingDirection.Inward) === SwingDirection.Inward
+                        ? SwingDirection.Outward
+                        : SwingDirection.Inward;
+                    onUpdateDoor(canonicalId, { flipSwing: nextFlip, swingDirection: nextDir });
+                  }}
+                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FlipHorizontal2 className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Flip Swing</span>
+                </button>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  {liveDoor?.width ?? Math.round((selectedNode?.data?.width ?? 0.9) * 1000)} mm
+                </span>
               </div>
-              <input
-                type="range"
-                min={750}
-                max={2400}
-                step={50}
-                value={matchedDoor.width}
-                onChange={(e) => onUpdateDoor(matchedDoor.id, { width: Number(e.target.value) })}
-                className="w-full accent-amber-400 cursor-pointer"
-              />
-              <div className="flex gap-1.5 pt-1">
-                {(['inward', 'outward'] as const).map((dir) => {
-                  const active =
-                    (matchedDoor.swingDirection === SwingDirection.Outward ? 'outward' : 'inward') === dir;
-                  return (
-                    <button
-                      key={dir}
-                      type="button"
-                      onClick={() =>
-                        onUpdateDoor(matchedDoor.id, {
-                          swingDirection: dir === 'outward' ? SwingDirection.Outward : SwingDirection.Inward,
-                        })
-                      }
-                      className={`flex-1 py-1.5 rounded-lg border text-[11px] font-medium capitalize cursor-pointer ${
-                        active
-                          ? 'border-amber-400 bg-amber-500/20 text-white'
-                          : 'border-white/10 bg-white/5 text-slate-300'
-                      }`}
-                    >
-                      Swing {dir}
-                    </button>
-                  );
-                })}
+
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Open Preview Angle</span>
+                  <span className="font-mono text-amber-300">
+                    {liveDoor?.openAngleDeg ?? Number(selectedNode?.data?.metadata?.openAngleDeg ?? 0)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={90}
+                  step={5}
+                  value={liveDoor?.openAngleDeg ?? Number(selectedNode?.data?.metadata?.openAngleDeg ?? 0)}
+                  onChange={(e) => onUpdateDoor(canonicalId, { openAngleDeg: Number(e.target.value) })}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Door Width (750–2400mm)</span>
+                  <span className="font-mono text-sky-300">
+                    {liveDoor?.width ?? Math.round((selectedNode?.data?.width ?? 0.95) * 1000)} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={750}
+                  max={2400}
+                  step={50}
+                  value={liveDoor?.width ?? Math.round((selectedNode?.data?.width ?? 0.95) * 1000)}
+                  onChange={(e) => onUpdateDoor(canonicalId, { width: Number(e.target.value) })}
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
               </div>
             </div>
 
-            <button
-              type="button"
-              data-testid="bulk-apply-doors-btn"
-              onClick={() =>
-                onBulkApplyDoors({
-                  style: matchedDoor.style,
-                  doorFinish: matchedDoor.doorFinish,
-                  doorHardware: matchedDoor.doorHardware,
-                })
-              }
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-amber-200 transition cursor-pointer"
-            >
-              <CopyCheck className="w-3.5 h-3.5" />
-              <span>Apply Style to All Doors</span>
-            </button>
-          </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                data-testid="door-apply-all-btn"
+                onClick={() =>
+                  onBulkApplyDoors({
+                    ...(liveDoor?.style ? { style: liveDoor.style } : {}),
+                    ...(liveDoor?.doorFinish ? { doorFinish: liveDoor.doorFinish } : {}),
+                    ...(liveDoor?.doorHardware ? { doorHardware: liveDoor.doorHardware } : {}),
+                  })
+                }
+                className="flex-1 py-2 px-3 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <CopyCheck className="w-3.5 h-3.5" />
+                <span>Apply to All Doors</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteElement(canonicalId, 'door')}
+                className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 border border-rose-500/30 cursor-pointer"
+                title="Delete Door"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </>
         )}
 
-        {/* WINDOW CUSTOMIZER */}
-        {kind === 'window' && matchedWindow && (
-          <div className="space-y-4">
+        {/* WINDOW CUSTOMIZER — 12 STYLES + 6 FRAMES + 4 GLASS TINTS */}
+        {kind === 'window' && (
+          <>
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Window Style
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Window Styles ({WINDOW_STYLE_CATALOG.length})
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {WINDOW_STYLES.map((ws) => {
-                  const active = matchedWindow.style === ws.id;
+              <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {WINDOW_STYLE_CATALOG.map((st) => {
+                  const cur = liveWindow?.style ?? selectedNode?.data?.metadata?.windowStyle;
+                  const active = cur === st.id;
+                  const nextType =
+                    st.defaultPascalType === 'sliding'
+                      ? WindowType.Sliding
+                      : st.defaultPascalType === 'louvered'
+                        ? WindowType.Ventilator
+                        : st.defaultPascalType === 'fixed'
+                          ? WindowType.Fixed
+                          : WindowType.Casement;
                   return (
                     <button
-                      key={ws.id}
+                      key={st.id}
                       type="button"
-                      data-testid={`window-style-chip-${ws.id}`}
+                      data-testid={`window-style-${st.id}`}
                       onClick={() =>
-                        onUpdateWindow(matchedWindow.id, {
-                          style: ws.id,
-                          type: ws.type,
-                          windowMullions: ws.mullions,
+                        onUpdateWindow(canonicalId, {
+                          style: st.id,
+                          type: nextType,
+                          windowMullions: st.mullions,
                         })
                       }
-                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 cursor-pointer ${
                         active
-                          ? 'border-sky-400 bg-sky-500/20 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
+                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
                       }`}
                     >
-                      {ws.label}
+                      <span className="truncate">{st.label}</span>
+                      {active && <Check className="w-3 h-3 text-amber-400 shrink-0" />}
                     </button>
                   );
                 })}
@@ -482,266 +619,238 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Frame Finish
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {WINDOW_FRAMES.map((wf) => {
-                  const active = (matchedWindow.windowFrameFinish || 'anodized_black') === wf.id;
-                  return (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      data-testid={`window-frame-${wf.id}`}
-                      onClick={() => onUpdateWindow(matchedWindow.id, { windowFrameFinish: wf.id })}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
-                        active
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'
-                      }`}
-                    >
-                      <span
-                        className="w-4 h-4 rounded-sm border border-white/25 shrink-0"
-                        style={{ backgroundColor: wf.hex }}
-                      />
-                      <span className="truncate text-[11px] font-medium">{wf.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Glass Tint
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Frame Finish ({WINDOW_FRAME_CATALOG.length})
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {WINDOW_GLASS_TINTS.map((gt) => {
-                  const active = (matchedWindow.windowGlassTint || 'clear') === gt.id;
+                {WINDOW_FRAME_CATALOG.map((fr) => {
+                  const cur = liveWindow?.windowFrameFinish ?? selectedNode?.data?.metadata?.windowFrameFinish;
+                  const active = cur === fr.id;
                   return (
                     <button
-                      key={gt.id}
+                      key={fr.id}
                       type="button"
-                      data-testid={`window-glass-${gt.id}`}
-                      onClick={() => onUpdateWindow(matchedWindow.id, { windowGlassTint: gt.id })}
-                      className={`flex flex-col items-center gap-1 px-2 py-2 rounded-lg border text-center transition cursor-pointer ${
-                        active
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300'
+                      data-testid={`window-frame-${fr.id}`}
+                      onClick={() => onUpdateWindow(canonicalId, { windowFrameFinish: fr.id, colorHex: fr.hex })}
+                      className={`flex items-center gap-1.5 p-1.5 rounded-lg border text-[10px] cursor-pointer ${
+                        active ? 'bg-amber-500/20 border-amber-400 text-amber-200' : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
-                      <span
-                        className="w-4 h-4 rounded-sm border border-white/30"
-                        style={{ backgroundColor: gt.hex }}
-                      />
-                      <span className="text-[10px] leading-tight">{gt.label}</span>
+                      <span className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0" style={{ backgroundColor: fr.hex }} />
+                      <span className="truncate">{fr.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="space-y-2 pt-1 border-t border-white/10">
-              <label className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer">
-                <span>Glazing Mullions</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(matchedWindow.windowMullions)}
-                  onChange={(e) => onUpdateWindow(matchedWindow.id, { windowMullions: e.target.checked })}
-                  className="accent-sky-400"
-                />
-              </label>
-              <div className="flex justify-between text-[11px]">
-                <span className="text-slate-400">Width</span>
-                <span className="font-mono text-white">{matchedWindow.width} mm</span>
-              </div>
-              <input
-                type="range"
-                min={600}
-                max={3200}
-                step={50}
-                value={matchedWindow.width}
-                onChange={(e) => onUpdateWindow(matchedWindow.id, { width: Number(e.target.value) })}
-                className="w-full accent-sky-400 cursor-pointer"
-              />
-              <div className="flex justify-between text-[11px]">
-                <span className="text-slate-400">Sill Height</span>
-                <span className="font-mono text-white">{matchedWindow.sillHeight} mm</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1500}
-                step={50}
-                value={matchedWindow.sillHeight}
-                onChange={(e) => onUpdateWindow(matchedWindow.id, { sillHeight: Number(e.target.value) })}
-                className="w-full accent-sky-400 cursor-pointer"
-              />
-            </div>
-
-            <button
-              type="button"
-              data-testid="bulk-apply-windows-btn"
-              onClick={() =>
-                onBulkApplyWindows({
-                  style: matchedWindow.style,
-                  windowFrameFinish: matchedWindow.windowFrameFinish,
-                  windowGlassTint: matchedWindow.windowGlassTint,
-                  windowMullions: matchedWindow.windowMullions,
-                })
-              }
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-sky-200 transition cursor-pointer"
-            >
-              <CopyCheck className="w-3.5 h-3.5" />
-              <span>Apply Style to All Windows</span>
-            </button>
-          </div>
-        )}
-
-        {/* FURNITURE CUSTOMIZER */}
-        {kind === 'item' && matchedFurniture && (
-          <div className="space-y-4">
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Upholstery & Timber Finish
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Glass Tint ({WINDOW_GLASS_CATALOG.length})
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                {FURNITURE_FINISHES.map((ff) => {
-                  const active = (matchedFurniture.furnitureFinish || 'warm_linen') === ff.id;
+                {WINDOW_GLASS_CATALOG.map((gl) => {
+                  const cur = liveWindow?.windowGlassTint ?? selectedNode?.data?.metadata?.windowGlassTint;
+                  const active = cur === gl.id;
                   return (
                     <button
-                      key={ff.id}
+                      key={gl.id}
                       type="button"
-                      data-testid={`furniture-finish-${ff.id}`}
-                      onClick={() => onUpdateFurniture(matchedFurniture.id, { furnitureFinish: ff.id })}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
-                        active
-                          ? 'border-emerald-400 bg-emerald-500/15 text-white'
-                          : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'
+                      data-testid={`window-glass-${gl.id}`}
+                      onClick={() => onUpdateWindow(canonicalId, { windowGlassTint: gl.id })}
+                      className={`flex items-center gap-1.5 p-1.5 rounded-lg border text-[10px] cursor-pointer ${
+                        active ? 'bg-amber-500/20 border-amber-400 text-amber-200' : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
-                      <span
-                        className="w-4 h-4 rounded-full border border-white/25 shrink-0"
-                        style={{ backgroundColor: ff.hex }}
-                      />
-                      <span className="truncate text-[11px] font-medium">{ff.label}</span>
+                      <span className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0" style={{ backgroundColor: gl.hex }} />
+                      <span className="truncate">{gl.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="space-y-2 pt-1 border-t border-white/10">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-slate-400">Rotation</span>
-                <span className="font-mono text-white">{matchedFurniture.rotationDeg}°</span>
+            <div>
+              <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Sill Height (100–1200mm)</span>
+                <span className="font-mono text-sky-300">
+                  {liveWindow?.sillHeight ?? Math.round((selectedNode?.data?.sillHeight ?? 0.9) * 1000)} mm
+                </span>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[0, 90, 180, 270].map((deg) => (
-                  <button
-                    key={deg}
-                    type="button"
-                    onClick={() => onUpdateFurniture(matchedFurniture.id, { rotationDeg: deg })}
-                    className={`py-1.5 rounded-lg border text-[11px] font-mono cursor-pointer ${
-                      matchedFurniture.rotationDeg === deg
-                        ? 'border-emerald-400 bg-emerald-500/20 text-white'
-                        : 'border-white/10 bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    {deg}°
-                  </button>
-                ))}
-              </div>
+              <input
+                type="range"
+                min={100}
+                max={1200}
+                step={50}
+                value={liveWindow?.sillHeight ?? Math.round((selectedNode?.data?.sillHeight ?? 0.9) * 1000)}
+                onChange={(e) => onUpdateWindow(canonicalId, { sillHeight: Number(e.target.value) })}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
             </div>
 
-            <button
-              type="button"
-              onClick={() => onDeleteElement(matchedFurniture.id, 'item')}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-semibold text-rose-200 transition cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Remove Item</span>
-            </button>
-          </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                data-testid="window-apply-all-btn"
+                onClick={() =>
+                  onBulkApplyWindows({
+                    ...(liveWindow?.style ? { style: liveWindow.style } : {}),
+                    ...(liveWindow?.windowFrameFinish ? { windowFrameFinish: liveWindow.windowFrameFinish } : {}),
+                    ...(liveWindow?.windowGlassTint ? { windowGlassTint: liveWindow.windowGlassTint } : {}),
+                  })
+                }
+                className="flex-1 py-2 px-3 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <CopyCheck className="w-3.5 h-3.5" />
+                <span>Apply to All Windows</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteElement(canonicalId, 'window')}
+                className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 border border-rose-500/30 cursor-pointer"
+                title="Delete Window"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </>
         )}
 
-        {/* QUICK ELEMENT PICKER WHEN OPENED VIA DOCK BUTTON */}
-        {kind === 'picker' && activeFloor && (
-          <div className="space-y-4">
+        {/* FURNITURE CUSTOMIZER — 8 CATEGORIES × 10 STYLES (80 MODELS) + 12 SWATCHES */}
+        {kind === 'furniture' && (
+          <>
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Rooms on {activeFloor.name}
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                Category ({FURNITURE_CATEGORY_META.length}) · {visibleFurnStyles.length} Styles
               </div>
-              <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
-                {activeFloor.rooms.map((rm) => (
+              <div className="flex flex-wrap gap-1 mb-2">
+                {FURNITURE_CATEGORY_META.map((cat) => (
                   <button
-                    key={rm.id}
+                    key={cat.id}
                     type="button"
-                    data-testid={`quick-pick-room-${rm.id}`}
-                    onClick={() =>
-                      onSelectElement(`zone_${rm.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`, 'zone', {
-                        metadata: { canonicalRoomId: rm.id, type: rm.type },
-                      })
-                    }
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-left text-[11px] transition cursor-pointer"
+                    data-testid={`furn-cat-${cat.id}`}
+                    onClick={() => setFurnCatTab(cat.id)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                      furnCatTab === cat.id
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                    }`}
                   >
-                    <span className="font-medium text-slate-100 truncate">{rm.name}</span>
-                    <span className="text-[10px] text-amber-300 shrink-0">Customize</span>
+                    {cat.label}
                   </button>
                 ))}
               </div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {visibleFurnStyles.map((st) => {
+                  const defaultForItem = getDefaultFurnitureStyleForKind(
+                    String(liveItem?.kind || selectedNode?.data?.metadata?.kind || ''),
+                  ).id;
+                  const cur = liveItem?.styleId ?? selectedNode?.data?.metadata?.styleId ?? defaultForItem;
+                  const active = cur === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      data-testid={`furniture-style-${st.id}`}
+                      onClick={() =>
+                        onUpdateFurniture(canonicalId, {
+                          styleId: st.id,
+                          label: st.label,
+                        })
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 cursor-pointer ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
+                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate">{st.label}</span>
+                      {active && <Check className="w-3 h-3 text-amber-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {activeFloor.doors.length > 0 && (
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                  Doors ({activeFloor.doors.length})
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto pr-1">
-                  {activeFloor.doors.slice(0, 12).map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      data-testid={`quick-pick-door-${d.id}`}
-                      onClick={() =>
-                        onSelectElement(`door_${d.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`, 'door', {
-                          metadata: { canonicalId: d.id },
-                        })
-                      }
-                      className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-left text-[11px] text-slate-200 truncate cursor-pointer"
-                    >
-                      Door {d.id}
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Upholstery & Finish ({FURNITURE_SWATCH_CATALOG.length})
               </div>
-            )}
+              <div className="grid grid-cols-4 gap-2">
+                {FURNITURE_SWATCH_CATALOG.map((fin) => {
+                  const cur = liveItem?.furnitureFinish ?? selectedNode?.data?.metadata?.furnitureFinish;
+                  const active = cur === fin.id;
+                  return (
+                    <button
+                      key={fin.id}
+                      type="button"
+                      data-testid={`furniture-swatch-${fin.id}`}
+                      onClick={() => onUpdateFurniture(canonicalId, { furnitureFinish: fin.id, color: fin.hex })}
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border cursor-pointer ${
+                        active ? 'bg-amber-500/20 border-amber-400 text-amber-200' : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                      title={fin.label}
+                    >
+                      <span className="w-5 h-5 rounded-full border border-white/30" style={{ backgroundColor: fin.hex }} />
+                      <span className="text-[9px] text-center leading-tight line-clamp-1">{fin.label.split(' ')[0]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-            {activeFloor.windows.length > 0 && (
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                  Windows ({activeFloor.windows.length})
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto pr-1">
-                  {activeFloor.windows.slice(0, 12).map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      data-testid={`quick-pick-window-${w.id}`}
-                      onClick={() =>
-                        onSelectElement(`window_${w.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`, 'window', {
-                          metadata: { canonicalId: w.id },
-                        })
-                      }
-                      className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-left text-[11px] text-slate-200 truncate cursor-pointer"
-                    >
-                      Win {w.id}
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Scale</span>
+                <span className="font-mono text-sky-300">
+                  {(liveItem?.scaleFactor ?? Number(selectedNode?.data?.metadata?.scaleFactor ?? 1)).toFixed(2)}x
+                </span>
               </div>
-            )}
-          </div>
+              <input
+                type="range"
+                min={0.75}
+                max={1.35}
+                step={0.05}
+                value={liveItem?.scaleFactor ?? Number(selectedNode?.data?.metadata?.scaleFactor ?? 1)}
+                onChange={(e) => onUpdateFurniture(canonicalId, { scaleFactor: Number(e.target.value) })}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="furn-rotate-90-btn"
+                onClick={() =>
+                  onUpdateFurniture(canonicalId, {
+                    rotationDeg: ((liveItem?.rotationDeg ?? 0) + 90) % 360,
+                  })
+                }
+                className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5 text-sky-400" />
+                <span>90°</span>
+              </button>
+              <button
+                type="button"
+                data-testid="furn-duplicate-btn"
+                onClick={() => onDuplicateElement?.(canonicalId, 'item')}
+                className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Duplicate</span>
+              </button>
+              <button
+                type="button"
+                data-testid="furn-delete-btn"
+                onClick={() => onDeleteElement(canonicalId, 'item')}
+                className="py-1.5 px-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 border border-rose-500/30 text-rose-200 text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            </div>
+          </>
         )}
       </div>
     </aside>

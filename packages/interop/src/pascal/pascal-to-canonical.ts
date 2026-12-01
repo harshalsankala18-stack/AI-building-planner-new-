@@ -209,6 +209,19 @@ export function pascalToCanonicalPatch(
           style: dn.metadata?.doorStyle || dn.metadata?.style || existingDoor?.style,
           doorFinish: dn.metadata?.doorFinish ?? existingDoor?.doorFinish,
           doorHardware: dn.metadata?.doorHardware ?? existingDoor?.doorHardware,
+          ...(dn.metadata?.openAngleDeg !== undefined
+            ? { openAngleDeg: Number(dn.metadata.openAngleDeg) }
+            : existingDoor?.openAngleDeg !== undefined
+              ? { openAngleDeg: existingDoor.openAngleDeg }
+              : {}),
+          ...(dn.metadata?.flipSwing !== undefined
+            ? { flipSwing: Boolean(dn.metadata.flipSwing) }
+            : existingDoor?.flipSwing !== undefined
+              ? { flipSwing: existingDoor.flipSwing }
+              : {}),
+          ...(dn.metadata?.colorHex ?? existingDoor?.colorHex
+            ? { colorHex: dn.metadata?.colorHex ?? existingDoor?.colorHex }
+            : {}),
         });
       }
       floor.doors = Array.from(updatedDoorsMap.values());
@@ -282,6 +295,9 @@ export function pascalToCanonicalPatch(
           windowFrameFinish: wn.metadata?.windowFrameFinish ?? existingWindow?.windowFrameFinish,
           windowGlassTint: wn.metadata?.windowGlassTint ?? existingWindow?.windowGlassTint,
           windowMullions: wn.metadata?.windowMullions !== undefined ? Boolean(wn.metadata.windowMullions) : existingWindow?.windowMullions,
+          ...(wn.metadata?.colorHex ?? existingWindow?.colorHex
+            ? { colorHex: wn.metadata?.colorHex ?? existingWindow?.colorHex }
+            : {}),
         });
       }
       floor.windows = Array.from(updatedWindowsMap.values());
@@ -484,9 +500,20 @@ export function pascalToCanonicalPatch(
           rotationDeg,
           layer: 'A-FURN',
           locked: inItem.metadata?.locked ?? existingItem?.locked ?? false,
+          ...(inItem.metadata?.styleId ?? existingItem?.styleId
+            ? { styleId: inItem.metadata?.styleId ?? existingItem?.styleId }
+            : {}),
           ...(inItem.metadata?.furnitureFinish ?? existingItem?.furnitureFinish
             ? { furnitureFinish: inItem.metadata?.furnitureFinish ?? existingItem?.furnitureFinish }
             : {}),
+          ...(inItem.metadata?.color ?? existingItem?.color
+            ? { color: inItem.metadata?.color ?? existingItem?.color }
+            : {}),
+          ...(inItem.metadata?.scaleFactor !== undefined
+            ? { scaleFactor: Number(inItem.metadata.scaleFactor) }
+            : existingItem?.scaleFactor !== undefined
+              ? { scaleFactor: existingItem.scaleFactor }
+              : {}),
         });
       }
 

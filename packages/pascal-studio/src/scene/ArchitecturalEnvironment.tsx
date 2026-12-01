@@ -9,9 +9,6 @@ import { getLevelElevations, useScene } from '@pascal-app/core';
 import { SceneGroundReplacement, useViewer } from '@pascal-app/viewer';
 import {
   createProceduralStuccoBumpTexture,
-  createProceduralGrassTexture,
-  createProceduralPavingTexture,
-  createSkyDomeTextureForPreset,
   buildEquirectForPreset,
   type LightingPresetName,
 } from './procedural-textures';
@@ -28,7 +25,14 @@ import {
   INTERIOR_THEMES,
   type InteriorThemeId,
 } from '../materials/pbr-library';
-import { studioStageStore, useStudioStageStore } from './studio-stage-store';
+import {
+  buildDoorStyleGroup,
+  buildWindowStyleGroup,
+  buildFurnitureStyleGroup,
+  inferFurnitureCategory,
+  getDefaultFurnitureStyleForKind,
+} from '../catalog/procedural-catalog';
+import { studioStageStore, useStudioStageStore, type StageTPickKind } from './studio-stage-store';
 
 function emitStageSBridgeEvent(payload: Record<string, unknown>): void {
   window.dispatchEvent(new CustomEvent('stage-s-bridge-emit', { detail: payload }));
@@ -75,7 +79,7 @@ function pointInPoly2D(px: number, pz: number, poly: Array<[number, number]>): b
  * while resolving exact clicked/hovered rooms via 2D point-in-polygon hit coordinate lookup.
  */
 export const RoomFloorPlates: React.FC = () => {
-  const nodes = useScene((s) => s.nodes);
+  const nodes = useScene((s) => s.nodes) as Record<string, any>;
   const selectedLevelId = useViewer((v) => v.selection?.levelId);
   const levelMode = useViewer((v) => v.levelMode);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
@@ -151,7 +155,8 @@ export const RoomFloorPlates: React.FC = () => {
       );
       const g = new THREE.ShapeGeometry(plate.shape);
       g.rotateX(-Math.PI / 2);
-      g.translate(0, plate.levelElevation + 0.005, 0);
+      const yLift = liveZone.metadata?.floorMaterial ? 0.062 : 0.056;
+      g.translate(0, plate.levelElevation + yLift, 0);
       const list = byMatId.get(matId) ?? [];
       list.push(g);
       byMatId.set(matId, list);
@@ -534,6 +539,7 @@ const LIGHTING_CONFIGS: Record<
   LightingPresetName,
   {
     exposure: number;
+    bgColor: string;
     fogColor: string;
     envIntensity: number;
     sunPos: [number, number, number];
@@ -548,61 +554,65 @@ const LIGHTING_CONFIGS: Record<
 > = {
   morning: {
     exposure: 1.04,
-    fogColor: '#DCE5F2',
-    envIntensity: 0.9,
+    bgColor: '#F1F4F8',
+    fogColor: '#F1F4F8',
+    envIntensity: 0.92,
     sunPos: [48, 28, 22],
-    sunColor: '#FFF0DF',
+    sunColor: '#F4F7FC',
     sunIntensity: 1.35,
-    hemiSky: '#B8D4F5',
-    hemiGround: '#8B7D6B',
-    hemiIntensity: 0.55,
+    hemiSky: '#E6EFFA',
+    hemiGround: '#D9DDE3',
+    hemiIntensity: 0.65,
     interiorGlow: false,
     pascalTimeOfDay: 'dawn',
   },
   midday: {
     exposure: 1.02,
-    fogColor: '#C8E4FA',
-    envIntensity: 0.85,
+    bgColor: '#F4F5F7',
+    fogColor: '#F4F5F7',
+    envIntensity: 0.90,
     sunPos: [36, 48, 30],
-    sunColor: '#FFFDF7',
-    sunIntensity: 1.2,
-    hemiSky: '#DCEEFF',
-    hemiGround: '#8A8072',
-    hemiIntensity: 0.5,
+    sunColor: '#FFFFFF',
+    sunIntensity: 1.25,
+    hemiSky: '#F7F8FA',
+    hemiGround: '#DDE0E6',
+    hemiIntensity: 0.62,
     interiorGlow: false,
     pascalTimeOfDay: 'midday',
   },
   golden: {
     exposure: 1.06,
-    fogColor: '#E8B88C',
+    bgColor: '#F6F2EC',
+    fogColor: '#F6F2EC',
     envIntensity: 0.92,
     sunPos: [-44, 16, 36],
-    sunColor: '#FFB870',
-    sunIntensity: 1.65,
-    hemiSky: '#F0B88A',
-    hemiGround: '#6B5546',
-    hemiIntensity: 0.48,
+    sunColor: '#FFD9A8',
+    sunIntensity: 1.55,
+    hemiSky: '#FBE8D0',
+    hemiGround: '#D6CEC4',
+    hemiIntensity: 0.58,
     interiorGlow: true,
     pascalTimeOfDay: 'golden',
   },
   evening: {
-    exposure: 1.15,
-    fogColor: '#263452',
-    envIntensity: 0.72,
+    exposure: 1.12,
+    bgColor: '#DDE3EC',
+    fogColor: '#DDE3EC',
+    envIntensity: 0.88,
     sunPos: [-28, 38, -40],
-    sunColor: '#9FB6E8',
-    sunIntensity: 0.65,
-    hemiSky: '#3A4F7A',
-    hemiGround: '#1F2430',
-    hemiIntensity: 0.35,
+    sunColor: '#FFE4B5',
+    sunIntensity: 0.95,
+    hemiSky: '#D5DEEE',
+    hemiGround: '#C3CAD6',
+    hemiIntensity: 0.72,
     interiorGlow: true,
-    pascalTimeOfDay: 'night',
+    pascalTimeOfDay: 'golden',
   },
 };
 
 export const ArchitecturalEnvironment: React.FC = () => {
   const { scene, camera, gl, controls, size } = useThree();
-  const nodes = useScene((s) => s.nodes);
+  const nodes = useScene((s) => s.nodes) as Record<string, any>;
   const lightingPreset = useStudioStageStore((s) => s.lightingPreset);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
   const pendingRenderRequest = useStudioStageStore((s) => s.pendingRenderRequest);
@@ -617,6 +627,25 @@ export const ArchitecturalEnvironment: React.FC = () => {
     lastGeoChangeAt: 0,
     done: false,
   });
+
+  const sceneStructureKey = useMemo(() => {
+    const entries = Object.values(nodes) as Array<{ type?: string; parentId?: string }>;
+    let levels = 0;
+    let walls = 0;
+    let slabs = 0;
+    let doors = 0;
+    let windows = 0;
+    let items = 0;
+    for (const node of entries) {
+      if (node.type === 'level') levels += 1;
+      else if (node.type === 'wall') walls += 1;
+      else if (node.type === 'slab') slabs += 1;
+      else if (node.type === 'door') doors += 1;
+      else if (node.type === 'window') windows += 1;
+      else if (node.type === 'item') items += 1;
+    }
+    return `${levels}:${walls}:${slabs}:${doors}:${windows}:${items}`;
+  }, [nodes]);
 
   useEffect(() => {
     const now = performance.now();
@@ -637,7 +666,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
       }
     }, 350);
     return () => window.clearTimeout(tCompile);
-  }, [nodes, gl, scene, camera]);
+  }, [sceneStructureKey, gl, scene, camera]);
 
   useFrame(() => {
     const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
@@ -770,11 +799,24 @@ export const ArchitecturalEnvironment: React.FC = () => {
     };
   }, [nodes]);
 
-  // Cached offline procedural textures
-  const { colorMap: grassColor, roughnessMap: grassRough } = useMemo(() => createProceduralGrassTexture(), []);
-  const pavingTexture = useMemo(() => createProceduralPavingTexture(), []);
-  const skyTexture = useMemo(() => createSkyDomeTextureForPreset(lightingPreset), [lightingPreset]);
+  // Cached offline procedural studio cyclorama texture + stucco bump (ZERO grass/trees/driveway)
   const stuccoBumpTexture = useMemo(() => createProceduralStuccoBumpTexture(), []);
+  const cycloramaTexture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.55, '#F8F9FA');
+    grad.addColorStop(1, '#EDEFF3');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
 
   // Configure Offline Daylight/Preset IBL (PMREM), ACESFilmic Tone Mapping, DPR Clamp, Shadows & Fog
   const levelMode = useViewer((v) => v.levelMode);
@@ -834,12 +876,15 @@ export const ArchitecturalEnvironment: React.FC = () => {
       equirectTex.mapping = THREE.EquirectangularReflectionMapping;
     }
 
+    // Keep scene.background = null so @pascal-app/viewer's WebGPU TSL layer-pass composites cleanly;
+    // StudioSkyDome renders the uniform studio cyclorama backdrop behind all 3D geometry.
+    scene.background = null;
     scene.environment = envTex;
     if ('environmentIntensity' in scene) {
       (scene as any).environmentIntensity = cfg.envIntensity;
     }
 
-    const fog = new THREE.Fog(cfg.fogColor, 140, 380);
+    const fog = new THREE.Fog(cfg.fogColor, 160, 420);
     scene.fog = fog;
 
     return () => {
@@ -982,6 +1027,67 @@ export const ArchitecturalEnvironment: React.FC = () => {
       }
     };
 
+        const activeIds = new Set<string>();
+        const activePickIds = new Set<string>();
+        const resolvePickCandidate = (hitObj: THREE.Object3D, hitPoint: THREE.Vector3) => {
+          let p: THREE.Object3D | null = hitObj;
+          while (p) {
+            if (
+              p.name === 'StudioCycloramaFloor' ||
+              p.name === 'StudioContactShadowPlinth' ||
+              p.name === 'ArchitecturalCapsAndFascia' ||
+              p.name === 'SelectionHighlightOverlay'
+            ) {
+              return null;
+            }
+            p = p.parent;
+          }
+          const singleMat = hitObj instanceof THREE.Mesh
+            ? (Array.isArray(hitObj.material) ? hitObj.material[0] : hitObj.material)
+            : undefined;
+          if (singleMat && singleMat.transparent && (singleMat.opacity ?? 1) === 0) {
+            return null;
+          }
+
+          let cur: THREE.Object3D | null = hitObj;
+          while (cur) {
+            const pk = cur.userData?.pickKind as StageTPickKind | undefined;
+            const nid = typeof cur.userData?.nodeId === 'string' ? cur.userData.nodeId : null;
+            if (pk && nid && nodes[nid]) {
+              const pri = pk === 'furniture' ? 1 : pk === 'door' ? 2 : pk === 'window' ? 3 : 4;
+              return { nodeId: nid, node: nodes[nid], isZoneFloor: pk === 'room', nType: pk === 'room' ? 'room' : (pk === 'furniture' ? 'item' : pk), pickKind: pk, priority: pri, hitObject: hitObj };
+            }
+            cur = cur.parent;
+          }
+
+          if (hitObj.userData?.isZoneFloor) {
+            const activeZones = Object.values(nodes).filter(
+              (n: any) =>
+                n &&
+                n.type === 'zone' &&
+                Array.isArray(n.polygon) &&
+                n.polygon.length >= 3 &&
+                (levelMode !== 'solo' || !selectedLevelId || n.parentId === selectedLevelId),
+            ) as any[];
+            const matchedZone = activeZones.find((z) => pointInPoly2D(hitPoint.x, hitPoint.z, z.polygon));
+            if (matchedZone) {
+              return { nodeId: matchedZone.id, node: matchedZone, isZoneFloor: true, nType: 'room', pickKind: 'room' as const, priority: 4, hitObject: hitObj };
+            }
+            return null;
+          }
+
+          const resolved = resolvePascalNodeIdFromObject(hitObj, nodes);
+          if (!resolved) return null;
+          const rawType = resolved.isZoneFloor ? 'room' : String(resolved.node?.type || '');
+          if (rawType === 'item') return { ...resolved, nType: 'item', pickKind: 'furniture' as const, priority: 1, hitObject: hitObj };
+          if (rawType === 'door') return { ...resolved, nType: 'door', pickKind: 'door' as const, priority: 2, hitObject: hitObj };
+          if (rawType === 'window') return { ...resolved, nType: 'window', pickKind: 'window' as const, priority: 3, hitObject: hitObj };
+          if (rawType === 'room' || rawType === 'zone') return { ...resolved, nType: 'room', pickKind: 'room' as const, priority: 4, hitObject: hitObj };
+          return null;
+        };
+        void activeIds;
+        void activePickIds;
+
     const pickAtPointer = (clientX: number, clientY: number) => {
       const rect = dom.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
@@ -990,45 +1096,111 @@ export const ArchitecturalEnvironment: React.FC = () => {
       raycaster.setFromCamera(pointer, camera);
 
       const hits = raycaster.intersectObjects(scene.children, true);
+      const candidates: Array<{
+        nodeId: string;
+        node: any;
+        isZoneFloor: boolean;
+        nType: string;
+        pickKind: StageTPickKind;
+        priority: number;
+        distance: number;
+        hitObject: THREE.Object3D;
+      }> = [];
+
       for (const hit of hits) {
         if (!hit.object.visible) continue;
-        // Skip ArchitecturalEnvironment helpers (except RoomFloorPlates)
-        let p: THREE.Object3D | null = hit.object;
-        let isEnvNonFloor = false;
-        while (p) {
-          if (p.name === 'ArchitecturalSkyDome' || p.name === 'ArchitecturalGrassTerrain' || p.name === 'ArchitecturalCapsAndFascia') {
-            isEnvNonFloor = true;
-            break;
-          }
-          p = p.parent;
-        }
-        if (isEnvNonFloor) continue;
-
-        if (hit.object.userData?.isZoneFloor) {
-          // Resolve exact room polygon at hit.point (x, z)
-          const activeZones = Object.values(nodes).filter(
-            (n: any) =>
-              n &&
-              n.type === 'zone' &&
-              Array.isArray(n.polygon) &&
-              n.polygon.length >= 3 &&
-              (levelMode !== 'solo' || !selectedLevelId || n.parentId === selectedLevelId),
-          ) as any[];
-          const matchedZone = activeZones.find((z) => pointInPoly2D(hit.point.x, hit.point.z, z.polygon));
-          if (matchedZone) {
-            return { nodeId: matchedZone.id, node: matchedZone, isZoneFloor: true, nType: 'room', hitObject: hit.object };
-          }
-          continue;
-        }
-
-        const resolved = resolvePascalNodeIdFromObject(hit.object, nodes);
-        if (!resolved) continue;
-        const nType = resolved.isZoneFloor ? 'room' : String(resolved.node?.type || '');
-        if (nType === 'door' || nType === 'window' || nType === 'item' || nType === 'room' || nType === 'wall') {
-          return { ...resolved, nType, hitObject: hit.object };
+        const cand = resolvePickCandidate(hit.object, hit.point);
+        if (cand) {
+          candidates.push({ ...cand, distance: hit.distance });
         }
       }
-      return null;
+
+      // Stage T Analytical Ray-Box Priority Sweep over visible active-level Furniture (1), Doors (2) & Windows (3)
+      // Guarantees Door / Window / Furniture clicks NEVER lose to surrounding walls or Room floor plates!
+      const pascalLevelElevs = getLevelElevations(nodes);
+      const hitPt = new THREE.Vector3();
+      const box = new THREE.Box3();
+      const matchesLevel = (n: any) => {
+        if (levelMode !== 'solo' || !selectedLevelId) return true;
+        if (n.parentId === selectedLevelId) return true;
+        const p = n.parentId ? nodes[n.parentId] : null;
+        return Boolean(p && p.parentId === selectedLevelId);
+      };
+      for (const raw of Object.values(nodes)) {
+        const n = raw as any;
+        if (!n || (n.type !== 'item' && n.type !== 'door' && n.type !== 'window')) continue;
+        if (!matchesLevel(n)) continue;
+        const obj = scene.getObjectByName(`stage-t-${n.id}`) || scene.getObjectByName(n.id);
+        let hasBox = false;
+        if (obj) {
+          box.setFromObject(obj);
+          hasBox = !box.isEmpty();
+        }
+        if (!hasBox && (n.type === 'door' || n.type === 'window') && n.parentId && nodes[n.parentId]) {
+          const w = nodes[n.parentId] as any;
+          const dx = (w.end?.[0] ?? 0) - (w.start?.[0] ?? 0);
+          const dz = (w.end?.[1] ?? 0) - (w.start?.[1] ?? 0);
+          const len = Math.hypot(dx, dz) || 1;
+          const ux = dx / len;
+          const uz = dz / len;
+          const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
+          const cy = Array.isArray(n.position) ? Number(n.position[1] ?? 1.0) : 1.0;
+          const baseY = pascalLevelElevs.get(w.parentId)?.baseY ?? 0;
+          const wx = (w.start?.[0] ?? 0) + ux * along;
+          const wz = (w.start?.[1] ?? 0) + uz * along;
+          const span = Math.max(0.6, Number(n.width ?? 1.0));
+          const hx = (Math.abs(ux) * span + Math.abs(uz) * 0.42) * 0.52;
+          const hz = (Math.abs(uz) * span + Math.abs(ux) * 0.42) * 0.52;
+          const hy = Math.max(0.4, Number(n.height ?? 1.4) * 0.5);
+          box.set(
+            new THREE.Vector3(wx - hx, baseY + Math.max(0.05, cy - hy), wz - hz),
+            new THREE.Vector3(wx + hx, baseY + cy + hy, wz + hz),
+          );
+          hasBox = true;
+        } else if (!hasBox && n.type === 'item' && Array.isArray(n.position)) {
+          const baseY = pascalLevelElevs.get(n.parentId)?.baseY ?? 0;
+          const dims = n.asset?.dimensions ?? [1.0, 0.8, 0.8];
+          const rotY = Array.isArray(n.rotation) ? Number(n.rotation[1] ?? 0) : 0;
+          const wM = Number(dims[0] ?? 1.0);
+          const hM = Number(dims[1] ?? 0.8);
+          const dM = Number(dims[2] ?? 0.8);
+          const hx = (Math.abs(Math.cos(rotY)) * wM + Math.abs(Math.sin(rotY)) * dM) * 0.52;
+          const hz = (Math.abs(Math.sin(rotY)) * wM + Math.abs(Math.cos(rotY)) * dM) * 0.52;
+          const px = Number(n.position[0] ?? 0);
+          const py = baseY + Number(n.position[1] ?? 0);
+          const pz = Number(n.position[2] ?? 0);
+          box.set(new THREE.Vector3(px - hx, py, pz - hz), new THREE.Vector3(px + hx, py + Math.max(0.35, hM), pz + hz));
+          hasBox = true;
+        }
+        if (hasBox && raycaster.ray.intersectBox(box, hitPt)) {
+          const dist = raycaster.ray.origin.distanceTo(hitPt);
+          const pk: StageTPickKind = n.type === 'item' ? 'furniture' : n.type;
+          const pri = pk === 'furniture' ? 1 : pk === 'door' ? 2 : 3;
+          candidates.push({
+            nodeId: n.id,
+            node: n,
+            isZoneFloor: false,
+            nType: n.type,
+            pickKind: pk,
+            priority: pri,
+            distance: dist,
+            hitObject: obj ?? scene,
+          });
+        }
+      }
+
+      if (candidates.length === 0) return null;
+      const foreground = candidates.filter((candidate) => candidate.priority < 4);
+      if (foreground.length > 0) {
+        const minForegroundDist = Math.min(...foreground.map((candidate) => candidate.distance));
+        const frontmost = foreground.filter(
+          (candidate) => candidate.distance <= minForegroundDist + 0.55,
+        );
+        frontmost.sort((a, b) => a.priority - b.priority || a.distance - b.distance);
+        return frontmost[0]!;
+      }
+      candidates.sort((a, b) => a.distance - b.distance);
+      return candidates[0]!;
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -1037,10 +1209,29 @@ export const ArchitecturalEnvironment: React.FC = () => {
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (walkthroughMode || showMeasurements || e.button !== 0) return;
+      if (walkthroughMode || e.button !== 0) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
       const picked = pickAtPointer(e.clientX, e.clientY);
       if (!picked) return;
+      studioStageStore.setSelectedEntity(picked.nodeId, picked.pickKind);
+      try {
+        useViewer.getState().setSelection({ selectedIds: [picked.nodeId] });
+      } catch {
+        // ignore if viewer selection rejects custom node id
+      }
+      const rawName = String(picked.node?.name || picked.node?.metadata?.kind || picked.nodeId);
+      const canonicalId =
+        picked.node?.metadata?.canonicalId ??
+        picked.node?.metadata?.canonicalRoomId ??
+        picked.node?.metadata?.canonicalItemId;
+      emitStageSBridgeEvent({
+        type: 'ENTITY_SELECTED',
+        pickKind: picked.pickKind,
+        canonicalId,
+        nodeId: picked.nodeId,
+        label: rawName,
+        currentProps: picked.node,
+      });
       emitStageSBridgeEvent({
         type: 'NODE_SELECTED',
         nodeId: picked.nodeId,
@@ -1050,7 +1241,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (walkthroughMode || showMeasurements || e.buttons !== 0) {
+      if (walkthroughMode || e.buttons !== 0) {
         if (lastHoveredId) {
           lastHoveredId = null;
           clearHoverHighlight();
@@ -1117,7 +1308,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('pointermove', onPointerMove);
     };
-  }, [gl, scene, camera, nodes, walkthroughMode, showMeasurements]);
+  }, [gl, scene, camera, nodes, walkthroughMode, showMeasurements, levelMode, selectedLevelId]);
 
   // Performance + Live PBR Customization Sweep:
   // 1) Disable shadow casting on small interior clutter / ceiling downlights
@@ -1185,9 +1376,12 @@ export const ArchitecturalEnvironment: React.FC = () => {
         // Suppress leftover Pascal default ground or debug sphere helpers
         if (
           nameLower.includes('horizon') ||
-          (nameLower.includes('ground') && !nameLower.includes('architectural'))
+          (nameLower.includes('ground') && !nameLower.includes('architectural') && !nameLower.includes('studio'))
         ) {
           obj.visible = false;
+          return;
+        }
+        if (obj.name?.startsWith('stage-t-') || obj.userData?.pickKind) {
           return;
         }
         if (
@@ -1240,7 +1434,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
             } else if (!isGlass && frameFin) {
               obj.material = getWindowFrameMaterial(frameFin);
             }
-          } else if (pNode.type === 'wall' && !isNodeMat) {
+          } else if (pNode.type === 'wall') {
             const wallUse = String(pMeta.wallUse || '');
             const isInternal = wallUse !== 'EXTERNAL' && wallUse !== 'PARAPET' && wallUse !== 'BALCONY';
             if (isInternal) {
@@ -1341,293 +1535,356 @@ export const ArchitecturalEnvironment: React.FC = () => {
     };
   }, [scene, nodes, stuccoBumpTexture, customizationVersion]);
 
-  // Undulating Terrain Geometry (420m x 420m, 32x32 lean mesh, flat at y = -0.15m under plot,
-  // perimeter hills rise STRICTLY above -0.15m so zero negative dips intersect Pascal y=0 plane)
-  const terrainGeometry = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(420, 420, 32, 32);
-    geo.rotateX(-Math.PI / 2);
-
-    const pos = geo.attributes.position!;
-    const { centerX, centerZ, padRadius } = bounds;
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-
-      const dx = x - centerX;
-      const dz = z - centerZ;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-
-      let y = -0.15;
-
-      // Flat perimeter apron up to padRadius + 10m; distant rolling hills strictly >= 0 elevation offset
-      const flatZone = padRadius + 10;
-      if (dist > flatZone) {
-        const factor = Math.min(1.0, (dist - flatZone) / 55);
-        const wave =
-          (Math.sin(x * 0.022) * Math.cos(z * 0.022) + 1) * 1.4 +
-          (Math.sin(x * 0.045 + 1.5) + 1) * 0.55 +
-          (Math.cos(z * 0.038 - 0.8) + 1) * 0.65;
-        y += wave * factor;
-      }
-
-      pos.setY(i, y);
-    }
-
-    geo.computeVertexNormals();
-    return geo;
-  }, [bounds]);
-
-  // Detect open concave courtyard pockets inside building footprint (H, U, T, L, Cruciform, Curved)
-  const courtyardFeatures = useMemo(() => {
-    const {
-      bldgMinX,
-      bldgMaxX,
-      bldgMinZ,
-      bldgMaxZ,
-      bldgWidth,
-      bldgDepth,
-      groundSlabPolys,
-    } = bounds;
-    const spots: Array<{ x: number; z: number; clearance: number }> = [];
-    if (groundSlabPolys.length === 0 || bldgWidth < 6 || bldgDepth < 6) {
-      return { spots, pools: [] as Array<{ x: number; z: number; w: number; d: number }> };
-    }
-
-    const isInsideAnyGroundSlab = (px: number, pz: number) =>
-      groundSlabPolys.some(
-        (slab) => pointInPoly2D(px, pz, slab.outer) && !slab.holes.some((h) => pointInPoly2D(px, pz, h)),
-      );
-
-    const step = 1.4;
-    const candidates: Array<{ x: number; z: number }> = [];
-    for (let x = bldgMinX + 2.0; x <= bldgMaxX - 2.0; x += step) {
-      for (let z = bldgMinZ + 2.0; z <= bldgMaxZ - 2.0; z += step) {
-        if (isInsideAnyGroundSlab(x, z)) continue;
-        // Require 1.6m cardinal clearance from slab walls so courtyard trees/pools sit cleanly inside open courts
-        const clear =
-          !isInsideAnyGroundSlab(x + 1.6, z) &&
-          !isInsideAnyGroundSlab(x - 1.6, z) &&
-          !isInsideAnyGroundSlab(x, z + 1.6) &&
-          !isInsideAnyGroundSlab(x, z - 1.6);
-        if (clear) candidates.push({ x, z });
-      }
-    }
-
-    // Greedily pick well-spaced courtyard anchors (at least 4.5m apart, max 5 pockets)
-    for (const c of candidates) {
-      if (spots.length >= 5) break;
-      const tooClose = spots.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 4.5);
-      if (!tooClose) {
-        const wideClear =
-          !isInsideAnyGroundSlab(c.x + 2.6, c.z) &&
-          !isInsideAnyGroundSlab(c.x - 2.6, c.z) &&
-          !isInsideAnyGroundSlab(c.x, c.z + 2.6) &&
-          !isInsideAnyGroundSlab(c.x, c.z - 2.6);
-        spots.push({ x: c.x, z: c.z, clearance: wideClear ? 2.6 : 1.6 });
-      }
-    }
-
-    const pools: Array<{ x: number; z: number; w: number; d: number }> = [];
-    for (const s of spots) {
-      if (pools.length >= 2 && s.clearance < 2.2) continue;
-      if (s.clearance >= 2.2 && pools.length < 2) {
-        pools.push({ x: s.x, z: s.z, w: 3.2, d: 2.2 });
-      }
-    }
-
-    return { spots, pools };
-  }, [bounds]);
-
-  // Multi-cluster instanced trees (perimeter + driveway + courtyard pockets) & boxwood hedges
-  const { trunkMatrices, lowerCanopyMatrices, upperCanopyMatrices, hedgeMatrices } = useMemo(() => {
-    const trunks: THREE.Matrix4[] = [];
-    const lowerCanopies: THREE.Matrix4[] = [];
-    const upperCanopies: THREE.Matrix4[] = [];
-    const hedges: THREE.Matrix4[] = [];
-
-    const { centerX, centerZ, padRadius, minZ, padWidth, padDepth } = bounds;
-    let seed = 12345;
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-
-    const yAtTerrain = (x: number, z: number) => {
-      const d = Math.hypot(x - centerX, z - centerZ);
-      let y = -0.15;
-      const flatZone = padRadius + 10;
-      if (d > flatZone) {
-        const factor = Math.min(1.0, (d - flatZone) / 55);
-        const wave =
-          (Math.sin(x * 0.022) * Math.cos(z * 0.022) + 1) * 1.4 +
-          (Math.sin(x * 0.045 + 1.5) + 1) * 0.55 +
-          (Math.cos(z * 0.038 - 0.8) + 1) * 0.65;
-        y += wave * factor;
-      }
-      return y;
-    };
-
-    const addMultiClusterTree = (x: number, y: number, z: number, scale: number, rotY: number) => {
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
-      const tMat = new THREE.Matrix4().compose(
-        new THREE.Vector3(x, y, z),
-        q,
-        new THREE.Vector3(scale, scale, scale),
-      );
-      trunks.push(tMat);
-
-      // 3 lower broad crown clusters + 2 sunlit upper crown clusters for sculpted architectural canopy
-      const lowerOffsets: Array<[number, number, number, number]> = [
-        [-0.78 * scale, 3.15 * scale, -0.45 * scale, 1.05 * scale],
-        [0.82 * scale, 3.25 * scale, -0.3 * scale, 0.98 * scale],
-        [0.05 * scale, 3.1 * scale, 0.85 * scale, 1.02 * scale],
-      ];
-      for (const [ox, oy, oz, cs] of lowerOffsets) {
-        const rx = ox * Math.cos(rotY) - oz * Math.sin(rotY);
-        const rz = ox * Math.sin(rotY) + oz * Math.cos(rotY);
-        lowerCanopies.push(
-          new THREE.Matrix4().compose(
-            new THREE.Vector3(x + rx, y + oy, z + rz),
-            q,
-            new THREE.Vector3(cs, cs * 0.82, cs),
-          ),
-        );
-      }
-      const upperOffsets: Array<[number, number, number, number]> = [
-        [-0.25 * scale, 4.15 * scale, 0.15 * scale, 0.92 * scale],
-        [0.35 * scale, 4.4 * scale, -0.22 * scale, 0.78 * scale],
-      ];
-      for (const [ox, oy, oz, cs] of upperOffsets) {
-        const rx = ox * Math.cos(rotY) - oz * Math.sin(rotY);
-        const rz = ox * Math.sin(rotY) + oz * Math.cos(rotY);
-        upperCanopies.push(
-          new THREE.Matrix4().compose(
-            new THREE.Vector3(x + rx, y + oy, z + rz),
-            q,
-            new THREE.Vector3(cs, cs * 0.88, cs),
-          ),
-        );
-      }
-    };
-
-    // 1. Perimeter landscaped grove trees (16 framing trees around site apron)
-    for (let i = 0; i < 16; i++) {
-      const angle = rnd() * Math.PI * 2;
-      const dist = padRadius + 5 + rnd() * 34;
-      const x = centerX + Math.cos(angle) * dist;
-      const z = centerZ + Math.sin(angle) * dist;
-      if (Math.abs(x - centerX) < 5.5 && z < minZ) continue;
-      addMultiClusterTree(x, yAtTerrain(x, z), z, 0.82 + rnd() * 0.52, rnd() * Math.PI * 2);
-    }
-
-    // 2. Sculptural courtyard trees inside detected H / U / T / L / curved pockets
-    for (const spot of courtyardFeatures.spots) {
-      const tx = spot.clearance >= 2.2 ? spot.x + 1.85 : spot.x;
-      const tz = spot.clearance >= 2.2 ? spot.z + 0.95 : spot.z;
-      addMultiClusterTree(tx, -0.04, tz, 0.62 + rnd() * 0.16, rnd() * Math.PI * 2);
-      // Courtyard accent boxwood hedge border
-      for (let h = -1; h <= 1; h += 2) {
-        hedges.push(
-          new THREE.Matrix4().compose(
-            new THREE.Vector3(spot.x + h * 1.4, 0.22, spot.z - 1.3),
-            new THREE.Quaternion(),
-            new THREE.Vector3(1.1, 0.65, 0.65),
-          ),
-        );
-      }
-    }
-
-    // 3. Low boxwood hedges flanking driveway & site apron corners
-    const hedgeSpacing = 2.4;
-    for (let dz = -padDepth / 2 - 2; dz >= -padDepth / 2 - 13; dz -= hedgeSpacing) {
-      hedges.push(
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(centerX - 3.9, 0.22, centerZ + dz),
-          new THREE.Quaternion(),
-          new THREE.Vector3(0.75, 0.68, 1.35),
-        ),
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(centerX + 3.9, 0.22, centerZ + dz),
-          new THREE.Quaternion(),
-          new THREE.Vector3(0.75, 0.68, 1.35),
-        ),
-      );
-    }
-    const cornerSigns: Array<[number, number]> = [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ];
-    for (const [sx, sz] of cornerSigns) {
-      hedges.push(
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(centerX + sx * (padWidth / 2 + 0.7), 0.22, centerZ + sz * (padDepth / 2 + 0.7)),
-          new THREE.Quaternion(),
-          new THREE.Vector3(1.4, 0.72, 1.4),
-        ),
-      );
-    }
-
-    return {
-      trunkMatrices: trunks,
-      lowerCanopyMatrices: lowerCanopies,
-      upperCanopyMatrices: upperCanopies,
-      hedgeMatrices: hedges,
-    };
-  }, [bounds, courtyardFeatures]);
-
-  const trunkMeshRef = useRef<THREE.InstancedMesh>(null);
-  const foliageLowerRef = useRef<THREE.InstancedMesh>(null);
-  const foliageUpperRef = useRef<THREE.InstancedMesh>(null);
-  const hedgeMeshRef = useRef<THREE.InstancedMesh>(null);
-
+  // Expose lightweight world->viewport projection helper for automated Playwright click picking
   useEffect(() => {
-    if (trunkMeshRef.current) {
-      trunkMatrices.forEach((mat, idx) => trunkMeshRef.current!.setMatrixAt(idx, mat));
-      trunkMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-    if (foliageLowerRef.current) {
-      lowerCanopyMatrices.forEach((mat, idx) => foliageLowerRef.current!.setMatrixAt(idx, mat));
-      foliageLowerRef.current.instanceMatrix.needsUpdate = true;
-    }
-    if (foliageUpperRef.current) {
-      upperCanopyMatrices.forEach((mat, idx) => foliageUpperRef.current!.setMatrixAt(idx, mat));
-      foliageUpperRef.current.instanceMatrix.needsUpdate = true;
-    }
-    if (hedgeMeshRef.current) {
-      hedgeMatrices.forEach((mat, idx) => hedgeMeshRef.current!.setMatrixAt(idx, mat));
-      hedgeMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-  }, [trunkMatrices, lowerCanopyMatrices, upperCanopyMatrices, hedgeMatrices]);
+    const dom = gl.domElement;
+    (window as any).__STAGE_T_PROJECT_TARGET__ = (pickKind: StageTPickKind, preferredId?: string) => {
+      const rect = dom.getBoundingClientRect();
+      const targetType = pickKind === 'furniture' ? 'item' : pickKind === 'room' ? 'zone' : pickKind;
+      const pascalLevelElevs = getLevelElevations(nodes);
+      const matchesLevel = (n: any) => {
+        if (levelMode !== 'solo' || !selectedLevelId) return true;
+        if (n.parentId === selectedLevelId) return true;
+        const p = n.parentId ? nodes[n.parentId] : null;
+        return Boolean(p && p.parentId === selectedLevelId);
+      };
+      const levelMatches = Object.values(nodes).filter(
+        (n: any) => n && n.type === targetType && matchesLevel(n),
+      ) as any[];
+      const allMatches = levelMatches.length > 0
+        ? levelMatches
+        : (Object.values(nodes).filter((n: any) => n && n.type === targetType) as any[]);
+      const pickPreferred = () => {
+        if (preferredId) return allMatches.find((n) => n.id === preferredId);
+        if (pickKind === 'room') {
+          return allMatches.find((n) => /living|dining|bed/i.test(n.name || '')) ?? allMatches[0];
+        }
+        if (pickKind === 'furniture') {
+          return allMatches.find((n) => /sofa|table|bed|chair/i.test(String(n.metadata?.kind || n.name || ''))) ?? allMatches[0];
+        }
+        return allMatches[0];
+      };
+      const target = pickPreferred();
+      if (!target) return null;
 
-  const trunkGeo = useMemo(() => {
-    const geo = new THREE.CylinderGeometry(0.14, 0.34, 3.3, 10);
-    geo.translate(0, 1.65, 0);
-    return geo;
-  }, []);
+      const worldPos = new THREE.Vector3();
+      let preferredCameraPos: [number, number, number] | null = null;
+      const activeItems = Object.values(nodes).filter(
+        (n: any) => n && n.type === 'item' && matchesLevel(n),
+      ) as any[];
 
-  const canopyClusterGeo = useMemo(() => {
-    return new THREE.DodecahedronGeometry(1.42, 1);
-  }, []);
+      const isInsidePoly = (px: number, pz: number, poly: [number, number][]) => {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i]![0];
+          const zi = poly[i]![1];
+          const xj = poly[j]![0];
+          const zj = poly[j]![1];
+          const intersect =
+            zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi || 1e-9) + xi;
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      };
 
-  const hedgeGeo = useMemo(() => {
-    return new THREE.BoxGeometry(1, 0.72, 1);
-  }, []);
+      const clearanceToItems = (px: number, pz: number) => {
+        let minClear = 99;
+        for (const it of activeItems) {
+          const pos = Array.isArray(it.position) ? it.position : [0, 0, 0];
+          const dims = Array.isArray(it.dimensions) ? it.dimensions : [0.8, 0.8, 0.8];
+          const hx = Math.max(0.25, Number(dims[0] ?? 0.8) / 2);
+          const hz = Math.max(0.25, Number(dims[2] ?? 0.8) / 2);
+          const dx = Math.max(0, Math.abs(px - Number(pos[0] ?? 0)) - hx);
+          const dz = Math.max(0, Math.abs(pz - Number(pos[2] ?? 0)) - hz);
+          const d = Math.hypot(dx, dz);
+          if (d < minClear) minClear = d;
+        }
+        return minClear;
+      };
 
-  const curbMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#888580', roughness: 0.65 }),
-    [],
-  );
-  const poolCopingMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#CFC9BE', roughness: 0.62 }),
-    [],
-  );
-  const poolWaterMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#2D6A7B', roughness: 0.07, metalness: 0.22, envMapIntensity: 1.6 }),
-    [],
-  );
+      if (pickKind === 'room' && target.type === 'zone' && Array.isArray(target.polygon) && target.polygon.length >= 3) {
+        const poly = target.polygon as [number, number][];
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [px, pz] of poly) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (pz < minZ) minZ = pz;
+          if (pz > maxZ) maxZ = pz;
+        }
+        let bestX = poly.reduce((s, p) => s + p[0], 0) / poly.length;
+        let bestZ = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+        let bestClear = clearanceToItems(bestX, bestZ);
+        for (let ix = 1; ix <= 9; ix++) {
+          for (let iz = 1; iz <= 9; iz++) {
+            const sx = minX + ((maxX - minX) * ix) / 10;
+            const sz = minZ + ((maxZ - minZ) * iz) / 10;
+            if (!isInsidePoly(sx, sz, poly)) continue;
+            const clear = clearanceToItems(sx, sz);
+            if (clear > bestClear) {
+              bestClear = clear;
+              bestX = sx;
+              bestZ = sz;
+            }
+          }
+        }
+        const baseY = pascalLevelElevs.get(target.parentId)?.baseY ?? 0;
+        worldPos.set(bestX, baseY + 0.056, bestZ);
+        preferredCameraPos = [bestX + 2.6, baseY + 6.4, bestZ + 3.0];
+      } else if ((target.type === 'door' || target.type === 'window') && target.parentId && nodes[target.parentId]) {
+        const w = nodes[target.parentId] as any;
+        const dx = (w.end?.[0] ?? 0) - (w.start?.[0] ?? 0);
+        const dz = (w.end?.[1] ?? 0) - (w.start?.[1] ?? 0);
+        const wallLen = Math.hypot(dx, dz) || 1;
+        const ux = dx / wallLen;
+        const uz = dz / wallLen;
+        const nx = -uz;
+        const nz = ux;
+        const along = Array.isArray(target.position) ? Number(target.position[0] ?? 0) : wallLen / 2;
+        const baseY = pascalLevelElevs.get(w.parentId)?.baseY ?? 0;
+        const localY = target.type === 'door' ? 0.85 : 1.08;
+        const wx = (w.start?.[0] ?? 0) + ux * along;
+        const wz = (w.start?.[1] ?? 0) + uz * along;
+        worldPos.set(wx, baseY + localY, wz);
+        const sidePlusClear = clearanceToItems(wx + nx * 1.4, wz + nz * 1.4);
+        const sideMinusClear = clearanceToItems(wx - nx * 1.4, wz - nz * 1.4);
+        const side = sidePlusClear >= sideMinusClear ? 1 : -1;
+        preferredCameraPos = [
+          wx + nx * side * 3.1 + ux * 0.65,
+          baseY + localY + 1.35,
+          wz + nz * side * 3.1 + uz * 0.65,
+        ];
+      } else {
+        const customObj = scene.getObjectByName(`stage-t-${target.id}`) || scene.getObjectByName(target.id);
+        if (customObj) {
+          const b = new THREE.Box3().setFromObject(customObj);
+          if (!b.isEmpty()) {
+            b.getCenter(worldPos);
+          } else {
+            customObj.getWorldPosition(worldPos);
+          }
+        } else if (Array.isArray(target.position)) {
+          const baseY = pascalLevelElevs.get(target.parentId)?.baseY ?? 0;
+          worldPos.set(Number(target.position[0] ?? 0), baseY + Number(target.position[1] ?? 0.4) + 0.35, Number(target.position[2] ?? 0));
+        }
+      }
+
+      if (controls && typeof (controls as any).setLookAt === 'function') {
+        const dist = pickKind === 'furniture' ? 4.4 : 4.2;
+        const [camX, camY, camZ] = preferredCameraPos ?? [
+          worldPos.x + dist * 0.65,
+          worldPos.y + dist * 0.72,
+          worldPos.z + dist * 0.72,
+        ];
+        (controls as any).setLookAt(
+          camX,
+          camY,
+          camZ,
+          worldPos.x,
+          worldPos.y,
+          worldPos.z,
+          false,
+        );
+        (controls as any).update?.(0.016);
+        camera.updateMatrixWorld(true);
+      }
+      const ndc = worldPos.clone().project(camera);
+      return {
+        nodeId: target.id,
+        name: target.name || target.id,
+        clientX: rect.left + ((ndc.x + 1) / 2) * rect.width,
+        clientY: rect.top + ((1 - ndc.y) / 2) * rect.height,
+      };
+    };
+  }, [gl, scene, camera, controls, nodes, levelMode, selectedLevelId]);
+
+  // White Architectural Studio Void: zero outdoor terrain, zero trees, zero hedges, zero driveway
+  const studioPlinthHeight = 0.04;
+
+  // Build customized Procedural Catalog meshes for Doors, Windows & Furniture (Stage T 116-style live swap)
+  const proceduralElements = useMemo(() => {
+    const pascalLevelElevs = getLevelElevations(nodes);
+    const sortedLevels = Object.values(nodes)
+      .filter((n: any) => n && n.type === 'level')
+      .sort((a: any, b: any) => (a.level ?? 0) - (b.level ?? 0));
+    const levelElevMap = new Map<string, number>();
+    sortedLevels.forEach((lvl: any, idx: number) => {
+      const base = pascalLevelElevs.get(lvl.id)?.baseY ?? 0;
+      const explodedOffset = levelMode === 'exploded' ? idx * 2.2 : 0;
+      levelElevMap.set(lvl.id, base + explodedOffset);
+    });
+
+    const bldgNode = Object.values(nodes).find((n: any) => n && n.type === 'building') as any;
+    const activeThemeId = bldgNode?.metadata?.interiorTheme as InteriorThemeId | undefined;
+    const activeTheme = activeThemeId ? INTERIOR_THEMES[activeThemeId] : undefined;
+
+    const out: Array<{
+      nodeId: string;
+      pickKind: StageTPickKind;
+      canonicalId?: string;
+      label: string;
+      group: THREE.Group;
+      pos: [number, number, number];
+      rotY: number;
+      scale: [number, number, number];
+    }> = [];
+
+    for (const raw of Object.values(nodes)) {
+      const n = raw as any;
+      if (!n || typeof n !== 'object') continue;
+      if (n.type === 'door') {
+        const m = n.metadata ?? {};
+        const hasStageT = Boolean(m.doorStyle || m.doorFinish || m.doorHardware || m.openAngleDeg !== undefined || m.flipSwing !== undefined || m.colorHex);
+        if (!hasStageT) continue;
+        const wall = n.parentId ? (nodes[n.parentId] as any) : null;
+        if (!wall || !Array.isArray(wall.start) || !Array.isArray(wall.end)) continue;
+        if (levelMode === 'solo' && selectedLevelId && wall.parentId !== selectedLevelId) continue;
+
+        const baseElev = levelElevMap.get(wall.parentId) ?? 0;
+        const dx = wall.end[0] - wall.start[0];
+        const dz = wall.end[1] - wall.start[1];
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = dx / len;
+        const uz = dz / len;
+        const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
+        const cy = Array.isArray(n.position) ? Number(n.position[1] ?? 1.05) : 1.05;
+        const built = buildDoorStyleGroup({
+          styleId: m.doorStyle || m.style || 'flush_modern',
+          finishId: m.doorFinish || activeTheme?.doorFinish || 'natural_teak',
+          hardwareId: m.doorHardware || activeTheme?.doorHardware || 'brushed_brass',
+          widthM: Number(n.width ?? 0.95),
+          heightM: Math.min(Number(n.height ?? 2.1), wallMode === 'cutaway' ? 1.65 : Number(n.height ?? 2.1)),
+          depthM: Number(wall.thickness ?? 0.16) + 0.02,
+          openAngleDeg: Number(m.openAngleDeg ?? 0),
+          flipSwing: Boolean(m.flipSwing),
+          colorHex: m.colorHex,
+        });
+        built.name = `stage-t-${n.id}`;
+        built.traverse((obj) => {
+          obj.userData = { ...obj.userData, pickKind: 'door', nodeId: n.id, canonicalId: m.canonicalId, label: n.name || 'Door' };
+        });
+        out.push({
+          nodeId: n.id,
+          pickKind: 'door',
+          canonicalId: m.canonicalId,
+          label: String(n.name || 'Door'),
+          group: built,
+          pos: [wall.start[0] + ux * along, baseElev + (wallMode === 'cutaway' ? Math.min(cy, 0.825) : cy), wall.start[1] + uz * along],
+          rotY: Math.atan2(-uz, ux),
+          scale: [1, 1, 1],
+        });
+      } else if (n.type === 'window') {
+        const m = n.metadata ?? {};
+        const hasStageT = Boolean(m.windowStyle || m.windowFrameFinish || m.windowGlassTint || m.windowMullions !== undefined || m.colorHex);
+        if (!hasStageT) continue;
+        const wall = n.parentId ? (nodes[n.parentId] as any) : null;
+        if (!wall || !Array.isArray(wall.start) || !Array.isArray(wall.end)) continue;
+        if (levelMode === 'solo' && selectedLevelId && wall.parentId !== selectedLevelId) continue;
+
+        const baseElev = levelElevMap.get(wall.parentId) ?? 0;
+        const dx = wall.end[0] - wall.start[0];
+        const dz = wall.end[1] - wall.start[1];
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = dx / len;
+        const uz = dz / len;
+        const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
+        const rawSill = Math.max(0.08, Number(n.sillHeight ?? 0.9));
+        const rawWinH = Number(n.height ?? 1.2);
+        const effWinH = wallMode === 'cutaway' ? Math.max(0.42, Math.min(rawSill + rawWinH, 1.62) - rawSill) : rawWinH;
+        const cy = wallMode === 'cutaway'
+          ? Math.min(rawSill + effWinH / 2, 1.62 - effWinH / 2)
+          : (Array.isArray(n.position) ? Number(n.position[1] ?? rawSill + effWinH / 2) : rawSill + effWinH / 2);
+        const built = buildWindowStyleGroup({
+          styleId: m.windowStyle || m.style || 'single_casement',
+          frameFinishId: m.windowFrameFinish || activeTheme?.windowFrameFinish || 'anodized_black',
+          glassTintId: m.windowGlassTint || activeTheme?.windowGlassTint || 'clear',
+          widthM: Number(n.width ?? 1.2),
+          heightM: effWinH,
+          depthM: Number(wall.thickness ?? 0.16) + 0.02,
+          mullions: Boolean(m.windowMullions),
+          colorHex: m.colorHex,
+        });
+        built.name = `stage-t-${n.id}`;
+        built.traverse((obj) => {
+          obj.userData = { ...obj.userData, pickKind: 'window', nodeId: n.id, canonicalId: m.canonicalId, label: n.name || 'Window' };
+        });
+        out.push({
+          nodeId: n.id,
+          pickKind: 'window',
+          canonicalId: m.canonicalId,
+          label: String(n.name || 'Window'),
+          group: built,
+          pos: [wall.start[0] + ux * along, baseElev + cy, wall.start[1] + uz * along],
+          rotY: Math.atan2(-uz, ux),
+          scale: [1, 1, 1],
+        });
+      } else if (n.type === 'item') {
+        const m = n.metadata ?? {};
+        const hasStageT = Boolean(m.styleId || m.color || m.scaleFactor);
+        if (!hasStageT) continue;
+        const parentNode = n.parentId ? (nodes[n.parentId] as any) : null;
+        const lvlId = parentNode?.type === 'ceiling' ? parentNode.parentId : n.parentId;
+        if (levelMode === 'solo' && selectedLevelId && lvlId !== selectedLevelId) continue;
+
+        const baseElev = levelElevMap.get(lvlId) ?? 0;
+        const dims = n.asset?.dimensions ?? [1.2, 0.8, 0.8];
+        const kindOrLabel = String(m.kind || n.asset?.id || n.name || '');
+        const catId = inferFurnitureCategory(m.styleId || kindOrLabel);
+        const defStyle = getDefaultFurnitureStyleForKind(kindOrLabel);
+        const built = buildFurnitureStyleGroup({
+          categoryId: catId,
+          styleId: m.styleId || defStyle.id,
+          finishId: m.furnitureFinish || activeTheme?.furnitureFinish || 'warm_linen',
+          colorHex: m.color,
+          widthM: Number(dims[0] || defStyle.defaultWidthMm / 1000),
+          heightM: Number(dims[1] || defStyle.defaultHeightMm / 1000),
+          depthM: Number(dims[2] || defStyle.defaultDepthMm / 1000),
+        });
+        built.name = `stage-t-${n.id}`;
+        built.traverse((obj) => {
+          obj.userData = { ...obj.userData, pickKind: 'furniture', nodeId: n.id, canonicalId: m.canonicalItemId, label: n.name || 'Furniture' };
+        });
+        const pos = Array.isArray(n.position) ? n.position : [0, 0, 0];
+        const rotY = Array.isArray(n.rotation) ? Number(n.rotation[1] ?? 0) : 0;
+        const sf = Number(m.scaleFactor ?? (Array.isArray(n.scale) ? n.scale[0] : 1)) || 1;
+        out.push({
+          nodeId: n.id,
+          pickKind: 'furniture',
+          canonicalId: m.canonicalItemId,
+          label: String(n.name || 'Furniture'),
+          group: built,
+          pos: [Number(pos[0] || 0), baseElev + Number(pos[1] || 0), Number(pos[2] || 0)],
+          rotY,
+          scale: [sf, sf, sf],
+        });
+      }
+    }
+    return out;
+  }, [nodes, levelMode, selectedLevelId, wallMode, customizationVersion]);
+
+  // Hide stock Pascal meshes whenever our ProceduralCatalogLayer has replaced that node with live Stage T geometry
+  useEffect(() => {
+    if (proceduralElements.length === 0) return;
+    const replacedIds = new Set(proceduralElements.map((e) => e.nodeId));
+    const timer = window.setTimeout(() => {
+      scene.traverse((obj) => {
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (cur.name === 'ProceduralCatalogLayer' || cur.name?.startsWith('stage-t-')) {
+            return;
+          }
+          cur = cur.parent;
+        }
+        const id = typeof obj.userData?.nodeId === 'string' ? obj.userData.nodeId : obj.name;
+        if (id && replacedIds.has(id)) {
+          obj.visible = false;
+        }
+      });
+    }, 16);
+    return () => window.clearTimeout(timer);
+  }, [scene, proceduralElements]);
 
   // Sync subtle warm architectural glow on PBR interior floor plates during Golden/Evening at zero shader cost
   useEffect(() => {
@@ -1636,11 +1893,11 @@ export const ArchitecturalEnvironment: React.FC = () => {
       const mat = obj.material as THREE.MeshStandardMaterial | undefined;
       if (!mat || !mat.isMeshStandardMaterial) return;
       if (lightingPreset === 'evening') {
-        mat.emissive.set('#FFD08A');
-        mat.emissiveIntensity = 0.14;
+        mat.emissive.set('#FFE4B5');
+        mat.emissiveIntensity = 0.24;
       } else if (lightingPreset === 'golden') {
         mat.emissive.set('#FFCE84');
-        mat.emissiveIntensity = 0.06;
+        mat.emissiveIntensity = 0.08;
       } else {
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
@@ -1648,140 +1905,115 @@ export const ArchitecturalEnvironment: React.FC = () => {
     });
   }, [scene, lightingPreset, customizationVersion]);
 
-  const lightCfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
+  const selectedNodeId = useStudioStageStore((s) => s.selectedNodeId);
+  const selectedHighlightBox = useMemo(() => {
+    if (!selectedNodeId) return null;
+    const obj = scene.getObjectByName(`stage-t-${selectedNodeId}`) || scene.getObjectByName(selectedNodeId);
+    if (obj) {
+      const b = new THREE.Box3().setFromObject(obj);
+      if (!b.isEmpty()) return b;
+    }
+    const node = nodes[selectedNodeId] as any;
+    if (node?.type === 'zone' && Array.isArray(node.polygon) && node.polygon.length >= 3) {
+      const pascalLevelElevs = getLevelElevations(nodes);
+      const baseY = pascalLevelElevs.get(node.parentId)?.baseY ?? 0;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [x, z] of node.polygon) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      return new THREE.Box3(new THREE.Vector3(minX, baseY + 0.01, minZ), new THREE.Vector3(maxX, baseY + 0.14, maxZ));
+    }
+    return null;
+  }, [scene, nodes, selectedNodeId, customizationVersion]);
 
   return (
     <group name="ArchitecturalEnvironment" raycast={() => null}>
-      {/* Stage S N8AO Real-Time Ambient Occlusion + ACES Filmic Post-Processing (WebGL2) */}
+      {/* Stage S/T N8AO Real-Time Ambient Occlusion + ACES Filmic Post-Processing (Hardware WebGL2) */}
       <N8AOPostProcessing composerRef={composerRef} />
 
-      {/* Suppress Pascal's default horizon fill plane & expand orbit range cleanly */}
+      {/* Suppress Pascal's default horizon fill plane */}
       <SceneGroundReplacement />
 
-      {/* 2. Sky Gradient Dome */}
-      <mesh name="ArchitecturalSkyDome" position={[bounds.centerX, 0, bounds.centerZ]} raycast={() => null}>
-        <sphereGeometry args={[320, 24, 16]} />
+      {/* Uniform Studio Void Backdrop Sphere (preserves scene.background = null for WebGPU layer-pass) */}
+      <mesh
+        name="StudioSkyDome"
+        position={[bounds.centerX, 0, bounds.centerZ]}
+        raycast={() => null}
+      >
+        <sphereGeometry args={[340, 24, 16]} />
         <meshBasicMaterial
-          map={skyTexture}
+          color={(LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday).bgColor}
           side={THREE.BackSide}
-          depthWrite={false}
+          toneMapped={false}
         />
       </mesh>
 
-      {/* 3. Lush 3D Meadow Terrain */}
+      {/* Seamless Architectural White Studio Cyclorama Floor */}
       <mesh
-        name="ArchitecturalGrassTerrain"
-        geometry={terrainGeometry}
+        name="StudioCycloramaFloor"
+        position={[bounds.centerX, -0.05, bounds.centerZ]}
+        rotation={[-Math.PI / 2, 0, 0]}
         receiveShadow
         raycast={() => null}
       >
+        <planeGeometry args={[420, 420]} />
         <meshStandardMaterial
-          map={grassColor}
-          roughnessMap={grassRough}
-          roughness={0.92}
-          metalness={0.02}
+          map={cycloramaTexture}
+          color={lightingPreset === 'evening' ? '#DCE2EC' : '#FFFFFF'}
+          roughness={0.94}
+          metalness={0.0}
         />
       </mesh>
 
-      {/* 4. Clean Architectural Site Pad (Under Building + 2.5m Apron at y = -0.04m) */}
-      <group position={[bounds.centerX, -0.04, bounds.centerZ]} raycast={() => null}>
-        {/* Main Paved Apron / Foundation Pad */}
-        <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[bounds.padWidth, bounds.padDepth]} />
-          <meshStandardMaterial
-            map={pavingTexture}
-            roughness={0.76}
-            metalness={0.04}
-          />
-        </mesh>
+      {/* Subtle Grounded Architectural Maquette Plinth Shadow Base */}
+      <mesh
+        name="StudioContactShadowPlinth"
+        position={[bounds.centerX, -studioPlinthHeight / 2 - 0.005, bounds.centerZ]}
+        receiveShadow
+        raycast={() => null}
+      >
+        <boxGeometry args={[bounds.bldgWidth + 1.4, studioPlinthHeight, bounds.bldgDepth + 1.4]} />
+        <meshStandardMaterial color="#E5E7EB" roughness={0.86} metalness={0.02} />
+      </mesh>
 
-        {/* Paved Front Driveway & Entry Walkway Strip */}
-        <mesh
-          position={[0, 0, -bounds.padDepth / 2 - 7.5]}
-          receiveShadow
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <planeGeometry args={[6.5, 15]} />
-          <meshStandardMaterial
-            map={pavingTexture}
-            roughness={0.80}
-            metalness={0.04}
-          />
-        </mesh>
-
-        {/* Subtle Chamfered Granite Curb Border around Pad */}
-        <mesh position={[0, 0.015, bounds.padDepth / 2]} material={curbMaterial} receiveShadow>
-          <boxGeometry args={[bounds.padWidth + 0.4, 0.03, 0.2]} />
-        </mesh>
-        <mesh position={[bounds.padWidth / 2, 0.015, 0]} material={curbMaterial} receiveShadow>
-          <boxGeometry args={[0.2, 0.03, bounds.padDepth + 0.4]} />
-        </mesh>
-        <mesh position={[-bounds.padWidth / 2, 0.015, 0]} material={curbMaterial} receiveShadow>
-          <boxGeometry args={[0.2, 0.03, bounds.padDepth + 0.4]} />
-        </mesh>
-        <mesh position={[-(bounds.padWidth / 2 + 3.5) / 2, 0.015, -bounds.padDepth / 2]} material={curbMaterial} receiveShadow>
-          <boxGeometry args={[(bounds.padWidth - 7) / 2, 0.03, 0.2]} />
-        </mesh>
-        <mesh position={[(bounds.padWidth / 2 + 3.5) / 2, 0.015, -bounds.padDepth / 2]} material={curbMaterial} receiveShadow>
-          <boxGeometry args={[(bounds.padWidth - 7) / 2, 0.03, 0.2]} />
-        </mesh>
-      </group>
-
-      {/* 4B. Concave Shape Courtyard Reflecting Pools & Stone Coping Borders */}
-      {courtyardFeatures.pools.map((pool, idx) => (
-        <group key={`courtyard-pool-${idx}`} position={[pool.x, -0.02, pool.z]} raycast={() => null}>
-          <mesh position={[0, 0.015, 0]} material={poolCopingMaterial} receiveShadow>
-            <boxGeometry args={[pool.w + 0.36, 0.04, pool.d + 0.36]} />
-          </mesh>
-          <mesh position={[0, 0.038, 0]} rotation={[-Math.PI / 2, 0, 0]} material={poolWaterMaterial}>
-            <planeGeometry args={[pool.w, pool.d]} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* 5. Distinct Architect-Grade Room Floor Plates + Cutaway Caps & Slab Fascia Bands */}
+      {/* Distinct Architect-Grade Room Floor Plates + Cutaway Caps & Slab Fascia Bands */}
       <RoomFloorPlates />
       <ArchitecturalCapsAndFascia />
 
-      {/* 6. Multi-Cluster Instanced 3D Trees & Boxwood Hedges */}
-      {trunkMatrices.length > 0 && (
-        <>
-          <instancedMesh
-            ref={trunkMeshRef}
-            args={[trunkGeo, undefined, trunkMatrices.length]}
-            receiveShadow
+      {/* Stage T Live Procedural Doors, Windows & Furniture Mesh Layer */}
+      <group name="ProceduralCatalogLayer">
+        {proceduralElements.map((el) => (
+          <group
+            key={el.nodeId}
+            name={`stage-t-wrap-${el.nodeId}`}
+            position={el.pos}
+            rotation={[0, el.rotY, 0]}
+            scale={el.scale}
+            userData={{ pickKind: el.pickKind, nodeId: el.nodeId, canonicalId: el.canonicalId, label: el.label }}
+          >
+            <primitive object={el.group} />
+          </group>
+        ))}
+      </group>
+
+      {/* Crisp Amber Selection Highlight Frame */}
+      {selectedHighlightBox && (() => {
+        const c = new THREE.Vector3();
+        const sz = new THREE.Vector3();
+        selectedHighlightBox.getCenter(c);
+        selectedHighlightBox.getSize(sz);
+        return (
+          <mesh
+            name="SelectionHighlightOverlay"
+            position={[c.x, c.y, c.z]}
             raycast={() => null}
           >
-            <meshStandardMaterial color="#4E3728" roughness={0.88} />
-          </instancedMesh>
-          <instancedMesh
-            ref={foliageLowerRef}
-            args={[canopyClusterGeo, undefined, lowerCanopyMatrices.length]}
-            receiveShadow
-            raycast={() => null}
-          >
-            <meshStandardMaterial color="#2B6E31" roughness={0.82} />
-          </instancedMesh>
-          <instancedMesh
-            ref={foliageUpperRef}
-            args={[canopyClusterGeo, undefined, upperCanopyMatrices.length]}
-            receiveShadow
-            raycast={() => null}
-          >
-            <meshStandardMaterial color="#3F8840" roughness={0.78} />
-          </instancedMesh>
-        </>
-      )}
-      {hedgeMatrices.length > 0 && (
-        <instancedMesh
-          ref={hedgeMeshRef}
-          args={[hedgeGeo, undefined, hedgeMatrices.length]}
-          receiveShadow
-          raycast={() => null}
-        >
-          <meshStandardMaterial color="#2D6432" roughness={0.84} />
-        </instancedMesh>
-      )}
+            <boxGeometry args={[Math.max(0.25, sz.x + 0.08), Math.max(0.08, sz.y + 0.06), Math.max(0.25, sz.z + 0.08)]} />
+            <meshBasicMaterial color="#F59E0B" wireframe transparent opacity={0.9} />
+          </mesh>
+        );
+      })()}
     </group>
   );
 };

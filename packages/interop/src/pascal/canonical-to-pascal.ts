@@ -867,13 +867,21 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         !isMainEntry &&
         (door.type === DoorType.OpenPassage ||
           String(door.type) === 'open_passage' ||
-          cat === 'cased_archway');
+          cat === 'cased_archway' ||
+          cat === 'open_kitchen_archway' ||
+          cat === 'open_kitchen_counter');
       const r0 = door.connectsRooms?.[0] ? floorRoomMap.get(door.connectsRooms[0]) : undefined;
       const r1 = door.connectsRooms?.[1] ? floorRoomMap.get(door.connectsRooms[1]) : undefined;
       const isCrossUnitOrCommon =
         isCommonCircNode(door.connectsRooms?.[0]) ||
         isCommonCircNode(door.connectsRooms?.[1]) ||
         Boolean(r0?.unitId && r1?.unitId && r0.unitId !== r1.unitId);
+      const isKitchenToSocial =
+        !isMainEntry &&
+        !isCrossUnitOrCommon &&
+        Boolean(r0 && r1) &&
+        ((r0!.type === RoomType.Kitchen && (r1!.type === RoomType.Dining || r1!.type === RoomType.Living)) ||
+          (r1!.type === RoomType.Kitchen && (r0!.type === RoomType.Dining || r0!.type === RoomType.Living)));
       const connectsPassagePair =
         !isMainEntry &&
         !isCrossUnitOrCommon &&
@@ -881,7 +889,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         door.connectsRooms.length >= 2 &&
         (isPassageRoomNode(door.connectsRooms[0]) && isPassageRoomNode(door.connectsRooms[1]) ||
           (isOpenCircNode(door.connectsRooms[0]) && isOpenCircNode(door.connectsRooms[1])));
-      if (isExplicitOpenPassage || connectsPassagePair) {
+      if (isExplicitOpenPassage || isKitchenToSocial || connectsPassagePair) {
         continue;
       }
 
@@ -1024,6 +1032,9 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             ...(door.style ? { doorStyle: door.style } : {}),
             ...(door.doorFinish ? { doorFinish: door.doorFinish } : {}),
             ...(door.doorHardware ? { doorHardware: door.doorHardware } : {}),
+            ...(door.openAngleDeg !== undefined ? { openAngleDeg: door.openAngleDeg } : {}),
+            ...(door.flipSwing !== undefined ? { flipSwing: door.flipSwing } : {}),
+            ...(door.colorHex ? { colorHex: door.colorHex } : {}),
           },
         });
 
@@ -1131,6 +1142,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             ...(win.windowFrameFinish ? { windowFrameFinish: win.windowFrameFinish } : {}),
             ...(win.windowGlassTint ? { windowGlassTint: win.windowGlassTint } : {}),
             ...(win.windowMullions !== undefined ? { windowMullions: win.windowMullions } : {}),
+            ...(win.colorHex ? { colorHex: win.colorHex } : {}),
           },
         });
 
@@ -1515,6 +1527,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       const wM = safeNum(item.widthMm, item.dimensionsMm?.width ?? 1000) / 1000;
       const dM = safeNum(item.depthMm, item.dimensionsMm?.depth ?? 800) / 1000;
       const hM = safeNum(item.heightMm, item.dimensionsMm?.height ?? 800) / 1000;
+      const scaleFactor = safeNum(item.scaleFactor, 1);
       let rotRad = ((safeNum(item.rotationDeg, 0) * Math.PI) / 180);
 
       // Ensure TV Feature Wall faces directly toward the room's primary sofa (+Z front)
@@ -1535,15 +1548,32 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         }
       }
 
+      // Stage T: Clamp floor/wall furniture strictly inside owning room inner walls (>= 80mm clearance)
+      let posCenterX = xM + wM / 2;
+      let posCenterZ = yM + dM / 2;
+      const owningRoom = item.roomId ? floorRoomMap.get(item.roomId) : undefined;
+      if (owningRoom && !isCeiling) {
+        const rb = roomBoundsM(owningRoom);
+        const effHalfX = (Math.abs(Math.cos(rotRad)) * wM + Math.abs(Math.sin(rotRad)) * dM) * 0.5 * scaleFactor;
+        const effHalfZ = (Math.abs(Math.sin(rotRad)) * wM + Math.abs(Math.cos(rotRad)) * dM) * 0.5 * scaleFactor;
+        const pad = 0.08;
+        const minCX = rb.minX + pad + effHalfX;
+        const maxCX = rb.maxX - pad - effHalfX;
+        const minCZ = rb.minZ + pad + effHalfZ;
+        const maxCZ = rb.maxZ - pad - effHalfZ;
+        posCenterX = minCX <= maxCX ? Math.max(minCX, Math.min(maxCX, posCenterX)) : (rb.minX + rb.maxX) / 2;
+        posCenterZ = minCZ <= maxCZ ? Math.max(minCZ, Math.min(maxCZ, posCenterZ)) : (rb.minZ + rb.maxZ) / 2;
+      }
+
       const parentId = isCeiling ? ceilingId : levelId;
 
       const itemNode = ItemNode.parse({
         id: itemId,
         name: item.label ?? String(resolvedKind).replace(/_/g, ' '),
         parentId,
-        position: [xM + wM / 2, elevationM, yM + dM / 2],
+        position: [posCenterX, elevationM, posCenterZ],
         rotation: [0, rotRad, 0],
-        scale: [1, 1, 1],
+        scale: [scaleFactor, scaleFactor, scaleFactor],
         asset: {
           id: resolvedKind,
           category: item.category ?? 'furniture',
@@ -1565,7 +1595,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           rotationDeg: item.rotationDeg,
           elevationMm: item.elevationMm,
           locked: item.locked,
+          ...(item.styleId ? { styleId: item.styleId } : {}),
           ...(item.furnitureFinish ? { furnitureFinish: item.furnitureFinish } : {}),
+          ...(item.color ? { color: item.color } : {}),
+          ...(item.scaleFactor !== undefined ? { scaleFactor: item.scaleFactor } : {}),
         },
       });
 

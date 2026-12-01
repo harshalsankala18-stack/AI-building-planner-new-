@@ -444,43 +444,43 @@ export function buildEquirectForPreset(preset: LightingPresetName): THREE.DataTe
       let b: number;
 
       if (cosPhi <= 0) {
-        const k = 1 + cosPhi * 0.3;
+        const k = 1 + cosPhi * 0.2;
         if (preset === 'evening') {
-          r = 0.08 * k; g = 0.09 * k; b = 0.14 * k;
+          r = 0.36 * k; g = 0.40 * k; b = 0.48 * k;
         } else if (preset === 'golden') {
-          r = 0.42 * k; g = 0.31 * k; b = 0.22 * k;
+          r = 0.78 * k; g = 0.72 * k; b = 0.66 * k;
         } else {
-          r = 0.44 * k; g = 0.40 * k; b = 0.34 * k;
+          r = 0.84 * k; g = 0.86 * k; b = 0.89 * k;
         }
       } else {
-        const t = Math.pow(cosPhi, 0.6);
+        const t = Math.pow(cosPhi, 0.55);
         if (preset === 'morning') {
-          r = 0.98 + (0.42 - 0.98) * t;
-          g = 0.88 + (0.64 - 0.88) * t;
-          b = 0.84 + (0.92 - 0.84) * t;
+          r = 0.96 + (0.64 - 0.96) * t;
+          g = 0.95 + (0.78 - 0.95) * t;
+          b = 0.96 + (0.94 - 0.96) * t;
         } else if (preset === 'golden') {
-          r = 1.05 + (0.34 - 1.05) * t;
-          g = 0.72 + (0.45 - 0.72) * t;
-          b = 0.44 + (0.70 - 0.44) * t;
+          r = 1.02 + (0.68 - 1.02) * t;
+          g = 0.86 + (0.72 - 0.86) * t;
+          b = 0.74 + (0.84 - 0.74) * t;
         } else if (preset === 'evening') {
-          r = 0.18 + (0.07 - 0.18) * t;
-          g = 0.24 + (0.11 - 0.24) * t;
-          b = 0.40 + (0.24 - 0.40) * t;
+          r = 0.54 + (0.38 - 0.54) * t;
+          g = 0.60 + (0.46 - 0.60) * t;
+          b = 0.72 + (0.64 - 0.72) * t;
         } else {
-          r = 0.96 + (0.36 - 0.96) * t;
-          g = 0.91 + (0.58 - 0.91) * t;
-          b = 0.84 + (0.86 - 0.84) * t;
+          r = 0.98 + (0.86 - 0.98) * t;
+          g = 0.98 + (0.90 - 0.98) * t;
+          b = 0.99 + (0.96 - 0.99) * t;
         }
 
         const sunDot = Math.max(0, dir.dot(sunDir));
-        const glowScale = preset === 'evening' ? 0.25 : 1.0;
-        const glow = (Math.pow(sunDot, 16) * 0.9 + Math.pow(sunDot, 180) * 3.5) * glowScale;
+        const glowScale = preset === 'evening' ? 0.45 : 0.95;
+        const glow = (Math.pow(sunDot, 16) * 0.7 + Math.pow(sunDot, 160) * 2.8) * glowScale;
         if (preset === 'golden') {
-          r += glow * 1.25; g += glow * 0.78; b += glow * 0.42;
+          r += glow * 1.15; g += glow * 0.82; b += glow * 0.52;
         } else if (preset === 'evening') {
-          r += glow * 0.55; g += glow * 0.68; b += glow * 1.0;
+          r += glow * 0.85; g += glow * 0.88; b += glow * 0.95;
         } else {
-          r += glow * 1.05; g += glow * 0.95; b += glow * 0.78;
+          r += glow * 1.0; g += glow * 0.98; b += glow * 0.92;
         }
       }
 
