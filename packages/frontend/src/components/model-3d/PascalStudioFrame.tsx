@@ -43,6 +43,8 @@ import { FloorMiniMap2D } from './FloorMiniMap2D';
 import { InteriorCustomizerPanel } from './InteriorCustomizerPanel';
 import { InteriorThemesDrawer } from './InteriorThemesDrawer';
 import { StudioPhotoRenderModal } from './StudioPhotoRenderModal';
+import { AiPhotorealModal, type PhotorealMoodId } from '../shared-3d/AiPhotorealModal';
+import { authService } from '../../services/auth-service';
 import {
   isStudioMessage,
   isValidBridgeOrigin,
@@ -194,6 +196,23 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const [bakeStatusMsg, setBakeStatusMsg] = useState<string | null>(null);
   const [ultraGiEnabled, setUltraGiEnabled] = useState(false);
   const semanticInputRef = useRef<HTMLInputElement>(null);
+
+  // Stage X: Live Gemini 4 AI Interior Designer & Nano Banana 2.1 Photoreal Render
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; textModel: string; imageModel: string } | null>(null);
+  const [isAiInteriorOpen, setIsAiInteriorOpen] = useState(false);
+  const [aiInteriorPrompt, setAiInteriorPrompt] = useState('Warm Indian Luxury Penthouse with Italian marble floors, teak doors & brass accents');
+  const [isApplyingAiInterior, setIsApplyingAiInterior] = useState(false);
+  const [aiInteriorSummary, setAiInteriorSummary] = useState<{ summary: string; rationale: string; model: string; error?: string } | null>(null);
+
+  const [aiPhotorealOpen, setAiPhotorealOpen] = useState(false);
+  const [aiPhotorealBeforeUrl, setAiPhotorealBeforeUrl] = useState<string | null>(null);
+  const [aiPhotorealAfterUrl, setAiPhotorealAfterUrl] = useState<string | null>(null);
+  const [isCapturingForAi, setIsCapturingForAi] = useState(false);
+  const [isRenderingAiPhotoreal, setIsRenderingAiPhotoreal] = useState(false);
+  const [aiPhotorealMood, setAiPhotorealMood] = useState<PhotorealMoodId>('ue5_ultra');
+  const [aiPhotorealMeta, setAiPhotorealMeta] = useState<{ model?: string; latencyMs?: number; caption?: string; error?: string | null }>({});
+  const pendingAiMoodRef = useRef<PhotorealMoodId>('ue5_ultra');
+  const walkthroughActiveRef = useRef(false);
 
   const activeFloor: Floor | undefined = useMemo(() => {
     const floors = building?.floors ?? [];
@@ -540,6 +559,17 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         }
 
         case 'STUDIO_RENDER_READY': {
+          if (String(message.requestId || '').startsWith('ai_photoreal_')) {
+            setIsCapturingForAi(false);
+            if (!message.dataUrl) {
+              setAiPhotorealMeta({ error: message.error || 'Failed to capture 3D viewport PNG.' });
+              setIsRenderingAiPhotoreal(false);
+              break;
+            }
+            setAiPhotorealBeforeUrl(message.dataUrl);
+            void runAiPhotorealFromCapture(message.dataUrl, pendingAiMoodRef.current);
+            break;
+          }
           setIsRenderingPhoto(false);
           setRenderedPhoto({
             dataUrl: message.dataUrl || null,
@@ -849,6 +879,185 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       postToStudio({ type: 'TOGGLE_HIERARCHY_DRAWER', open: next });
       return next;
     });
+  };
+
+  useEffect(() => {
+    walkthroughActiveRef.current = walkthroughActive;
+  }, [walkthroughActive]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/ai/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (alive && data) setAiStatus(data);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const runAiPhotorealFromCapture = useCallback(
+    async (dataUrl: string, mood: PhotorealMoodId) => {
+      setIsRenderingAiPhotoreal(true);
+      setAiPhotorealMeta({ error: null });
+      try {
+        const b64 = dataUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+        const sceneContext = walkthroughActiveRef.current
+          ? walkthroughTelemetry?.currentRoomName || 'Walkthrough Interior'
+          : activeFloor?.name || 'Residential Interior';
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/photoreal-render`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            imageBase64: b64,
+            mimeType: 'image/png',
+            viewType: walkthroughActiveRef.current ? 'walkthrough' : 'interior',
+            mood,
+            sceneContext,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as any;
+        if (!res.ok) {
+          throw new Error(json?.error?.message || `AI Photoreal Render failed (${res.status})`);
+        }
+        setAiPhotorealAfterUrl(json.renderedDataUrl || null);
+        setAiPhotorealMeta({
+          model: json.model || 'gemini-nano-banana-2.1',
+          latencyMs: json.latencyMs,
+          caption: json.caption,
+          error: null,
+        });
+      } catch (err) {
+        setAiPhotorealMeta({ error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        setIsRenderingAiPhotoreal(false);
+      }
+    },
+    [projectId, activeFloor?.name, walkthroughTelemetry?.currentRoomName],
+  );
+
+  const handleStartAiPhotorealRender = (moodOverride?: PhotorealMoodId) => {
+    const mood = moodOverride ?? aiPhotorealMood;
+    pendingAiMoodRef.current = mood;
+    setAiPhotorealMood(mood);
+    setAiPhotorealOpen(true);
+    setAiPhotorealAfterUrl(null);
+    setAiPhotorealMeta({ error: null });
+    if (moodOverride && aiPhotorealBeforeUrl && !isCapturingForAi) {
+      void runAiPhotorealFromCapture(aiPhotorealBeforeUrl, mood);
+      return;
+    }
+    setAiPhotorealBeforeUrl(null);
+    setIsCapturingForAi(true);
+    postToStudio({
+      type: 'CAPTURE_STUDIO_RENDER',
+      requestId: `ai_photoreal_${Date.now()}`,
+      width: 1280,
+      height: 720,
+    });
+  };
+
+  const handleApplyAiInteriorDesign = async (promptOverride?: string) => {
+    const promptText = (promptOverride ?? aiInteriorPrompt).trim();
+    if (!promptText || isApplyingAiInterior) return;
+    setAiInteriorPrompt(promptText);
+    setIsApplyingAiInterior(true);
+    setAiInteriorSummary(null);
+    try {
+      const roomsPayload = (activeFloor?.rooms ?? [])
+        .filter((r) => r && r.spaceUse !== 'VOID')
+        .slice(0, 20)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          areaSqm: r.area ? Number((r.area / 1_000_000).toFixed(1)) : undefined,
+        }));
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/design-interior`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ prompt: promptText, rooms: roomsPayload }),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `AI Design Interior failed (${res.status})`);
+      }
+
+      if (data.interiorTheme) {
+        postToStudio({ type: 'SET_INTERIOR_THEME', themeId: data.interiorTheme });
+      }
+      if (data.lightingPreset) {
+        setLightingPreset(data.lightingPreset);
+        postToStudio({ type: 'SET_LIGHTING_PRESET', preset: data.lightingPreset });
+      }
+      if (Array.isArray(data.roomFinishes)) {
+        for (const rf of data.roomFinishes) {
+          postToStudio({
+            type: 'BULK_CUSTOMIZE',
+            scope: 'room_type',
+            roomType: rf.roomTypeMatch,
+            patch: { floorMaterial: rf.floorMaterial, wallMaterial: rf.wallMaterial },
+          });
+        }
+      }
+      if (data.doorOverrides) {
+        postToStudio({
+          type: 'BULK_CUSTOMIZE',
+          scope: 'all_doors',
+          patch: {
+            ...(data.doorOverrides.styleId ? { doorStyle: data.doorOverrides.styleId } : {}),
+            doorFinish: data.doorOverrides.finishId,
+            doorHardware: data.doorOverrides.hardwareId,
+          },
+        });
+      }
+      if (data.windowOverrides) {
+        postToStudio({
+          type: 'BULK_CUSTOMIZE',
+          scope: 'all_windows',
+          patch: {
+            ...(data.windowOverrides.styleId ? { windowStyle: data.windowOverrides.styleId } : {}),
+            windowFrameFinish: data.windowOverrides.frameFinishId,
+            windowGlassTint: data.windowOverrides.glassTintId,
+          },
+        });
+      }
+      if (data.furnitureUpgrades) {
+        postToStudio({
+          type: 'BULK_CUSTOMIZE',
+          scope: 'all_similar_furniture',
+          patch: { furnitureFinish: data.furnitureUpgrades.finishId },
+        });
+        if (data.furnitureUpgrades.sofaStyleId) {
+          postToStudio({
+            type: 'BULK_CUSTOMIZE',
+            scope: 'all_similar_furniture',
+            roomType: 'sofa',
+            patch: { styleId: data.furnitureUpgrades.sofaStyleId, furnitureFinish: data.furnitureUpgrades.finishId },
+          });
+        }
+      }
+
+      setIsDirty(true);
+      setAiInteriorSummary({
+        summary: data.summary || 'Applied AI Interior design scheme live to 3D Studio.',
+        rationale: data.designRationale || '',
+        model: data.model || 'gemini-4-hydrogen',
+      });
+    } catch (err) {
+      setAiInteriorSummary({
+        summary: 'AI Design unavailable',
+        rationale: '',
+        model: 'gemini-4-hydrogen',
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsApplyingAiInterior(false);
+    }
   };
 
   const handleCaptureStudioRender = () => {
@@ -1457,13 +1666,29 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
         <button
           type="button"
+          data-testid="3d-ai-interior-btn"
+          onClick={() => setIsAiInteriorOpen((p) => !p)}
+          disabled={!studioReady}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+            isAiInteriorOpen
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white'
+          }`}
+          title="Gemini 4 Hydrogen AI Interior Designer Copilot"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>AI Design Interior</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="pascal-ai-3d-btn"
           onClick={() => setIsAiDrawerOpen(true)}
           disabled={!studioReady}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
+          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white font-medium transition cursor-pointer"
           title="AI 3D Edit"
         >
-          <Sparkles className="w-3.5 h-3.5" />
+          <Sparkles className="w-3.5 h-3.5 text-sky-300" />
           <span>AI 3D Edit</span>
         </button>
 
@@ -1509,6 +1734,90 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span>{isDirty ? 'Unsaved 3D edits' : statusMessage || 'Synced'}</span>
         </div>
       </div>
+      )}
+
+      {/* Stage X AI Design Interior Popover */}
+      {!walkthroughActive && isAiInteriorOpen && (
+        <div
+          data-testid="3d-ai-interior-panel"
+          className="absolute top-[52px] left-3 z-40 w-[min(430px,calc(100vw-24px))] rounded-2xl border border-indigo-400/35 bg-[#12161E]/95 backdrop-blur-xl p-3.5 shadow-2xl text-xs text-slate-100 space-y-2.5"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 font-bold text-white">
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <span>AI Interior Designer Copilot</span>
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 text-[9px] font-mono">
+                gemini-4-hydrogen
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAiInteriorOpen(false)}
+              className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {[
+              'Warm Indian Luxury Penthouse',
+              'Japandi Minimalist Oak',
+              'Modern Dark Marble & Brass',
+              'Bright Coastal Resort',
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                data-testid={`ai-interior-preset-${preset.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                onClick={() => void handleApplyAiInteriorDesign(preset)}
+                disabled={isApplyingAiInterior}
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-indigo-500/35 border border-white/10 text-[10px] text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              data-testid="ai-interior-prompt-input"
+              value={aiInteriorPrompt}
+              onChange={(e) => setAiInteriorPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleApplyAiInteriorDesign();
+              }}
+              placeholder="Describe theme, finishes, doors, furniture mood..."
+              className="flex-1 bg-slate-900 border border-white/15 rounded-xl px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-indigo-400"
+            />
+            <button
+              type="button"
+              data-testid="ai-interior-apply-btn"
+              onClick={() => void handleApplyAiInteriorDesign()}
+              disabled={isApplyingAiInterior || !aiInteriorPrompt.trim()}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {isApplyingAiInterior ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+              <span>Apply Live</span>
+            </button>
+          </div>
+          {aiInteriorSummary && (
+            <div
+              data-testid="ai-interior-result-banner"
+              className={`p-2 rounded-xl border text-[11px] space-y-1 ${
+                aiInteriorSummary.error
+                  ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
+                  : 'bg-emerald-950/50 border-emerald-400/35 text-emerald-100'
+              }`}
+            >
+              <div className="font-semibold">
+                {aiInteriorSummary.error ? aiInteriorSummary.error : aiInteriorSummary.summary}
+              </div>
+              {aiInteriorSummary.rationale && (
+                <div className="text-[10px] text-slate-300 leading-relaxed">{aiInteriorSummary.rationale}</div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Stage W2 Floating Room Callout Badges (pointer-events-none so canvas picking never blocks) */}
@@ -1727,6 +2036,15 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="walkthrough-ai-photoreal-btn"
+                  onClick={() => handleStartAiPhotorealRender()}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>AI Photoreal Render</span>
+                </button>
+                <button
+                  type="button"
                   data-testid="walkthrough-bake-hq-btn"
                   onClick={handleBakeHqWalkthrough}
                   disabled={isBakingHq}
@@ -1830,6 +2148,26 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span className="hidden lg:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
         </button>
       </div>
+      )}
+
+      {/* Stage X Gemini 4 Status Badge cleanly tucked below top-right lighting bar */}
+      {!walkthroughActive && aiStatus && (
+        <div
+          data-testid="3d-gemini-status-badge"
+          className={`absolute top-[52px] right-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-xl border backdrop-blur-md shadow-lg text-[10px] font-semibold ${
+            aiStatus.configured
+              ? 'bg-[#12161E]/90 text-emerald-300 border-emerald-400/35'
+              : 'bg-[#12161E]/90 text-rose-300 border-rose-400/35'
+          }`}
+          title={`Text: ${aiStatus.textModel} | Render: ${aiStatus.imageModel}`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              aiStatus.configured ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+            }`}
+          />
+          <span>{aiStatus.configured ? 'Gemini 4 + Nano Banana Ready' : 'AI Key Required'}</span>
+        </div>
       )}
 
       {/* Right-Edge Vertical Story Stack Rail */}
@@ -1992,6 +2330,19 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span>Studio Render</span>
         </button>
 
+        {/* Stage X 1-Click AI Photoreal Render (Nano Banana 2.1) */}
+        <button
+          type="button"
+          data-testid="ai-photoreal-render-btn"
+          onClick={() => handleStartAiPhotorealRender()}
+          disabled={!studioReady}
+          className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-50 shadow"
+          title="AI Photoreal Render via Gemini Nano Banana 2.1"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>AI Photoreal</span>
+        </button>
+
         {/* Save 3D Edits */}
         <button
           type="button"
@@ -2088,6 +2439,25 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         errorMessage={renderedPhoto.error}
         onRerender={handleCaptureStudioRender}
         onClose={() => setRenderModalOpen(false)}
+      />
+
+      {/* Stage X AI Photoreal Comparison Slider Modal (Nano Banana 2.1) */}
+      <AiPhotorealModal
+        isOpen={aiPhotorealOpen}
+        onClose={() => setAiPhotorealOpen(false)}
+        viewType={walkthroughActive ? 'walkthrough' : 'interior'}
+        sceneContext={walkthroughTelemetry?.currentRoomName || activeFloor?.name || 'Residential Interior'}
+        capturedBeforeUrl={aiPhotorealBeforeUrl}
+        renderedAfterUrl={aiPhotorealAfterUrl}
+        isCapturing={isCapturingForAi}
+        isRendering={isRenderingAiPhotoreal}
+        selectedMood={aiPhotorealMood}
+        onSelectMood={setAiPhotorealMood}
+        onRegenerate={(mood) => handleStartAiPhotorealRender(mood)}
+        modelName={aiPhotorealMeta.model}
+        latencyMs={aiPhotorealMeta.latencyMs}
+        caption={aiPhotorealMeta.caption}
+        errorMessage={aiPhotorealMeta.error}
       />
 
       {/* AI 3D Scene Edit Drawer */}

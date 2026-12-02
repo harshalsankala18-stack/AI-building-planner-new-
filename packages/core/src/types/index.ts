@@ -154,7 +154,7 @@ export type {
   QuotaStatus,
   CostEstimate,
 } from './ai';
-export { DEFAULT_GEMINI_MODEL } from './ai';
+export { DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_IMAGE_MODEL } from './ai';
 
 // Rendering
 export type {

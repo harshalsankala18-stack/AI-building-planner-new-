@@ -277,6 +277,7 @@ export const WalkthroughController: React.FC = () => {
     const ceilGeos: THREE.BufferGeometry[] = [];
     const dlGeos: THREE.BufferGeometry[] = [];
     const coveGeos: THREE.BufferGeometry[] = [];
+    const pendantStemGeos: THREE.BufferGeometry[] = [];
     const upperWallGeos: THREE.BufferGeometry[] = [];
 
     for (const r of rooms) {
@@ -295,12 +296,27 @@ export const WalkthroughController: React.FC = () => {
       dl.translate(r.cx, r.baseY + WALKTHROUGH_CEILING_HEIGHT_M - 0.04, r.cz);
       dlGeos.push(dl);
 
+      // Architectural stepped perimeter recessed LED cove tray + Living/Dining hanging chandelier globes
       const rw = Math.max(1.0, r.maxX - r.minX - 0.45);
       const rd = Math.max(1.0, r.maxZ - r.minZ - 0.45);
-      const cove = new THREE.RingGeometry(Math.min(rw, rd) * 0.42, Math.min(rw, rd) * 0.45, 4);
+      const cove = new THREE.RingGeometry(Math.min(rw, rd) * 0.42, Math.min(rw, rd) * 0.46, 4);
       cove.rotateX(-Math.PI / 2);
       cove.translate(r.cx, r.baseY + WALKTHROUGH_CEILING_HEIGHT_M - 0.055, r.cz);
       coveGeos.push(cove);
+
+      if (/living|dining/i.test(r.name)) {
+        const stem = new THREE.CylinderGeometry(0.012, 0.012, 0.52, 8);
+        stem.translate(r.cx, r.baseY + WALKTHROUGH_CEILING_HEIGHT_M - 0.28, r.cz);
+        pendantStemGeos.push(stem);
+        const bar = new THREE.BoxGeometry(0.76, 0.022, 0.022);
+        bar.translate(r.cx, r.baseY + WALKTHROUGH_CEILING_HEIGHT_M - 0.53, r.cz);
+        pendantStemGeos.push(bar);
+        for (const gx of [-0.28, 0, 0.28]) {
+          const globe = new THREE.SphereGeometry(0.085, 14, 10);
+          globe.translate(r.cx + gx, r.baseY + WALKTHROUGH_CEILING_HEIGHT_M - 0.58, r.cz);
+          dlGeos.push(globe);
+        }
+      }
     }
 
     // Build upper-wall spans above cutaway height cleanly leaving doorway gaps open
@@ -354,6 +370,7 @@ export const WalkthroughController: React.FC = () => {
       ceilingGeo: mergeSafe(ceilGeos),
       downlightGeo: mergeSafe(dlGeos),
       coveGeo: mergeSafe(coveGeos),
+      pendantStemGeo: mergeSafe(pendantStemGeos),
       upperWallGeo: mergeSafe(upperWallGeos),
     };
   }, [walkthroughProActive, rooms, wallColliders, nodes, activeLevelId, baseY]);
@@ -363,6 +380,7 @@ export const WalkthroughController: React.FC = () => {
       ceilingEnclosures?.ceilingGeo?.dispose();
       ceilingEnclosures?.downlightGeo?.dispose();
       ceilingEnclosures?.coveGeo?.dispose();
+      ceilingEnclosures?.pendantStemGeo?.dispose();
       ceilingEnclosures?.upperWallGeo?.dispose();
     };
   }, [ceilingEnclosures]);
@@ -717,12 +735,17 @@ export const WalkthroughController: React.FC = () => {
       )}
       {ceilingEnclosures?.downlightGeo && (
         <mesh geometry={ceilingEnclosures.downlightGeo}>
-          <meshStandardMaterial color="#FFF7E6" emissive="#FFE4B5" emissiveIntensity={1.5} roughness={0.2} />
+          <meshStandardMaterial color="#FFF7E6" emissive="#FFE4B5" emissiveIntensity={1.6} roughness={0.2} />
+        </mesh>
+      )}
+      {ceilingEnclosures?.pendantStemGeo && (
+        <mesh geometry={ceilingEnclosures.pendantStemGeo}>
+          <meshStandardMaterial color="#CCA65A" roughness={0.24} metalness={0.88} />
         </mesh>
       )}
       {ceilingEnclosures?.coveGeo && (
         <mesh geometry={ceilingEnclosures.coveGeo}>
-          <meshBasicMaterial color="#FFF0D4" transparent opacity={0.42} side={THREE.DoubleSide} />
+          <meshStandardMaterial color="#FFF0D4" emissive="#FFD599" emissiveIntensity={1.25} transparent opacity={0.82} side={THREE.DoubleSide} />
         </mesh>
       )}
 

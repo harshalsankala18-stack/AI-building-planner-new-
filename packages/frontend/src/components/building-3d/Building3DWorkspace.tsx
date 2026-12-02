@@ -8,6 +8,7 @@ import {
   Eye,
   Film,
   Layers,
+  Loader2,
   Maximize2,
   Minimize2,
   Palette,
@@ -17,11 +18,15 @@ import {
   Ruler,
   Save,
   Scissors,
+  Sparkles,
   Sun,
   Video,
+  Wand2,
   X,
   ZoomIn,
 } from 'lucide-react';
+import { AiPhotorealModal, type PhotorealMoodId } from '../shared-3d/AiPhotorealModal';
+import { authService } from '../../services/auth-service';
 import {
   getIndianBuildingStyleById,
   INDIAN_BUILDING_STYLES,
@@ -217,6 +222,19 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
 
   const [fps, setFps] = useState<number>(60);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+
+  // Stage X: AI Style Facade (Gemini 4) & AI Photoreal Render (Nano Banana 2.1)
+  const [aiFacadeOpen, setAiFacadeOpen] = useState(false);
+  const [aiFacadePrompt, setAiFacadePrompt] = useState('Convert into a South Mumbai limestone & bronze luxury tower with teak balcony louvers and warm dusk lighting');
+  const [isApplyingAiFacade, setIsApplyingAiFacade] = useState(false);
+  const [aiFacadeNotes, setAiFacadeNotes] = useState<{ text: string; error?: string } | null>(null);
+
+  const [aiPhotorealOpen, setAiPhotorealOpen] = useState(false);
+  const [aiPhotorealBeforeUrl, setAiPhotorealBeforeUrl] = useState<string | null>(null);
+  const [aiPhotorealAfterUrl, setAiPhotorealAfterUrl] = useState<string | null>(null);
+  const [isRenderingAiPhotoreal, setIsRenderingAiPhotoreal] = useState(false);
+  const [aiPhotorealMood, setAiPhotorealMood] = useState<PhotorealMoodId>('golden_hour');
+  const [aiPhotorealMeta, setAiPhotorealMeta] = useState<{ model?: string; latencyMs?: number; caption?: string; error?: string | null }>({});
   const [bounds, setBounds] = useState<ExteriorBuildingBounds>({
     widthM: 18,
     depthM: 14,
@@ -910,11 +928,11 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     setTimeout(() => setSaveToast(null), 2200);
   };
 
-  const handleExportHiResPng = (widthPx = 1920, heightPx = 1080) => {
+  const captureCanvasPng = (widthPx = 1920, heightPx = 1080): { dataUrl: string; approxBytes: number } | null => {
     const renderer = rendererRef.current;
     const scene = sceneRef.current;
     const cam = activeCamRef.current;
-    if (!renderer || !scene || !cam) return;
+    if (!renderer || !scene || !cam) return null;
 
     const prevSize = new THREE.Vector2();
     renderer.getSize(prevSize);
@@ -931,7 +949,6 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
 
     const dataUrl = renderer.domElement.toDataURL('image/png');
     const approxBytes = Math.round(((dataUrl.length - 'data:image/png;base64,'.length) * 3) / 4);
-    (window as unknown as { __LAST_BUILDING_PNG_BYTES__?: number }).__LAST_BUILDING_PNG_BYTES__ = approxBytes;
 
     renderer.setPixelRatio(prevPixelRatio);
     renderer.setSize(prevSize.x, prevSize.y, false);
@@ -940,6 +957,14 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       cam.updateProjectionMatrix();
     }
     renderer.render(scene, cam);
+    return { dataUrl, approxBytes };
+  };
+
+  const handleExportHiResPng = (widthPx = 1920, heightPx = 1080) => {
+    const shot = captureCanvasPng(widthPx, heightPx);
+    if (!shot) return;
+    const { dataUrl, approxBytes } = shot;
+    (window as unknown as { __LAST_BUILDING_PNG_BYTES__?: number }).__LAST_BUILDING_PNG_BYTES__ = approxBytes;
 
     const a = document.createElement('a');
     a.href = dataUrl;
@@ -949,6 +974,115 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     document.body.removeChild(a);
     setSaveToast(`Exported ${widthPx}x${heightPx} PNG (${Math.round(approxBytes / 1024)} KB)`);
     setTimeout(() => setSaveToast(null), 2600);
+  };
+
+  const handleApplyAiFacade = async (promptOverride?: string) => {
+    const prompt = (promptOverride ?? aiFacadePrompt).trim();
+    if (!prompt || isApplyingAiFacade) return;
+    setAiFacadePrompt(prompt);
+    setIsApplyingAiFacade(true);
+    setAiFacadeNotes(null);
+    try {
+      const pid = building.projectId || building.id || 'default-building';
+      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/ai/design-exterior`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          prompt,
+          floorsCount: building.floors.length,
+          currentStyleId: config.buildingStyleId ?? building.metadata?.buildingStyleId,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok) throw new Error(data?.error?.message || `AI Style Facade failed (${res.status})`);
+      const glassMap: Record<string, string> = {
+        solar_blue: '#6EA3C4',
+        clear_low_e: '#A8D0E6',
+        smoke_grey: '#64748B',
+        bronze_tint: '#8D7257',
+      };
+      const nextCfg: ExteriorFacadeConfig = {
+        ...config,
+        buildingStyleId: data.cityStyleId || config.buildingStyleId,
+        wallTextureStyle: data.facadeMaterial || config.wallTextureStyle,
+        primaryWallColor: data.primaryColor || config.primaryWallColor,
+        accentBandColor: data.accentColor || config.accentBandColor,
+        mullionColor: data.frameColor || config.mullionColor,
+        glassTint: glassMap[data.glassTint] ?? config.glassTint,
+        showFacadeLouvers: data.louverStyle ? data.louverStyle !== 'none' : config.showFacadeLouvers,
+        lightingPreset: data.lightingPreset || config.lightingPreset,
+      };
+      setConfig(nextCfg);
+      const solar = presetToSolarParams(nextCfg.lightingPreset);
+      setSunMonth(solar.month);
+      setSunHour(solar.hour);
+      setAiFacadeNotes({ text: data.architecturalNotes || `Applied ${data.cityStyleId} facade scheme.` });
+      if (onBuildingUpdate) {
+        onBuildingUpdate({
+          ...building,
+          metadata: {
+            ...(building.metadata ?? {}),
+            buildingStyleId: nextCfg.buildingStyleId,
+            exteriorFacadeConfig: nextCfg,
+          },
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      setAiFacadeNotes({ text: '', error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsApplyingAiFacade(false);
+    }
+  };
+
+  const runExteriorAiPhotoreal = async (mood: PhotorealMoodId, existingBeforeUrl?: string | null) => {
+    let beforeUrl = existingBeforeUrl;
+    if (!beforeUrl) {
+      const shot = captureCanvasPng(1280, 720);
+      if (!shot) return;
+      beforeUrl = shot.dataUrl;
+    }
+    setAiPhotorealBeforeUrl(beforeUrl);
+    setAiPhotorealAfterUrl(null);
+    setIsRenderingAiPhotoreal(true);
+    setAiPhotorealMeta({ error: null });
+    try {
+      const pid = building.projectId || building.id || 'default-building';
+      const b64 = beforeUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/ai/photoreal-render`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          imageBase64: b64,
+          mimeType: 'image/png',
+          viewType: 'exterior',
+          mood,
+          sceneContext: `${building.name || 'Tower'} (${config.buildingStyleId || config.wallTextureStyle})`,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok) throw new Error(data?.error?.message || `AI Photoreal Render failed (${res.status})`);
+      setAiPhotorealAfterUrl(data.renderedDataUrl || null);
+      setAiPhotorealMeta({
+        model: data.model || 'gemini-nano-banana-2.1',
+        latencyMs: data.latencyMs,
+        caption: data.caption,
+        error: null,
+      });
+    } catch (err) {
+      setAiPhotorealMeta({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsRenderingAiPhotoreal(false);
+    }
+  };
+
+  const handleOpenExteriorAiPhotoreal = (moodOverride?: PhotorealMoodId) => {
+    const mood = moodOverride ?? aiPhotorealMood;
+    setAiPhotorealMood(mood);
+    setAiPhotorealOpen(true);
+    void runExteriorAiPhotoreal(mood, moodOverride ? aiPhotorealBeforeUrl : null);
   };
 
   const toggleFullscreen = async () => {
@@ -1001,6 +1135,21 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
               >
                 <Palette className="w-3.5 h-3.5 shrink-0" />
                 <span>Colors &amp; Facade</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="building-ai-style-btn"
+                onClick={() => setAiFacadeOpen(o => !o)}
+                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold shadow-md backdrop-blur-md transition ${
+                  aiFacadeOpen
+                    ? 'bg-indigo-500 text-white border-indigo-400'
+                    : 'bg-gradient-to-r from-indigo-600/90 to-sky-600/90 hover:from-indigo-500 hover:to-sky-500 text-white border-indigo-400/50'
+                }`}
+                title="AI Exterior Facade Architect (Gemini 4 Hydrogen)"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>AI Style Facade</span>
               </button>
 
               <div
@@ -1143,12 +1292,24 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 <span>RERA</span>
               </button>
 
+              {/* Stage X 1-Click AI Photoreal Render (Nano Banana 2.1) */}
+              <button
+                type="button"
+                data-testid="ai-photoreal-render-btn"
+                onClick={() => handleOpenExteriorAiPhotoreal()}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-[11px] shadow-md transition whitespace-nowrap"
+                title="AI Photoreal Render via Gemini Nano Banana 2.1"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>AI Photoreal</span>
+              </button>
+
               {/* View in Cinematic Button */}
               <button
                 type="button"
                 data-testid="building-cinematic-btn"
                 onClick={startCinematicMode}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-[11px] shadow-md transition whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/70 text-amber-300 font-bold text-[11px] shadow-md transition whitespace-nowrap"
               >
                 <Film className="w-3.5 h-3.5" />
                 <span>View in Cinematic</span>
@@ -1856,6 +2017,93 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           {saveToast}
         </div>
       )}
+
+      {/* Stage X AI Style Facade Popover */}
+      {aiFacadeOpen && !cinematicOpen && (
+        <div
+          data-testid="building-ai-facade-panel"
+          className="absolute top-14 left-2.5 z-40 w-[min(420px,calc(100vw-20px))] rounded-xl bg-slate-900/95 border border-indigo-400/40 p-3 text-slate-100 shadow-2xl backdrop-blur-md space-y-2.5"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>AI Facade Architect</span>
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 text-[9px] font-mono">
+                gemini-4-hydrogen
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiFacadeOpen(false)}
+              className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <textarea
+            rows={2}
+            data-testid="building-ai-facade-input"
+            value={aiFacadePrompt}
+            onChange={(e) => setAiFacadePrompt(e.target.value)}
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-indigo-400"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                void handleApplyAiFacade(
+                  'Bengaluru tropical brutalist exposed stone & cantilevered planted teak balcony tower at golden hour',
+                )
+              }
+              disabled={isApplyingAiFacade}
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 cursor-pointer"
+            >
+              Bengaluru Tropical Stone
+            </button>
+            <button
+              type="button"
+              data-testid="building-ai-facade-apply-btn"
+              onClick={() => void handleApplyAiFacade()}
+              disabled={isApplyingAiFacade || !aiFacadePrompt.trim()}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+            >
+              {isApplyingAiFacade ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+              <span>Style Live 3D</span>
+            </button>
+          </div>
+          {aiFacadeNotes && (
+            <div
+              data-testid="building-ai-facade-notes"
+              className={`p-2 rounded-lg border text-[11px] ${
+                aiFacadeNotes.error
+                  ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
+                  : 'bg-emerald-950/50 border-emerald-400/40 text-emerald-100'
+              }`}
+            >
+              {aiFacadeNotes.error || aiFacadeNotes.text}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Stage X Exterior AI Photoreal Comparison Slider Modal */}
+      <AiPhotorealModal
+        isOpen={aiPhotorealOpen}
+        onClose={() => setAiPhotorealOpen(false)}
+        viewType="exterior"
+        sceneContext={`${building.name || 'Residential Tower'} · ${config.wallTextureStyle}`}
+        capturedBeforeUrl={aiPhotorealBeforeUrl}
+        renderedAfterUrl={aiPhotorealAfterUrl}
+        isCapturing={false}
+        isRendering={isRenderingAiPhotoreal}
+        selectedMood={aiPhotorealMood}
+        onSelectMood={setAiPhotorealMood}
+        onRegenerate={(mood) => handleOpenExteriorAiPhotoreal(mood)}
+        modelName={aiPhotorealMeta.model}
+        latencyMs={aiPhotorealMeta.latencyMs}
+        caption={aiPhotorealMeta.caption}
+        errorMessage={aiPhotorealMeta.error}
+      />
     </div>
   );
 };

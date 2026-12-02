@@ -18,6 +18,7 @@ import {
   Minimize2,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Upload,
   Wand2,
   Wind,
@@ -27,6 +28,7 @@ import {
 import { authService } from '../../services/auth-service';
 import { Bim3DCoordinationViewer, type ArchShellMode } from './Bim3DCoordinationViewer';
 import { BimElementInspector } from './BimElementInspector';
+import { EngineeringAiAdvisorDrawer } from '../shared-3d/EngineeringAiAdvisorDrawer';
 import type {
   BimApiResponse,
   BimClashItem,
@@ -91,6 +93,18 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   const [focusPoint, setFocusPoint] = useState<BimPoint3D | null>(null);
   const [selectedElement, setSelectedElement] = useState<BimElementMeta | null>(null);
   const [selectedClash, setSelectedClash] = useState<BimClashItem | null>(null);
+
+  // Stage X: AI BIM & MEP Coordination Advisor (Gemini 4 Hydrogen)
+  const [aiAdvisorOpen, setAiAdvisorOpen] = useState(false);
+  const [aiAdvisorBusy, setAiAdvisorBusy] = useState(false);
+  const [aiAdvisorError, setAiAdvisorError] = useState<string | null>(null);
+  const [aiAdvisorData, setAiAdvisorData] = useState<{
+    summary: string;
+    costSavingOpportunities: readonly string[];
+    mepOptimizations: readonly string[];
+    answer: string;
+    model: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -239,6 +253,54 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   const clearanceClashesCount = useMemo(
     () => model?.clashes.filter(c => c.severity === 'CLEARANCE').length ?? 0,
     [model],
+  );
+
+  const runBimAiAdvisor = useCallback(
+    async (question?: string) => {
+      setAiAdvisorBusy(true);
+      setAiAdvisorError(null);
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/bim-advisor`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            question,
+            metrics: {
+              bimScore: model?.idsAudit.bimScore ?? 92,
+              hardClashes: hardClashesCount,
+              softWarnings: clearanceClashesCount,
+              electricalKw: model?.mep.schedules.electrical.totalConnectedLoadKw,
+              hvacTr: model?.mep.schedules.hvac.totalCoolingLoadTr,
+              waterTankLiters: model?.mep.schedules.plumbing.ugwtCapacityLiters,
+              totalBoqCost: model?.boq5d.totalProjectCost,
+              currency: model?.boq5d.currency ?? currency,
+              disciplineSummary: model?.boq5d.subtotals.map(s => ({
+                discipline: s.discipline,
+                cost: s.totalCost,
+                elementCount: s.itemCount,
+              })),
+              idsPassedCount: model?.idsAudit.checks.filter(c => c.status === 'PASS').length,
+              idsTotalCount: model?.idsAudit.checks.length,
+            },
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as any;
+        if (!res.ok) throw new Error(data?.error?.message || `AI BIM Advisor failed (${res.status})`);
+        setAiAdvisorData({
+          summary: data.summary,
+          costSavingOpportunities: data.costSavingOpportunities ?? [],
+          mepOptimizations: data.mepOptimizations ?? [],
+          answer: data.answer,
+          model: data.model || 'gemini-4-hydrogen',
+        });
+      } catch (err) {
+        setAiAdvisorError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAiAdvisorBusy(false);
+      }
+    },
+    [projectId, model, hardClashesCount, clearanceClashesCount, currency],
   );
 
   const scoreToneClass =
@@ -1065,6 +1127,21 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
           <button
             type="button"
+            data-testid="bim-ai-advisor-btn"
+            onClick={() => {
+              setAiAdvisorOpen(o => !o);
+              if (!aiAdvisorData && !aiAdvisorBusy) {
+                void runBimAiAdvisor();
+              }
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white text-[11px] font-bold shadow-2xs"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI Engineer Review</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="bim-export-pdf-btn"
             disabled={!!isDownloading}
             onClick={() => void handleDownload('report.pdf', `${building.name || 'building'}-bim-report.pdf`)}
@@ -1075,6 +1152,33 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
           </button>
         </div>
       </div>
+
+      {/* Stage X AI BIM & MEP Engineering Advisor Slide-Over */}
+      <EngineeringAiAdvisorDrawer
+        isOpen={aiAdvisorOpen}
+        onClose={() => setAiAdvisorOpen(false)}
+        domain="bim"
+        testIdPrefix="bim-ai-advisor"
+        isLoading={aiAdvisorBusy}
+        errorMessage={aiAdvisorError}
+        modelName={aiAdvisorData?.model}
+        badgeText={
+          model
+            ? `IDS ${model.idsAudit.bimScore}/100 · ${hardClashesCount} Hard Clashes · ${model.mep.schedules.electrical.totalConnectedLoadKw.toFixed(1)} kW`
+            : undefined
+        }
+        summary={aiAdvisorData?.summary}
+        bulletLists={
+          aiAdvisorData
+            ? [
+                { title: '5D BOQ Cost-Saving Opportunities', items: aiAdvisorData.costSavingOpportunities },
+                { title: 'MEP Routing & System Optimizations', items: aiAdvisorData.mepOptimizations },
+              ]
+            : undefined
+        }
+        answer={aiAdvisorData?.answer}
+        onAskQuestion={(q) => void runBimAiAdvisor(q)}
+      />
     </div>
   );
 };

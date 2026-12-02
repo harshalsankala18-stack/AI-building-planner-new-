@@ -256,13 +256,22 @@ async function main() {
         const floorMaterials = new Set();
         let closedKitchenDoors = 0;
 
+        const slabElevByLevel = new Map();
+        for (const n of Object.values(nodes)) {
+          if (n && n.type === 'slab' && typeof n.elevation === 'number' && !n.metadata?.isBalconySlab) {
+            const cur = slabElevByLevel.get(n.parentId) ?? 0;
+            if (n.elevation < cur) slabElevByLevel.set(n.parentId, n.elevation);
+          }
+        }
         for (const n of Object.values(nodes)) {
           if (!n || typeof n !== 'object') continue;
           if (n.type === 'wall') {
             if (n.wallType === 'railing' || n.metadata?.wallUse === 'PARAPET') continue;
+            const slabOffset = slabElevByLevel.get(n.parentId) ?? 0;
+            const topDatumH = Number(n.height ?? 0) + (slabOffset < 0 ? slabOffset : 0);
             const isExt = n.metadata?.wallUse === 'EXTERNAL' || n.wallType === 'external';
-            if (isExt) extHeights.push(Number(n.height ?? 0));
-            else intHeights.push(Number(n.height ?? 0));
+            if (isExt) extHeights.push(topDatumH);
+            else intHeights.push(topDatumH);
           } else if (n.type === 'zone') {
             if (n.metadata?.floorMaterial) floorMaterials.add(String(n.metadata.floorMaterial));
           } else if (n.type === 'door') {

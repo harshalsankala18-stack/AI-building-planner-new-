@@ -11,13 +11,14 @@
  * deterministically before it can influence geometry.
  */
 
-import { DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
+import { DEFAULT_GEMINI_IMAGE_MODEL, DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
 
 export interface ServiceConfig {
   /** 'gemini' (default) or 'local-stub' (explicit dev opt-in only). */
   readonly briefInterpreterKind: 'gemini' | 'local-stub';
   readonly geminiApiKey: string;
   readonly geminiModel: string;
+  readonly geminiImageModel: string;
   readonly providerTimeoutMs: number;
   readonly port: number;
 
@@ -38,6 +39,7 @@ export interface ServiceConfig {
 }
 
 export const ACTIVE_GEMINI_MODEL = DEFAULT_GEMINI_MODEL;
+export const ACTIVE_GEMINI_IMAGE_MODEL = DEFAULT_GEMINI_IMAGE_MODEL;
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? '', 10);
@@ -58,6 +60,7 @@ export function resolveServiceConfig(env: NodeJS.ProcessEnv = process.env): Serv
     briefInterpreterKind: interpreterKind === 'local-stub' ? 'local-stub' : 'gemini',
     geminiApiKey: env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || '',
     geminiModel: env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+    geminiImageModel: env.GEMINI_IMAGE_MODEL?.trim() || DEFAULT_GEMINI_IMAGE_MODEL,
     providerTimeoutMs: positiveInt(env.PROVIDER_TIMEOUT_MS, 60_000),
     port: positiveInt(env.PORT, 4200),
 

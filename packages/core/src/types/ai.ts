@@ -39,6 +39,7 @@ export interface AIImageInput {
 }
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 
 /** An AI request payload. */
 export interface AIRequest {

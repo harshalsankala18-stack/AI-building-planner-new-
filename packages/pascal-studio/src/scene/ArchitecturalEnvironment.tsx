@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PMREMGenerator as WebGPUPMREMGenerator } from 'three/webgpu';
-import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
+import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode, BloomEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { getLevelElevations, sceneRegistry, useScene } from '@pascal-app/core';
 import { SceneGroundReplacement, useViewer } from '@pascal-app/viewer';
@@ -501,6 +501,260 @@ const WallBaseAOSkirt: React.FC<{ activeLevelId?: string; levelMode: string }> =
   );
 };
 
+/**
+ * Stage X Architectural Interior Detailing (4 merged draw calls, WebGPU+WebGL2 safe):
+ * 1) 90mm Baseboard skirting boards along walls
+ * 2) Recessed door architrave casings
+ * 3) Pleated linen side curtains flanking windows & sliding doors
+ * 4) Minimalist framed wall art canvases in Living & Bedrooms
+ */
+const ArchitecturalInteriorDetailing: React.FC<{
+  activeLevelId?: string;
+  levelMode: string;
+  wallMode: string;
+  walkthroughProActive: boolean;
+}> = ({ activeLevelId, levelMode, wallMode, walkthroughProActive }) => {
+  const nodes = useScene((s) => s.nodes) as Record<string, any>;
+
+  const batches = useMemo(() => {
+    const elevs = getLevelElevations(nodes);
+    const skirtingGeos: THREE.BufferGeometry[] = [];
+    const trimGeos: THREE.BufferGeometry[] = [];
+    const curtainGeos: THREE.BufferGeometry[] = [];
+    const artCanvasGeos: THREE.BufferGeometry[] = [];
+
+    const pushBox = (
+      target: THREE.BufferGeometry[],
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      rotY: number,
+    ) => {
+      const g = new THREE.BoxGeometry(Math.max(0.015, w), Math.max(0.015, h), Math.max(0.012, d));
+      if (rotY) g.rotateY(rotY);
+      g.translate(x, y, z);
+      target.push(g);
+    };
+
+    const allZones: Array<{ parentId: string; cx: number; cz: number }> = [];
+    for (const raw of Object.values(nodes)) {
+      if (!raw || (raw as any).type !== 'zone') continue;
+      const z = raw as any;
+      if (!Array.isArray(z.polygon) || z.polygon.length < 3) continue;
+      const cx = z.polygon.reduce((s: number, p: [number, number]) => s + p[0], 0) / z.polygon.length;
+      const cz = z.polygon.reduce((s: number, p: [number, number]) => s + p[1], 0) / z.polygon.length;
+      allZones.push({ parentId: String(z.parentId || ''), cx, cz });
+    }
+
+    const wallsByLevel = new Map<string, any[]>();
+    for (const raw of Object.values(nodes)) {
+      if (!raw || (raw as any).type !== 'wall') continue;
+      const w = raw as any;
+      if (w.wallType === 'railing' || w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
+      if (levelMode === 'solo' && activeLevelId && w.parentId !== activeLevelId) continue;
+      if (!Array.isArray(w.start) || !Array.isArray(w.end)) continue;
+      const arr = wallsByLevel.get(w.parentId) ?? [];
+      arr.push(w);
+      wallsByLevel.set(w.parentId, arr);
+
+      const dx = w.end[0] - w.start[0];
+      const dz = w.end[1] - w.start[1];
+      const len = Math.hypot(dx, dz);
+      if (len < 0.35) continue;
+      const angle = -Math.atan2(dz, dx);
+      const ux = dx / len;
+      const uz = dz / len;
+      const nx = -uz;
+      const nz = ux;
+      const elev = elevs.get(w.parentId)?.baseY ?? 0;
+      const thick = Math.max(0.11, Number(w.thickness ?? 0.18));
+      const baseFloorY = elev + FLOOR_ELEVATION_LAYERS_M.roomFinish;
+      const cx = (w.start[0] + w.end[0]) / 2;
+      const cz = (w.start[1] + w.end[1]) / 2;
+
+      // 90mm beveled baseboard skirting + subtle 2mm top cap along both wall faces
+      for (const side of [-1, 1]) {
+        const off = (thick / 2 + 0.008) * side;
+        pushBox(skirtingGeos, Math.max(0.15, len - 0.04), 0.09, 0.018, cx + nx * off, baseFloorY + 0.045, cz + nz * off, angle);
+        pushBox(skirtingGeos, Math.max(0.15, len - 0.04), 0.014, 0.024, cx + nx * off, baseFloorY + 0.095, cz + nz * off, angle);
+      }
+    }
+
+    // Door architrave casings + Pleated window curtains (inward face, full-wall / walkthrough mode)
+    for (const raw of Object.values(nodes)) {
+      if (!raw || ((raw as any).type !== 'door' && (raw as any).type !== 'window')) continue;
+      const n = raw as any;
+      const wall = n.parentId ? (nodes[n.parentId] as any) : null;
+      if (!wall || !Array.isArray(wall.start) || !Array.isArray(wall.end)) continue;
+      if (levelMode === 'solo' && activeLevelId && wall.parentId !== activeLevelId) continue;
+
+      const elev = elevs.get(wall.parentId)?.baseY ?? 0;
+      const dx = wall.end[0] - wall.start[0];
+      const dz = wall.end[1] - wall.start[1];
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len;
+      const uz = dz / len;
+      const nx = -uz;
+      const nz = ux;
+      const angle = -Math.atan2(dz, dx);
+      const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
+      const wx = wall.start[0] + ux * along;
+      const wz = wall.start[1] + uz * along;
+      const thick = Math.max(0.12, Number(wall.thickness ?? 0.18));
+      const baseFloorY = elev + FLOOR_ELEVATION_LAYERS_M.roomFinish;
+      const wallH = Number(wall.height ?? 1.55);
+      const isWallCut = !walkthroughProActive && wallH < 2.15;
+
+      if (n.type === 'door') {
+        const cat = String(n.metadata?.category || '');
+        if (cat === 'open_kitchen_archway' || cat === 'open_kitchen_counter' || cat === 'open_passage') continue;
+        const dw = Number(n.width ?? 0.95);
+        const dh = isWallCut ? Math.min(Number(n.height ?? 2.12), Math.max(1.1, wallH - 0.02)) : Number(n.height ?? 2.12);
+        const dDepth = thick + 0.036;
+        pushBox(trimGeos, 0.055, dh, dDepth, wx - ux * (dw / 2 + 0.025), baseFloorY + dh / 2, wz - uz * (dw / 2 + 0.025), angle);
+        pushBox(trimGeos, 0.055, dh, dDepth, wx + ux * (dw / 2 + 0.025), baseFloorY + dh / 2, wz + uz * (dw / 2 + 0.025), angle);
+        pushBox(trimGeos, dw + 0.11, 0.055, dDepth, wx, baseFloorY + dh - 0.025, wz, angle);
+      } else if (n.type === 'window' && Number(n.width ?? 1.0) >= 0.85 && !isWallCut) {
+        // Pleated linen floor-to-ceiling curtains facing inward room side in full-height / walkthrough view
+        let inSign = 1;
+        let bestDist = Infinity;
+        for (const zInfo of allZones) {
+          if (zInfo.parentId !== String(wall.parentId || '')) continue;
+          const d = Math.hypot(zInfo.cx - wx, zInfo.cz - wz);
+          if (d < bestDist) {
+            bestDist = d;
+            inSign = (zInfo.cx - wx) * nx + (zInfo.cz - wz) * nz >= 0 ? 1 : -1;
+          }
+        }
+        const ww = Number(n.width ?? 1.2);
+        const drapeH = Math.max(2.35, wallH - 0.12);
+        const drapeW = Math.min(0.4, Math.max(0.22, ww * 0.22));
+        const offN = thick / 2 + 0.075;
+        for (const sideEnd of [-1, 1]) {
+          const baseOffAlong = sideEnd * (ww / 2 + drapeW * 0.16);
+          for (let pleat = 0; pleat < 3; pleat++) {
+            const pAlong = baseOffAlong + sideEnd * ((pleat - 1) * 0.06);
+            const pNorm = (offN + (pleat % 2 === 0 ? 0.02 : -0.01)) * inSign;
+            pushBox(
+              curtainGeos,
+              drapeW * 0.34,
+              drapeH,
+              0.042,
+              wx + ux * pAlong + nx * pNorm,
+              baseFloorY + drapeH / 2,
+              wz + uz * pAlong + nz * pNorm,
+              angle,
+            );
+          }
+        }
+        // Dark anodized rod track just above window
+        pushBox(
+          trimGeos,
+          ww + drapeW * 1.35,
+          0.024,
+          0.028,
+          wx + nx * (offN * inSign),
+          baseFloorY + drapeH + 0.018,
+          wz + nz * (offN * inSign),
+          angle,
+        );
+      }
+    }
+
+    // Framed Minimalist Wall Art on longest solid room wall of Living / Bedroom zones
+    for (const raw of Object.values(nodes)) {
+      if (!raw || (raw as any).type !== 'zone') continue;
+      const z = raw as any;
+      if (levelMode === 'solo' && activeLevelId && z.parentId !== activeLevelId) continue;
+      if (!/living|bed|master/i.test(String(z.name || z.metadata?.type || ''))) continue;
+      const lvlWalls = wallsByLevel.get(z.parentId) ?? [];
+      if (lvlWalls.length === 0 || !Array.isArray(z.polygon) || z.polygon.length < 3) continue;
+      const zcx = z.polygon.reduce((s: number, p: [number, number]) => s + p[0], 0) / z.polygon.length;
+      const zcz = z.polygon.reduce((s: number, p: [number, number]) => s + p[1], 0) / z.polygon.length;
+      const bestWall = lvlWalls
+        .filter((w: any) => Math.hypot((w.end[0] ?? 0) - (w.start[0] ?? 0), (w.end[1] ?? 0) - (w.start[1] ?? 0)) >= 2.2)
+        .sort((a: any, b: any) => {
+          const da = Math.hypot((a.start[0] + a.end[0]) / 2 - zcx, (a.start[1] + a.end[1]) / 2 - zcz);
+          const db = Math.hypot((b.start[0] + b.end[0]) / 2 - zcx, (b.start[1] + b.end[1]) / 2 - zcz);
+          return da - db;
+        })[0];
+      if (!bestWall) continue;
+      const dx = bestWall.end[0] - bestWall.start[0];
+      const dz = bestWall.end[1] - bestWall.start[1];
+      const wLen = Math.hypot(dx, dz) || 1;
+      const ux = dx / wLen;
+      const uz = dz / wLen;
+      const nx = -uz;
+      const nz = ux;
+      const wcx = (bestWall.start[0] + bestWall.end[0]) / 2;
+      const wcz = (bestWall.start[1] + bestWall.end[1]) / 2;
+      const dotSign = (zcx - wcx) * nx + (zcz - wcz) * nz >= 0 ? 1 : -1;
+      const thick = Math.max(0.12, Number(bestWall.thickness ?? 0.18));
+      const elev = elevs.get(z.parentId)?.baseY ?? 0;
+      const bwH = Number(bestWall.height ?? 1.55);
+      const wallCut = !walkthroughProActive && bwH < 2.15;
+      const artY = elev + (wallCut ? Math.min(0.88, Math.max(0.64, bwH * 0.56)) : 1.55);
+      const artH = wallCut ? 0.44 : 0.78;
+      const artW = 0.88;
+      const angle = -Math.atan2(dz, dx);
+      const off = (thick / 2 + 0.018) * dotSign;
+      pushBox(trimGeos, artW + 0.06, artH + 0.06, 0.025, wcx + nx * off, artY, wcz + nz * off, angle);
+      pushBox(artCanvasGeos, artW, artH, 0.032, wcx + nx * (off + dotSign * 0.006), artY, wcz + nz * (off + dotSign * 0.006), angle);
+    }
+
+    const mergeSafe = (geos: THREE.BufferGeometry[]) => {
+      if (geos.length === 0) return null;
+      const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
+      geos.forEach((g) => { if (g !== merged) g.dispose(); });
+      return merged;
+    };
+
+    return {
+      skirtingGeo: mergeSafe(skirtingGeos),
+      trimGeo: mergeSafe(trimGeos),
+      curtainGeo: mergeSafe(curtainGeos),
+      artCanvasGeo: mergeSafe(artCanvasGeos),
+    };
+  }, [nodes, activeLevelId, levelMode, wallMode, walkthroughProActive]);
+
+  useEffect(() => {
+    return () => {
+      batches.skirtingGeo?.dispose();
+      batches.trimGeo?.dispose();
+      batches.curtainGeo?.dispose();
+      batches.artCanvasGeo?.dispose();
+    };
+  }, [batches]);
+
+  return (
+    <group name="StageXInteriorDetailing" raycast={() => null}>
+      {batches.skirtingGeo && (
+        <mesh geometry={batches.skirtingGeo} receiveShadow>
+          <meshStandardMaterial color="#F2EFE8" roughness={0.55} metalness={0.04} />
+        </mesh>
+      )}
+      {batches.trimGeo && (
+        <mesh geometry={batches.trimGeo} receiveShadow>
+          <meshStandardMaterial color="#3A352F" roughness={0.42} metalness={0.18} />
+        </mesh>
+      )}
+      {batches.curtainGeo && (
+        <mesh geometry={batches.curtainGeo} receiveShadow>
+          <meshStandardMaterial color="#F6F2E9" roughness={0.92} metalness={0.0} />
+        </mesh>
+      )}
+      {batches.artCanvasGeo && (
+        <mesh geometry={batches.artCanvasGeo}>
+          <meshStandardMaterial color="#D8C3AE" roughness={0.82} metalness={0.02} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
 interface N8AOPostProcessingProps {
   composerRef: React.MutableRefObject<EffectComposer | null>;
 }
@@ -560,6 +814,11 @@ const N8AOComposerRunner: React.FC<N8AOPostProcessingProps> = ({ composerRef }) 
 
       const tonePass = new EffectPass(
         camera,
+        new BloomEffect({
+          mipmapBlur: true,
+          luminanceThreshold: 1.05,
+          intensity: 0.40,
+        }),
         new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
       );
 
@@ -2318,7 +2577,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
         });
       } else if (n.type === 'item') {
         const m = n.metadata ?? {};
-        const hasStageT = Boolean(m.styleId || m.color || m.scaleFactor);
+        const kindOrLabel = String(m.kind || n.asset?.id || n.name || '');
+        const hasStageT = Boolean(m.styleId || m.color || m.scaleFactor || /plant|planter/i.test(kindOrLabel));
         if (!hasStageT) continue;
         const parentNode = n.parentId ? (nodes[n.parentId] as any) : null;
         const lvlId = parentNode?.type === 'ceiling' ? parentNode.parentId : n.parentId;
@@ -2330,7 +2590,6 @@ export const ArchitecturalEnvironment: React.FC = () => {
 
         const baseElev = levelElevMap.get(lvlId) ?? 0;
         const dims = n.asset?.dimensions ?? [1.2, 0.8, 0.8];
-        const kindOrLabel = String(m.kind || n.asset?.id || n.name || '');
         const catId = inferFurnitureCategory(m.styleId || kindOrLabel);
         const defStyle = getDefaultFurnitureStyleForKind(kindOrLabel);
         const resolvedStyleId = String(m.styleId || defStyle.id);
@@ -2700,9 +2959,15 @@ export const ArchitecturalEnvironment: React.FC = () => {
         <meshStandardMaterial color="#E5E7EB" roughness={0.86} metalness={0.02} />
       </mesh>
 
-      {/* Distinct Architect-Grade Room Floor Plates + Wall-Base AO Skirt + Cutaway Caps */}
+      {/* Distinct Architect-Grade Room Floor Plates + Wall-Base AO Skirt + Cutaway Caps + Interior Trim & Drapes */}
       <RoomFloorPlates />
       <WallBaseAOSkirt activeLevelId={selectedLevelId} levelMode={levelMode} />
+      <ArchitecturalInteriorDetailing
+        activeLevelId={selectedLevelId}
+        levelMode={levelMode}
+        wallMode={wallMode}
+        walkthroughProActive={walkthroughProActive}
+      />
       <ArchitecturalCapsAndFascia />
 
       {/* Warm Sunlit Studio GI Lighting Rig (stable light instances -> 0 shader recompiles) */}

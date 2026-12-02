@@ -46,14 +46,49 @@ function captureGeminiBody(model = 'gemini-test') {
 }
 
 describe('Phase 4 — Gemini image parts (no regex)', () => {
-  it.each([undefined, 'LOW'] as const)('uses the Hydrogen thinking budget for %s', async thinkingLevel => {
+  it.each([undefined, 'LOW'] as const)('uses the Hydrogen thinking budget and strips forbidden params for %s', async thinkingLevel => {
     const { provider, bodies } = captureGeminiBody('gemini-4-hydrogen');
     await provider.complete({ taskType: 'image_interpretation' as never, systemPrompt: 's', userPrompt: 'Plan',
       responseFormat: 'json', thinkingLevel, maxTokens: 600, temperature: 0.2 });
-    expect((bodies[0] as Record<string, unknown>).generationConfig).toEqual({
-      responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: thinkingLevel ?? 'MEDIUM' },
+    const genCfg = (bodies[0] as Record<string, any>).generationConfig;
+    expect(genCfg).toEqual({
+      responseMimeType: 'application/json',
+      maxOutputTokens: 16384,
+      thinkingConfig: { thinkingLevel: thinkingLevel ?? 'MEDIUM' },
     });
+    expect(genCfg).not.toHaveProperty('temperature');
+    expect(genCfg).not.toHaveProperty('topP');
+    expect(genCfg).not.toHaveProperty('top_p');
+    expect(genCfg).not.toHaveProperty('topK');
+    expect(genCfg).not.toHaveProperty('top_k');
     expect(bodies[0]).not.toHaveProperty('cachedContent');
+    expect(bodies[0]).not.toHaveProperty('cached_content');
+  });
+
+  it('sends clean Nano Banana 2.1 request for photoreal rendering and supports AbortSignal', async () => {
+    const bodies: Array<Record<string, any>> = [];
+    const fetchImpl = (async () => {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: PNG_B64 } }, { text: 'Photoreal render ready' }] } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const captureFetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return fetchImpl(_url as RequestInfo, init as RequestInit);
+    }) as unknown as typeof fetch;
+    const provider = new GeminiProvider({ apiKey: 'test-key', model: 'gemini-4-hydrogen', fetchImplementation: captureFetch });
+    const out = await provider.generateImage({
+      prompt: 'Render sunlit living room',
+      images: [{ mimeType: 'image/png', data: PNG_B64 }],
+    });
+    expect(out.model).toBe('gemini-nano-banana-2.1');
+    expect(out.imageBase64).toBe(PNG_B64);
+    expect(bodies[0]?.generationConfig).toEqual({ responseModalities: ['IMAGE', 'TEXT'] });
+    expect(bodies[0]).not.toHaveProperty('cached_content');
+
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await expect(provider.complete({ taskType: 'image_interpretation' as never, systemPrompt: 's', userPrompt: 'x', signal: ctrl.signal })).rejects.toThrow(/aborted/i);
   });
 
   it.each([

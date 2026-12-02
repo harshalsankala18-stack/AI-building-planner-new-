@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import type { Building } from '@ai-floor-planner/core';
+import {
+  EngineeringAiAdvisorDrawer,
+  type EngineeringAdvisorRecommendation,
+} from '../shared-3d/EngineeringAiAdvisorDrawer';
 import { MemberDiagramPanel } from './MemberDiagramPanel';
 import {
   Structural3DRebarViewer,
@@ -301,6 +306,18 @@ export function StructuralAnalysisWorkspace({
   const [columnFailureSim, setColumnFailureSim] = useState<ColumnFailureSimulationState | null>(null);
   const [simulatingFailure, setSimulatingFailure] = useState(false);
 
+  // Stage X: AI Structural Engineer Advisor (Gemini 4 Hydrogen)
+  const [aiAdvisorOpen, setAiAdvisorOpen] = useState(false);
+  const [aiAdvisorBusy, setAiAdvisorBusy] = useState(false);
+  const [aiAdvisorError, setAiAdvisorError] = useState<string | null>(null);
+  const [aiAdvisorData, setAiAdvisorData] = useState<{
+    healthSummary: string;
+    riskStatus: string;
+    recommendations: readonly EngineeringAdvisorRecommendation[];
+    answer: string;
+    model: string;
+  } | null>(null);
+
   const viewerRef = useRef<Structural3DRebarViewerHandle | null>(null);
   const effectiveProjectId = projectId && projectId !== 'new' ? projectId : (building?.projectId || 'proj-demo-canonical');
   const endpoint = '/api/projects/' + encodeURIComponent(effectiveProjectId) + '/structural/';
@@ -427,7 +444,7 @@ export function StructuralAnalysisWorkspace({
   );
 
   const runAnalysis = useCallback(
-    async (collapseDrawer = false) => {
+    async (collapseDrawer = false, overridePayload?: Record<string, unknown>) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -438,7 +455,7 @@ export function StructuralAnalysisWorkspace({
         const response = await send('analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildRequestPayload(true)),
+          body: JSON.stringify({ ...buildRequestPayload(true), ...(overridePayload ?? {}) }),
           signal: controller.signal,
         });
         const data = (await response.json()) as SolveResult;
@@ -456,6 +473,75 @@ export function StructuralAnalysisWorkspace({
     },
     [send, buildRequestPayload],
   );
+
+  const runStructuralAiAdvisor = useCallback(
+    async (question?: string) => {
+      setAiAdvisorBusy(true);
+      setAiAdvisorError(null);
+      try {
+        const governingCols = (result?.columns ?? [])
+          .slice()
+          .sort((a, b) => (b.dcRatio ?? 0) - (a.dcRatio ?? 0))
+          .slice(0, 3)
+          .map((c) => ({ id: c.id, role: 'Column', dcRatio: Number((c.dcRatio ?? 0).toFixed(3)) }));
+        const governingBeams = (result?.beams ?? [])
+          .slice()
+          .sort((a, b) => (b.dcRatio ?? 0) - (a.dcRatio ?? 0))
+          .slice(0, 3)
+          .map((b) => ({ id: b.id, role: 'Beam', dcRatio: Number((b.dcRatio ?? 0).toFixed(3)) }));
+
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(effectiveProjectId)}/ai/structural-advisor`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              question,
+              metrics: {
+                bestScore: result?.structuralRating?.totalScore,
+                maxDc: result?.maxDcRatio,
+                concreteGrade: result?.concreteGrade ?? concreteGrade,
+                steelGrade: result?.steelGrade ?? steelGrade,
+                seismicZone: result?.seismicZone ?? seismicZone,
+                rebarTonnageMt: result?.costAndCarbon?.totalSteelMt ?? result?.steelMt,
+                concreteVolumeM3: result?.costAndCarbon?.totalConcreteM3 ?? result?.concreteM3,
+                totalCostInr: result?.costAndCarbon?.totalCostInr,
+                embodiedCo2Kg: result?.costAndCarbon?.embodiedCarbonTonnes
+                  ? Math.round(result.costAndCarbon.embodiedCarbonTonnes * 1000)
+                  : undefined,
+                governingMembers: [...governingCols, ...governingBeams],
+              },
+            }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as any;
+        if (!res.ok) throw new Error(data?.error?.message || `AI Structural Advisor failed (${res.status})`);
+        setAiAdvisorData({
+          healthSummary: data.healthSummary,
+          riskStatus: data.riskStatus || 'SAFE_OPTIMIZED',
+          recommendations: data.recommendations ?? [],
+          answer: data.answer,
+          model: data.model || 'gemini-4-hydrogen',
+        });
+      } catch (err) {
+        setAiAdvisorError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAiAdvisorBusy(false);
+      }
+    },
+    [effectiveProjectId, result, concreteGrade, steelGrade, seismicZone],
+  );
+
+  const handleApplyRecommendationFea = (rec: EngineeringAdvisorRecommendation) => {
+    if (rec.suggestedConcreteGrade) {
+      setConcreteGrade(rec.suggestedConcreteGrade);
+      setOptimizeNote(`AI Engineering recommendation applied: Re-running real FEA at ${rec.suggestedConcreteGrade}...`);
+      void runAnalysis(false, { concreteGrade: rec.suggestedConcreteGrade });
+    } else {
+      void optimizeSections();
+    }
+  };
 
   useEffect(() => {
     if (skipVersionRef.current !== null && building?.version === skipVersionRef.current) {
@@ -1657,6 +1743,21 @@ export function StructuralAnalysisWorkspace({
 
         <button
           type="button"
+          data-testid="structural-ai-advisor-btn"
+          onClick={() => {
+            setAiAdvisorOpen(o => !o);
+            if (!aiAdvisorData && !aiAdvisorBusy) {
+              void runStructuralAiAdvisor();
+            }
+          }}
+          className="flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 px-2.5 py-1 font-bold text-white"
+        >
+          <Sparkles className="w-3 h-3" />
+          <span>AI Engineer Review</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="structural-download-pdf-btn"
           disabled={!result || busy}
           onClick={() => void handleDownloadPdf()}
@@ -1665,6 +1766,27 @@ export function StructuralAnalysisWorkspace({
           DBR PDF
         </button>
       </nav>
+
+      {/* Stage X AI Structural Engineering Advisor Slide-Over */}
+      <EngineeringAiAdvisorDrawer
+        isOpen={aiAdvisorOpen}
+        onClose={() => setAiAdvisorOpen(false)}
+        domain="structural"
+        testIdPrefix="structural-ai-advisor"
+        isLoading={aiAdvisorBusy}
+        errorMessage={aiAdvisorError}
+        modelName={aiAdvisorData?.model}
+        badgeText={
+          result
+            ? `Score ${result.structuralRating?.totalScore ?? '--'}/100 · Max D/C ${(result.maxDcRatio ?? 0).toFixed(3)} · ${result.concreteGrade ?? concreteGrade}`
+            : undefined
+        }
+        summary={aiAdvisorData?.healthSummary}
+        recommendations={aiAdvisorData?.recommendations}
+        answer={aiAdvisorData?.answer}
+        onAskQuestion={(q) => void runStructuralAiAdvisor(q)}
+        onApplyRecommendation={handleApplyRecommendationFea}
+      />
     </div>
   );
 }

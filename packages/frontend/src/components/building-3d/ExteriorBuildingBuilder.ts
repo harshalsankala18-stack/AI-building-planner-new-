@@ -214,9 +214,9 @@ export function buildExteriorBuildingGroup(
   const primaryWallMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: config.primaryWallColor,
-      roughness: 0.82,
+      roughness: 0.78,
       metalness: 0.04,
-      ...(wallBump ? { bumpMap: wallBump, bumpScale: 0.016 } : {}),
+      ...(wallBump ? { bumpMap: wallBump, bumpScale: 0.024 } : {}),
     }),
   );
   transparentShellMats.push(primaryWallMat);
@@ -298,10 +298,10 @@ export function buildExteriorBuildingGroup(
 
   const interiorGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#2A2F3A',
-      emissive: '#FFB85C',
-      emissiveIntensity: config.lightingPreset === 'dusk' ? 1.35 : config.lightingPreset === 'golden' ? 0.35 : 0.04,
-      roughness: 0.9,
+      color: '#EAE2D2',
+      emissive: '#FFC97A',
+      emissiveIntensity: config.lightingPreset === 'dusk' ? 1.85 : config.lightingPreset === 'golden' ? 0.68 : 0.14,
+      roughness: 0.85,
       side: THREE.DoubleSide,
     }),
   );
@@ -463,6 +463,24 @@ export function buildExteriorBuildingGroup(
     slabGeo.rotateX(-Math.PI / 2);
     const slabTargetGroup = isRoof ? tagGroups.roof : isStilt ? tagGroups.stilt : root;
     addBox(slabTargetGroup, slabGeo, slabMat, [0, currentBaseYM, 0], undefined, true, true);
+    if (!isRoof) {
+      // Architectural projecting floor cornice overhang band around each residential/stilt slab
+      const corniceShape = makeShapeFromPoints(boundaryPts, cx, cy, 1.012);
+      for (const vr of voidRooms) {
+        const holePts = vr.boundary?.points?.length
+          ? vr.boundary.points
+          : [
+              { x: vr.x, y: vr.y },
+              { x: vr.x + vr.width, y: vr.y },
+              { x: vr.x + vr.width, y: vr.y + vr.height },
+              { x: vr.x, y: vr.y + vr.height },
+            ];
+        if (holePts.length >= 3) corniceShape.holes.push(makeShapeFromPoints(holePts, cx, cy, 0.99));
+      }
+      const corniceGeo = new THREE.ExtrudeGeometry(corniceShape, { depth: 0.065, bevelEnabled: false, curveSegments: 16 });
+      corniceGeo.rotateX(-Math.PI / 2);
+      addBox(slabTargetGroup, corniceGeo, slabMat, [0, currentBaseYM + slabThickM - 0.055, 0], undefined, true, false);
+    }
 
     // SketchUp Datum Floor Line around exact building perimeter
     const datumPts3D = boundaryPts.map(p => {
@@ -565,9 +583,11 @@ export function buildExteriorBuildingGroup(
         const [colX, colZ] = toM(c);
         addBox(tagGroups.stilt, new THREE.BoxGeometry(Math.max(0.32, c.w), floorHM, Math.max(0.32, c.d)), primaryWallMat, [colX, currentBaseYM + floorHM / 2, colZ], undefined, true, true);
       }
-      // Grand Glazed Stilt Entrance Lobby + Steel & Glass Entry Canopy
+      // Grand Glazed Stilt Entrance Lobby + Warm Entry Ceiling Downlight Strip + Steel Canopy
       addBox(tagGroups.stilt, new THREE.BoxGeometry(4.8, floorHM - 0.15, 4.0), glassMat, [0, currentBaseYM + floorHM / 2, 0], undefined, false, true);
+      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.3, 0.04, 3.6), interiorGlowMat, [0, currentBaseYM + floorHM - 0.22, 0], undefined, false, false);
       addBox(tagGroups.stilt, new THREE.BoxGeometry(5.4, 0.14, 2.2), mullionMat, [0, currentBaseYM + floorHM - 0.25, footprintDepthM / 2 - 0.1], undefined, true, true);
+      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.2, 0.04, 0.24), interiorGlowMat, [0, currentBaseYM + floorHM - 0.34, footprintDepthM / 2 + 0.45], undefined, false, false);
       addBox(tagGroups.stilt, new THREE.BoxGeometry(4.9, 0.05, 1.8), balconyGlassMat, [0, currentBaseYM + floorHM - 0.15, footprintDepthM / 2 - 0.1], undefined, false, false);
       currentBaseYM += floorHM;
       continue;
@@ -749,6 +769,20 @@ export function buildExteriorBuildingGroup(
           const recessZ = wz - ny * 0.065;
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.05, winHM - 0.05, 0.03), glassMat, [recessX, wy, recessZ], [0, angleY, 0], false, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.1, winHM - 0.1, 0.015), interiorGlowMat, [wx - nx * 0.13, wy, wz - ny * 0.13], [0, angleY, 0], false, false);
+          // Flanking interior sheer drape silhouettes visible behind window glazing
+          if (spanM >= 0.95) {
+            for (const cSide of [-1, 1]) {
+              addBox(
+                tagGroups.windows,
+                new THREE.BoxGeometry(Math.min(0.26, spanM * 0.18), winHM - 0.12, 0.018),
+                slabMat,
+                [wx - nx * 0.105 + ux * cSide * (spanM * 0.36), wy, wz - ny * 0.105 + uy * cSide * (spanM * 0.36)],
+                [0, angleY, 0],
+                false,
+                false,
+              );
+            }
+          }
           // Frame rails + center mullion + crisp stone sill lip
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM, 0.05, 0.09), mullionMat, [recessX, currentBaseYM + slabThickM + sp.lintelM - 0.025, recessZ], [0, angleY, 0], true, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM, 0.05, 0.09), mullionMat, [recessX, currentBaseYM + slabThickM + sp.sillM + 0.025, recessZ], [0, angleY, 0], true, false);
@@ -840,7 +874,7 @@ export function buildExteriorBuildingGroup(
     balconyGlassMat.color.set(isHiddenLine ? '#E2E8F0' : cfg.glassTint);
 
     interiorGlowMat.emissiveIntensity =
-      cfg.lightingPreset === 'dusk' ? 1.4 : cfg.lightingPreset === 'golden' ? 0.42 : 0.05;
+      cfg.lightingPreset === 'dusk' ? 1.85 : cfg.lightingPreset === 'golden' ? 0.68 : 0.14;
 
     const shellOpacity = isXRay ? 0.34 : 1.0;
     for (const m of transparentShellMats) {

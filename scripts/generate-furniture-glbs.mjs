@@ -261,9 +261,19 @@ function buildTvConsole() {
   root.add(makeBox(tvW - 0.025, tvH - 0.025, 0.006, matTvScreen, 0, tvY, -d / 2 + 0.098));
   // Backlit warm LED halo above/below TV
   root.add(makeBox(tvW - 0.1, 0.012, 0.012, matEmissiveWarm, 0, tvY + tvH / 2 - 0.02, -d / 2 + 0.062));
-  // Minimalist indoor planter beside media wall
+  // Minimalist indoor planter beside media wall with layered botanical leaves
   root.add(makeCylinder(0.13, 0.10, 0.28, 16, matPorcelain, w / 2 + 0.20, 0.14, 0.02));
-  root.add(makeCylinder(0.16, 0.06, 0.42, 12, matPlantLeaf, w / 2 + 0.20, 0.46, 0.02));
+  for (const [bx, bz, tiltZ, stemH] of [
+    [0, 0, 0.06, 0.42],
+    [-0.03, 0.02, -0.18, 0.36],
+    [0.03, -0.02, 0.18, 0.33],
+  ]) {
+    root.add(makeCylinder(0.01, 0.014, stemH, 8, matDarkWalnut, w / 2 + 0.20 + bx * 0.5, 0.28 + stemH * 0.42, 0.02 + bz * 0.5, 0, 0, tiltZ));
+    for (let li = 0; li < 4; li++) {
+      const a = li * 1.57 + bx * 12;
+      root.add(makeBox(0.14, 0.012, 0.085, matPlantLeaf, w / 2 + 0.20 + bx + Math.cos(a) * 0.075, 0.38 + (li % 3) * 0.1, 0.02 + bz + Math.sin(a) * 0.075, 0.35 * Math.sin(a), a, 0.35 * Math.cos(a)));
+    }
+  }
   return root;
 }
 
@@ -801,10 +811,17 @@ function buildIndoorPlant() {
   const root = new THREE.Group();
   root.add(makeCylinder(0.17, 0.12, 0.36, 16, matPorcelain, 0, 0.18, 0));
   root.add(makeCylinder(0.15, 0.15, 0.02, 16, matDarkWalnut, 0, 0.35, 0));
-  root.add(makeCylinder(0.025, 0.032, 0.56, 10, matDarkWalnut, 0, 0.62, 0));
-  root.add(makeCylinder(0.05, 0.22, 0.44, 14, matPlantLeaf, 0, 0.88, 0));
-  root.add(makeCylinder(0.03, 0.17, 0.36, 12, matPlantLeaf, 0.07, 1.04, 0.05));
-  root.add(makeCylinder(0.03, 0.15, 0.32, 12, matPlantLeaf, -0.08, 0.96, -0.04));
+  for (const [bx, bz, tiltZ, stemH] of [
+    [0, 0, 0.05, 0.72],
+    [-0.04, 0.03, -0.2, 0.62],
+    [0.045, -0.025, 0.2, 0.56],
+  ]) {
+    root.add(makeCylinder(0.012, 0.018, stemH, 8, matDarkWalnut, bx * 0.45, 0.36 + stemH * 0.42, bz * 0.45, 0, 0, tiltZ));
+    for (let li = 0; li < 4; li++) {
+      const a = li * 1.57 + bx * 10;
+      root.add(makeBox(0.18, 0.014, 0.11, matPlantLeaf, bx + Math.cos(a) * 0.1, 0.56 + (li % 3) * 0.17, bz + Math.sin(a) * 0.1, 0.36 * Math.sin(a), a, 0.36 * Math.cos(a)));
+    }
+  }
   return root;
 }
 

@@ -36,6 +36,7 @@ import { handleArchitecturalEvaluation } from './api/evaluation-routes.js';
 import { createStructuralAnalysisRoutes } from './api/structural-analysis-routes.js';
 import { createBimMepRoutes } from './api/bim-mep-routes.js';
 import { createWalkthroughBakeRoutes } from './api/walkthrough-bake-routes.js';
+import { handleStageXAiRoutes } from './api/stage-x-ai-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 
@@ -461,6 +462,7 @@ async function route(
               url.pathname.includes('/canonical') ||
               url.pathname.includes('/sync-from-2d') ||
               url.pathname.includes('/interior/') ||
+              url.pathname.includes('/ai/') ||
               url.pathname.includes('/walkthrough') ||
               url.pathname.includes('/structural') ||
               url.pathname.includes('/export') ||
@@ -500,6 +502,10 @@ async function route(
     if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
     if (await bimMepRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
     if (await walkthroughBakeRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository)) return;
+    if (await handleStageXAiRoutes(request, response, url, readBodyForRoute, sendJson, {
+      gemini: deps.gemini instanceof GeminiProvider ? deps.gemini : undefined,
+      config: deps.config,
+    })) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
 

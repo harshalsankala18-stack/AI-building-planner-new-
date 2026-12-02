@@ -123,13 +123,20 @@ const DARK_METAL = new THREE.MeshStandardMaterial({ color: '#1F242B', roughness:
 const WARM_WOOD_LEG = new THREE.MeshStandardMaterial({ color: '#6E472B', roughness: 0.48, metalness: 0.05 });
 const PORCELAIN_MAT = new THREE.MeshStandardMaterial({ color: '#F6F5F0', roughness: 0.16, metalness: 0.04 });
 const BRASS_ACCENT = new THREE.MeshStandardMaterial({ color: '#CCA65A', roughness: 0.25, metalness: 0.88 });
-const PLANT_LEAF_MAT = new THREE.MeshStandardMaterial({ color: '#3B6F3E', roughness: 0.68, metalness: 0.02 });
-const CHROME_MAT = new THREE.MeshStandardMaterial({ color: '#D3D9DF', roughness: 0.20, metalness: 0.92 });
+const PLANT_LEAF_MAT = new THREE.MeshStandardMaterial({ color: '#3B6F3E', roughness: 0.62, metalness: 0.02 });
+const OLIVE_LEAF_MAT = new THREE.MeshStandardMaterial({ color: '#557B48', roughness: 0.60, metalness: 0.02 });
+const TERRA_PLANTER_MAT = new THREE.MeshStandardMaterial({ color: '#C6B8A6', roughness: 0.72, metalness: 0.03 });
+const CHROME_MAT = new THREE.MeshStandardMaterial({ color: '#D3D9DF', roughness: 0.18, metalness: 0.92 });
+const TV_SCREEN_MAT = new THREE.MeshStandardMaterial({ color: '#0E1217', roughness: 0.08, metalness: 0.35 });
+const THROW_ACCENT_MAT = new THREE.MeshStandardMaterial({ color: '#B57B5A', roughness: 0.86, metalness: 0.0 });
+const CUSHION_ACCENT_MAT = new THREE.MeshStandardMaterial({ color: '#D8C7B2', roughness: 0.82, metalness: 0.0 });
+const BOOK_COVER_A = new THREE.MeshStandardMaterial({ color: '#2F3E46', roughness: 0.55, metalness: 0.05 });
+const BOOK_COVER_B = new THREE.MeshStandardMaterial({ color: '#8C6D53', roughness: 0.55, metalness: 0.05 });
 const WARM_GLOW_MAT = new THREE.MeshStandardMaterial({
   color: '#FFF4DC',
-  emissive: new THREE.Color('#FFD89B'),
-  emissiveIntensity: 0.95,
-  roughness: 0.3,
+  emissive: new THREE.Color('#FFD28A'),
+  emissiveIntensity: 1.45,
+  roughness: 0.28,
 });
 
 /**
@@ -567,6 +574,13 @@ export function buildFurnitureStyleGroup(params: {
         g.add(makeMesh(sphereGeo(0.035, 8, 8), BRASS_ACCENT, i * (w * 0.16), legH + seatH + 0.18, -d * 0.33));
       }
     }
+    // Layered Accent Throw Pillows + Folded Sofa Blanket (game-ready living realism)
+    const seatTopY = legH + seatH + 0.07;
+    g.add(makeMesh(boxGeo(0.32, 0.28, 0.11), CUSHION_ACCENT_MAT, -w * 0.31, seatTopY + 0.11, -d * 0.22, -0.18, 0.32, 0.06));
+    g.add(makeMesh(boxGeo(0.30, 0.26, 0.11), THROW_ACCENT_MAT, w * 0.31, seatTopY + 0.10, -d * 0.22, -0.18, -0.28, -0.06));
+    if (styleId !== 'sofa_curved_boucle') {
+      g.add(makeMesh(boxGeo(0.36, 0.035, d * 0.52), THROW_ACCENT_MAT, w * 0.22, seatTopY - 0.02, -d * 0.05));
+    }
     return g;
   }
 
@@ -576,6 +590,8 @@ export function buildFurnitureStyleGroup(params: {
     const isRound = styleId.includes('round') || styleId.includes('drum') || styleId.includes('oval') || styleId.includes('nested');
     if (styleId === 'table_coffee_fluted_drum') {
       g.add(makeMesh(cylGeo(w * 0.45, w * 0.45, h, 20), mainMat, 0, h / 2, 0));
+      g.add(makeMesh(cylGeo(0.14, 0.14, 0.02, 16), CUSHION_ACCENT_MAT, -w * 0.1, h + 0.01, 0.04));
+      g.add(makeMesh(cylGeo(0.05, 0.07, 0.16, 12), PORCELAIN_MAT, -w * 0.1, h + 0.09, 0.04));
       return g;
     }
     if (isRound) {
@@ -593,6 +609,13 @@ export function buildFurnitureStyleGroup(params: {
       if (styleId === 'table_coffee_nested_dual') {
         g.add(makeMesh(cylGeo(rx * 0.65, rx * 0.65, topT * 0.9, 20), BRASS_ACCENT, w * 0.28, h * 0.72, d * 0.16));
       }
+      if (isCoffee) {
+        g.add(makeMesh(boxGeo(0.24, 0.025, 0.18), BOOK_COVER_A, -rx * 0.22, h + 0.012, 0.02, 0, 0.2, 0));
+        g.add(makeMesh(boxGeo(0.20, 0.022, 0.16), BOOK_COVER_B, -rx * 0.22, h + 0.035, 0.02, 0, 0.05, 0));
+        g.add(makeMesh(cylGeo(0.045, 0.06, 0.14, 12), TERRA_PLANTER_MAT, rx * 0.18, h + 0.07, -0.04));
+      } else {
+        g.add(makeMesh(cylGeo(0.14, 0.09, 0.07, 16), PORCELAIN_MAT, 0, h + 0.035, 0));
+      }
     } else {
       const topMat = styleId.includes('glass') ? getWindowGlassMaterial('clear') : mainMat;
       g.add(makeMesh(boxGeo(w, topT, d), topMat, 0, h - topT / 2, 0));
@@ -603,17 +626,28 @@ export function buildFurnitureStyleGroup(params: {
         }
       }
       if (!isCoffee && w >= 1.35) {
-        // Tuck proportional dining chairs cleanly along long edges
+        // Tuck proportional upholstered dining chairs + ceramic centerpiece
+        g.add(makeMesh(cylGeo(0.16, 0.16, 0.02, 18), CUSHION_ACCENT_MAT, 0, h + 0.01, 0));
+        g.add(makeMesh(cylGeo(0.055, 0.075, 0.18, 12), PORCELAIN_MAT, 0, h + 0.10, 0));
+        g.add(makeMesh(sphereGeo(0.09, 10, 8), OLIVE_LEAF_MAT, 0, h + 0.22, 0));
         for (const cx of [-w * 0.28, 0, w * 0.28]) {
           for (const sideZ of [-1, 1]) {
             const cz = sideZ * (d * 0.56);
-            g.add(makeMesh(boxGeo(0.38, 0.05, 0.38), mainMat, cx, 0.44, cz));
-            g.add(makeMesh(boxGeo(0.38, 0.36, 0.05), mainMat, cx, 0.64, cz + sideZ * 0.17));
+            for (const lx of [-0.15, 0.15]) {
+              for (const lz of [-0.15, 0.15]) {
+                g.add(makeMesh(cylGeo(0.016, 0.012, 0.42, 6), woodMat, cx + lx, 0.21, cz + lz));
+              }
+            }
+            g.add(makeMesh(boxGeo(0.39, 0.055, 0.39), CUSHION_ACCENT_MAT, cx, 0.44, cz));
+            g.add(makeMesh(boxGeo(0.39, 0.34, 0.05), mainMat, cx, 0.64, cz + sideZ * 0.17));
           }
         }
       }
       if (isCoffee) {
         g.add(makeMesh(boxGeo(w * 0.84, 0.025, d * 0.74), woodMat, 0, 0.12, 0));
+        g.add(makeMesh(boxGeo(0.24, 0.026, 0.18), BOOK_COVER_A, -w * 0.18, h + 0.013, 0.02, 0, 0.15, 0));
+        g.add(makeMesh(cylGeo(0.12, 0.12, 0.018, 16), PORCELAIN_MAT, w * 0.18, h + 0.009, -0.02));
+        g.add(makeMesh(cylGeo(0.04, 0.055, 0.13, 12), BRASS_ACCENT, w * 0.18, h + 0.075, -0.02));
       }
     }
     return g;
@@ -644,15 +678,28 @@ export function buildFurnitureStyleGroup(params: {
   if (categoryId === 'bed') {
     const baseH = styleId === 'bed_platform_low_oak' ? 0.24 : styleId === 'bed_storage_box' ? 0.42 : 0.32;
     g.add(makeMesh(boxGeo(w, baseH, d * 0.94), woodMat, 0, baseH / 2, 0.03));
-    g.add(makeMesh(boxGeo(w * 0.94, 0.24, d * 0.88), mainMat, 0, baseH + 0.12, 0.04));
-    // Pillows
-    g.add(makeMesh(boxGeo(w * 0.38, 0.11, 0.36), PORCELAIN_MAT, -w * 0.22, baseH + 0.29, -d * 0.28));
+    // Plush mattress + folded crisp duvet + knitted bed runner throw
+    g.add(makeMesh(boxGeo(w * 0.94, 0.24, d * 0.88), PORCELAIN_MAT, 0, baseH + 0.12, 0.04));
+    g.add(makeMesh(boxGeo(w * 0.95, 0.07, d * 0.62), mainMat, 0, baseH + 0.23, d * 0.16));
+    g.add(makeMesh(boxGeo(w * 0.96, 0.03, d * 0.24), THROW_ACCENT_MAT, 0, baseH + 0.27, d * 0.31));
+    // 4 Staggered layered pillows (rear sleeping shams + front contrast cushions)
+    g.add(makeMesh(boxGeo(w * 0.38, 0.12, 0.34), PORCELAIN_MAT, -w * 0.22, baseH + 0.29, -d * 0.30, 0.15, 0, 0));
+    g.add(makeMesh(boxGeo(w * 0.30, 0.11, 0.24), CUSHION_ACCENT_MAT, -w * 0.21, baseH + 0.33, -d * 0.21, 0.35, 0, 0));
     if (styleId !== 'bed_twin_single') {
-      g.add(makeMesh(boxGeo(w * 0.38, 0.11, 0.36), PORCELAIN_MAT, w * 0.22, baseH + 0.29, -d * 0.28));
+      g.add(makeMesh(boxGeo(w * 0.38, 0.12, 0.34), PORCELAIN_MAT, w * 0.22, baseH + 0.29, -d * 0.30, 0.15, 0, 0));
+      g.add(makeMesh(boxGeo(w * 0.30, 0.11, 0.24), CUSHION_ACCENT_MAT, w * 0.21, baseH + 0.33, -d * 0.21, 0.35, 0, 0));
     }
-    // Headboard
+    // Headboard + fluted vertical panels + twin warm bedside table lamps
     const hbH = Math.max(0.55, h - baseH);
-    g.add(makeMesh(boxGeo(w + (styleId === 'bed_wingback_velvet' ? 0.16 : 0), hbH, 0.11), mainMat, 0, baseH + hbH / 2 - 0.1, -d * 0.44));
+    g.add(makeMesh(boxGeo(w + (styleId === 'bed_wingback_velvet' ? 0.16 : 0.28), hbH, 0.11), mainMat, 0, baseH + hbH / 2 - 0.1, -d * 0.44));
+    for (let i = -3; i <= 3; i++) {
+      g.add(makeMesh(boxGeo(0.03, hbH * 0.82, 0.025), woodMat, i * (w * 0.12), baseH + hbH / 2 - 0.08, -d * 0.38));
+    }
+    for (const sideX of [-w * 0.56, w * 0.56]) {
+      g.add(makeMesh(cylGeo(0.08, 0.09, 0.05, 12), BRASS_ACCENT, sideX, baseH + 0.18, -d * 0.34));
+      g.add(makeMesh(cylGeo(0.015, 0.015, 0.22, 8), BRASS_ACCENT, sideX, baseH + 0.29, -d * 0.34));
+      g.add(makeMesh(cylGeo(0.11, 0.14, 0.18, 16), WARM_GLOW_MAT, sideX, baseH + 0.45, -d * 0.34));
+    }
     if (styleId === 'bed_canopy_four_poster') {
       for (const px of [-w * 0.47, w * 0.47]) {
         for (const pz of [-d * 0.45, d * 0.45]) {
@@ -669,15 +716,41 @@ export function buildFurnitureStyleGroup(params: {
   }
 
   if (categoryId === 'wardrobe') {
+    if (styleId.includes('desk')) {
+      g.add(makeMesh(boxGeo(w, 0.05, d), woodMat, 0, h * 0.96, 0));
+      for (const lx of [-w * 0.44, w * 0.44]) {
+        for (const lz of [-d * 0.42, d * 0.42]) {
+          g.add(makeMesh(boxGeo(0.045, h * 0.94, 0.045), DARK_METAL, lx, h * 0.47, lz));
+        }
+      }
+      // Laptop + glowing desk lamp
+      g.add(makeMesh(boxGeo(0.32, 0.015, 0.22), CHROME_MAT, -0.05, h + 0.008, 0.06));
+      g.add(makeMesh(boxGeo(0.32, 0.20, 0.014), TV_SCREEN_MAT, -0.05, h + 0.11, -0.05, -0.18, 0, 0));
+      g.add(makeMesh(cylGeo(0.06, 0.07, 0.03, 12), BRASS_ACCENT, w * 0.34, h + 0.015, -d * 0.25));
+      g.add(makeMesh(cylGeo(0.014, 0.014, 0.34, 8), BRASS_ACCENT, w * 0.34, h + 0.18, -d * 0.25));
+      g.add(makeMesh(cylGeo(0.09, 0.11, 0.10, 14), WARM_GLOW_MAT, w * 0.32, h + 0.34, -d * 0.18));
+      return g;
+    }
     if (styleId.includes('tv_console') || styleId.includes('credenza')) {
       g.add(makeMesh(boxGeo(w, h * 0.72, d), mainMat, 0, h * 0.56, 0));
       g.add(makeMesh(boxGeo(w * 0.92, h * 0.22, 0.04), DARK_METAL, 0, h * 0.56, d * 0.51));
+      // Brass drawer pulls + fluted oak backing + mounted TV + warm LED halo glow
+      for (const hx of [-w * 0.28, w * 0.28]) {
+        g.add(makeMesh(boxGeo(0.18, 0.016, 0.025), BRASS_ACCENT, hx, h * 0.76, d * 0.52));
+      }
+      g.add(makeMesh(boxGeo(w * 0.82, 0.78, 0.035), woodMat, 0, h + 0.52, -d * 0.38));
+      g.add(makeMesh(boxGeo(w * 0.72, 0.68, 0.018), WARM_GLOW_MAT, 0, h + 0.52, -d * 0.35));
+      g.add(makeMesh(boxGeo(w * 0.68, 0.62, 0.03), TV_SCREEN_MAT, 0, h + 0.52, -d * 0.32));
+      g.add(makeMesh(cylGeo(0.07, 0.09, 0.16, 12), PORCELAIN_MAT, w * 0.34, h + 0.04, 0.04));
       return g;
     }
     g.add(makeMesh(boxGeo(w, h, d), mainMat, 0, h / 2, 0));
+    g.add(makeMesh(boxGeo(w + 0.03, 0.05, d + 0.03), woodMat, 0, h - 0.025, 0));
     const doorCols = styleId.includes('4door') ? 4 : styleId.includes('3door') ? 3 : 2;
     for (let c = 1; c < doorCols; c++) {
-      g.add(makeMesh(boxGeo(0.025, h * 0.94, 0.025), DARK_METAL, -w / 2 + (w * c) / doorCols, h / 2, d / 2 + 0.01));
+      const mx = -w / 2 + (w * c) / doorCols;
+      g.add(makeMesh(boxGeo(0.025, h * 0.94, 0.025), DARK_METAL, mx, h / 2, d / 2 + 0.01));
+      g.add(makeMesh(boxGeo(0.018, 0.42, 0.028), BRASS_ACCENT, mx - 0.045, h * 0.48, d / 2 + 0.02));
     }
     if (styleId === 'wardrobe_sliding_glass' || styleId === 'wardrobe_mirrored_front') {
       g.add(makeMesh(boxGeo(w * 0.94, h * 0.92, 0.02), getWindowGlassMaterial('solar_grey'), 0, h / 2, d / 2 + 0.01));
@@ -686,9 +759,17 @@ export function buildFurnitureStyleGroup(params: {
   }
 
   if (categoryId === 'kitchen') {
+    if (styleId === 'kitchen_tall_appliance_tower') {
+      g.add(makeMesh(boxGeo(w, h, d), CHROME_MAT, 0, h / 2, 0));
+      g.add(makeMesh(boxGeo(0.025, h * 0.92, 0.02), DARK_METAL, 0, h / 2, d / 2 + 0.012));
+      g.add(makeMesh(boxGeo(0.022, h * 0.38, 0.035), DARK_METAL, -0.055, h * 0.62, d / 2 + 0.022));
+      g.add(makeMesh(boxGeo(0.022, h * 0.38, 0.035), DARK_METAL, 0.055, h * 0.62, d / 2 + 0.022));
+      return g;
+    }
     if (styleId === 'kitchen_open_bar_peninsula' || styleId === 'kitchen_breakfast_peninsula' || styleId === 'kitchen_island_breakfast') {
       g.add(makeMesh(boxGeo(w * 0.96, h - 0.05, d * 0.72), mainMat, 0, (h - 0.05) / 2, -d * 0.1));
       g.add(makeMesh(boxGeo(w + 0.06, 0.055, d + 0.06), getFurniturePBRMaterial('carrara_marble'), 0, h - 0.028, 0));
+      g.add(makeMesh(cylGeo(0.11, 0.08, 0.09, 14), PORCELAIN_MAT, 0, h + 0.045, 0));
       for (const sx of [-w * 0.26, w * 0.26]) {
         g.add(makeMesh(cylGeo(0.18, 0.18, 0.05, 14), DARK_METAL, sx, 0.65, d * 0.45));
         g.add(makeMesh(cylGeo(0.03, 0.04, 0.64, 8), DARK_METAL, sx, 0.32, d * 0.45));
@@ -696,12 +777,25 @@ export function buildFurnitureStyleGroup(params: {
       return g;
     }
     g.add(makeMesh(boxGeo(w, h - 0.05, d * 0.94), mainMat, 0, (h - 0.05) / 2, 0));
-    // Stone Countertop
+    // Stone Countertop + Marble Backsplash + Upper Frosted Glass Cabinets + Under-Cabinet LED Strip + Chimney Hood
     g.add(makeMesh(boxGeo(w + 0.04, 0.05, d + 0.04), getFurniturePBRMaterial('carrara_marble'), 0, h - 0.025, 0));
-    // Hob + burner rings / Sink + faucet
+    g.add(makeMesh(boxGeo(w, 0.55, 0.03), getFurniturePBRMaterial('carrara_marble'), 0, h + 0.275, -d * 0.46));
+    // Upper modular cabinets + warm LED strip beneath
+    g.add(makeMesh(boxGeo(w * 0.62, 0.56, 0.34), getWindowGlassMaterial('solar_grey'), w * 0.17, h + 0.84, -d * 0.28));
+    g.add(makeMesh(boxGeo(w * 0.62, 0.022, 0.08), WARM_GLOW_MAT, w * 0.17, h + 0.55, -d * 0.36));
+    // Chimney Hood above hob
+    g.add(makeMesh(boxGeo(0.64, 0.07, 0.44), CHROME_MAT, -w * 0.22, h + 0.72, -d * 0.12));
+    g.add(makeMesh(boxGeo(0.24, 0.48, 0.22), CHROME_MAT, -w * 0.22, h + 0.98, -d * 0.20));
+    // Drawer reveal brass pulls
+    for (const dx of [-w * 0.26, 0, w * 0.26]) {
+      g.add(makeMesh(boxGeo(0.16, 0.015, 0.02), BRASS_ACCENT, dx, h * 0.72, d * 0.48));
+      g.add(makeMesh(boxGeo(0.16, 0.015, 0.02), BRASS_ACCENT, dx, h * 0.36, d * 0.48));
+    }
+    // Hob + burner rings / Sink + arched brass gooseneck faucet
     g.add(makeMesh(boxGeo(0.56, 0.02, 0.42), DARK_METAL, -w * 0.22, h + 0.01, 0));
     g.add(makeMesh(boxGeo(0.46, 0.02, 0.38), CHROME_MAT, w * 0.22, h + 0.01, 0));
-    g.add(makeMesh(cylGeo(0.015, 0.015, 0.22, 8), CHROME_MAT, w * 0.22, h + 0.11, -0.14));
+    g.add(makeMesh(cylGeo(0.015, 0.015, 0.26, 8), BRASS_ACCENT, w * 0.22, h + 0.13, -0.14));
+    g.add(makeMesh(boxGeo(0.022, 0.022, 0.12), BRASS_ACCENT, w * 0.22, h + 0.26, -0.09));
     if (styleId === 'kitchen_l_shape_quartz' || styleId === 'kitchen_u_shape_chef') {
       g.add(makeMesh(boxGeo(0.62, h - 0.05, d), mainMat, -w * 0.35, (h - 0.05) / 2, d * 0.25));
     }
@@ -713,30 +807,67 @@ export function buildFurnitureStyleGroup(params: {
       g.add(makeMesh(boxGeo(w, 0.06, d), PORCELAIN_MAT, 0, 0.03, 0));
       g.add(makeMesh(boxGeo(w, h * 0.94, 0.016), getWindowGlassMaterial('clear'), 0, h * 0.5, d / 2 - 0.02));
       g.add(makeMesh(boxGeo(0.016, h * 0.94, d), getWindowGlassMaterial('clear'), w / 2 - 0.02, h * 0.5, 0));
+      g.add(makeMesh(cylGeo(0.11, 0.11, 0.02, 16), CHROME_MAT, 0, h * 0.92, -d * 0.25));
       return g;
     }
     if (styleId === 'bath_freestanding_tub') {
       g.add(makeMesh(cylGeo(w * 0.48, w * 0.42, h, 24), PORCELAIN_MAT, 0, h / 2, 0));
       return g;
     }
-    g.add(makeMesh(boxGeo(w, h * 0.72, d), mainMat, 0, h * 0.52, 0));
-    g.add(makeMesh(boxGeo(w * 0.96, 0.06, d * 0.96), PORCELAIN_MAT, 0, h * 0.90, 0));
+    if (styleId.includes('wc') || styleId.includes('toilet')) {
+      g.add(makeMesh(boxGeo(w * 0.92, h * 0.85, d * 0.32), PORCELAIN_MAT, 0, h * 0.425, -d * 0.34));
+      g.add(makeMesh(cylGeo(w * 0.42, w * 0.32, h * 0.56, 18), PORCELAIN_MAT, 0, h * 0.28, d * 0.12));
+      return g;
+    }
+    // Floating vanity + marble top + vessel basin + brass tap + backlit halo LED mirror
+    g.add(makeMesh(boxGeo(w, h * 0.58, d), mainMat, 0, h * 0.62, 0));
+    g.add(makeMesh(boxGeo(w + 0.03, 0.05, d + 0.03), getFurniturePBRMaterial('carrara_marble'), 0, h * 0.92, 0));
+    g.add(makeMesh(cylGeo(0.20, 0.16, 0.12, 18), PORCELAIN_MAT, 0, h * 0.99, 0.02));
+    g.add(makeMesh(cylGeo(0.015, 0.015, 0.16, 8), BRASS_ACCENT, 0, h + 0.05, -d * 0.28));
+    g.add(makeMesh(cylGeo(0.38, 0.38, 0.02, 24), WARM_GLOW_MAT, 0, h + 0.58, -d * 0.47, Math.PI / 2, 0, 0));
+    g.add(makeMesh(cylGeo(0.35, 0.35, 0.026, 24), getWindowGlassMaterial('solar_grey'), 0, h + 0.58, -d * 0.45, Math.PI / 2, 0, 0));
     return g;
   }
 
   // Lighting & Decor
   if (styleId.includes('rug')) {
-    g.add(makeMesh(boxGeo(w, 0.025, d), mainMat, 0, 0.012, 0));
+    g.add(makeMesh(boxGeo(w, 0.018, d), CUSHION_ACCENT_MAT, 0, 0.009, 0));
+    g.add(makeMesh(boxGeo(w * 0.92, 0.024, d * 0.90), mainMat, 0, 0.013, 0));
     return g;
   }
   if (styleId.includes('plant') || styleId.includes('planter')) {
-    g.add(makeMesh(cylGeo(w * 0.34, w * 0.26, h * 0.34, 14), mainMat, 0, h * 0.17, 0));
-    g.add(makeMesh(sphereGeo(w * 0.42, 12, 10), PLANT_LEAF_MAT, 0, h * 0.66, 0));
+    // Ribbed ceramic pot + woody stems + layered organic botanical foliage clusters (no lollipops!)
+    g.add(makeMesh(cylGeo(w * 0.34, w * 0.25, h * 0.34, 16), TERRA_PLANTER_MAT, 0, h * 0.17, 0));
+    g.add(makeMesh(cylGeo(w * 0.36, w * 0.34, h * 0.05, 16), PORCELAIN_MAT, 0, h * 0.34, 0));
+    for (const [sx, sz, tiltZ, heightRatio] of [
+      [0, 0, 0.06, 0.62],
+      [-w * 0.08, w * 0.06, -0.18, 0.52],
+      [w * 0.09, -w * 0.05, 0.20, 0.48],
+    ] as const) {
+      g.add(makeMesh(cylGeo(0.014, 0.022, h * heightRatio, 7), woodMat, sx * 0.4, h * (0.34 + heightRatio * 0.42), sz * 0.4, sz * 0.4, 0, tiltZ));
+      for (let li = 0; li < 4; li++) {
+        const a = li * 1.57 + sx * 8;
+        const leafY = h * (0.48 + (li % 3) * 0.16);
+        g.add(makeMesh(
+          boxGeo(w * 0.36, 0.018, w * 0.22),
+          li % 2 === 0 ? PLANT_LEAF_MAT : OLIVE_LEAF_MAT,
+          sx + Math.cos(a) * w * 0.18,
+          leafY,
+          sz + Math.sin(a) * w * 0.18,
+          0.35 * Math.sin(a),
+          a,
+          0.35 * Math.cos(a),
+        ));
+      }
+    }
     return g;
   }
   if (styleId.includes('pendant') || styleId.includes('chandelier') || styleId.includes('lamp')) {
-    g.add(makeMesh(cylGeo(0.025, 0.025, h * 0.65, 10), BRASS_ACCENT, 0, h * 0.4, 0));
-    g.add(makeMesh(sphereGeo(Math.min(w, h) * 0.28, 16, 12), WARM_GLOW_MAT, 0, h * 0.78, 0));
+    g.add(makeMesh(cylGeo(0.022, 0.022, h * 0.55, 10), BRASS_ACCENT, 0, h * 0.52, 0));
+    g.add(makeMesh(boxGeo(w * 0.72, 0.025, 0.025), BRASS_ACCENT, 0, h * 0.28, 0));
+    for (const gx of [-w * 0.28, 0, w * 0.28]) {
+      g.add(makeMesh(sphereGeo(Math.min(w, h) * 0.16, 16, 12), WARM_GLOW_MAT, gx, h * 0.22, 0));
+    }
     return g;
   }
   // Art / Mirror / Pedestal

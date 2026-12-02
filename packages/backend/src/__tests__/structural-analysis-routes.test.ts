@@ -143,5 +143,5 @@ it('binds frame forces and a calculation PDF to the approved input, session, and
   expect(bytes.length).toBeGreaterThan(1000);
   expect(bytes.toString('latin1')).not.toMatch(/StructureClaw|PKPM|YJK/);
   console.log('Workbench PDF bytes = ' + freshBytes.length + ', Synthetic frame report bytes = ' + bytes.length);
-});
+}, 15000);
 

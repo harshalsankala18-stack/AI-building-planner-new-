@@ -11,6 +11,8 @@ export {
   GeminiProvider,
   type GeminiProviderOptions,
   type GeminiRetryPolicy,
+  type GeminiImageGenerateRequest,
+  type GeminiImageGenerateResponse,
   DEFAULT_GEMINI_RETRY_POLICY,
   extractHttpStatus,
   isTransientHttpError,
@@ -306,4 +308,23 @@ export {
   type ImageGenerationProvider,
   type GeneratedPlanImage,
 } from './providers/image-generation';
+export {
+  runAiInteriorDesigner,
+  runAiExteriorDesigner,
+  runAiPhotorealRender,
+  runAiStructuralAdvisor,
+  runAiBimAdvisor,
+  type AiInteriorRoomInput,
+  type AiInteriorDesignRequest,
+  type AiInteriorDesignResult,
+  type AiExteriorDesignRequest,
+  type AiExteriorDesignResult,
+  type AiPhotorealRenderRequest,
+  type AiPhotorealRenderResult,
+  type AiStructuralAdvisorRequest,
+  type AiStructuralAdvisorResult,
+  type AiBimAdvisorRequest,
+  type AiBimAdvisorResult,
+  type PhotorealMoodId,
+} from './orchestration/stage-x-advisors';
 

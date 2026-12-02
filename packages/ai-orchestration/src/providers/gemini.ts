@@ -1,5 +1,5 @@
-import type { AIChunk, AIRequest, AIResponse, ModelInfo } from '@ai-floor-planner/core';
-import { AITaskType, DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
+import type { AIChunk, AIImageInput, AIRequest, AIResponse, ModelInfo } from '@ai-floor-planner/core';
+import { AITaskType, DEFAULT_GEMINI_IMAGE_MODEL, DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
 import { BaseAIProvider, AISafetyError } from './base';
 import { REQUIREMENT_RESPONSE_SCHEMA } from '../requirements/schema';
 import {
@@ -19,6 +19,22 @@ export interface GeminiRetryPolicy {
   readonly maxDelayMs: number;
   readonly backoffFactor: number;
   readonly jitterRatio: number;
+}
+
+export interface GeminiImageGenerateRequest {
+  readonly prompt: string;
+  readonly images?: readonly AIImageInput[];
+  readonly imageModel?: string;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface GeminiImageGenerateResponse {
+  readonly imageBase64: string;
+  readonly mimeType: string;
+  readonly text: string;
+  readonly model: string;
+  readonly latencyMs: number;
 }
 
 export const DEFAULT_GEMINI_RETRY_POLICY: GeminiRetryPolicy = {
@@ -241,11 +257,20 @@ export class GeminiProvider extends BaseAIProvider {
       if (callerDeadlineAt !== undefined && Date.now() >= callerDeadlineAt - 250) break;
 
       const currentModel = modelsToExecute[mIdx]!;
-      // Gemini 4 shares the output budget with thinking. Use its model default
-      // instead of carrying over the small answer caps used by older models.
-      const generationConfig = /^gemini-4(?:[.-]|$)/.test(currentModel)
-        ? { ...payload.generationConfig, thinkingConfig: { thinkingLevel: request.thinkingLevel ?? 'MEDIUM' } }
-        : { ...payload.generationConfig, ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}) };
+      const isGemini4 = /^gemini-4(?:[.-]|$)/i.test(currentModel);
+      const thinkingLevel: 'LOW' | 'MEDIUM' = request.thinkingLevel === 'LOW' ? 'LOW' : 'MEDIUM';
+      // Gemini 4 Hydrogen: strip temperature/top_p/top_k/cached_content, enforce valid thinkingLevel,
+      // and raise maxOutputTokens to 16384-65536 so thinking tokens never truncate structured JSON.
+      const generationConfig = isGemini4
+        ? {
+            ...payload.generationConfig,
+            maxOutputTokens: Math.min(65536, Math.max(16384, request.maxTokens ?? 16384)),
+            thinkingConfig: { thinkingLevel },
+          }
+        : {
+            ...payload.generationConfig,
+            ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}),
+          };
       const hasNextFallback = mIdx < modelsToExecute.length - 1;
       let nextDelayMs: number | undefined;
 
@@ -383,6 +408,98 @@ export class GeminiProvider extends BaseAIProvider {
   async *stream(request: AIRequest): AsyncIterable<AIChunk> {
     const completed = await this.complete(request);
     yield { content: completed.content, isComplete: true };
+  }
+
+  /**
+   * Generate or photorealistically re-render an image via `gemini-nano-banana-2.1`.
+   * Never sends temperature, top_p, top_k, or cached_content fields.
+   */
+  async generateImage(request: GeminiImageGenerateRequest): Promise<GeminiImageGenerateResponse> {
+    if (request.signal?.aborted) {
+      throw new Error('Provider request aborted.');
+    }
+    if (!this.options.apiKey.trim()) {
+      throw new Error('Gemini API key is not configured.');
+    }
+    const releaseConcurrency = await geminiLimiter.acquire();
+    try {
+      if (request.signal?.aborted) {
+        throw new Error('Provider request aborted.');
+      }
+      const model = request.imageModel?.trim() || DEFAULT_GEMINI_IMAGE_MODEL;
+      const endpoint = `${this.endpointBase}/${encodeURIComponent(model)}:generateContent`;
+      const parts = buildGeminiParts({ userPrompt: request.prompt, images: request.images });
+      const timeoutMs = request.timeoutMs ?? Math.max(45_000, this.options.timeoutMs);
+
+      let lastErr: unknown;
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        if (request.signal?.aborted) throw new Error('Provider request aborted.');
+        if (attempt > 0) {
+          await this.sleepAbortable(800, request.signal);
+        }
+        try {
+          const result = await postJson(
+            {
+              apiKey: this.options.apiKey,
+              model,
+              endpoint,
+              timeoutMs,
+              signal: request.signal,
+              fetchImplementation: this.options.fetchImplementation,
+            },
+            { 'x-goog-api-key': this.options.apiKey },
+            {
+              contents: [{ role: 'user', parts }],
+              generationConfig: {
+                responseModalities: ['IMAGE', 'TEXT'],
+              },
+            },
+          );
+          const candidates = Array.isArray(result.body.candidates) ? result.body.candidates : [];
+          let imageBase64 = '';
+          let mimeType = 'image/png';
+          const textChunks: string[] = [];
+          for (const candidate of candidates) {
+            const cParts = asRecord(asRecord(candidate).content).parts;
+            for (const rawPart of Array.isArray(cParts) ? cParts : []) {
+              const p = asRecord(rawPart);
+              const inline = asRecord(p.inlineData ?? p.inline_data);
+              if (typeof inline.data === 'string' && inline.data.length > 0 && !imageBase64) {
+                imageBase64 = inline.data;
+                mimeType = typeof (inline.mimeType ?? inline.mime_type) === 'string'
+                  ? String(inline.mimeType ?? inline.mime_type)
+                  : 'image/png';
+              }
+              if (!p.thought && typeof p.text === 'string' && p.text.trim()) {
+                textChunks.push(p.text.trim());
+              }
+            }
+          }
+          if (!imageBase64) {
+            throw new AISafetyError('Nano Banana image response contained no inline image payload.');
+          }
+          return {
+            imageBase64,
+            mimeType,
+            text: textChunks.join('\n'),
+            model,
+            latencyMs: result.latencyMs,
+          };
+        } catch (err) {
+          lastErr = err;
+          const status = extractHttpStatus(err);
+          if (isAuthHttpError(status) || status === 400 || status === 404 || !isTransientHttpError(status, err)) {
+            throw err;
+          }
+        }
+      }
+      if (lastErr instanceof Error) {
+        throw new Error(sanitizeSecrets(lastErr.message));
+      }
+      throw new Error('Gemini image generation failed.');
+    } finally {
+      releaseConcurrency();
+    }
   }
 
   async isAvailable(): Promise<boolean> {
