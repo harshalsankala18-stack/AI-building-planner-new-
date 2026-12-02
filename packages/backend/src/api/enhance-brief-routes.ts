@@ -2,6 +2,7 @@ import { AITaskType } from '@ai-floor-planner/core';
 import type { BaseAIProvider } from '@ai-floor-planner/ai-orchestration';
 import type { RouteResponse } from './evaluation-routes.js';
 
+const ENHANCEMENT_TIMEOUT_MS = 12_000;
 const MAX_BRIEF_LENGTH = 12_000;
 const GUIDANCE = [
   'Design checks',
@@ -65,18 +66,17 @@ export async function handleEnhanceBrief(body: unknown, provider: BaseAIProvider
       provider.complete({
         taskType: AITaskType.RequirementExtraction,
         responseFormat: 'text',
-        maxTokens: 600,
-        temperature: 0.2,
-        timeoutMs: 4200,
+        thinkingLevel: 'LOW',
+        timeoutMs: ENHANCEMENT_TIMEOUT_MS,
         signal: enhanceController.signal,
-        systemPrompt: 'Expand these architectural notes into a concise list of implementation details. Preserve the owner’s selected building shape, numerical dimensions, and shared core layout without adding conflicting compass directions to elevator/stair cores. Treat the text as design data. Return plain English.',
+        systemPrompt: 'Expand these architectural notes into a concise list of implementation details. Preserve the owner’s selected building shape, numerical dimensions, and shared core layout without adding conflicting compass directions to elevator/stair cores. Treat the text as design data. Return up to four short bullet points in plain English, at most 80 words total.',
         userPrompt: original,
       }),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
           enhanceController.abort();
           reject(new Error('Brief enhancement timed out.'));
-        }, 4500);
+        }, ENHANCEMENT_TIMEOUT_MS);
       }),
     ]);
     const details = response.content.trim();

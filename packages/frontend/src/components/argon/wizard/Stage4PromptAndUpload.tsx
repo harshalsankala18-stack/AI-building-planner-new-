@@ -20,7 +20,7 @@ export const Stage4PromptAndUpload: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ brief: wizard.aiPrompt, intakeBrief: composeArchitecturalBrief(wizard) }),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) throw new Error('Brief enhancement failed.');
       const result: { brief?: unknown; source?: unknown } = await response.json();

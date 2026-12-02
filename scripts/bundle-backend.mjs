@@ -14,7 +14,7 @@
  *   node scripts/bundle-backend.mjs --run  # build, then start the server
  */
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,7 +55,11 @@ console.log('Backend bundle written to packages/backend/dist-server/server.cjs &
 
 if (process.argv.includes('--run')) {
   const { fork } = await import('node:child_process');
-  fork(path.join(backend, 'dist-server', 'server.cjs'), { stdio: 'inherit' });
+  const envFile = path.join(root, '.env');
+  fork(path.join(backend, 'dist-server', 'server.cjs'), {
+    stdio: 'inherit',
+    execArgv: existsSync(envFile) ? [...process.execArgv, '--env-file=' + envFile] : process.execArgv,
+  });
 } else if (process.argv.includes('--worker-windows')) {
   const { fork } = await import('node:child_process');
   fork(path.join(backend, 'dist-server', 'windows-worker.cjs'), { stdio: 'inherit' });

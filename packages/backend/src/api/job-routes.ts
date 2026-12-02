@@ -6,7 +6,7 @@ import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { resolveAccoreConsole } from '../cad/accoreconsole-runner.js';
 import { resolveBlenderExecutable } from '../blender/blender-runner.js';
 import { detectETABS } from '../services/etabs-connector.js';
-import { ACTIVE_GEMINI_MODEL } from '../env.js';
+import { resolveServiceConfig } from '../env.js';
 
 export interface JobRouteDeps {
   jobQueue: JobQueueAdapter;
@@ -61,7 +61,8 @@ export async function handleJobRoutes(
       ? 'queued_remote'
       : 'unavailable';
 
-    const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+    const config = resolveServiceConfig();
+    const hasGemini = Boolean(config.geminiApiKey);
     const aiProvider = hasGemini ? 'gemini' : 'rule-based';
 
     sendJson(response, 200, {
@@ -71,7 +72,7 @@ export async function handleJobRoutes(
       queueMode: deps.jobQueue.mode,
       workerRole: deps.workerRole ?? process.env.WORKER_ROLE ?? 'all',
       aiProvider,
-      activeModel: ACTIVE_GEMINI_MODEL,
+      activeModel: config.geminiModel,
       geminiConfigured: hasGemini,
       capabilities: {
         windowsCadRunner: windowsCadStatus,

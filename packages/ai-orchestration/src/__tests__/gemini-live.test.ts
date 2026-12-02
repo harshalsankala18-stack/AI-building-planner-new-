@@ -20,7 +20,7 @@ suite('Gemini Live API Integration', () => {
   it('analyzes a plot via the configured Gemini provider', async () => {
     const provider = new GeminiProvider({
       apiKey: apiKey!,
-      model: 'gemini-3.6-flash',
+      model: process.env.GEMINI_MODEL?.trim() || undefined,
       timeoutMs: 25000,
     });
 

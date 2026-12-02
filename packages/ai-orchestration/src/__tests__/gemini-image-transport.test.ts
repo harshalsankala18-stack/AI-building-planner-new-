@@ -32,7 +32,7 @@ class RecordingProvider extends BaseAIProvider {
 }
 
 /** Captures the real JSON body the Gemini provider would POST. */
-function captureGeminiBody() {
+function captureGeminiBody(model = 'gemini-test') {
   const bodies: Array<{ contents: Array<{ parts: Array<Record<string, unknown>> }> }> = [];
   const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
     bodies.push(JSON.parse(String(init?.body)));
@@ -41,11 +41,21 @@ function captureGeminiBody() {
       usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as unknown as typeof fetch;
-  const provider = new GeminiProvider({ apiKey: 'test-key', model: 'gemini-test', fetchImplementation: fetchImpl, retryPolicy: { maxRetries: 0 } });
+  const provider = new GeminiProvider({ apiKey: 'test-key', model, fetchImplementation: fetchImpl, retryPolicy: { maxRetries: 0 } });
   return { provider, bodies };
 }
 
 describe('Phase 4 — Gemini image parts (no regex)', () => {
+  it.each([undefined, 'LOW'] as const)('uses the Hydrogen thinking budget for %s', async thinkingLevel => {
+    const { provider, bodies } = captureGeminiBody('gemini-4-hydrogen');
+    await provider.complete({ taskType: 'image_interpretation' as never, systemPrompt: 's', userPrompt: 'Plan',
+      responseFormat: 'json', thinkingLevel, maxTokens: 600, temperature: 0.2 });
+    expect((bodies[0] as Record<string, unknown>).generationConfig).toEqual({
+      responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: thinkingLevel ?? 'MEDIUM' },
+    });
+    expect(bodies[0]).not.toHaveProperty('cachedContent');
+  });
+
   it.each([
     ['image/png', PNG_B64],
     ['image/jpeg', JPEG_B64],

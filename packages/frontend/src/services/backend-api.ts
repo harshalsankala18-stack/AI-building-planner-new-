@@ -1,3 +1,4 @@
+import { DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
 import type { Building, DesignRequirementSpecification, SpaceProgram } from '@ai-floor-planner/core';
 import type { RequirementParseResult, AIEditParseResult, FloorPlanImagePromptRequest, ApartmentBriefConfig } from '@ai-floor-planner/ai-orchestration';
 import {
@@ -306,7 +307,7 @@ export class BackendAPI {
         configured: false,
         reachable: false,
         status: 'UNREACHABLE',
-        model: 'gemini-3.6-flash',
+        model: DEFAULT_GEMINI_MODEL,
         detail: 'Backend server is unreachable on port 4200',
       },
     };

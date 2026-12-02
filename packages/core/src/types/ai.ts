@@ -38,6 +38,8 @@ export interface AIImageInput {
   readonly data: string;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+
 /** An AI request payload. */
 export interface AIRequest {
   readonly taskType: AITaskType;
@@ -50,6 +52,7 @@ export interface AIRequest {
   /** Optional strict JSON schema selected by the orchestration task. */
   readonly responseSchema?: Record<string, unknown>;
   readonly responseSchemaName?: string;
+  readonly thinkingLevel?: 'LOW' | 'MEDIUM';
   readonly temperature?: number;
   readonly maxTokens?: number;
   /** Optional caller total timeout budget (ms) enforced across retries and model fallbacks. */

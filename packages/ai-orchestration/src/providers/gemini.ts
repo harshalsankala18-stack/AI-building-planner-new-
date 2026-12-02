@@ -1,5 +1,5 @@
 import type { AIChunk, AIRequest, AIResponse, ModelInfo } from '@ai-floor-planner/core';
-import { AITaskType } from '@ai-floor-planner/core';
+import { AITaskType, DEFAULT_GEMINI_MODEL } from '@ai-floor-planner/core';
 import { BaseAIProvider, AISafetyError } from './base';
 import { REQUIREMENT_RESPONSE_SCHEMA } from '../requirements/schema';
 import {
@@ -141,7 +141,7 @@ export class GeminiProvider extends BaseAIProvider {
 
   constructor(options: GeminiProviderOptions) {
     super();
-    const model = options.model ?? 'gemini-4-hydrogen';
+    const model = options.model ?? DEFAULT_GEMINI_MODEL;
     const endpointBase = options.endpointBase ?? 'https://generativelanguage.googleapis.com/v1beta/models';
     this.endpointBase = endpointBase;
     this.minRequestIntervalMs = options.fetchImplementation ? 0 : 250;
@@ -223,7 +223,6 @@ export class GeminiProvider extends BaseAIProvider {
       systemInstruction: { parts: [{ text: request.systemPrompt }] },
       contents: [{ role: 'user', parts }],
       generationConfig: {
-        ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}),
         ...(wantsJson ? {
           responseMimeType: 'application/json',
           ...(responseSchema ? { responseSchema } : {}),
@@ -242,6 +241,11 @@ export class GeminiProvider extends BaseAIProvider {
       if (callerDeadlineAt !== undefined && Date.now() >= callerDeadlineAt - 250) break;
 
       const currentModel = modelsToExecute[mIdx]!;
+      // Gemini 4 shares the output budget with thinking. Use its model default
+      // instead of carrying over the small answer caps used by older models.
+      const generationConfig = /^gemini-4(?:[.-]|$)/.test(currentModel)
+        ? { ...payload.generationConfig, thinkingConfig: { thinkingLevel: request.thinkingLevel ?? 'MEDIUM' } }
+        : { ...payload.generationConfig, ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}) };
       const hasNextFallback = mIdx < modelsToExecute.length - 1;
       let nextDelayMs: number | undefined;
 
@@ -284,7 +288,7 @@ export class GeminiProvider extends BaseAIProvider {
               fetchImplementation: this.options.fetchImplementation,
             },
             { 'x-goog-api-key': this.options.apiKey },
-            payload,
+            { ...payload, generationConfig },
           );
           const content = this.extractOutputText(result.body);
           const parsed = wantsJson ? parseJsonContent(content) : undefined;
@@ -400,10 +404,6 @@ export class GeminiProvider extends BaseAIProvider {
         .filter(p => !p.thought && typeof p.text === 'string' && (p.text as string).trim());
       if (answerParts.length > 0) {
         return answerParts.map(p => p.text as string).join('\n');
-      }
-      for (const part of arr) {
-        const text = asRecord(part).text;
-        if (typeof text === 'string' && text.trim()) return text;
       }
     }
     throw new AISafetyError('Gemini response contained no output text.');
