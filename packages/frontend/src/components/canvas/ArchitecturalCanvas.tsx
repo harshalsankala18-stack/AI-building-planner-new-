@@ -662,9 +662,14 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
   const lockedRooms = useMemo(() => editor.activeFloor.rooms.filter(room => lockedRoomIds.has(room.id)), [editor.activeFloor.rooms, lockedRoomIds]);
   const selectedRooms = useMemo(() => editor.activeFloor.rooms.filter(room => selectedRoomIds.has(room.id)), [editor.activeFloor.rooms, selectedRoomIds]);
   const violatingRooms = useMemo(() => {
-    const violatingIds = new Set(editor.diagnostics.warnings.flatMap(w => w.affectedEntityIds ?? []));
+    if (layers?.validation === false) return [];
+    const violatingIds = new Set(
+      editor.diagnostics.warnings
+        .filter((w) => w.severity === 'error')
+        .flatMap((w) => w.affectedEntityIds ?? []),
+    );
     return editor.activeFloor.rooms.filter(room => violatingIds.has(room.id));
-  }, [editor.activeFloor.rooms, editor.diagnostics.warnings]);
+  }, [editor.activeFloor.rooms, editor.diagnostics.warnings, layers?.validation]);
 
   const displayRoom = transientRoom ?? selectedRoom;
   const overlayRoomBox = displayRoom ? {
@@ -907,12 +912,23 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    { id: 'u-1', num: 'Flat 101', bhk: '2BHK', m2: 69.7, sqft: 750, balc: '4.2 m² (45 sq ft)', bua: '85.2 m² (917 sq ft)' },
-                    { id: 'u-2', num: 'Flat 102', bhk: '2BHK', m2: 69.7, sqft: 750, balc: '4.2 m² (45 sq ft)', bua: '85.2 m² (917 sq ft)' },
-                    { id: 'u-3', num: 'Flat 103', bhk: '3BHK', m2: 102.2, sqft: 1100, balc: '6.5 m² (70 sq ft)', bua: '124.5 m² (1,340 sq ft)' },
-                    { id: 'u-4', num: 'Flat 104', bhk: '3BHK', m2: 102.2, sqft: 1100, balc: '6.5 m² (70 sq ft)', bua: '124.5 m² (1,340 sq ft)' },
-                  ].map((row, idx) => (
+                  {((editor.building.metadata as any)?.reraAreaStatement?.units?.length
+                    ? ((editor.building.metadata as any).reraAreaStatement.units as Array<any>).map((u: any, idx: number) => ({
+                        id: u.unitId || `u-${idx + 1}`,
+                        num: u.unitLabel || `Flat ${101 + idx}`,
+                        bhk: u.bhkType || '2BHK',
+                        m2: Number(u.reraCarpetSqm ?? 0).toFixed(1),
+                        sqft: Math.round(Number(u.reraCarpetSqft ?? 0)),
+                        balc: `${Number(u.balconyUtilitySqm ?? 0).toFixed(1)} m² (${Math.round(Number(u.balconyUtilitySqft ?? 0))} sq ft)`,
+                        bua: `${Number(u.builtUpSqm ?? 0).toFixed(1)} m² (${Math.round(Number(u.builtUpSqft ?? 0)).toLocaleString()} sq ft)`,
+                      }))
+                    : [
+                        { id: 'u-1', num: 'Flat 101', bhk: '2BHK', m2: 69.7, sqft: 750, balc: '4.2 m² (45 sq ft)', bua: '85.2 m² (917 sq ft)' },
+                        { id: 'u-2', num: 'Flat 102', bhk: '2BHK', m2: 69.7, sqft: 750, balc: '4.2 m² (45 sq ft)', bua: '85.2 m² (917 sq ft)' },
+                        { id: 'u-3', num: 'Flat 103', bhk: '3BHK', m2: 102.2, sqft: 1100, balc: '6.5 m² (70 sq ft)', bua: '124.5 m² (1,340 sq ft)' },
+                        { id: 'u-4', num: 'Flat 104', bhk: '3BHK', m2: 102.2, sqft: 1100, balc: '6.5 m² (70 sq ft)', bua: '124.5 m² (1,340 sq ft)' },
+                      ]
+                  ).map((row, idx) => (
                     <tr key={row.id} style={{ borderBottom: '1px solid #E2E8F0', background: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
                       <td style={{ padding: '8px 12px', fontWeight: 600 }}>{row.id}</td>
                       <td style={{ padding: '8px 12px' }}>{row.num}</td>

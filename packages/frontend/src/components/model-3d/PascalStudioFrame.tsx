@@ -44,6 +44,7 @@ import { InteriorCustomizerPanel } from './InteriorCustomizerPanel';
 import { InteriorThemesDrawer } from './InteriorThemesDrawer';
 import { StudioPhotoRenderModal } from './StudioPhotoRenderModal';
 import { AiPhotorealModal, type PhotorealMoodId } from '../shared-3d/AiPhotorealModal';
+import { D5RenderStudioModal } from '../shared-3d/D5RenderStudioModal';
 import { authService } from '../../services/auth-service';
 import {
   isStudioMessage,
@@ -186,7 +187,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
   // Stage W2 Digital Twin, Unit Isolation, Semantic Queries & Pro Walkthrough state
   const [isolatedUnitId, setIsolatedUnitId] = useState<string | null>(null);
-  const [showRoomLabels, setShowRoomLabels] = useState(true);
+  const [showRoomLabels, setShowRoomLabels] = useState(false);
   const [roomBadges, setRoomBadges] = useState<RoomBadgeProjection[]>([]);
   const [semanticQueryInput, setSemanticQueryInput] = useState('');
   const [semanticResult, setSemanticResult] = useState<SemanticQueryEvaluation | null>(null);
@@ -210,6 +211,8 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const [isCapturingForAi, setIsCapturingForAi] = useState(false);
   const [isRenderingAiPhotoreal, setIsRenderingAiPhotoreal] = useState(false);
   const [aiPhotorealMood, setAiPhotorealMood] = useState<PhotorealMoodId>('ue5_ultra');
+  const [d5ModalOpen, setD5ModalOpen] = useState(false);
+  const [d5BeforeUrl, setD5BeforeUrl] = useState<string | null>(null);
   const [aiPhotorealMeta, setAiPhotorealMeta] = useState<{ model?: string; latencyMs?: number; caption?: string; error?: string | null }>({});
   const pendingAiMoodRef = useRef<PhotorealMoodId>('ue5_ultra');
   const walkthroughActiveRef = useRef(false);
@@ -720,7 +723,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
   const handleSelectIsolatedUnit = (nextUnitId: string | null) => {
     setIsolatedUnitId(nextUnitId);
+    const shouldShowLabels = Boolean(nextUnitId);
+    setShowRoomLabels(shouldShowLabels);
     postToStudio({ type: 'SET_ISOLATED_UNIT', unitId: nextUnitId });
+    postToStudio({ type: 'SET_ROOM_LABELS_VISIBLE', visible: shouldShowLabels });
   };
 
   const handleToggleRoomLabels = () => {
@@ -1048,6 +1054,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         rationale: data.designRationale || '',
         model: data.model || 'gemini-4-hydrogen',
       });
+      setIsAiInteriorOpen(false);
     } catch (err) {
       setAiInteriorSummary({
         summary: 'AI Design unavailable',
@@ -1800,22 +1807,35 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
               <span>Apply Live</span>
             </button>
           </div>
-          {aiInteriorSummary && (
-            <div
-              data-testid="ai-interior-result-banner"
-              className={`p-2 rounded-xl border text-[11px] space-y-1 ${
-                aiInteriorSummary.error
-                  ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
-                  : 'bg-emerald-950/50 border-emerald-400/35 text-emerald-100'
-              }`}
-            >
-              <div className="font-semibold">
-                {aiInteriorSummary.error ? aiInteriorSummary.error : aiInteriorSummary.summary}
-              </div>
-              {aiInteriorSummary.rationale && (
-                <div className="text-[10px] text-slate-300 leading-relaxed">{aiInteriorSummary.rationale}</div>
-              )}
+        </div>
+      )}
+
+      {/* Stage Y Dismissible AI Interior Toast Banner (always visible after Apply Live, even when drawer collapses) */}
+      {!walkthroughActive && aiInteriorSummary && (
+        <div
+          data-testid="ai-interior-result-banner"
+          className={`absolute top-[52px] left-3 z-40 w-[min(430px,calc(100vw-24px))] p-2.5 rounded-2xl border backdrop-blur-xl shadow-2xl text-[11px] space-y-1 ${
+            aiInteriorSummary.error
+              ? 'bg-rose-950/90 border-rose-400/45 text-rose-100'
+              : 'bg-emerald-950/90 border-emerald-400/45 text-emerald-100'
+          }`}
+          style={{ marginTop: isAiInteriorOpen ? '154px' : '0px' }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="font-semibold">
+              {aiInteriorSummary.error ? aiInteriorSummary.error : aiInteriorSummary.summary}
             </div>
+            <button
+              type="button"
+              onClick={() => setAiInteriorSummary(null)}
+              className="p-0.5 rounded hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer shrink-0"
+              aria-label="Dismiss AI Interior banner"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {aiInteriorSummary.rationale && (
+            <div className="text-[10px] text-slate-200 leading-relaxed">{aiInteriorSummary.rationale}</div>
           )}
         </div>
       )}
@@ -2343,6 +2363,27 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span>AI Photoreal</span>
         </button>
 
+        {/* Stage Y D5 Path-Traced & AI Render Studio */}
+        <button
+          type="button"
+          data-testid="interior-d5-render-btn"
+          onClick={() => {
+            const canvas = iframeRef.current?.contentDocument?.querySelector('canvas');
+            try {
+              setD5BeforeUrl(canvas ? canvas.toDataURL('image/png') : renderedPhoto.dataUrl);
+            } catch {
+              setD5BeforeUrl(renderedPhoto.dataUrl);
+            }
+            setD5ModalOpen(true);
+          }}
+          disabled={!studioReady}
+          className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+          title="Open D5 Path-Traced & AI Photoreal Render Studio"
+        >
+          <Sun className="w-3.5 h-3.5 text-sky-300" />
+          <span>D5 Render</span>
+        </button>
+
         {/* Save 3D Edits */}
         <button
           type="button"
@@ -2458,6 +2499,22 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         latencyMs={aiPhotorealMeta.latencyMs}
         caption={aiPhotorealMeta.caption}
         errorMessage={aiPhotorealMeta.error}
+      />
+
+      {/* Stage Y D5 Path-Traced & AI Render Studio Modal */}
+      <D5RenderStudioModal
+        isOpen={d5ModalOpen}
+        onClose={() => setD5ModalOpen(false)}
+        viewType="interior"
+        sceneContext={walkthroughTelemetry?.currentRoomName || activeFloor?.name || 'Residential Interior'}
+        captureSnapshot={() => {
+          const canvas = iframeRef.current?.contentDocument?.querySelector('canvas');
+          try {
+            return (canvas ? canvas.toDataURL('image/png') : null) || d5BeforeUrl || renderedPhoto.dataUrl;
+          } catch {
+            return d5BeforeUrl || renderedPhoto.dataUrl;
+          }
+        }}
       />
 
       {/* AI 3D Scene Edit Drawer */}

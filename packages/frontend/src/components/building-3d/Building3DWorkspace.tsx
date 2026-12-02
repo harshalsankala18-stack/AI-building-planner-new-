@@ -11,6 +11,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Paintbrush,
   Palette,
   Pause,
   Play,
@@ -26,7 +27,15 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { AiPhotorealModal, type PhotorealMoodId } from '../shared-3d/AiPhotorealModal';
+import { D5RenderStudioModal } from '../shared-3d/D5RenderStudioModal';
 import { authService } from '../../services/auth-service';
+import {
+  ARCHITECTURAL_PAINT_SWATCHES,
+  createDefaultExteriorFacadeConfig,
+  EXTERIOR_PALETTES,
+  GLASS_TINT_PRESETS,
+  PAINT_BUCKET_SWATCHES,
+} from './ExteriorFacadeTextures';
 import {
   getIndianBuildingStyleById,
   INDIAN_BUILDING_STYLES,
@@ -48,12 +57,6 @@ import {
   type ExteriorBuildingBounds,
   type ExteriorLayerVisibility,
 } from './ExteriorBuildingBuilder';
-import {
-  ARCHITECTURAL_PAINT_SWATCHES,
-  createDefaultExteriorFacadeConfig,
-  EXTERIOR_PALETTES,
-  GLASS_TINT_PRESETS,
-} from './ExteriorFacadeTextures';
 import {
   computeSolarPosition,
   createExteriorSkySystem,
@@ -220,7 +223,16 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   const [letterboxOn, setLetterboxOn] = useState(true);
   const [recordingWebm, setRecordingWebm] = useState(false);
 
-  const [fps, setFps] = useState<number>(60);
+  const [fps] = useState<number>(60);
+  const fpsRef = useRef<number>(60);
+  const fpsSpanRef = useRef<HTMLSpanElement | null>(null);
+  const [pushPullActive, setPushPullActive] = useState(false);
+  const [paintBucketActive, setPaintBucketActive] = useState(false);
+  const [paintBrushColor, setPaintBrushColor] = useState<string>(PAINT_BUCKET_SWATCHES[0]!.hex);
+  const [paintOverrides, setPaintOverrides] = useState<Record<string, string>>({});
+  const [pushPullOffsets, setPushPullOffsets] = useState<Record<string, number>>({});
+  const [d5StudioOpen, setD5StudioOpen] = useState(false);
+  const splineCacheRef = useRef<{ radiusM: number; heightM: number; curves: THREE.CatmullRomCurve3[] } | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   // Stage X: AI Style Facade (Gemini 4) & AI Photoreal Render (Nano Banana 2.1)
@@ -332,7 +344,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
@@ -424,12 +436,26 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       const cam = activeCamRef.current ?? perspCam;
       if (cinematicStateRef.current.open && cinematicStateRef.current.playing) {
         const b = boundsRef.current;
-        const shot = CINEMATIC_SHOTS[cinematicStateRef.current.shotIdx] ?? CINEMATIC_SHOTS[0]!;
+        const shotIdx = cinematicStateRef.current.shotIdx;
+        const shot = CINEMATIC_SHOTS[shotIdx] ?? CINEMATIC_SHOTS[0]!;
         const r = Math.max(12, b.radiusM);
         const h = Math.max(12, b.heightM);
         cinematicStateRef.current.progress =
           (cinematicStateRef.current.progress + dtSec * 0.095 * cinematicStateRef.current.speed) % 1;
-        const curve = new THREE.CatmullRomCurve3(shot.points(r, h), false, 'catmullrom', 0.45);
+        if (
+          !splineCacheRef.current ||
+          splineCacheRef.current.radiusM !== r ||
+          splineCacheRef.current.heightM !== h
+        ) {
+          splineCacheRef.current = {
+            radiusM: r,
+            heightM: h,
+            curves: CINEMATIC_SHOTS.map(
+              (s) => new THREE.CatmullRomCurve3(s.points(r, h), false, 'catmullrom', 0.45),
+            ),
+          };
+        }
+        const curve = splineCacheRef.current.curves[shotIdx] ?? splineCacheRef.current.curves[0]!;
         const pos = curve.getPointAt(cinematicStateRef.current.progress);
         const look = shot.lookAt(h);
         perspCam.position.lerp(pos, 0.14);
@@ -450,18 +476,29 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       frameCount++;
       if (now - lastTime >= 500) {
         const measured = Math.min(120, Math.round((frameCount * 1000) / (now - lastTime)));
-        setFps(measured);
+        fpsRef.current = measured;
+        if (fpsSpanRef.current) {
+          fpsSpanRef.current.textContent = `${measured} FPS`;
+        }
+        const bStats = builtRef.current?.stats;
         const w1Metrics = {
-          ...(builtRef.current?.stats ?? {}),
-          ...(builtRef.current?.stats?.siteMetrics ?? {}),
+          ...(bStats ?? {}),
+          ...(bStats?.siteMetrics ?? {}),
           buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
           measuredFps: measured,
+          fps: measured,
           floorCount: boundsRef.current.floorCount,
           heightM: boundsRef.current.heightM,
           renderMode: configRef.current.renderMode,
         };
         (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = w1Metrics;
         (window as unknown as { __STAGE_W1_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_W1_BUILDING_METRICS__ = w1Metrics;
+        (window as unknown as { __BUILDING_3D_STATS__?: Record<string, unknown> }).__BUILDING_3D_STATS__ = {
+          fps: measured,
+          drawCalls: bStats?.drawCalls ?? renderer.info.render.calls,
+          structuralPillarCount: bStats?.structuralPillarCount ?? 0,
+          poolRoadOverlapCount: bStats?.siteMetrics?.poolRoadOverlapCount ?? 0,
+        };
         frameCount = 0;
         lastTime = now;
       }
@@ -537,7 +574,10 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       builtRef.current = null;
     }
 
-    const built = buildExteriorBuildingGroup(building, configRef.current);
+    const built = buildExteriorBuildingGroup(building, configRef.current, {
+      paintOverrides,
+      pushPullOffsets,
+    });
     scene.add(built.group);
     builtRef.current = built;
     setBounds(built.bounds);
@@ -562,14 +602,21 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       ...built.stats,
       ...(built.stats.siteMetrics ?? {}),
       buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
-      measuredFps: fps,
+      measuredFps: fpsRef.current,
+      fps: fpsRef.current,
       floorCount: built.bounds.floorCount,
       heightM: built.bounds.heightM,
       renderMode: configRef.current.renderMode,
     };
     (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = initialMetrics;
     (window as unknown as { __STAGE_W1_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_W1_BUILDING_METRICS__ = initialMetrics;
-  }, [building, config.wallTextureStyle, config.showChajjas, config.buildingStyleId]);
+    (window as unknown as { __BUILDING_3D_STATS__?: Record<string, unknown> }).__BUILDING_3D_STATS__ = {
+      fps: fpsRef.current,
+      drawCalls: built.stats.drawCalls,
+      structuralPillarCount: built.stats.structuralPillarCount,
+      poolRoadOverlapCount: built.stats.siteMetrics?.poolRoadOverlapCount ?? 0,
+    };
+  }, [building, config.wallTextureStyle, config.showChajjas, config.buildingStyleId, paintOverrides, pushPullOffsets]);
 
   // Fast <20ms Live Material / Style / Layer Swapper (no geometry rebuild!)
   useEffect(() => {
@@ -758,9 +805,40 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     }
   }, [measurePoints]);
 
-  // Raycast click handler when Tape Measure is active
+  // Raycast click handler for Tape Measure, SketchUp Push/Pull (P) & Paint Bucket (B)
+  const resolveClickedFacadeTarget = (hit: THREE.Intersection): string | null => {
+    const tagged = hit.object?.userData?.facadeElementId;
+    if (typeof tagged === 'string' && tagged.length > 0) return tagged;
+    // Merged geometry fallback: map world (x, y, z) hit back to closest floor wall
+    const floors = building.floors.filter(f => f.floorUse !== 'ROOF' && f.floorUse !== 'BASEMENT' && f.level >= 0);
+    if (floors.length === 0) return null;
+    const pts = building.floors.flatMap(f => f.rooms.map(r => [r.x, r.x + r.width, r.y, r.y + r.height] as const));
+    const minX = pts.length ? Math.min(...pts.map(p => p[0])) : 0;
+    const maxX = pts.length ? Math.max(...pts.map(p => p[1])) : 20000;
+    const minY = pts.length ? Math.min(...pts.map(p => p[2])) : 0;
+    const maxY = pts.length ? Math.max(...pts.map(p => p[3])) : 20000;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const hitMmX = hit.point.x * 1000 + cx;
+    const hitMmY = hit.point.z * 1000 + cy;
+    const floorIdx = Math.max(0, Math.min(floors.length - 1, Math.floor(Math.max(0, hit.point.y - 0.25) / 3.0)));
+    const fl = floors[floorIdx] ?? floors[0]!;
+    let bestId: string | null = null;
+    let bestDist = Infinity;
+    for (const w of fl.walls) {
+      const mx = (w.startPoint.x + w.endPoint.x) / 2;
+      const my = (w.startPoint.y + w.endPoint.y) / 2;
+      const d = Math.hypot(hitMmX - mx, hitMmY - my);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = w.id;
+      }
+    }
+    return bestId;
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!measureActive || e.button !== 0) return;
+    if ((!measureActive && !pushPullActive && !paintBucketActive) || e.button !== 0) return;
     const renderer = rendererRef.current;
     const cam = activeCamRef.current;
     const built = builtRef.current;
@@ -776,11 +854,31 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     const hits = raycaster.intersectObjects(built.group.children, true).filter(h => h.object.type === 'Mesh');
     if (hits.length === 0) return;
 
-    const hitPt = hits[0]!.point.clone();
-    setMeasurePoints(prev => (prev.length >= 2 ? [hitPt] : [...prev, hitPt]));
+    const firstHit = hits[0]!;
+    if (measureActive) {
+      const hitPt = firstHit.point.clone();
+      setMeasurePoints(prev => (prev.length >= 2 ? [hitPt] : [...prev, hitPt]));
+      return;
+    }
+
+    const targetId = resolveClickedFacadeTarget(firstHit);
+    if (!targetId) return;
+    if (paintBucketActive) {
+      setPaintOverrides(prev => ({ ...prev, [targetId]: paintBrushColor }));
+      setSaveToast(`Painted facade element`);
+      setTimeout(() => setSaveToast(null), 1600);
+    } else if (pushPullActive) {
+      const delta = e.shiftKey ? -0.15 : 0.15;
+      setPushPullOffsets(prev => ({
+        ...prev,
+        [targetId]: Math.max(-0.1, Math.min(0.9, (prev[targetId] ?? 0) + delta)),
+      }));
+      setSaveToast(`Push/Pull ${delta > 0 ? '+150mm' : '-150mm'}`);
+      setTimeout(() => setSaveToast(null), 1600);
+    }
   };
 
-  // Keyboard shortcuts: T (Tape Measure), Shift+Z (Zoom Extents), Esc (Exit Cinematic / Clear Measure)
+  // Keyboard shortcuts: T (Measure), P (Push/Pull), B (Paint Bucket), Shift+Z (Zoom Extents), Esc (Clear)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -791,12 +889,29 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           setMeasureActive(false);
           setMeasurePoints([]);
           setMeasureDistanceM(null);
+        } else if (pushPullActive || paintBucketActive) {
+          setPushPullActive(false);
+          setPaintBucketActive(false);
         } else {
           setActivePopover('none');
+        }
+      } else if (e.key === 'p' || e.key === 'P') {
+        if (!cinematicOpen) {
+          setPushPullActive(p => !p);
+          setPaintBucketActive(false);
+          setMeasureActive(false);
+        }
+      } else if (e.key === 'b' || e.key === 'B') {
+        if (!cinematicOpen) {
+          setPaintBucketActive(b => !b);
+          setPushPullActive(false);
+          setMeasureActive(false);
         }
       } else if (e.key === 't' || e.key === 'T') {
         if (!cinematicOpen) {
           setMeasureActive(m => !m);
+          setPushPullActive(false);
+          setPaintBucketActive(false);
           setMeasurePoints([]);
         }
       } else if (e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
@@ -1164,7 +1279,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                   RERA {Math.round(reraStatement.totalReraCarpetSqft).toLocaleString()} sq ft
                 </span>
                 <span className="text-slate-600">·</span>
-                <span data-testid="building-fps-pill" className="text-sky-300">
+                <span ref={fpsSpanRef} data-testid="building-fps-pill" className="text-sky-300">
                   {fps} FPS
                 </span>
               </div>
@@ -1324,6 +1439,81 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
             </div>
+          </div>
+
+          {/* Left Vertical SketchUp Tool Rail (Push/Pull P, Paint Bucket B, D5 Render Studio) */}
+          <div
+            data-testid="building-sketchup-rail"
+            className="absolute left-3 top-[92px] z-20 flex flex-col gap-1.5 p-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 shadow-xl backdrop-blur-md"
+          >
+            <button
+              type="button"
+              data-testid="sketchup-pushpull-btn"
+              onClick={() => {
+                setPushPullActive(p => !p);
+                setPaintBucketActive(false);
+                setMeasureActive(false);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                pushPullActive
+                  ? 'bg-sky-400 text-slate-950 font-bold'
+                  : 'text-slate-200 hover:bg-slate-800'
+              }`}
+              title="SketchUp Push / Pull Wall or Column Depth (P) — Shift+Click pulls back"
+            >
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Push/Pull (P)</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="sketchup-paint-btn"
+              onClick={() => {
+                setPaintBucketActive(b => !b);
+                setPushPullActive(false);
+                setMeasureActive(false);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                paintBucketActive
+                  ? 'bg-amber-400 text-slate-950 font-bold'
+                  : 'text-slate-200 hover:bg-slate-800'
+              }`}
+              title="SketchUp Paint Bucket Facade Cladding Tool (B)"
+            >
+              <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+              <span>Paint (B)</span>
+            </button>
+
+            {paintBucketActive && (
+              <div
+                data-testid="sketchup-paint-swatches"
+                className="grid grid-cols-4 gap-1 p-1.5 rounded-lg bg-slate-950/95 border border-slate-700"
+              >
+                {PAINT_BUCKET_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    title={sw.label}
+                    onClick={() => setPaintBrushColor(sw.hex)}
+                    className={`w-5 h-5 rounded border cursor-pointer ${
+                      paintBrushColor === sw.hex ? 'border-white ring-2 ring-amber-400 scale-110' : 'border-white/25'
+                    }`}
+                    style={{ backgroundColor: sw.hex }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="building-d5-render-btn"
+              onClick={() => setD5StudioOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-[11px] font-bold shadow cursor-pointer"
+              title="Launch D5 Path-Traced & AI Photoreal Render Studio"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>D5 Studio</span>
+            </button>
           </div>
 
           {/* Left Collapsible Facade, Wall Textures & Architectural Color Studio Drawer */}
@@ -2103,6 +2293,17 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
         latencyMs={aiPhotorealMeta.latencyMs}
         caption={aiPhotorealMeta.caption}
         errorMessage={aiPhotorealMeta.error}
+      />
+
+      {/* Stage Y D5 Real-Time Path-Traced & AI Photoreal Render Studio Modal */}
+      <D5RenderStudioModal
+        isOpen={d5StudioOpen}
+        onClose={() => setD5StudioOpen(false)}
+        viewType="exterior"
+        sceneContext={`${building.name || 'Residential Tower'} · ${config.wallTextureStyle}`}
+        captureSnapshot={() => captureCanvasPng(1600, 900)?.dataUrl ?? null}
+        sourceScene={sceneRef.current}
+        sourceCamera={activeCamRef.current}
       />
     </div>
   );

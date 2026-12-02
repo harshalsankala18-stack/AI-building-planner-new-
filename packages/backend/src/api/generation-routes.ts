@@ -7,6 +7,7 @@
  */
 
 import {
+  aiLayoutAuditRepair,
   generateArchitecturalProposal,
   type BaseAIProvider,
   synthesizeCanonicalBuilding,
@@ -169,6 +170,21 @@ export async function handleProjectGeneration(
         pipelineResult = retryPipeline;
         complianceReport = retryCompliance;
       }
+    }
+
+    const repairResult = await aiLayoutAuditRepair(
+      pipelineResult.building,
+      proposalResult.enrichedConfig,
+      deps.gemini,
+    );
+    if (repairResult.repaired) {
+      pipelineResult = {
+        ...pipelineResult,
+        building: repairResult.building,
+      };
+      complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, {
+        config: proposalResult.enrichedConfig,
+      });
     }
 
     const synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);

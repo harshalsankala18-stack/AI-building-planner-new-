@@ -757,9 +757,12 @@ function repairMinDimensions(params: MinDimRepairParams): {
 
   const standardMin: Record<string, number> = {
     [RoomType.Living]: 3000,
+    [RoomType.Dining]: 2700,
     [RoomType.Bedroom]: 2700,
     [RoomType.Kitchen]: 2100,
     [RoomType.Bathroom]: 1200,
+    [RoomType.Utility]: 1200,
+    [RoomType.Foyer]: 1500,
     [RoomType.Balcony]: 1200,
     [RoomType.Corridor]: 1200,
   };
@@ -782,8 +785,17 @@ function repairMinDimensions(params: MinDimRepairParams): {
 
     const rA = getRoomRect(roomA);
     const minDimA = Math.min(rA.w, rA.h);
+    const minAreaLimitA = !compactPlotAdaptation
+      ? ((MINIMUM_ROOM_AREAS as Record<string, number | undefined>)[roomA.type] ?? 0)
+      : 0;
+    const areaDeficitDimA = minAreaLimitA > 0 && rA.w * rA.h < minAreaLimitA
+      ? Math.max(
+          rA.w > 0 ? Math.ceil(minAreaLimitA / rA.w) - rA.h : 0,
+          rA.h > 0 ? Math.ceil(minAreaLimitA / rA.h) - rA.w : 0,
+        )
+      : 0;
 
-    if (minDimA < standardLimit) {
+    if (minDimA < standardLimit || areaDeficitDimA > 0) {
       // Find an adjacent room in the same unit with surplus clearance
       let slackShifted = false;
 
@@ -804,7 +816,8 @@ function repairMinDimensions(params: MinDimRepairParams): {
         if (shared.axis === 'y') {
           if (rA.y !== rB.y || rA.h !== rB.h) continue;
           // Vertical shared boundary: can adjust widths
-          const deficit = standardLimit - rA.w;
+          const targetWidthForAreaA = minAreaLimitA > 0 && rA.h > 0 ? Math.ceil(minAreaLimitA / rA.h / 10) * 10 : 0;
+          const deficit = Math.max(standardLimit - rA.w, targetWidthForAreaA - rA.w);
           if (deficit > 0) {
             const minWidthForArea = minAreaB > 0 && rB.h > 0 ? Math.ceil(minAreaB / rB.h) : 0;
             const effectiveLimitB = Math.max(minDimB, minWidthForArea);
@@ -816,12 +829,22 @@ function repairMinDimensions(params: MinDimRepairParams): {
                   // roomB is to the right of roomA: roomA expands right, roomB shrinks from left
                   const newA: Rect2D = { x: rA.x, y: rA.y, w: rA.w + delta, h: rA.h };
                   const newB: Rect2D = { x: rB.x + delta, y: rB.y, w: rB.w - delta, h: rB.h };
+                  const arA = Math.max(newA.w, newA.h) / Math.max(1, Math.min(newA.w, newA.h));
+                  const arB = Math.max(newB.w, newB.h) / Math.max(1, Math.min(newB.w, newB.h));
+                  const oldArA = Math.max(rA.w, rA.h) / Math.max(1, Math.min(rA.w, rA.h));
+                  const oldArB = Math.max(rB.w, rB.h) / Math.max(1, Math.min(rB.w, rB.h));
+                  if (arA > Math.max(1.80, oldArA) || arB > Math.max(1.80, oldArB)) continue;
                   rooms[i] = { ...roomA, ...newA, width: newA.w, height: newA.h, area: newA.w * newA.h, boundary: rectToPolygon(newA) };
                   rooms[j] = { ...roomB, ...newB, width: newB.w, height: newB.h, area: newB.w * newB.h, boundary: rectToPolygon(newB) };
                 } else {
                   // roomB is to the left of roomA: roomA expands left, roomB shrinks from right
                   const newA: Rect2D = { x: rA.x - delta, y: rA.y, w: rA.w + delta, h: rA.h };
                   const newB: Rect2D = { x: rB.x, y: rB.y, w: rB.w - delta, h: rB.h };
+                  const arA = Math.max(newA.w, newA.h) / Math.max(1, Math.min(newA.w, newA.h));
+                  const arB = Math.max(newB.w, newB.h) / Math.max(1, Math.min(newB.w, newB.h));
+                  const oldArA = Math.max(rA.w, rA.h) / Math.max(1, Math.min(rA.w, rA.h));
+                  const oldArB = Math.max(rB.w, rB.h) / Math.max(1, Math.min(rB.w, rB.h));
+                  if (arA > Math.max(1.80, oldArA) || arB > Math.max(1.80, oldArB)) continue;
                   rooms[i] = { ...roomA, ...newA, width: newA.w, height: newA.h, area: newA.w * newA.h, boundary: rectToPolygon(newA) };
                   rooms[j] = { ...roomB, ...newB, width: newB.w, height: newB.h, area: newB.w * newB.h, boundary: rectToPolygon(newB) };
                 }
@@ -839,7 +862,8 @@ function repairMinDimensions(params: MinDimRepairParams): {
         } else {
           if (rA.x !== rB.x || rA.w !== rB.w) continue;
           // Horizontal shared boundary: can adjust heights
-          const deficit = standardLimit - rA.h;
+          const targetHeightForAreaA = minAreaLimitA > 0 && rA.w > 0 ? Math.ceil(minAreaLimitA / rA.w / 10) * 10 : 0;
+          const deficit = Math.max(standardLimit - rA.h, targetHeightForAreaA - rA.h);
           if (deficit > 0) {
             const minHeightForArea = minAreaB > 0 && rB.w > 0 ? Math.ceil(minAreaB / rB.w) : 0;
             const effectiveLimitB = Math.max(minDimB, minHeightForArea);
@@ -851,12 +875,22 @@ function repairMinDimensions(params: MinDimRepairParams): {
                   // roomB is below roomA
                   const newA: Rect2D = { x: rA.x, y: rA.y, w: rA.w, h: rA.h + delta };
                   const newB: Rect2D = { x: rB.x, y: rB.y + delta, w: rB.w, h: rB.h - delta };
+                  const arA = Math.max(newA.w, newA.h) / Math.max(1, Math.min(newA.w, newA.h));
+                  const arB = Math.max(newB.w, newB.h) / Math.max(1, Math.min(newB.w, newB.h));
+                  const oldArA = Math.max(rA.w, rA.h) / Math.max(1, Math.min(rA.w, rA.h));
+                  const oldArB = Math.max(rB.w, rB.h) / Math.max(1, Math.min(rB.w, rB.h));
+                  if (arA > Math.max(1.80, oldArA) || arB > Math.max(1.80, oldArB)) continue;
                   rooms[i] = { ...roomA, ...newA, width: newA.w, height: newA.h, area: newA.w * newA.h, boundary: rectToPolygon(newA) };
                   rooms[j] = { ...roomB, ...newB, width: newB.w, height: newB.h, area: newB.w * newB.h, boundary: rectToPolygon(newB) };
                 } else {
                   // roomB is above roomA
                   const newA: Rect2D = { x: rA.x, y: rA.y - delta, w: rA.w, h: rA.h + delta };
                   const newB: Rect2D = { x: rB.x, y: rB.y, w: rB.w, h: rB.h - delta };
+                  const arA = Math.max(newA.w, newA.h) / Math.max(1, Math.min(newA.w, newA.h));
+                  const arB = Math.max(newB.w, newB.h) / Math.max(1, Math.min(newB.w, newB.h));
+                  const oldArA = Math.max(rA.w, rA.h) / Math.max(1, Math.min(rA.w, rA.h));
+                  const oldArB = Math.max(rB.w, rB.h) / Math.max(1, Math.min(rB.w, rB.h));
+                  if (arA > Math.max(1.80, oldArA) || arB > Math.max(1.80, oldArB)) continue;
                   rooms[i] = { ...roomA, ...newA, width: newA.w, height: newA.h, area: newA.w * newA.h, boundary: rectToPolygon(newA) };
                   rooms[j] = { ...roomB, ...newB, width: newB.w, height: newB.h, area: newB.w * newB.h, boundary: rectToPolygon(newB) };
                 }
@@ -1073,14 +1107,14 @@ function repairPrivacyAndCirculation(params: PrivacyRepairParams): {
           }
         }
 
-        // Otherwise find any reachable room sharing longest boundary (never route through a bathroom, and never connect a bedroom directly into a kitchen or utility)
+        // Otherwise find any reachable room sharing longest boundary (never route through a bathroom, and never connect a bedroom directly into a kitchen, utility, or another bedroom)
         if (!targetReachable && !orphan.bathroomOwnerRoomId) {
           const candidates = unitRooms.filter(
             r =>
               visited.has(r.id) &&
               !r.bathroomOwnerRoomId &&
               r.type !== RoomType.Bathroom &&
-              !(orphan.type === RoomType.Bedroom && (r.type === RoomType.Kitchen || r.type === RoomType.Utility)) &&
+              !(orphan.type === RoomType.Bedroom && (r.type === RoomType.Bedroom || r.type === RoomType.Kitchen || r.type === RoomType.Utility)) &&
               findSharedWallSegment(orphan, r),
           );
           if (candidates.length > 0) {
@@ -1196,7 +1230,8 @@ function repairDoorHostsAndClearance(params: DoorRepairParams): {
     const isBalcony = roomA.type === RoomType.Balcony || roomB.type === RoomType.Balcony;
     const isLivDin = (roomA.type === RoomType.Living && roomB.type === RoomType.Dining) ||
                      (roomB.type === RoomType.Living && roomA.type === RoomType.Dining);
-    const maxStatutoryWidth = isBalcony ? 2400 : isLivDin ? 1500 : isEntrance ? 1050 : (isBedroom || isKitchen) ? 900 : isService ? 750 : 900;
+    const isOpenPassageDoor = door.type === DoorType.OpenPassage || door.type === ('open_passage' as any);
+    const maxStatutoryWidth = isBalcony ? 2400 : isLivDin ? 1800 : (isKitchen && isOpenPassageDoor) ? 2400 : isEntrance ? 1050 : (isBedroom || isKitchen) ? 900 : isService ? 750 : 900;
     if (doorWidth > maxStatutoryWidth) {
       doorWidth = maxStatutoryWidth;
     }

@@ -206,12 +206,32 @@ function classifyMepPair(dA: MepDiscipline, dB: MepDiscipline): BimClashPairKind
 
 function storyElevationMap(structural: StructuralEvaluationResult): Map<number, { baseMm: number; topMm: number; slabThickMm: number }> {
   const map = new Map<number, { baseMm: number; topMm: number; slabThickMm: number }>();
-  for (let i = 0; i < structural.stories.length; i++) {
-    const s = structural.stories[i]!;
-    const prevTop = i > 0 ? structural.stories[i - 1]!.elevationM * 1000 : 0;
+  const sorted = [...structural.stories].sort((a, b) => a.storyIndex - b.storyIndex);
+  const colMinZByStory = new Map<number, number>();
+  for (const el of structural.structural3dModel.concreteElements) {
+    if (el.memberType === 'COLUMN' || el.memberType === 'SHEAR_WALL') {
+      const prev = colMinZByStory.get(el.storyIndex);
+      colMinZByStory.set(el.storyIndex, prev === undefined ? el.minMm[2] : Math.min(prev, el.minMm[2]));
+    }
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    const s = sorted[i]!;
+    const topMm = Math.round(s.elevationM * 1000);
+    let baseMm: number;
+    const colBase = colMinZByStory.get(s.storyIndex);
+    if (colBase !== undefined && colBase < topMm - 1500) {
+      baseMm = Math.round(colBase);
+    } else if (i > 0) {
+      baseMm = Math.round(sorted[i - 1]!.elevationM * 1000);
+    } else if (sorted.length > 1 && topMm <= 200) {
+      const nextStep = Math.max(2800, Math.round((sorted[1]!.elevationM - s.elevationM) * 1000));
+      baseMm = topMm - nextStep;
+    } else {
+      baseMm = topMm <= 200 ? topMm - 3200 : 0;
+    }
     map.set(s.storyIndex, {
-      baseMm: Math.round(prevTop),
-      topMm: Math.round(s.elevationM * 1000),
+      baseMm,
+      topMm,
       slabThickMm: structural.slabThicknessMm || 150,
     });
   }
@@ -462,7 +482,17 @@ export function autoRerouteClashes(
     originalEndpoints.set(s.id, { sz: s.startMm[2], ez: s.endMm[2] });
   }
 
-  // Phase A: Shift Vertical Risers clear of Beams, Columns, and Shear Walls
+  // Compute safe interior floor bounds so XY nudges never push segments out into perimeter columns/beams
+  const bMinX = structural.boundsMm.minX + 420;
+  const bMaxX = structural.boundsMm.maxX - 420;
+  const bMinY = structural.boundsMm.minY + 420;
+  const bMaxY = structural.boundsMm.maxY - 420;
+  const clampXY = (px: number, py: number): [number, number] => [
+    Math.round(Math.max(bMinX, Math.min(bMaxX, px))),
+    Math.round(Math.max(bMinY, Math.min(bMaxY, py))),
+  ];
+
+  // Phase A: Shift Vertical Risers clear of Beams, Columns, and Shear Walls (with 24-pt spiral fallback)
   for (let i = 0; i < working.length; i++) {
     const seg = working[i]!;
     if (!isVerticalSegment(seg)) continue;
@@ -470,25 +500,42 @@ export function autoRerouteClashes(
     let rx = seg.startMm[0];
     let ry = seg.startMm[1];
     const [halfW, , halfH] = segHalfExtents(seg);
-    const pad = Math.max(halfW, halfH) + 45;
-    const obstacles = concrete.filter(
-      c => c.storyIndex === seg.storyIndex && (c.memberType === 'SHEAR_WALL' || c.memberType === 'COLUMN' || c.memberType === 'BEAM'),
-    );
+    const pad = Math.max(halfW, halfH) + 50;
+    const obstacles = concrete
+      .filter(c => c.storyIndex === seg.storyIndex && (c.memberType === 'SHEAR_WALL' || c.memberType === 'COLUMN' || c.memberType === 'BEAM'))
+      .map(c => concreteToBox(c));
+
+    const isRiserClear = (cx: number, cy: number) =>
+      !obstacles.some(box => segmentIntersectsBox([cx, cy, seg.startMm[2]], [cx, cy, seg.endMm[2]], box, halfW, halfH).hit);
 
     let shifted = false;
     for (let step = 0; step < 3; step++) {
       let movedInStep = false;
-      for (const ob of obstacles) {
-        const box = concreteToBox(ob);
+      for (const box of obstacles) {
         if (segmentIntersectsBox([rx, ry, seg.startMm[2]], [rx, ry, seg.endMm[2]], box, halfW, halfH).hit) {
           const [nx, ny] = pushPointOutsideBoxXY(rx, ry, box, pad);
-          rx = nx;
-          ry = ny;
+          [rx, ry] = clampXY(nx, ny);
           shifted = true;
           movedInStep = true;
         }
       }
       if (!movedInStep) break;
+    }
+
+    if (!isRiserClear(rx, ry)) {
+      const radii = [260, 520, 820, 1150, 1500];
+      outer: for (const rad of radii) {
+        for (let a = 0; a < 8; a++) {
+          const ang = (a * Math.PI) / 4;
+          const [cx, cy] = clampXY(seg.startMm[0] + Math.cos(ang) * rad, seg.startMm[1] + Math.sin(ang) * rad);
+          if (isRiserClear(cx, cy)) {
+            rx = cx;
+            ry = cy;
+            shifted = true;
+            break outer;
+          }
+        }
+      }
     }
 
     if (shifted) {
@@ -504,9 +551,8 @@ export function autoRerouteClashes(
     }
   }
 
-  // Phase B: Assign Clean 4-Tier BIM Coordination Z-Strata + Keep Ends Outside Beams/Columns
-  // Tiers guarantee cross-discipline separation inside [baseMm + 2400 .. topMm - slabThickMm - 20]:
-  //   HVAC (Bottom) < PLUMBING (Mid-Low) < FIRE (Mid-High) < ELECTRICAL (Top)
+  // Phase B: Assign Clean 4-Tier BIM Coordination Z-Strata + Disjoint Tight-Plenum XY Lanes + Orthogonal Column Doglegs
+  const extraDoglegs: MepSegment3D[] = [];
   for (let i = 0; i < working.length; i++) {
     const seg = working[i]!;
     if (isVerticalSegment(seg)) continue;
@@ -518,18 +564,37 @@ export function autoRerouteClashes(
     };
     const [halfW, , halfH] = segHalfExtents(seg);
     const minSafeCenterZ = st.baseMm + 2400 + halfH;
-    const maxSafeCenterZ = st.topMm - st.slabThickMm - halfH - 20;
-    const bandSpan = Math.max(120, maxSafeCenterZ - minSafeCenterZ);
+    const maxSafeCenterZ = Math.max(minSafeCenterZ + 40, st.topMm - st.slabThickMm - halfH - 20);
+    const bandSpan = Math.max(40, maxSafeCenterZ - minSafeCenterZ);
 
     let sx = seg.startMm[0];
     let sy = seg.startMm[1];
     let ex = seg.endMm[0];
     let ey = seg.endMm[1];
 
+    // If ceiling plenum headroom < 385mm, separate crossing disciplines into disjoint lateral XY lanes too
+    if (bandSpan < 385) {
+      const dxR = ex - sx;
+      const dyR = ey - sy;
+      const lenR = Math.max(1, Math.hypot(dxR, dyR));
+      const nxR = -dyR / lenR;
+      const nyR = dxR / lenR;
+      const laneMult =
+        seg.discipline === 'HVAC'
+          ? -1.5
+          : seg.discipline === 'PLUMBING'
+            ? -0.5
+            : seg.discipline === 'FIRE'
+              ? 0.5
+              : 1.5;
+      const off = laneMult * 150;
+      [sx, sy] = clampXY(sx + nxR * off, sy + nyR * off);
+      [ex, ey] = clampXY(ex + nxR * off, ey + nyR * off);
+    }
+
     const storyBeams = beams.filter(b => b.storyIndex === seg.storyIndex);
     const storyCols = columns.filter(c => c.storyIndex === seg.storyIndex);
 
-    // Move segment endpoints outside columns & avoid running inside column footprints
     for (const col of storyCols) {
       const box = concreteToBox(col);
       [sx, sy] = pushPointOutsideBoxXY(sx, sy, box, halfW + 55);
@@ -539,13 +604,31 @@ export function autoRerouteClashes(
         const cy = (box.minY + box.maxY) / 2;
         const dirX = sx + ex >= 2 * cx ? 1 : -1;
         const dirY = sy + ey >= 2 * cy ? 1 : -1;
-        const shift = (box.maxX - box.minX) / 2 + halfW + 85;
-        if (Math.abs(ex - sx) <= Math.abs(ey - sy)) {
-          sx += dirX * shift;
-          ex += dirX * shift;
+        const shift = (box.maxX - box.minX) / 2 + halfW + 90;
+        const [nsx, nsy] = Math.abs(ex - sx) <= Math.abs(ey - sy)
+          ? clampXY(sx + dirX * shift, sy)
+          : clampXY(sx, sy + dirY * shift);
+        const [nex, ney] = Math.abs(ex - sx) <= Math.abs(ey - sy)
+          ? clampXY(ex + dirX * shift, ey)
+          : clampXY(ex, ey + dirY * shift);
+        if (!segmentIntersectsBox([nsx, nsy, minSafeCenterZ], [nex, ney, minSafeCenterZ], box, halfW, halfH).hit) {
+          sx = nsx; sy = nsy; ex = nex; ey = ney;
         } else {
-          sy += dirY * shift;
-          ey += dirY * shift;
+          // 2-segment orthogonal L-dogleg around obstructing column
+          const elbow: [number, number] = Math.abs(ex - sx) >= Math.abs(ey - sy)
+            ? clampXY(sx, cy + dirY * shift)
+            : clampXY(cx + dirX * shift, sy);
+          extraDoglegs.push({
+            ...seg,
+            id: `${seg.id}_DOGLEG`,
+            tag: `${seg.tag}-DL`,
+            startMm: [elbow[0], elbow[1], minSafeCenterZ],
+            endMm: [Math.round(ex), Math.round(ey), minSafeCenterZ],
+            rerouted: true,
+            rerouteReason: 'Orthogonal column bypass dogleg',
+          });
+          ex = elbow[0];
+          ey = elbow[1];
         }
       }
     }
@@ -560,18 +643,16 @@ export function autoRerouteClashes(
       }
     }
 
-    // Strict non-overlapping Z stratum per discipline
     const tierFrac =
       seg.discipline === 'HVAC'
         ? 0.02
         : seg.discipline === 'PLUMBING'
-          ? 0.42
+          ? 0.36
           : seg.discipline === 'FIRE'
-            ? 0.72
-            : 0.98;
-    const baseStratumZ = Math.round(minSafeCenterZ + bandSpan * tierFrac);
+            ? 0.68
+            : 0.96;
+    const baseStratumZ = Math.round(Math.min(maxSafeCenterZ, Math.max(minSafeCenterZ, minSafeCenterZ + bandSpan * tierFrac)));
 
-    // Check if an unobstructed drop below intersecting beam soffits still preserves discipline band
     let lowestBeamSoffit = maxSafeCenterZ + halfH + 20;
     for (const bm of storyBeams) {
       const box = concreteToBox(bm);
@@ -580,15 +661,14 @@ export function autoRerouteClashes(
       }
     }
 
-    // Only drop lower if dropping doesn't cross into lower discipline's reserved zone
     let sz = baseStratumZ;
     let ez = seg.slopeRatio && seg.endMm[2] < seg.startMm[2]
       ? Math.max(minSafeCenterZ, Math.min(maxSafeCenterZ, baseStratumZ - 15))
       : baseStratumZ;
 
-    if (lowestBeamSoffit - halfH - 22 >= minSafeCenterZ + bandSpan * Math.max(0, tierFrac - 0.14)) {
+    if (lowestBeamSoffit - halfH - 22 >= minSafeCenterZ + bandSpan * Math.max(0, tierFrac - 0.16)) {
       const dropCand = Math.round(lowestBeamSoffit - halfH - 22);
-      if (dropCand < sz && Math.abs(dropCand - sz) <= 65) {
+      if (dropCand < sz && Math.abs(dropCand - sz) <= 95) {
         sz = dropCand;
         ez = seg.slopeRatio && seg.endMm[2] < seg.startMm[2] ? Math.max(minSafeCenterZ, dropCand - 12) : dropCand;
       }
@@ -605,16 +685,12 @@ export function autoRerouteClashes(
       clearanceToSlabMm: Math.round(Math.min(sz, ez) - halfH - st.baseMm),
     };
   }
-
-  // Compute safe interior floor bounds so XY nudges never push segments out into perimeter columns/beams
-  const bMinX = structural.boundsMm.minX + 420;
-  const bMaxX = structural.boundsMm.maxX - 420;
-  const bMinY = structural.boundsMm.minY + 420;
-  const bMaxY = structural.boundsMm.maxY - 420;
-  const clampXY = (px: number, py: number): [number, number] => [
-    Math.round(Math.max(bMinX, Math.min(bMaxX, px))),
-    Math.round(Math.max(bMinY, Math.min(bMaxY, py))),
-  ];
+  if (extraDoglegs.length > 0) {
+    for (const dl of extraDoglegs) {
+      originalEndpoints.set(dl.id, { sz: dl.startMm[2], ez: dl.endMm[2] });
+      working.push(dl);
+    }
+  }
 
   // Phase C: Multi-Pass Inter-Discipline & Residual Structural Resolution (guarantees 0 hard clashes)
   for (let pass = 0; pass < 20; pass++) {
@@ -663,6 +739,10 @@ export function autoRerouteClashes(
         let ey = seg.endMm[1];
         let ez = seg.endMm[2];
 
+        // Precompute fast concrete & peer XY bounding boxes for rapid rejection (<2000ms budget)
+        const storyConcBoxes = storyConc.map(el => ({ el, box: concreteToBox(el) }));
+        const peerExtents = peerSegs.map(p => ({ p, ext: segHalfExtents(p) }));
+
         const isClearCandidate = (
           cx1: number,
           cy1: number,
@@ -671,20 +751,28 @@ export function autoRerouteClashes(
           cz: number,
           beamBypassMode: 'NONE' | 'DEEP_ONLY' | 'SLEEVED_ALL',
         ): boolean => {
-          for (const el of storyConc) {
+          const minX = Math.min(cx1, cx2) - halfW;
+          const maxX = Math.max(cx1, cx2) + halfW;
+          const minY = Math.min(cy1, cy2) - halfW;
+          const maxY = Math.max(cy1, cy2) + halfW;
+          for (const { el, box } of storyConcBoxes) {
+            if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY) continue;
             if (el.memberType === 'BEAM') {
               if (beamBypassMode === 'SLEEVED_ALL') continue;
               if (
                 beamBypassMode === 'DEEP_ONLY' &&
-                el.minMm[2] - 2 * halfH - 25 < st.baseMm + 2400
+                box.minZ - 2 * halfH - 25 < st.baseMm + 2400
               ) {
                 continue;
               }
             }
-            if (segmentIntersectsBox([cx1, cy1, cz], [cx2, cy2, cz], concreteToBox(el), halfW, halfH).hit) return false;
+            if (segmentIntersectsBox([cx1, cy1, cz], [cx2, cy2, cz], box, halfW, halfH).hit) return false;
           }
-          for (const p of peerSegs) {
-            const [px, , pz] = segHalfExtents(p);
+          for (const { p, ext } of peerExtents) {
+            const [px, , pz] = ext;
+            if (Math.abs(cz - (p.startMm[2] + p.endMm[2]) * 0.5) > halfH + pz + c.requiredClearanceMm + 25) {
+              continue;
+            }
             const { c1, c2 } = closestSegmentPoints([cx1, cy1, cz], [cx2, cy2, cz], p.startMm, p.endMm);
             const xyc = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]) - (halfW + px);
             const zc = Math.abs(c1[2] - c2[2]) - (halfH + pz);
@@ -717,15 +805,20 @@ export function autoRerouteClashes(
           [nx * 820, ny * 820],
           [-nx * 820, -ny * 820],
         ];
-        let found = false;
+        const zCands: number[] = [];
+        const zHi = Math.round(maxSafeCenterZ);
+        const zLo = Math.round(minSafeCenterZ);
+        for (let cz = zHi; cz >= zLo; cz -= 35) zCands.push(cz);
+        if (zCands[zCands.length - 1] !== zLo) zCands.push(zLo);
 
+        let found = false;
         for (const mode of ['NONE', 'DEEP_ONLY', 'SLEEVED_ALL'] as const) {
           if (found) break;
           for (const [ox, oy] of shiftVectors) {
             if (found) break;
             const [tx1, ty1] = ox === 0 && oy === 0 ? [sx, sy] : clampXY(sx + ox, sy + oy);
             const [tx2, ty2] = ox === 0 && oy === 0 ? [ex, ey] : clampXY(ex + ox, ey + oy);
-            for (let cz = Math.round(maxSafeCenterZ); cz >= Math.round(minSafeCenterZ); cz -= 15) {
+            for (const cz of zCands) {
               if (isClearCandidate(tx1, ty1, tx2, ty2, cz, mode)) {
                 sx = tx1;
                 sy = ty1;

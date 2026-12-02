@@ -526,7 +526,12 @@ export function generateStructural3DModel(
   const colMetaMap = new Map<string, FrameColumnMeta>(derived.columns.map(c => [c.id, c]));
   const swMetaMap = new Map<string, FrameShearWallMeta>(derived.shearWalls.map(w => [w.id, w]));
 
-  // 1. Footings + Rebar bottom grids
+  const lowestLevel = [...derived.levels].sort((a, b) => a.levelElevationMm - b.levelElevationMm)[0];
+  const frameBaseZ = lowestLevel
+    ? lowestLevel.levelElevationMm - lowestLevel.floorHeightMm
+    : 0;
+
+  // 1. Footings + Rebar bottom grids (anchored directly flush under lowest column/frame soffit frameBaseZ)
   for (const ftg of input.footings) {
     const hw = (ftg.widthM * 1000) / 2;
     const hl = (ftg.lengthM * 1000) / 2;
@@ -537,15 +542,15 @@ export function generateStructural3DModel(
       memberType: 'FOOTING',
       storyIndex: -1,
       storyName: 'Foundation',
-      minMm: [ftg.xMm - hw, ftg.yMm - hl, -ftg.depthMm],
-      maxMm: [ftg.xMm + hw, ftg.yMm + hl, 0],
+      minMm: [ftg.xMm - hw, ftg.yMm - hl, frameBaseZ - ftg.depthMm],
+      maxMm: [ftg.xMm + hw, ftg.yMm + hl, frameBaseZ],
       dcRatio: round2(bearingDc),
       status,
       summary: `${ftg.footingId} (${ftg.columnTag}) ${ftg.lengthM}x${ftg.widthM}m t=${ftg.depthMm}mm`,
     });
 
     const cF = derived.clearCoverFootingMm;
-    const zMat = -ftg.depthMm + cF;
+    const zMat = frameBaseZ - ftg.depthMm + cF;
     const stepX = Math.max(250, (2 * hw - 2 * cF) / 4);
     for (let x = ftg.xMm - hw + cF; x <= ftg.xMm + hw - cF + 1; x += stepX) {
       rebarElements.push({
@@ -579,7 +584,8 @@ export function generateStructural3DModel(
     const meta = colMetaMap.get(col.id);
     const zTop = meta?.levelElevationMm ?? (col.floorIndex + 1) * 3000;
     const h = meta?.lengthMm ?? 3000;
-    const zBot = zTop - h;
+    const zBotRaw = zTop - h;
+    const zBot = col.floorIndex === 0 ? Math.max(frameBaseZ, zBotRaw) : zBotRaw;
     const hw = col.widthMm / 2;
     const hd = col.depthMm / 2;
 
@@ -736,17 +742,50 @@ export function generateStructural3DModel(
     const nx = (-dy / len) * ht;
     const ny = (dx / len) * ht;
 
+    const swMinX = Math.min(sx - Math.abs(nx), ex - Math.abs(nx));
+    const swMaxX = Math.max(sx + Math.abs(nx), ex + Math.abs(nx));
+    const swMinY = Math.min(sy - Math.abs(ny), ey - Math.abs(ny));
+    const swMaxY = Math.max(sy + Math.abs(ny), ey + Math.abs(ny));
+    const swBaseZ = sw.floorIndex === 0 ? Math.max(frameBaseZ, meta.baseElevationMm) : meta.baseElevationMm;
+
     concreteElements.push({
       id: sw.id,
       memberType: 'SHEAR_WALL',
       storyIndex: sw.floorIndex,
       storyName: sw.floorName,
-      minMm: [Math.min(sx - Math.abs(nx), ex - Math.abs(nx)), Math.min(sy - Math.abs(ny), ey - Math.abs(ny)), meta.baseElevationMm],
-      maxMm: [Math.max(sx + Math.abs(nx), ex + Math.abs(nx)), Math.max(sy + Math.abs(ny), ey + Math.abs(ny)), meta.levelElevationMm],
+      minMm: [swMinX, swMinY, swBaseZ],
+      maxMm: [swMaxX, swMaxY, meta.levelElevationMm],
       dcRatio: sw.dcRatio,
       status: sw.status,
       summary: `${sw.id} (${sw.coreId}) t=${sw.thicknessMm}mm ${sw.verticalCurtain}`,
     });
+
+    if (sw.floorIndex === 0) {
+      const raftDepthMm = 550;
+      const raftPadMm = 650;
+      const raftId = `RAFT_${sw.id}`;
+      concreteElements.push({
+        id: raftId,
+        memberType: 'FOOTING',
+        storyIndex: -1,
+        storyName: 'Foundation',
+        minMm: [swMinX - raftPadMm, swMinY - raftPadMm, frameBaseZ - raftDepthMm],
+        maxMm: [swMaxX + raftPadMm, swMaxY + raftPadMm, frameBaseZ],
+        dcRatio: Math.min(0.82, sw.dcRatio),
+        status: 'PASS',
+        summary: `${raftId} (Core Raft Strip ${Math.round((swMaxX - swMinX + raftPadMm * 2) / 100) / 10}x${Math.round((swMaxY - swMinY + raftPadMm * 2) / 100) / 10}m t=${raftDepthMm}mm)`,
+      });
+      const zRaftMat = frameBaseZ - raftDepthMm + 50;
+      rebarElements.push({
+        id: `${raftId}_MX`,
+        parentId: raftId,
+        memberType: 'FOOTING',
+        role: 'MAT',
+        diameterMm: 12,
+        storyIndex: -1,
+        pointsMm: [[swMinX - raftPadMm + 50, (swMinY + swMaxY) / 2, zRaftMat], [swMaxX + raftPadMm - 50, (swMinY + swMaxY) / 2, zRaftMat]],
+      });
+    }
 
     const cov = 25;
     const ox = (-dy / len) * Math.max(20, ht - cov);

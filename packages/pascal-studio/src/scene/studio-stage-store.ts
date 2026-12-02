@@ -60,7 +60,7 @@ let state: StudioStageState = {
   lastPriorityPickAt: 0,
   pendingRenderRequest: null,
   isolatedUnitId: null,
-  showRoomLabels: true,
+  showRoomLabels: false,
   semanticQueryResult: null,
   roomLightsState: {},
   walkthroughProActive: false,

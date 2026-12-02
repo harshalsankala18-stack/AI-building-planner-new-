@@ -126,13 +126,13 @@ function renderPlotBoundary(building: Building, transform: ViewTransform): strin
   const site = building.site;
   const points = polygonToSvgPoints(site.plotBoundary, transform);
 
-  // Setback area
+  // Setback area (top = rear setback, bottom = front setback matching solver permissibleEnvelope)
   const setbackPoly: Polygon = {
     points: [
-      { x: site.setbacks.left, y: site.setbacks.front },
-      { x: site.plotWidth - site.setbacks.right, y: site.setbacks.front },
-      { x: site.plotWidth - site.setbacks.right, y: site.plotDepth - site.setbacks.rear },
-      { x: site.setbacks.left, y: site.plotDepth - site.setbacks.rear },
+      { x: site.setbacks.left, y: site.setbacks.rear },
+      { x: site.plotWidth - site.setbacks.right, y: site.setbacks.rear },
+      { x: site.plotWidth - site.setbacks.right, y: site.plotDepth - site.setbacks.front },
+      { x: site.setbacks.left, y: site.plotDepth - site.setbacks.front },
     ],
   };
   const setbackPoints = polygonToSvgPoints(setbackPoly, transform);
@@ -654,6 +654,7 @@ function renderWalls(floor: Floor, transform: ViewTransform): string {
       continue;
     }
     // Omit interior partition walls between same-unit Kitchen <-> Dining/Living when connected by OpenPassage
+    // UNLESS wall >= 3600mm and the OpenPassage leaves >= 1800mm solid pier (TV Feature Partition Wall)
     if (
       wall.type !== WallType.External &&
       wall.wallUse !== 'EXTERNAL' &&
@@ -661,14 +662,18 @@ function renderWalls(floor: Floor, transform: ViewTransform): string {
       wall.roomIds.every(rid => {
         const rm = roomMap.get(rid);
         return Boolean(rm && (rm.type === RoomType.Kitchen || rm.type === RoomType.Dining || rm.type === RoomType.Living));
-      }) &&
-      floor.doors.some(
+      })
+    ) {
+      const portalDoor = floor.doors.find(
         d =>
           (d.type === DoorType.OpenPassage || d.category === 'open_kitchen_archway' || d.category === 'open_kitchen_counter') &&
           wall.roomIds.every(rid => d.connectsRooms.includes(rid)),
-      )
-    ) {
-      continue;
+      );
+      if (portalDoor) {
+        const wLenMm = Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y);
+        const leavesTvPier = wLenMm >= 3600 && (portalDoor.width || 1200) <= wLenMm - 1800;
+        if (!leavesTvPier) continue;
+      }
     }
     const start = worldToScreen(wall.startPoint, transform);
     if (wall.boundaryRole === 'PARAPET' || wall.boundaryRole === 'GUARDRAIL') {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface SiteAmenities3DParkingConfig {
   readonly systemType:
@@ -55,6 +56,8 @@ export interface SiteAmenities3DMetrics {
   readonly stackedCarsCount: number;
   readonly palmAndTreeCount: number;
   readonly amenityCount: number;
+  readonly poolRoadOverlapCount: number;
+  readonly drawCalls: number;
   readonly lollipopTreeMeshes: 0;
 }
 
@@ -63,6 +66,22 @@ export interface BuiltSiteAmenities3D {
   readonly metrics: SiteAmenities3DMetrics;
   readonly update: (elapsedSec: number) => void;
   readonly dispose: () => void;
+}
+
+interface AabbXZ {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function boxesOverlapXZ(a: AabbXZ, b: AabbXZ, pad = 0): boolean {
+  return (
+    a.minX < b.maxX - pad &&
+    a.maxX > b.minX + pad &&
+    a.minZ < b.maxZ - pad &&
+    a.maxZ > b.minZ + pad
+  );
 }
 
 /**
@@ -106,7 +125,8 @@ function createProceduralCausticWaterTexture(): THREE.CanvasTexture | null {
 
 /**
  * Unified 3D Site Context, Gated Society Amenities & Mechanized/Basement Parking Builder.
- * Shared identically across 3D Building Exterior & 3D Interior Studio (WebGPU-safe).
+ * Disjoint courtyard masterplan guarantees zero road/pool/building collisions, and
+ * merges static geometry per material to keep site draw calls <= 35 for >= 50 FPS.
  */
 export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): BuiltSiteAmenities3D {
   const root = new THREE.Group();
@@ -115,6 +135,12 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
   const texs: THREE.Texture[] = [];
+  const buckets = new Map<
+    string,
+    { mat: THREE.Material; castShadow: boolean; geos: THREE.BufferGeometry[] }
+  >();
+  const matIds = new WeakMap<THREE.Material, string>();
+  let matSeq = 1;
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geos.push(g);
@@ -122,6 +148,7 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
     mats.push(m);
+    if (!matIds.has(m)) matIds.set(m, `m_${matSeq++}`);
     return m;
   };
   const trackTex = <T extends THREE.Texture>(t: T): T => {
@@ -136,14 +163,39 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     pos: [number, number, number],
     rot?: [number, number, number],
     castShadow = true,
-  ): THREE.Mesh => {
+  ): void => {
+    if (parent === root || parent === siteGroup) {
+      let prepared = geo.index ? geo.toNonIndexed() : geo;
+      if (prepared !== geo) geo.dispose();
+      if (!prepared.getAttribute('normal')) prepared.computeVertexNormals();
+      if (!prepared.getAttribute('uv')) {
+        const count = prepared.getAttribute('position')?.count ?? 0;
+        prepared.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      }
+      if (rot) {
+        if (rot[0]) prepared.rotateX(rot[0]);
+        if (rot[1]) prepared.rotateY(rot[1]);
+        if (rot[2]) prepared.rotateZ(rot[2]);
+      }
+      prepared.translate(pos[0], pos[1], pos[2]);
+      const mid = matIds.get(mat) ?? `u_${matSeq++}`;
+      matIds.set(mat, mid);
+      const key = `${mid}:${castShadow ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { mat, castShadow, geos: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.geos.push(prepared);
+      return;
+    }
+
     const mesh = new THREE.Mesh(trackGeo(geo), mat);
     mesh.position.set(pos[0], pos[1], pos[2]);
     if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     parent.add(mesh);
-    return mesh;
   };
 
   const developmentType = input.developmentType ?? 'standalone';
@@ -159,13 +211,21 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     parkingCfg.includeRotaryTower || parkingCfg.systemType === 'rotary_tower',
   );
 
-  const minMargin = developmentType === 'gated_society' ? 22 : 11;
-  const siteW = Math.max(input.footprintWidthM + minMargin, input.plotWidthM + (developmentType === 'gated_society' ? 10 : 4));
-  const siteD = Math.max(input.footprintDepthM + minMargin, input.plotDepthM + (developmentType === 'gated_society' ? 12 : 4));
+  // Stage Y: Generous plot apron margins (>= 32m X, >= 30m Z in gated_society) so road ring & amenities stay strictly disjoint
+  const minMarginX = developmentType === 'gated_society' ? 32 : 12;
+  const minMarginZ = developmentType === 'gated_society' ? 30 : 12;
+  const siteW = Math.max(
+    input.footprintWidthM + minMarginX,
+    input.plotWidthM + (developmentType === 'gated_society' ? 12 : 4),
+  );
+  const siteD = Math.max(
+    input.footprintDepthM + minMarginZ,
+    input.plotDepthM + (developmentType === 'gated_society' ? 14 : 4),
+  );
   const cx = input.centerX;
   const cz = input.centerZ;
-  const halfBW = input.footprintWidthM / 2;
-  const halfBD = input.footprintDepthM / 2;
+  const halfBW = Math.max(4, input.footprintWidthM / 2);
+  const halfBD = Math.max(4, input.footprintDepthM / 2);
 
   const siteGroup = new THREE.Group();
   siteGroup.position.set(cx, 0, cz);
@@ -232,55 +292,58 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
   let hasPuzzleGrid = false;
   let hasRotaryTower = false;
 
+  const roadAndBuildingBoxes: AabbXZ[] = [
+    { minX: -halfBW - 0.6, maxX: halfBW + 0.6, minZ: -halfBD - 0.6, maxZ: halfBD + 0.6 },
+  ];
+  const amenityWaterBoxes: AabbXZ[] = [];
+
   const addStylizedCar = (
-    parent: THREE.Object3D,
     x: number,
     yBase: number,
     z: number,
     rotY = 0,
     colorIdx = 0,
   ) => {
-    const car = new THREE.Group();
-    car.position.set(x, yBase, z);
-    car.rotation.y = rotY;
     const paint = carColors[colorIdx % carColors.length]!;
-    addMesh(car, new THREE.BoxGeometry(1.78, 0.56, 4.15), paint, [0, 0.46, 0]);
-    addMesh(car, new THREE.BoxGeometry(1.52, 0.46, 2.05), carGlassMat, [0, 0.94, -0.15]);
-    addMesh(car, new THREE.BoxGeometry(1.54, 0.08, 1.9), paint, [0, 1.18, -0.15]);
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const addLocal = (geo: THREE.BufferGeometry, mat: THREE.Material, lx: number, ly: number, lz: number, r?: [number, number, number]) => {
+      const wx = x + lx * cos + lz * sin;
+      const wz = z - lx * sin + lz * cos;
+      const effRot: [number, number, number] = r ? [r[0], r[1] + rotY, r[2]] : [0, rotY, 0];
+      addMesh(siteGroup, geo, mat, [wx, yBase + ly, wz], effRot, true);
+    };
+    addLocal(new THREE.BoxGeometry(1.78, 0.56, 4.15), paint, 0, 0.46, 0);
+    addLocal(new THREE.BoxGeometry(1.52, 0.46, 2.05), carGlassMat, 0, 0.94, -0.15);
+    addLocal(new THREE.BoxGeometry(1.54, 0.08, 1.9), paint, 0, 1.18, -0.15);
     for (const [wx, wz] of [
       [-0.82, 1.3],
       [0.82, 1.3],
       [-0.82, -1.3],
       [0.82, -1.3],
     ] as const) {
-      addMesh(car, new THREE.CylinderGeometry(0.28, 0.28, 0.22, 12), tireMat, [wx, 0.28, wz], [0, 0, Math.PI / 2]);
+      addLocal(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 10), tireMat, wx, 0.28, wz, [0, 0, Math.PI / 2]);
     }
-    parent.add(car);
     stackedCarsCount++;
   };
 
   const addPalmTree = (x: number, z: number, heightM = 5.4) => {
-    const grp = new THREE.Group();
-    grp.position.set(x, 0, z);
-    const trunk = addMesh(grp, new THREE.CylinderGeometry(0.13, 0.24, heightM, 8), trunkMat, [0, heightM / 2, 0]);
-    trunk.rotation.z = 0.04;
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2;
-      const frond = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.04, 2.35)), i % 2 === 0 ? frondMatA : frondMatB);
-      frond.position.set(Math.sin(a) * 1.1, heightM - 0.08, Math.cos(a) * 1.1);
-      frond.rotation.y = a;
-      frond.rotation.x = 0.34;
-      frond.castShadow = true;
-      grp.add(frond);
+    addMesh(siteGroup, new THREE.CylinderGeometry(0.13, 0.24, heightM, 7), trunkMat, [x, heightM / 2, z], [0, 0, 0.04]);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      addMesh(
+        siteGroup,
+        new THREE.BoxGeometry(0.28, 0.04, 2.25),
+        i % 2 === 0 ? frondMatA : frondMatB,
+        [x + Math.sin(a) * 1.05, heightM - 0.08, z + Math.cos(a) * 1.05],
+        [0.34, a, 0],
+      );
     }
-    siteGroup.add(grp);
     palmAndTreeCount++;
   };
 
   const addOrnamentalTree = (x: number, z: number, scale = 1) => {
-    const grp = new THREE.Group();
-    grp.position.set(x, 0, z);
-    addMesh(grp, new THREE.CylinderGeometry(0.12 * scale, 0.2 * scale, 2.3 * scale, 7), trunkMat, [0, 1.15 * scale, 0]);
+    addMesh(siteGroup, new THREE.CylinderGeometry(0.12 * scale, 0.2 * scale, 2.3 * scale, 7), trunkMat, [x, 1.15 * scale, z]);
     const clusters: ReadonlyArray<{ off: [number, number, number]; rx: number; ry: number; rz: number; m: THREE.Material }> = [
       { off: [0, 2.8 * scale, 0], rx: 1.35 * scale, ry: 0.72 * scale, rz: 1.25 * scale, m: frondMatA },
       { off: [0.65 * scale, 2.4 * scale, 0.45 * scale], rx: 0.95 * scale, ry: 0.58 * scale, rz: 0.9 * scale, m: frondMatB },
@@ -288,25 +351,40 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
       { off: [0.1 * scale, 3.25 * scale, -0.25 * scale], rx: 0.82 * scale, ry: 0.52 * scale, rz: 0.8 * scale, m: frondMatB },
     ];
     for (const c of clusters) {
-      const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(c.rx * 1.4, c.ry * 1.35, c.rz * 1.4)), c.m);
-      m.position.set(...c.off);
-      m.rotation.set(0.15, c.off[0] * 0.4, -0.1);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      grp.add(m);
+      addMesh(
+        siteGroup,
+        new THREE.BoxGeometry(c.rx * 1.4, c.ry * 1.35, c.rz * 1.4),
+        c.m,
+        [x + c.off[0], c.off[1], z + c.off[2]],
+        [0.15, c.off[0] * 0.4, -0.1],
+      );
     }
-    siteGroup.add(grp);
     palmAndTreeCount++;
   };
 
+  // Base plot paver & strictly peripheral asphalt driveway ring
   const apronY = basementLevels > 0 ? -0.08 : -0.06;
   addMesh(siteGroup, new THREE.BoxGeometry(siteW, 0.1, siteD), paverMat, [0, apronY, 0], undefined, false);
 
-  const roadStripW = 4.2;
-  addMesh(siteGroup, new THREE.BoxGeometry(siteW - 2.4, 0.04, roadStripW), asphaltMat, [0, -0.005, siteD / 2 - roadStripW / 2 - 1.2], undefined, false);
-  addMesh(siteGroup, new THREE.BoxGeometry(roadStripW, 0.04, siteD - 2.4), asphaltMat, [-siteW / 2 + roadStripW / 2 + 1.2, -0.005, 0], undefined, false);
-  addMesh(siteGroup, new THREE.BoxGeometry(roadStripW, 0.04, siteD - 2.4), asphaltMat, [siteW / 2 - roadStripW / 2 - 1.2, -0.005, 0], undefined, false);
+  const roadStripW = 3.8;
+  const wallInset = 0.55;
+  const frontRoadZ = siteD / 2 - wallInset - roadStripW / 2;
+  const westRoadX = -siteW / 2 + wallInset + roadStripW / 2;
+  const eastRoadX = siteW / 2 - wallInset - roadStripW / 2;
+  const xInnerRoad = siteW / 2 - wallInset - roadStripW;
+  const zInnerRoad = siteD / 2 - wallInset - roadStripW;
 
+  addMesh(siteGroup, new THREE.BoxGeometry(siteW - wallInset * 2, 0.04, roadStripW), asphaltMat, [0, -0.005, frontRoadZ], undefined, false);
+  addMesh(siteGroup, new THREE.BoxGeometry(roadStripW, 0.04, siteD - wallInset * 2), asphaltMat, [westRoadX, -0.005, 0], undefined, false);
+  addMesh(siteGroup, new THREE.BoxGeometry(roadStripW, 0.04, siteD - wallInset * 2), asphaltMat, [eastRoadX, -0.005, 0], undefined, false);
+
+  roadAndBuildingBoxes.push(
+    { minX: -siteW / 2, maxX: siteW / 2, minZ: frontRoadZ - roadStripW / 2, maxZ: frontRoadZ + roadStripW / 2 },
+    { minX: westRoadX - roadStripW / 2, maxX: westRoadX + roadStripW / 2, minZ: -siteD / 2, maxZ: siteD / 2 },
+    { minX: eastRoadX - roadStripW / 2, maxX: eastRoadX + roadStripW / 2, minZ: -siteD / 2, maxZ: siteD / 2 },
+  );
+
+  // Compound wall + entrance gate pavilion
   const wallH = 1.65;
   addMesh(siteGroup, new THREE.BoxGeometry(siteW, wallH, 0.25), compoundMat, [0, wallH / 2, -siteD / 2 + 0.15]);
   addMesh(siteGroup, new THREE.BoxGeometry(0.25, wallH, siteD), compoundMat, [-siteW / 2 + 0.15, wallH / 2, 0]);
@@ -337,51 +415,49 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
 
       const rowCount = Math.min(4, Math.max(2, Math.floor((baseW - 4) / 3.2)));
       for (let c = 0; c < rowCount; c++) {
-        addStylizedCar(siteGroup, -baseW / 2 + 2.8 + c * 3.1, floorY + 0.14, -baseD / 4, 0, c + b);
+        addStylizedCar(-baseW / 2 + 2.8 + c * 3.1, floorY + 0.14, -baseD / 4, 0, c + b);
+        addStylizedCar(-baseW / 2 + 2.8 + c * 3.1, floorY + 0.14, baseD / 4, Math.PI, c + b + 2);
       }
     }
-
-    const rampLen = Math.min(18, basementH * 3.8);
-    const rampAngle = Math.atan2(basementH, rampLen);
-    const rampHyp = Math.hypot(rampLen, basementH);
-    const rampX = Math.min(siteW / 2 - 3.6, halfBW + 2.8);
-    const rampZ = Math.max(-halfBD + 2, 2.5);
-    addMesh(
-      siteGroup,
-      new THREE.BoxGeometry(3.6, 0.28, rampHyp),
-      rampConcreteMat,
-      [rampX, -basementH / 2, rampZ],
-      [rampAngle, 0, 0],
-    );
-    for (let s = -2; s <= 2; s++) {
-      const frac = s / 5;
-      addMesh(
-        siteGroup,
-        new THREE.BoxGeometry(2.4, 0.05, 0.25),
-        safetyAmberMat,
-        [rampX, -basementH / 2 + frac * basementH + 0.18, rampZ - frac * rampLen],
-        [rampAngle, 0, 0],
-        false,
-      );
-    }
+    const rampX = halfBW + 1.8;
+    const rampZ = halfBD * 0.35;
+    const rampLen = Math.max(7.2, basementH * 2.2);
+    const slopeAngle = Math.atan2(basementH * basementLevels * 0.45, rampLen);
+    addMesh(siteGroup, new THREE.BoxGeometry(3.2, 0.26, rampLen), rampConcreteMat, [rampX, -basementH * 0.45, rampZ], [slopeAngle, 0, 0]);
+    addMesh(siteGroup, new THREE.BoxGeometry(0.24, 1.0, rampLen), copingMat, [rampX - 1.55, 0.22, rampZ]);
+    addMesh(siteGroup, new THREE.BoxGeometry(0.24, 1.0, rampLen), copingMat, [rampX + 1.55, 0.22, rampZ]);
     amenityCount++;
   }
 
+  // Disjoint inner courtyard bounds strictly between building footprint (+1.4m) and inner perimeter road (-0.8m)
+  const eastMinX = halfBW + 1.4;
+  const eastMaxX = xInnerRoad - 0.8;
+  const eastSpanX = Math.max(4.0, eastMaxX - eastMinX);
+  const westMinX = -xInnerRoad + 0.8;
+  const westMaxX = -halfBW - 1.4;
+  const westSpanX = Math.max(4.0, westMaxX - westMinX);
+  const northMinZ = -zInnerRoad + 0.8;
+  const northMaxZ = -halfBD - 1.4;
+  const southMinZ = halfBD + 1.4;
+  const southMaxZ = zInnerRoad - 0.8;
+
   if (parkingCfg.systemType === 'hydraulic_stack') {
     hasHydraulicStackLifts = true;
-    const stackZBase = halfBD + 3.4;
-    const bays = 3;
-    for (let b = 0; b < bays; b++) {
-      const bx = 2.0 + b * 3.4;
-      const colH = stackLevels === 3 ? 5.2 : 3.2;
-      addMesh(siteGroup, new THREE.BoxGeometry(0.18, colH, 0.18), steelBlueMat, [bx - 1.35, colH / 2, stackZBase]);
-      addMesh(siteGroup, new THREE.BoxGeometry(0.18, colH, 0.18), steelBlueMat, [bx + 1.35, colH / 2, stackZBase]);
+    const bayCount = 3;
+    const stackZBase = Math.min(southMaxZ - 2.4, Math.max(southMinZ + 2.2, halfBD + 3.6));
+    for (let b = 0; b < bayCount; b++) {
+      const bx = -halfBW * 0.5 + b * 3.3;
+      for (const px of [-1.45, 1.45]) {
+        for (const pz of [-2.0, 2.0]) {
+          addMesh(siteGroup, new THREE.BoxGeometry(0.18, stackLevels === 3 ? 6.4 : 4.4, 0.18), steelBlueMat, [bx + px, stackLevels === 3 ? 3.2 : 2.2, stackZBase + pz]);
+        }
+      }
       addMesh(siteGroup, new THREE.BoxGeometry(2.9, 0.12, 4.4), safetyAmberMat, [bx, 2.15, stackZBase]);
-      addStylizedCar(siteGroup, bx, 0.02, stackZBase, 0, b);
-      addStylizedCar(siteGroup, bx, 2.22, stackZBase, 0, b + 2);
+      addStylizedCar(bx, 0.02, stackZBase, 0, b);
+      addStylizedCar(bx, 2.22, stackZBase, 0, b + 2);
       if (stackLevels === 3) {
         addMesh(siteGroup, new THREE.BoxGeometry(2.9, 0.12, 4.4), safetyAmberMat, [bx, 4.25, stackZBase]);
-        addStylizedCar(siteGroup, bx, 4.32, stackZBase, 0, b + 4);
+        addStylizedCar(bx, 4.32, stackZBase, 0, b + 4);
       }
     }
     amenityCount++;
@@ -389,24 +465,23 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
 
   if (parkingCfg.systemType === 'puzzle_lift_slide') {
     hasPuzzleGrid = true;
-    const gridX = -halfBW - 4.2;
+    const gridX = (westMinX + westMaxX) / 2;
     for (let col = 0; col < 3; col++) {
       const gx = gridX;
       const gz = -4.5 + col * 4.5;
       addMesh(siteGroup, new THREE.BoxGeometry(0.16, 4.6, 0.16), frameDarkMat, [gx - 1.3, 2.3, gz - 1.8]);
       addMesh(siteGroup, new THREE.BoxGeometry(0.16, 4.6, 0.16), frameDarkMat, [gx + 1.3, 2.3, gz + 1.8]);
       addMesh(siteGroup, new THREE.BoxGeometry(2.8, 0.12, 4.2), safetyAmberMat, [gx, 2.3, gz]);
-      addStylizedCar(siteGroup, gx, 0.02, gz, Math.PI / 2, col);
-      addStylizedCar(siteGroup, gx, 2.36, gz, Math.PI / 2, col + 3);
+      addStylizedCar(gx, 0.02, gz, Math.PI / 2, col);
+      addStylizedCar(gx, 2.36, gz, Math.PI / 2, col + 3);
     }
     amenityCount++;
   }
 
   if (includeRotary) {
     hasRotaryTower = true;
-    const setbackM = Math.max(1.6, (parkingCfg.rotarySetbackMm ?? 1800) / 1000);
-    const towerX = halfBW + setbackM + 2.8;
-    const towerZ = -halfBD + 3.2;
+    const towerX = Math.min(xInnerRoad - 3.2, halfBW + 4.8);
+    const towerZ = (northMinZ + northMaxZ) / 2;
     const towerH = 12.6;
     for (const dx of [-2.4, 2.4]) {
       for (const dz of [-2.0, 2.0]) {
@@ -417,121 +492,151 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     for (let level = 0; level < 4; level++) {
       const cy = 1.4 + level * 2.8;
       addMesh(siteGroup, new THREE.BoxGeometry(4.4, 0.12, 2.2), safetyAmberMat, [towerX, cy, towerZ]);
-      addStylizedCar(siteGroup, towerX, cy + 0.06, towerZ, Math.PI / 2, level);
+      addStylizedCar(towerX, cy + 0.06, towerZ, Math.PI / 2, level);
     }
     amenityCount++;
   }
 
   if (developmentType === 'gated_society' ? amenities.evChargingBays !== false : true) {
+    const ez = Math.min(southMaxZ - 2.8, southMinZ + 2.6);
     for (let e = 0; e < 2; e++) {
-      const ex = -halfBW + 2.2 + e * 3.1;
-      const ez = halfBD + 3.2;
-      addMesh(siteGroup, new THREE.BoxGeometry(2.5, 0.03, 5.0), asphaltMat, [ex, 0.01, ez], undefined, false);
-      addMesh(siteGroup, new THREE.BoxGeometry(0.35, 1.35, 0.25), evGreenMat, [ex, 0.68, ez - 2.6]);
-      addStylizedCar(siteGroup, ex, 0.03, ez, 0, e + 1);
+      const ex = -halfBW + 2.4 + e * 3.2;
+      addMesh(siteGroup, new THREE.BoxGeometry(2.5, 0.03, 4.6), asphaltMat, [ex, 0.01, ez], undefined, false);
+      addMesh(siteGroup, new THREE.BoxGeometry(0.35, 1.35, 0.25), evGreenMat, [ex, 0.68, ez - 2.45]);
+      addStylizedCar(ex, 0.03, ez, 0, e + 1);
     }
     amenityCount++;
   }
 
   if (developmentType === 'gated_society') {
-    const yardX = halfBW + 6.4;
-    const poolZ = 3.2;
+    const poolW = Math.min(4.8, Math.max(3.2, eastSpanX - 4.0));
+    const poolD = Math.min(8.6, Math.max(5.4, halfBD * 0.9));
+    const deckW = Math.min(2.4, Math.max(1.6, eastSpanX - poolW - 2.0));
+    const deckX = eastMinX + deckW / 2 + 0.35;
+    const poolX = Math.min(eastMaxX - poolW / 2 - 0.7, deckX + deckW / 2 + poolW / 2 + 0.75);
+    const poolZ = 0.8;
 
     if (amenities.causticSwimmingPool !== false) {
       hasCausticPool = true;
-      const poolW = 5.4;
-      const poolD = 10.2;
-      addMesh(siteGroup, new THREE.BoxGeometry(poolW + 1.2, 0.24, poolD + 1.2), copingMat, [yardX, 0.12, poolZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(poolW, 0.08, poolD), tileMat, [yardX, 0.22, poolZ], undefined, false);
-      const waterPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(poolW - 0.18, poolD - 0.18, 24, 16)), poolWaterMat);
+      addMesh(siteGroup, new THREE.BoxGeometry(poolW + 1.0, 0.24, poolD + 1.0), copingMat, [poolX, 0.12, poolZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(poolW, 0.08, poolD), tileMat, [poolX, 0.22, poolZ], undefined, false);
+      const waterPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(poolW - 0.18, poolD - 0.18, 20, 14)), poolWaterMat);
       waterPlane.rotation.x = -Math.PI / 2;
-      waterPlane.position.set(yardX, 0.29, poolZ);
+      waterPlane.position.set(poolX, 0.29, poolZ);
       waterPlane.name = 'caustic-swimming-pool-water';
       siteGroup.add(waterPlane);
+      amenityWaterBoxes.push({
+        minX: poolX - (poolW + 1.0) / 2,
+        maxX: poolX + (poolW + 1.0) / 2,
+        minZ: poolZ - (poolD + 1.0) / 2,
+        maxZ: poolZ + (poolD + 1.0) / 2,
+      });
       amenityCount++;
     }
 
     if (amenities.kidsSplashPool !== false) {
-      addMesh(siteGroup, new THREE.BoxGeometry(3.8, 0.22, 3.2), copingMat, [yardX, 0.11, poolZ + 7.4]);
-      const kidsWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.3, 2.7, 12, 8)), poolWaterMat);
+      const kidsD = 2.4;
+      const kidsW = Math.min(3.4, poolW);
+      const kidsZ = Math.min(southMaxZ - kidsD / 2 - 0.4, poolZ + poolD / 2 + 2.4);
+      addMesh(siteGroup, new THREE.BoxGeometry(kidsW + 0.6, 0.22, kidsD + 0.6), copingMat, [poolX, 0.11, kidsZ]);
+      const kidsWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(kidsW, kidsD, 10, 6)), poolWaterMat);
       kidsWater.rotation.x = -Math.PI / 2;
-      kidsWater.position.set(yardX, 0.23, poolZ + 7.4);
+      kidsWater.position.set(poolX, 0.23, kidsZ);
       siteGroup.add(kidsWater);
+      amenityWaterBoxes.push({
+        minX: poolX - (kidsW + 0.6) / 2,
+        maxX: poolX + (kidsW + 0.6) / 2,
+        minZ: kidsZ - (kidsD + 0.6) / 2,
+        maxZ: kidsZ + (kidsD + 0.6) / 2,
+      });
       amenityCount++;
     }
 
     if (amenities.poolsideDeckCabanas !== false) {
-      addMesh(siteGroup, new THREE.BoxGeometry(2.8, 0.14, 10.0), deckWoodMat, [yardX - 4.3, 0.07, poolZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(deckW, 0.14, Math.min(poolD, 8.2)), deckWoodMat, [deckX, 0.07, poolZ]);
       for (let l = 0; l < 3; l++) {
-        addMesh(siteGroup, new THREE.BoxGeometry(1.8, 0.28, 0.85), paverMat, [yardX - 4.3, 0.26, poolZ - 3.2 + l * 2.1]);
+        addMesh(siteGroup, new THREE.BoxGeometry(Math.min(1.5, deckW - 0.3), 0.28, 0.8), paverMat, [deckX, 0.26, poolZ - 2.6 + l * 1.9]);
       }
-      const cabZ = poolZ + 3.4;
-      for (const dx of [-1.0, 1.0]) {
-        for (const dz of [-1.1, 1.1]) {
-          addMesh(siteGroup, new THREE.BoxGeometry(0.12, 2.5, 0.12), deckWoodMat, [yardX - 4.3 + dx, 1.3, cabZ + dz]);
+      const cabZ = poolZ + poolD * 0.28;
+      for (const dx of [-deckW * 0.38, deckW * 0.38]) {
+        for (const dz of [-0.95, 0.95]) {
+          addMesh(siteGroup, new THREE.BoxGeometry(0.11, 2.4, 0.11), deckWoodMat, [deckX + dx, 1.25, cabZ + dz]);
         }
       }
-      addMesh(siteGroup, new THREE.BoxGeometry(2.4, 0.1, 2.6), deckWoodMat, [yardX - 4.3, 2.55, cabZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(deckW, 0.1, 2.2), deckWoodMat, [deckX, 2.5, cabZ]);
       amenityCount++;
     }
 
     if (amenities.glassClubhouseGym !== false) {
-      const clubZ = -halfBD - 5.2;
-      const clubX = halfBW * 0.45;
-      addMesh(siteGroup, new THREE.BoxGeometry(8.2, 0.24, 5.6), copingMat, [clubX, 0.12, clubZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(7.6, 4.2, 5.0), pavilionGlassMat, [clubX, 2.2, clubZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(8.8, 0.28, 6.2), frameDarkMat, [clubX, 4.42, clubZ]);
+      const clubZ = (northMinZ + northMaxZ) / 2;
+      const clubX = -Math.max(2.0, halfBW * 0.35);
+      const clubD = Math.min(4.8, Math.max(3.2, northMaxZ - northMinZ - 2.0));
+      addMesh(siteGroup, new THREE.BoxGeometry(7.4, 0.24, clubD + 0.6), copingMat, [clubX, 0.12, clubZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(6.8, 4.0, clubD), pavilionGlassMat, [clubX, 2.1, clubZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(7.8, 0.26, clubD + 1.0), frameDarkMat, [clubX, 4.22, clubZ]);
       amenityCount++;
     }
 
     if (amenities.multiSportsCourt !== false) {
-      const courtX = -halfBW - 6.2;
-      const courtZ = -3.0;
-      addMesh(siteGroup, new THREE.BoxGeometry(6.8, 0.08, 10.6), courtBlueMat, [courtX, 0.04, courtZ], undefined, false);
-      addMesh(siteGroup, new THREE.BoxGeometry(0.16, 3.1, 0.16), frameDarkMat, [courtX, 1.55, courtZ - 5.1]);
-      addMesh(siteGroup, new THREE.BoxGeometry(1.4, 0.9, 0.08), paverMat, [courtX, 2.95, courtZ - 4.8]);
+      const courtX = (westMinX + westMaxX) / 2;
+      const courtW = Math.min(5.6, Math.max(3.6, westSpanX - 1.2));
+      const courtD = Math.min(8.8, Math.max(5.6, halfBD + 1.8));
+      const courtZ = -halfBD * 0.35 - 1.0;
+      addMesh(siteGroup, new THREE.BoxGeometry(courtW, 0.08, courtD), courtBlueMat, [courtX, 0.04, courtZ], undefined, false);
+      addMesh(siteGroup, new THREE.BoxGeometry(0.16, 3.0, 0.16), frameDarkMat, [courtX, 1.5, courtZ - courtD * 0.46]);
+      addMesh(siteGroup, new THREE.BoxGeometry(1.3, 0.85, 0.08), paverMat, [courtX, 2.85, courtZ - courtD * 0.43]);
       amenityCount++;
     }
 
     if (amenities.childrensPlayArea !== false) {
-      const playX = -halfBW - 5.5;
-      const playZ = halfBD + 2.8;
-      addMesh(siteGroup, new THREE.BoxGeometry(6.0, 0.08, 5.2), epdmMat, [playX, 0.04, playZ], undefined, false);
-      addMesh(siteGroup, new THREE.BoxGeometry(0.1, 2.4, 0.1), safetyAmberMat, [playX - 1.2, 1.2, playZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(0.1, 2.4, 0.1), safetyAmberMat, [playX + 1.2, 1.2, playZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(2.6, 0.1, 0.1), steelBlueMat, [playX, 2.38, playZ]);
+      const playX = (westMinX + westMaxX) / 2;
+      const playW = Math.min(5.4, Math.max(3.4, westSpanX - 1.2));
+      const playD = 4.6;
+      const playZ = Math.min(southMaxZ - playD / 2 - 0.6, Math.max(halfBD * 0.45, 5.2));
+      addMesh(siteGroup, new THREE.BoxGeometry(playW, 0.08, playD), epdmMat, [playX, 0.04, playZ], undefined, false);
+      addMesh(siteGroup, new THREE.BoxGeometry(0.1, 2.3, 0.1), safetyAmberMat, [playX - 1.1, 1.15, playZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(0.1, 2.3, 0.1), safetyAmberMat, [playX + 1.1, 1.15, playZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(2.4, 0.1, 0.1), steelBlueMat, [playX, 2.3, playZ]);
       amenityCount++;
     }
 
     if (amenities.seniorSitoutAmphitheatre !== false) {
-      const amX = halfBW + 6.2;
-      const amZ = -4.5;
-      addMesh(siteGroup, new THREE.BoxGeometry(4.8, 0.35, 3.6), copingMat, [amX, 0.18, amZ]);
-      addMesh(siteGroup, new THREE.BoxGeometry(3.8, 0.35, 2.4), paverMat, [amX, 0.52, amZ - 0.3]);
+      const amX = (eastMinX + eastMaxX) / 2;
+      const amW = Math.min(4.6, Math.max(3.0, eastSpanX - 1.2));
+      const amZ = Math.min(poolZ - poolD / 2 - 2.8, -Math.max(4.0, halfBD * 0.48));
+      addMesh(siteGroup, new THREE.BoxGeometry(amW, 0.34, 3.2), copingMat, [amX, 0.17, amZ]);
+      addMesh(siteGroup, new THREE.BoxGeometry(amW - 0.8, 0.34, 2.1), paverMat, [amX, 0.5, amZ - 0.25]);
       amenityCount++;
     }
 
     if (amenities.landscapedGardenJogging !== false) {
-      addMesh(siteGroup, new THREE.BoxGeometry(siteW - 10, 0.05, 2.4), lawnMat, [0, 0.025, siteD / 2 - 6.0], undefined, false);
-      addMesh(siteGroup, new THREE.BoxGeometry(siteW - 10, 0.055, 1.35), trackMatJog, [0, 0.03, -siteD / 2 + 2.2], undefined, false);
+      const lawnZ = southMaxZ - 1.2;
+      const trackZ = -siteD / 2 + 1.4;
+      addMesh(siteGroup, new THREE.BoxGeometry(Math.max(6, halfBW * 1.9), 0.05, 1.8), lawnMat, [0, 0.025, lawnZ], undefined, false);
+      addMesh(siteGroup, new THREE.BoxGeometry(Math.max(10, siteW - 10), 0.055, 1.3), trackMatJog, [0, 0.03, trackZ], undefined, false);
       for (let t = -2; t <= 2; t++) {
-        addPalmTree(t * (siteW * 0.18), -siteD / 2 + 2.4, 5.6);
-        if (t !== 0) addOrnamentalTree(t * (siteW * 0.2), siteD / 2 - 4.6, 1.0);
+        addPalmTree(t * (siteW * 0.18), trackZ + 0.1, 5.4);
+        if (t !== 0) addOrnamentalTree(t * (siteW * 0.19), southMaxZ - 0.9, 0.96);
       }
       amenityCount++;
     }
 
     if (amenities.rooftopSolarPv && input.buildingHeightM > 4) {
+      const solarSpan = Math.max(1.4, Math.min(2.0, halfBW * 0.3));
       for (let s = -1; s <= 1; s++) {
-        addMesh(siteGroup, new THREE.BoxGeometry(2.2, 0.08, 1.35), solarMat, [s * 2.6, input.buildingHeightM + 0.35, -1.5], [0.28, 0, 0]);
+        addMesh(siteGroup, new THREE.BoxGeometry(solarSpan, 0.08, 1.25), solarMat, [s * (solarSpan + 0.4), input.buildingHeightM + 0.35, -halfBD * 0.35], [0.28, 0, 0]);
       }
       amenityCount++;
     }
     if (amenities.rooftopInfinityPool && input.buildingHeightM > 4) {
-      addMesh(siteGroup, new THREE.BoxGeometry(5.6, 0.28, 3.2), copingMat, [2.2, input.buildingHeightM + 0.15, 2.2]);
-      const skyWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.2, 2.8, 12, 8)), poolWaterMat);
+      const skyW = Math.max(2.6, Math.min(4.8, halfBW * 0.65));
+      const skyD = Math.max(1.8, Math.min(2.8, halfBD * 0.45));
+      const skyX = Math.min(halfBW - skyW / 2 - 1.2, 1.6);
+      const skyZ = Math.min(halfBD - skyD / 2 - 1.2, 1.6);
+      addMesh(siteGroup, new THREE.BoxGeometry(skyW + 0.35, 0.28, skyD + 0.35), copingMat, [skyX, input.buildingHeightM + 0.15, skyZ]);
+      const skyWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(skyW, skyD, 12, 8)), poolWaterMat);
       skyWater.rotation.x = -Math.PI / 2;
-      skyWater.position.set(2.2, input.buildingHeightM + 0.3, 2.2);
+      skyWater.position.set(skyX, input.buildingHeightM + 0.3, skyZ);
       siteGroup.add(skyWater);
       amenityCount++;
     }
@@ -541,6 +646,32 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     addPalmTree(-halfBW - 2.8, -halfBD - 1.8, 4.8);
     addPalmTree(halfBW + 2.8, -halfBD - 1.8, 4.8);
   }
+
+  // Merge all static material buckets via mergeGeometries to collapse site drawCalls (<= 35)
+  let drawCalls = siteGroup.children.length;
+  for (const bucket of buckets.values()) {
+    if (bucket.geos.length === 0) continue;
+    const merged = bucket.geos.length === 1 ? bucket.geos[0]! : mergeGeometries(bucket.geos, false);
+    if (bucket.geos.length > 1) {
+      bucket.geos.forEach((g) => g.dispose());
+    }
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(trackGeo(merged), bucket.mat);
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = true;
+    siteGroup.add(mesh);
+    drawCalls += 1;
+  }
+
+  let poolRoadOverlapCount = 0;
+  for (const pBox of amenityWaterBoxes) {
+    for (const rBox of roadAndBuildingBoxes) {
+      if (boxesOverlapXZ(pBox, rBox, 0.05)) {
+        poolRoadOverlapCount += 1;
+      }
+    }
+  }
+  root.userData.siteAudit = { poolRoadOverlapCount, drawCalls };
 
   const update = (elapsedSec: number) => {
     if (causticTex) {
@@ -563,6 +694,8 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
       stackedCarsCount,
       palmAndTreeCount,
       amenityCount,
+      poolRoadOverlapCount,
+      drawCalls,
       lollipopTreeMeshes: 0,
     },
     update,

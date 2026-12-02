@@ -253,6 +253,15 @@ importers:
       three:
         specifier: ^0.185.1
         version: 0.185.1
+      three-gpu-pathtracer:
+        specifier: 0.0.27
+        version: 0.0.27(three-mesh-bvh@0.10.0(three@0.185.1))(three@0.185.1)(xatlas-web@0.1.0)
+      three-mesh-bvh:
+        specifier: 0.10.0
+        version: 0.10.0(three@0.185.1)
+      xatlas-web:
+        specifier: 0.1.0
+        version: 0.1.0
     devDependencies:
       '@playwright/test':
         specifier: ^1.65.0
@@ -4335,6 +4344,18 @@ packages:
       three: '>=0.179.0'
       three-mesh-bvh: '>=0.9.7'
 
+  three-gpu-pathtracer@0.0.27:
+    resolution: {integrity: sha512-NLUYnL9nSLcUFurIHHLHbnmpKLaXi8JbGqfTeWRSx4h+l7Ndpllwj2DK2uOYTSUaN5+PuZ1JRqv1ynHEB1XCwQ==}
+    peerDependencies:
+      three: '>=0.185.0'
+      three-mesh-bvh: '>=0.9.15'
+      xatlas-web: ^0.1.0
+
+  three-mesh-bvh@0.10.0:
+    resolution: {integrity: sha512-QHKCD67pgd7YkAcPa4rvuPJjeUm1shFKcFSW8QqnJ0t2uhwi+yyadLpDWI8t0VQsivfFjhVCYvf6rVk9Z0R1gQ==}
+    peerDependencies:
+      three: '>= 0.159.0'
+
   three-mesh-bvh@0.8.3:
     resolution: {integrity: sha512-4G5lBaF+g2auKX3P0yqx+MJC6oVt6sB5k+CchS6Ob0qvH0YIhuUk1eYr7ktsIpY+albCqE80/FVQGV190PmiAg==}
     peerDependencies:
@@ -4706,6 +4727,9 @@ packages:
         optional: true
       utf-8-validate:
         optional: true
+
+  xatlas-web@0.1.0:
+    resolution: {integrity: sha512-PprVfuXbaIskxLTLBUQRaWfgSy9xUQqAMIRooOw0P6NYqwgh6T0voeer6+Z5M7AFt5SGXUybuww/uDGs1yw8vQ==}
 
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
@@ -8939,6 +8963,16 @@ snapshots:
       three: 0.187.0
       three-mesh-bvh: 0.9.18(three@0.187.0)
 
+  three-gpu-pathtracer@0.0.27(three-mesh-bvh@0.10.0(three@0.185.1))(three@0.185.1)(xatlas-web@0.1.0):
+    dependencies:
+      three: 0.185.1
+      three-mesh-bvh: 0.10.0(three@0.185.1)
+      xatlas-web: 0.1.0
+
+  three-mesh-bvh@0.10.0(three@0.185.1):
+    dependencies:
+      three: 0.185.1
+
   three-mesh-bvh@0.8.3(three@0.187.0):
     dependencies:
       three: 0.187.0
@@ -9324,6 +9358,8 @@ snapshots:
   word-wrap@1.2.5: {}
 
   ws@8.22.1: {}
+
+  xatlas-web@0.1.0: {}
 
   xml-name-validator@5.0.0: {}
 

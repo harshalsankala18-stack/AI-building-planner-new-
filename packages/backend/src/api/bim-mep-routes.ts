@@ -148,7 +148,25 @@ export function createBimMepRoutes() {
       payload.currency === 'USD' || url.searchParams.get('currency') === 'USD' ? 'USD' : 'INR';
 
     if (action === 'build' || action === 'auto-reroute') {
-      const reroute = action === 'auto-reroute' ? true : Boolean(payload.rerouteClashes);
+      const existing = cache.get(cacheKey);
+      const forceRebuild = Boolean(payload.forceRebuild);
+      if (
+        action === 'build' &&
+        !forceRebuild &&
+        existing &&
+        existing.revision === revision &&
+        existing.rerouted &&
+        existing.currency === currency
+      ) {
+        sendJson(response, 200, serializeCompactBimResponse(existing.model));
+        return true;
+      }
+      const preserveReroute =
+        action === 'build' &&
+        !forceRebuild &&
+        existing?.revision === revision &&
+        existing?.rerouted === true;
+      const reroute = action === 'auto-reroute' ? true : (Boolean(payload.rerouteClashes) || preserveReroute);
       const model = await buildFederatedBimModel({
         building,
         currency,

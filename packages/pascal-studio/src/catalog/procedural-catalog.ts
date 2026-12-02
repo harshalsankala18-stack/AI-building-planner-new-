@@ -520,8 +520,9 @@ export function buildFurnitureStyleGroup(params: {
   widthM: number;
   heightM: number;
   depthM: number;
+  cutawayMode?: boolean;
 }): THREE.Group {
-  const { categoryId, styleId, finishId = 'warm_linen', colorHex, widthM, heightM, depthM } = params;
+  const { categoryId, styleId, finishId = 'warm_linen', colorHex, widthM, heightM, depthM, cutawayMode = false } = params;
   const g = new THREE.Group();
   const mainMat = getFurniturePBRMaterial(finishId, colorHex);
   const woodMat = WARM_WOOD_LEG;
@@ -732,16 +733,21 @@ export function buildFurnitureStyleGroup(params: {
       return g;
     }
     if (styleId.includes('tv_console') || styleId.includes('credenza')) {
-      g.add(makeMesh(boxGeo(w, h * 0.72, d), mainMat, 0, h * 0.56, 0));
-      g.add(makeMesh(boxGeo(w * 0.92, h * 0.22, 0.04), DARK_METAL, 0, h * 0.56, d * 0.51));
-      // Brass drawer pulls + fluted oak backing + mounted TV + warm LED halo glow
+      const credenzaH = Math.min(0.48, h * 0.72);
+      const maxTotalH = cutawayMode ? 1.24 : 1.88;
+      const panelH = Math.max(0.54, Math.min(cutawayMode ? 0.72 : 1.05, maxTotalH - credenzaH - 0.04));
+      const panelCenterY = credenzaH + 0.04 + panelH / 2;
+      g.userData.isTvFeatureWall = true;
+      g.add(makeMesh(boxGeo(w, credenzaH, d), mainMat, 0, credenzaH / 2, 0));
+      g.add(makeMesh(boxGeo(w * 0.92, credenzaH * 0.34, 0.04), DARK_METAL, 0, credenzaH * 0.52, d * 0.51));
+      // Brass drawer pulls + fluted oak backing + mounted TV + warm LED halo glow (capped <= 1.24m in cutaway)
       for (const hx of [-w * 0.28, w * 0.28]) {
-        g.add(makeMesh(boxGeo(0.18, 0.016, 0.025), BRASS_ACCENT, hx, h * 0.76, d * 0.52));
+        g.add(makeMesh(boxGeo(0.18, 0.016, 0.025), BRASS_ACCENT, hx, credenzaH * 0.78, d * 0.52));
       }
-      g.add(makeMesh(boxGeo(w * 0.82, 0.78, 0.035), woodMat, 0, h + 0.52, -d * 0.38));
-      g.add(makeMesh(boxGeo(w * 0.72, 0.68, 0.018), WARM_GLOW_MAT, 0, h + 0.52, -d * 0.35));
-      g.add(makeMesh(boxGeo(w * 0.68, 0.62, 0.03), TV_SCREEN_MAT, 0, h + 0.52, -d * 0.32));
-      g.add(makeMesh(cylGeo(0.07, 0.09, 0.16, 12), PORCELAIN_MAT, w * 0.34, h + 0.04, 0.04));
+      g.add(makeMesh(boxGeo(w * 0.82, panelH, 0.035), woodMat, 0, panelCenterY, -d * 0.38));
+      g.add(makeMesh(boxGeo(w * 0.72, panelH * 0.86, 0.018), WARM_GLOW_MAT, 0, panelCenterY, -d * 0.35));
+      g.add(makeMesh(boxGeo(w * 0.68, panelH * 0.78, 0.03), TV_SCREEN_MAT, 0, panelCenterY, -d * 0.32));
+      g.add(makeMesh(cylGeo(0.06, 0.08, 0.14, 12), PORCELAIN_MAT, w * 0.34, credenzaH + 0.07, 0.04));
       return g;
     }
     g.add(makeMesh(boxGeo(w, h, d), mainMat, 0, h / 2, 0));

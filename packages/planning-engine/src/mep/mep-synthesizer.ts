@@ -78,7 +78,8 @@ const isCommonCirculation = (r: Room) =>
   && r.architecturalRole !== 'VEHICLE_AISLE';
 const isStilt = (f: Floor) => f.floorUse === 'STILT_PARKING' || /STILT/i.test(f.name);
 const isRoof = (f: Floor) => f.floorUse === 'ROOF' || /TERRACE|ROOF/i.test(f.name);
-const isResidential = (f: Floor) => !isStilt(f) && !isRoof(f) && f.rooms.length > 0;
+const isBasement = (f: Floor) => f.floorUse === 'BASEMENT' || f.level < 0 || /BASEMENT/i.test(f.name);
+const isResidential = (f: Floor) => !isStilt(f) && !isRoof(f) && !isBasement(f) && f.rooms.length > 0;
 
 function wallDir(w: Wall): Point {
   const dx = w.endPoint.x - w.startPoint.x, dy = w.endPoint.y - w.startPoint.y;

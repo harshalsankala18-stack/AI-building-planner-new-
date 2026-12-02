@@ -386,7 +386,21 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         });
         const sameUnitAll = spanRooms.every((r) => !spanRooms[0]?.unitId || r.unitId === spanRooms[0].unitId);
         if (onlyLivingDiningOrKitchen && sameUnitAll) {
-          return;
+          const spanLen = Math.abs(span.tEnd - span.tStart);
+          const hasLiving = spanRooms.some((r) => (r.type ?? '').toLowerCase() === 'living');
+          const hasKitchen = spanRooms.some((r) => (r.type ?? '').toLowerCase() === 'kitchen');
+          const matchingPortal = (floor.doors ?? []).find(
+            (d) =>
+              isOpenPortalDoor(d, roomById) &&
+              spanRoomIds.every((rid) => d.connectsRooms.includes(rid)),
+          );
+          if (hasLiving && hasKitchen && !matchingPortal && spanLen >= 1200) {
+            // Keep solid TV Feature Partition wall between Living and Kitchen when Kitchen opens to Dining
+          } else if (matchingPortal && spanLen >= 3600 && (matchingPortal.width || 1200) <= spanLen - 1800) {
+            // Keep >= 1800mm TV Feature Partition pier beside the wide open portal
+          } else {
+            return;
+          }
         }
       }
 

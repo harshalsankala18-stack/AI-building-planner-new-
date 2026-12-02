@@ -142,6 +142,20 @@ describe('Stage R OpenBIM IFC4 & 3D MEP backend routes', () => {
     expect(rerouted.idsAudit.bimScore).toBeGreaterThanOrEqual(85);
     expect(rerouted.idsAudit.badgeColor).toBe('emerald');
 
+    // 2b. Stage Y Persistence: subsequent POST /bim/build without forceRebuild preserves rerouted=true (0 hard clashes)
+    const rebuildRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/bim/build`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ building, currency: 'INR', rerouteClashes: false }),
+    });
+    expect(rebuildRes.status).toBe(200);
+    const rebuiltAfterReroute = (await rebuildRes.json()) as {
+      rerouteSummary: { hardClashesAfter: number };
+      clashes: Array<{ severity: string }>;
+    };
+    expect(rebuiltAfterReroute.rerouteSummary.hardClashesAfter).toBe(0);
+    expect(rebuiltAfterReroute.clashes.filter(c => c.severity === 'HARD')).toHaveLength(0);
+
     // 3. GET /export.ifc + verify with @ifc-lite/sdk/headless via bim-engine
     const ifcRes = await fetch(`${baseUrl}/api/projects/${building.projectId}/bim/export.ifc`, {
       headers: { Cookie: `argon_session=${token}` },

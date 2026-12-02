@@ -63,7 +63,7 @@ export function placementFromProgram(
     otsPlacement: p.ventilationStrategy === 'CENTRAL_COURTYARD' ? 'CENTRAL' : 'SIDE',
     coreCompactness: p.coreCompactness,
     kitchenSize: p.kitchenSize === 'LARGER' ? 'LARGER' : 'STANDARD',
-    kitchenStyle: p.kitchenStyle === 'OPEN' ? 'OPEN' : 'ENCLOSED',
+    kitchenStyle: p.kitchenStyle === 'ENCLOSED' ? 'ENCLOSED' : 'OPEN',
     sitoutSize: p.sitoutSize,
     entranceStyle: 'LIVING_FIRST',
     bedroomBalconies: p.bedroomBalconies === 'NONE_REQUESTED' ? 'STANDARD' : 'ALL_BEDROOMS',

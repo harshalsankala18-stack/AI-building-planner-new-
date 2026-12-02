@@ -154,7 +154,9 @@ export function buildMepSystem3D(
   const segments: MepSegment3D[] = [];
   const equipment: MepEquipmentNode3D[] = [];
 
-  const floors = building.floors.length > 0 ? building.floors : [];
+  const floors = building.floors.length > 0
+    ? [...building.floors].sort((a, b) => a.level - b.level)
+    : [];
   const levels = derived.levels;
   const firstFloor = floors[0];
   const coreShaft = pickShaftCenter(firstFloor, derived);
@@ -198,12 +200,20 @@ export function buildMepSystem3D(
   const fireRiserY = shaftY - 250;
 
   // Compute global occupancy / demand first across all residential floors
-  const residentialFloors = floors.filter(f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'ROOF');
+  const residentialFloors = floors.filter(
+    f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'ROOF' && f.floorUse !== 'BASEMENT' && f.level >= 0,
+  );
   const activeUnitFloors = residentialFloors.length > 0 ? residentialFloors : floors;
 
   for (let fi = 0; fi < floors.length; fi++) {
     const floor = floors[fi]!;
     const lvl = levels[fi] ?? levels[0];
+    const isNonConditionedFloor =
+      floor.floorUse === 'BASEMENT' ||
+      floor.floorUse === 'STILT_PARKING' ||
+      floor.floorUse === 'ROOF' ||
+      floor.level < 0 ||
+      /basement|stilt|parking|roof|terrace/i.test(floor.name || '');
     const topElev = lvl?.levelElevationMm ?? (fi + 1) * 3200;
     const floorHeightMm = lvl?.floorHeightMm ?? 3200;
     const baseElev = topElev - floorHeightMm;
@@ -488,9 +498,11 @@ export function buildMepSystem3D(
         flowLabel: `${connectedKw} kW 4C Cable`,
       });
 
-      // Route lighting & HVAC cooling to habitable rooms
+      // Route lighting & HVAC cooling to habitable conditioned rooms ONLY on residential/office stories (never Basement/Stilt/Roof!)
       const habRooms = rooms.filter(isHabitableConditionedRoom);
-      const conditioned = habRooms.length > 0 ? habRooms : rooms.slice(0, 2);
+      const conditioned = isNonConditionedFloor
+        ? []
+        : habRooms;
       const oduX = Math.max(minX + 450, Math.min(maxX - 450, ax));
       const oduY = maxY - 260;
 
@@ -727,10 +739,10 @@ export function buildMepSystem3D(
   };
 
   const buildingHeightM = round2(roofZ / 1000);
-  const hasStilt = floors.some(f => f.floorUse === 'STILT_PARKING');
+  const hasParking = floors.some(f => f.floorUse === 'STILT_PARKING' || f.floorUse === 'BASEMENT' || f.level < 0);
   const fire: FireSafetySchedule = {
     buildingHeightM,
-    hazardClass: hasStilt ? 'ORDINARY_HAZARD_STILT_PARKING' : 'LIGHT_HAZARD_RESIDENTIAL',
+    hazardClass: hasParking ? 'ORDINARY_HAZARD_STILT_PARKING' : 'LIGHT_HAZARD_RESIDENTIAL',
     wetRiserCount: 1,
     wetRiserDiaMm: 150,
     hydrantValveCount: Math.max(1, hydrantValveCount),

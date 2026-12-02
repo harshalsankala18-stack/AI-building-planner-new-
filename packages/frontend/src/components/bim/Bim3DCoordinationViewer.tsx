@@ -52,6 +52,10 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 100));
+  const onSelectElementRef = useRef(onSelectElement);
+  onSelectElementRef.current = onSelectElement;
+  const onSelectClashRef = useRef(onSelectClash);
+  onSelectClashRef.current = onSelectClash;
 
   const maxBuildingH_M = Math.max(4, ((model?.boundsMm.maxZ ?? importedModel?.boundsMm.maxZ ?? 9600) + 1800) / 1000);
 
@@ -206,11 +210,11 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
         const opacity =
           el.discipline === 'ARCH'
             ? archMode === 'ghost'
-              ? 0.22
-              : 0.92
+              ? 0.14
+              : 0.90
             : el.ifcClass === 'IfcSlab'
-              ? 0.26
-              : 0.72;
+              ? 0.14
+              : 0.48;
         const color = el.ifcClass === 'IfcWindow' ? 0x93c5fd : el.ifcClass === 'IfcDoor' ? 0xb45309 : DISC_COLORS[el.discipline];
         addBoxMesh(el.minMm, el.maxMm, color, opacity, { type: 'ELEMENT', data: el }, false, isSel ? 0xf59e0b : 0x000000);
       }
@@ -239,15 +243,16 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
         const mat = new THREE.MeshStandardMaterial({
           color,
           emissive: isSel ? 0xffffff : color,
-          emissiveIntensity: isSel ? 0.55 : 0.16,
-          roughness: 0.35,
-          metalness: 0.28,
+          emissiveIntensity: isSel ? 0.55 : 0.28,
+          roughness: 0.32,
+          metalness: 0.30,
           clippingPlanes: clipPlanes,
           clipShadows: true,
         });
         disposables.push(geo, mat);
 
         const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = 2;
         mesh.position.copy(mid);
         if (dir.lengthSq() > 1e-6) {
           mesh.quaternion.setFromUnitVectors(upVec, dir.clone().normalize());
@@ -355,17 +360,17 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
       if (moveDist > 5) return;
       const { hit } = pickAt(e);
       if (!hit || !hit.userData?.type) {
-        onSelectClash(null);
-        onSelectElement(null);
+        onSelectClashRef.current(null);
+        onSelectElementRef.current(null);
         return;
       }
       const u = hit.userData as { type: string; data?: BimElementMeta | BimClashItem };
       if (u.type === 'CLASH' && u.data) {
-        onSelectElement(null);
-        onSelectClash(u.data as BimClashItem);
+        onSelectElementRef.current(null);
+        onSelectClashRef.current(u.data as BimClashItem);
       } else if (u.type === 'ELEMENT' && u.data) {
-        onSelectClash(null);
-        onSelectElement(u.data as BimElementMeta);
+        onSelectClashRef.current(null);
+        onSelectElementRef.current(u.data as BimElementMeta);
       }
     };
 
@@ -401,7 +406,7 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
       disposables.forEach(d => d.dispose());
       renderer.dispose();
     };
-  }, [model, importedModel, visibleDisciplines, archMode, activeStoryIndex, selectedId, onSelectElement, onSelectClash]);
+  }, [model, importedModel, visibleDisciplines, archMode, activeStoryIndex, selectedId]);
 
   return (
     <div className="relative w-full h-full">

@@ -27,7 +27,10 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "suncalc": "^2.1.4",
-    "three": "^0.185.1"
+    "three": "^0.185.1",
+    "three-gpu-pathtracer": "0.0.27",
+    "three-mesh-bvh": "0.10.0",
+    "xatlas-web": "0.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",

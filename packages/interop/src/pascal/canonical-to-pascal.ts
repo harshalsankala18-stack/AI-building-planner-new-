@@ -794,6 +794,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           areaSqMm: room.area,
           priority: room.priority,
           ventilationRequired: room.ventilationRequired,
+          ...(room.spaceUse ? { spaceUse: room.spaceUse } : {}),
+          ...(room.architecturalRole ? { architecturalRole: room.architecturalRole } : {}),
+          ...(typeof room.openToSky === 'boolean' ? { openToSky: room.openToSky } : {}),
+          ...(Array.isArray(room.tags) && room.tags.length > 0 ? { tags: room.tags } : {}),
           ...(room.floorMaterial ? { floorMaterial: room.floorMaterial } : {}),
           ...(room.wallMaterial ? { wallMaterial: room.wallMaterial } : {}),
         },
@@ -1666,13 +1670,18 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           : 0;
       const rawElevMm = safeNum(item.elevationMm, item.positionMm?.z ?? defaultElev);
       const elevationM = isRug ? Math.max(FLOOR_ELEVATION_LAYERS_M.rug, rawElevMm / 1000) : rawElevMm / 1000;
-      const wM = safeNum(item.widthMm, item.dimensionsMm?.width ?? 1000) / 1000;
-      const dM = safeNum(item.depthMm, item.dimensionsMm?.depth ?? 800) / 1000;
+      const rawWM = safeNum(item.widthMm, item.dimensionsMm?.width ?? 1000) / 1000;
+      const rawDM = safeNum(item.depthMm, item.dimensionsMm?.depth ?? 800) / 1000;
       const hM = safeNum(item.heightMm, item.dimensionsMm?.height ?? 800) / 1000;
       const scaleFactor = safeNum(item.scaleFactor, 1);
-      let rotRad = ((safeNum(item.rotationDeg, 0) * Math.PI) / 180);
+      const rawRotDeg = safeNum(item.rotationDeg, 0);
+      const origRot90 = Math.abs(Math.round(rawRotDeg / 90) % 2) === 1;
+      // interior-furnishing-engine pre-swaps widthMm/depthMm for 90°/270° rotated items; restore unrotated local [W, D]
+      const wM = resolvedKind === 'tv_console' ? Math.max(rawWM, rawDM) : (origRot90 ? rawDM : rawWM);
+      const dM = resolvedKind === 'tv_console' ? Math.min(rawWM, rawDM) : (origRot90 ? rawWM : rawDM);
+      let rotRad = ((rawRotDeg * Math.PI) / 180);
 
-      // Ensure TV Feature Wall faces directly toward the room's primary sofa (+Z front)
+      // Ensure TV Feature Wall faces strictly orthogonally toward the room's primary sofa (0, ±PI/2, PI)
       if (resolvedKind === 'tv_console') {
         const roomSofa = floorFurniture.find((other) => {
           const ok = resolveFurnitureAssetKind(other as any);
@@ -1684,15 +1693,21 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         if (roomSofa) {
           const sxM = (safeNum(roomSofa.xMm, roomSofa.positionMm?.x ?? 0) + safeNum(roomSofa.widthMm, 1800) / 2) / 1000;
           const syM = (safeNum(roomSofa.yMm, roomSofa.positionMm?.y ?? 0) + safeNum(roomSofa.depthMm, 850) / 2) / 1000;
-          const txCenter = xM + wM / 2;
-          const tyCenter = yM + dM / 2;
-          rotRad = Math.atan2(sxM - txCenter, syM - tyCenter);
+          const txCenter = xM + rawWM / 2;
+          const tyCenter = yM + rawDM / 2;
+          const dxSofa = sxM - txCenter;
+          const dzSofa = syM - tyCenter;
+          rotRad = Math.abs(dxSofa) > Math.abs(dzSofa)
+            ? (dxSofa >= 0 ? Math.PI / 2 : -Math.PI / 2)
+            : (dzSofa >= 0 ? 0 : Math.PI);
+        } else {
+          rotRad = Math.round(rotRad / (Math.PI / 2)) * (Math.PI / 2);
         }
       }
 
       // Stage T: Clamp floor/wall furniture strictly inside owning room inner walls (>= 80mm clearance)
-      let posCenterX = xM + wM / 2;
-      let posCenterZ = yM + dM / 2;
+      let posCenterX = xM + rawWM / 2;
+      let posCenterZ = yM + rawDM / 2;
       const owningRoom = item.roomId ? floorRoomMap.get(item.roomId) : undefined;
       if (owningRoom && !isCeiling) {
         const rb = roomBoundsM(owningRoom);

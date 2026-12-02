@@ -327,4 +327,10 @@ export {
   type AiBimAdvisorResult,
   type PhotorealMoodId,
 } from './orchestration/stage-x-advisors';
+export {
+  auditSocialSpine,
+  aiLayoutAuditRepair,
+  type SocialSpineAuditReport,
+  type LayoutAuditRepairResult,
+} from './orchestration/layout-audit-repair';
 

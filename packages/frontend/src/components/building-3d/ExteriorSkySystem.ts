@@ -68,7 +68,8 @@ export interface SkyEnvironmentHandle {
 export function createExteriorSkySystem(): SkyEnvironmentHandle {
   const domeGeo = new THREE.SphereGeometry(240, 32, 20);
   let currentTex: THREE.CanvasTexture | null = null;
-  let currentEnv: THREE.Texture | null = null;
+  let currentEnv: THREE.WebGLRenderTarget | null = null;
+  let cachedPmrem: { renderer: THREE.WebGLRenderer; gen: THREE.PMREMGenerator } | null = null;
 
   const domeMat = new THREE.MeshBasicMaterial({
     color: '#ffffff',
@@ -168,12 +169,14 @@ export function createExteriorSkySystem(): SkyEnvironmentHandle {
     domeMat.needsUpdate = true;
     scene.background = equirect;
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromEquirectangular(equirect);
-    pmrem.dispose();
+    if (!cachedPmrem || cachedPmrem.renderer !== renderer) {
+      cachedPmrem?.gen.dispose();
+      cachedPmrem = { renderer, gen: new THREE.PMREMGenerator(renderer) };
+    }
+    const envTarget = cachedPmrem.gen.fromEquirectangular(equirect);
     currentEnv?.dispose();
-    currentEnv = envTarget.texture;
-    scene.environment = currentEnv;
+    currentEnv = envTarget;
+    scene.environment = envTarget.texture;
   };
 
   const dispose = () => {
@@ -181,6 +184,8 @@ export function createExteriorSkySystem(): SkyEnvironmentHandle {
     domeMat.dispose();
     currentTex?.dispose();
     currentEnv?.dispose();
+    cachedPmrem?.gen.dispose();
+    cachedPmrem = null;
   };
 
   return { domeMesh, applyAtmosphere, dispose };

@@ -273,11 +273,12 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       candidateCenterY: number,
       rotationDeg = 0,
       customElevationMm?: number,
+      widthOverrideMm?: number,
     ): BoundingBox2D | null => {
       const catalog = INTERIOR_CATALOG.find((c) => c.kind === kind);
       if (!catalog) return null;
 
-      let w = catalog.defaultWidthMm;
+      let w = widthOverrideMm ?? catalog.defaultWidthMm;
       let d = catalog.defaultDepthMm;
       if (isCruciform && kind === 'dining_table_6') [w, d] = [2720, 1870];
       if (isCruciform && kind === 'dining_table_4') d = 1750;
@@ -427,18 +428,55 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         }
         placeItem('coffee_table', tblX, tblY, sofaRot);
 
-        // Opposite solid wall -> TV Feature Console facing sofa
+        // Opposite solid wall -> TV Feature Console facing sofa (probe pier offsets & compact pier width, then perp wall)
         const oppSide = OPPOSITE_SIDE[sofaSide];
-        const tvRot = WALL_SIDE_ROTATION[oppSide];
-        const tvPlaced =
-          snapToWall(oppSide, 'tv_console', 0.5) ??
-          (sofaSide === 'north' || sofaSide === 'south'
-            ? placeItem('tv_console', sCx, oppSide === 'north' ? usable.minY + 210 : usable.maxY - 210, tvRot)
-            : placeItem('tv_console', oppSide === 'west' ? usable.minX + 210 : usable.maxX - 210, sCy, tvRot));
+        let tvPlaced: BoundingBox2D | null = null;
+        for (const tFrac of [0.5, 0.25, 0.75, 0.16, 0.84, 0.10, 0.90]) {
+          tvPlaced = snapToWall(oppSide, 'tv_console', tFrac);
+          if (tvPlaced) break;
+        }
+        if (!tvPlaced) {
+          const rot = WALL_SIDE_ROTATION[oppSide];
+          const hd = 210;
+          const uW = usable.maxX - usable.minX;
+          const uD = usable.maxY - usable.minY;
+          for (const compactW of [1450, 1250]) {
+            for (const tFrac of [0.22, 0.78, 0.14, 0.86, 0.5]) {
+              const hs = compactW / 2;
+              if (oppSide === 'north' || oppSide === 'south') {
+                const cx = Math.max(usable.minX + hs, Math.min(usable.maxX - hs, usable.minX + uW * tFrac));
+                const cy = oppSide === 'north' ? usable.minY + hd : usable.maxY - hd;
+                tvPlaced = placeItem('tv_console', cx, cy, rot, undefined, compactW);
+              } else {
+                const cy = Math.max(usable.minY + hs, Math.min(usable.maxY - hs, usable.minY + uD * tFrac));
+                const cx = oppSide === 'west' ? usable.minX + hd : usable.maxX - hd;
+                tvPlaced = placeItem('tv_console', cx, cy, rot, undefined, compactW);
+              }
+              if (tvPlaced) break;
+            }
+            if (tvPlaced) break;
+          }
+        }
+        if (!tvPlaced) {
+          for (const altSide of rankedSides.filter((s) => s !== sofaSide)) {
+            for (const tFrac of [0.5, 0.25, 0.75, 0.18, 0.82]) {
+              tvPlaced = snapToWall(altSide, 'tv_console', tFrac);
+              if (tvPlaced) break;
+            }
+            if (tvPlaced) break;
+          }
+        }
         void sofaHalfD;
         void tvPlaced;
       } else {
-        snapToWall(OPPOSITE_SIDE[sofaSide], 'tv_console', 0.5);
+        let tvPlacedAlt: BoundingBox2D | null = null;
+        for (const side of [OPPOSITE_SIDE[sofaSide], ...rankedSides]) {
+          for (const tFrac of [0.5, 0.25, 0.75, 0.16, 0.84]) {
+            tvPlacedAlt = snapToWall(side, 'tv_console', tFrac);
+            if (tvPlacedAlt) break;
+          }
+          if (tvPlacedAlt) break;
+        }
       }
 
       if (tier === 'spacious' || tier === 'standard') {

@@ -113,7 +113,7 @@ export function interpretArchitecturalPlacement(prompt = ''): ArchitecturalPlace
     otsPlacement: requestedOts.values().next().value ?? 'CENTRAL',
     coreCompactness: requestedCore.values().next().value ?? 'STANDARD',
     kitchenSize: requestedKitchenSize.values().next().value ?? 'STANDARD',
-    kitchenStyle: requestedKitchenStyle.values().next().value ?? 'ENCLOSED',
+    kitchenStyle: requestedKitchenStyle.values().next().value ?? 'OPEN',
     sitoutSize: requestedSitout.values().next().value ?? 'STANDARD',
     entranceStyle,
     bedroomBalconies,

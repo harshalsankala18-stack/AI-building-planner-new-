@@ -177,13 +177,27 @@ export const WalkthroughController: React.FC = () => {
       const z = raw as any;
       if (activeLevelId && z.parentId !== activeLevelId) continue;
       if (!Array.isArray(z.polygon) || z.polygon.length < 3) continue;
+      const spaceUse = String(z.metadata?.spaceUse ?? '').toUpperCase();
+      const archRole = String(z.metadata?.architecturalRole ?? '').toUpperCase();
+      if (
+        spaceUse === 'VOID' ||
+        archRole === 'BUILDING_RECESS' ||
+        z.metadata?.openToSky === true ||
+        /void|recess|cutout|\bots\b|lightwell/i.test(String(z.name || ''))
+      ) {
+        continue;
+      }
       let sx = 0;
       let sz = 0;
+      let polyArea2 = 0;
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
       let maxZ = -Infinity;
-      for (const [px, pz] of z.polygon) {
+      for (let i = 0; i < z.polygon.length; i++) {
+        const [px, pz] = z.polygon[i]!;
+        const [nx, nz] = z.polygon[(i + 1) % z.polygon.length]!;
+        polyArea2 += px * nz - nx * pz;
         sx += px;
         sz += pz;
         minX = Math.min(minX, px);
@@ -191,6 +205,7 @@ export const WalkthroughController: React.FC = () => {
         minZ = Math.min(minZ, pz);
         maxZ = Math.max(maxZ, pz);
       }
+      if (!Number.isFinite(polyArea2) || Math.abs(polyArea2) * 0.5 < 0.05) continue;
       list.push({
         zoneId: z.id,
         roomId: String(z.metadata?.canonicalRoomId ?? z.id),

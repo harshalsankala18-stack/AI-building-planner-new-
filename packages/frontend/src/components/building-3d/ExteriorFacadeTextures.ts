@@ -116,6 +116,19 @@ export const GLASS_TINT_PRESETS: readonly { label: string; hex: string }[] = [
   { label: 'Ultra Clear', hex: '#B9DDF0' },
 ];
 
+export const PAINT_BUCKET_SWATCHES: readonly { id: string; label: string; hex: string }[] = [
+  { id: 'travertine', label: 'Travertine Cream', hex: '#ECE3D2' },
+  { id: 'slate_grey', label: 'Basalt Grey', hex: '#4B5563' },
+  { id: 'teak_warm', label: 'Burmese Teak', hex: '#9A5A32' },
+  { id: 'ivory_plaster', label: 'Gallery Ivory', hex: '#F5F2EB' },
+  { id: 'terracotta', label: 'Kiln Terracotta', hex: '#BF6749' },
+  { id: 'sage_lime', label: 'Sage Limewash', hex: '#8A9A86' },
+  { id: 'charcoal_steel', label: 'Charcoal Steel', hex: '#232931' },
+  { id: 'sandstone', label: 'Agra Sandstone', hex: '#DFC9A6' },
+];
+
+const FACADE_TEX_CACHE = new Map<string, HTMLCanvasElement>();
+
 export type { ExteriorFacadeConfig };
 
 export function createDefaultExteriorFacadeConfig(
@@ -178,69 +191,75 @@ export function createFacadeWallBumpTexture(
   style: ExteriorWallTextureStyle = 'limestone_ashlar',
   repeat = 3.5,
 ): THREE.CanvasTexture {
-  const [canvas, ctx] = makeCanvas(256);
-  const rand = mulberry32(4217);
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
+  const cacheKey = `bump:${style}`;
+  let cachedCanvas = FACADE_TEX_CACHE.get(cacheKey);
+  if (!cachedCanvas) {
+    const [canvas, ctx] = makeCanvas(512);
+    const rand = mulberry32(4217);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 512, 512);
 
-  const density = style === 'smooth_stucco' ? 2800 : style === 'arch_concrete' ? 3600 : 4800;
-  const amp = style === 'smooth_stucco' ? 18 : 38;
-  for (let i = 0; i < density; i++) {
-    const x = Math.floor(rand() * 256);
-    const y = Math.floor(rand() * 256);
-    const v = 128 + Math.floor((rand() - 0.5) * amp);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(x, y, 2, 2);
+    const density = style === 'smooth_stucco' ? 5600 : style === 'arch_concrete' ? 7200 : 9600;
+    const amp = style === 'smooth_stucco' ? 18 : 38;
+    for (let i = 0; i < density; i++) {
+      const x = Math.floor(rand() * 512);
+      const y = Math.floor(rand() * 512);
+      const v = 128 + Math.floor((rand() - 0.5) * amp);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    if (style === 'limestone_ashlar' || style === 'warm_sandstone') {
+      ctx.strokeStyle = 'rgba(68,68,68,0.45)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 512; y += 128) {
+        ctx.beginPath();
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(512, y + 0.5);
+        ctx.stroke();
+        const stagger = (y / 128) % 2 === 0 ? 0 : 128;
+        for (let x = stagger; x < 512; x += 256) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, y);
+          ctx.lineTo(x + 0.5, y + 128);
+          ctx.stroke();
+        }
+      }
+    } else if (style === 'exposed_brick') {
+      ctx.strokeStyle = 'rgba(55,55,55,0.58)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 512; y += 48) {
+        ctx.beginPath();
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(512, y + 0.5);
+        ctx.stroke();
+        const offset = (y / 48) % 2 === 0 ? 0 : 64;
+        for (let x = offset; x < 512; x += 128) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, y);
+          ctx.lineTo(x + 0.5, y + 48);
+          ctx.stroke();
+        }
+      }
+    } else if (style === 'arch_concrete') {
+      ctx.strokeStyle = 'rgba(78,78,78,0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0.5, 0.5, 511, 255);
+      ctx.strokeRect(0.5, 256.5, 511, 255);
+      for (const tx of [72, 256, 440]) {
+        for (const ty of [72, 184, 328, 440]) {
+          ctx.fillStyle = '#505050';
+          ctx.beginPath();
+          ctx.arc(tx, ty, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    FACADE_TEX_CACHE.set(cacheKey, canvas);
+    cachedCanvas = canvas;
   }
 
-  if (style === 'limestone_ashlar' || style === 'warm_sandstone') {
-    ctx.strokeStyle = 'rgba(68,68,68,0.45)';
-    ctx.lineWidth = 1.5;
-    for (let y = 0; y < 256; y += 64) {
-      ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(256, y + 0.5);
-      ctx.stroke();
-      const stagger = (y / 64) % 2 === 0 ? 0 : 64;
-      for (let x = stagger; x < 256; x += 128) {
-        ctx.beginPath();
-        ctx.moveTo(x + 0.5, y);
-        ctx.lineTo(x + 0.5, y + 64);
-        ctx.stroke();
-      }
-    }
-  } else if (style === 'exposed_brick') {
-    ctx.strokeStyle = 'rgba(55,55,55,0.58)';
-    ctx.lineWidth = 1.5;
-    for (let y = 0; y < 256; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(256, y + 0.5);
-      ctx.stroke();
-      const offset = (y / 24) % 2 === 0 ? 0 : 32;
-      for (let x = offset; x < 256; x += 64) {
-        ctx.beginPath();
-        ctx.moveTo(x + 0.5, y);
-        ctx.lineTo(x + 0.5, y + 24);
-        ctx.stroke();
-      }
-    }
-  } else if (style === 'arch_concrete') {
-    ctx.strokeStyle = 'rgba(78,78,78,0.42)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, 255, 127);
-    ctx.strokeRect(0.5, 128.5, 255, 127);
-    for (const tx of [36, 128, 220]) {
-      for (const ty of [36, 92, 164, 220]) {
-        ctx.fillStyle = '#505050';
-        ctx.beginPath();
-        ctx.arc(tx, ty, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-
-  return configureRepeatTexture(canvas, repeat, repeat, false);
+  return configureRepeatTexture(cachedCanvas, repeat, repeat, false);
 }
 
 export function createTimberLouverTexture(baseHex: string): THREE.CanvasTexture {

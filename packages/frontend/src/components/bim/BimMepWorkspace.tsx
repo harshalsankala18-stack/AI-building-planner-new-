@@ -107,60 +107,102 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const [isCoordinated, setIsCoordinated] = useState(false);
 
   const projectId = building.projectId || building.id || 'default-bim';
 
   const runBuild = useCallback(
-    async (opts?: { rerouteClashes?: boolean; targetCurrency?: 'INR' | 'USD' }) => {
+    async (opts?: { rerouteClashes?: boolean; targetCurrency?: 'INR' | 'USD'; forceRebuild?: boolean }) => {
       const curr = opts?.targetCurrency ?? currency;
-      const reroute = Boolean(opts?.rerouteClashes);
-      if (reroute) setIsRerouting(true);
+      const reroute = opts?.rerouteClashes ?? isCoordinated;
+      const seq = ++requestSeqRef.current;
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+
+      if (opts?.rerouteClashes) setIsRerouting(true);
       else setIsLoading(true);
       setErrorMsg(null);
 
       try {
-        const endpoint = reroute
+        const endpoint = opts?.rerouteClashes
           ? `/api/projects/${encodeURIComponent(projectId)}/bim/auto-reroute`
           : `/api/projects/${encodeURIComponent(projectId)}/bim/build`;
 
         const res = await fetch(endpoint, {
           method: 'POST',
           credentials: 'include',
+          signal: ctrl.signal,
           headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             building,
             currency: curr,
             rerouteClashes: reroute,
+            forceRebuild: Boolean(opts?.forceRebuild),
             useIfcOpenShell: true,
           }),
         });
 
         const data = await res.json();
+        if (seq !== requestSeqRef.current) return;
         if (!res.ok) {
           throw new Error(data?.error?.message || `BIM coordination request failed (${res.status})`);
         }
-        setModel(data as BimApiResponse);
+        const apiModel = data as BimApiResponse;
+        setModel(apiModel);
         setSelectedClash(null);
-        if (reroute) {
-          const rr = (data as BimApiResponse).rerouteSummary;
+        const nowCoordinated = Boolean(opts?.rerouteClashes || apiModel.rerouteSummary?.hardClashesAfter === 0);
+        setIsCoordinated(nowCoordinated);
+
+        const basementAcUnitCount =
+          apiModel.mep.equipment.filter(
+            (eq) =>
+              /HVAC_IDU|HVAC_ODU/i.test(eq.kind) &&
+              /basement|stilt|roof|terrace/i.test(eq.storyName || ''),
+          ).length +
+          apiModel.mep.segments.filter(
+            (seg) =>
+              /HVAC_REFRIGERANT/i.test(seg.kind) &&
+              /basement|stilt|roof|terrace/i.test(seg.storyName || ''),
+          ).length;
+
+        (window as unknown as { __STAGE_Y_BIM_METRICS__?: Record<string, unknown> }).__STAGE_Y_BIM_METRICS__ = {
+          hardClashesCount: apiModel.clashes.filter((c) => c.severity === 'HARD').length,
+          hardClashesAfter: apiModel.rerouteSummary.hardClashesAfter,
+          minClearHeadroomMm: apiModel.rerouteSummary.minClearHeadroomMm,
+          isCoordinated: nowCoordinated,
+          basementAcUnitCount,
+          bimScore: apiModel.idsAudit.bimScore,
+        };
+
+        if (opts?.rerouteClashes) {
+          const rr = apiModel.rerouteSummary;
           setToastMsg(
             `Coordinated ${rr.segmentsModifiedCount} MEP runs · ${rr.hardClashesAfter} Hard Clashes · ${rr.minClearHeadroomMm}mm min headroom`,
           );
           setTimeout(() => setToastMsg(null), 5000);
         }
       } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || seq !== requestSeqRef.current) return;
         setErrorMsg(err instanceof Error ? err.message : 'Unable to build OpenBIM model');
       } finally {
-        setIsLoading(false);
-        setIsRerouting(false);
+        if (seq === requestSeqRef.current) {
+          setIsLoading(false);
+          setIsRerouting(false);
+        }
       }
     },
-    [building, currency, projectId],
+    [building, currency, isCoordinated, projectId],
   );
 
-  // Initial Federated Build on mount or building revision change
+  // Initial Federated Build on mount or building revision change (preserves cached coordination unless building version advances)
+  const prevVersionRef = useRef<number | null>(null);
   useEffect(() => {
-    void runBuild({ rerouteClashes: false, targetCurrency: currency });
+    const isNewRevision = prevVersionRef.current !== null && prevVersionRef.current !== building.version;
+    prevVersionRef.current = building.version;
+    void runBuild({ rerouteClashes: isNewRevision ? false : undefined, targetCurrency: currency, forceRebuild: isNewRevision });
   }, [building.id, building.version]);
 
   // F / Esc keyboard shortcuts for Fullscreen canvas
@@ -477,9 +519,9 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
           <button
             type="button"
-            onClick={() => void runBuild({ rerouteClashes: false })}
+            onClick={() => void runBuild({ rerouteClashes: isCoordinated })}
             className="p-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 hover:bg-white text-[#5C6672] shadow-sm"
-            title="Rebuild Federated BIM Model"
+            title="Refresh Federated BIM Model"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-amber-700' : ''}`} />
           </button>

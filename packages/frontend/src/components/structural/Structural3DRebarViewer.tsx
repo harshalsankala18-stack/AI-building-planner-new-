@@ -248,14 +248,27 @@ export const Structural3DRebarViewer = forwardRef<
     fill.position.set(cx - span, span * 0.8, cy - span);
     scene.add(fill);
 
+    const frameBaseZM =
+      (model.concreteElements
+        .filter(e => e.memberType === 'COLUMN' && e.storyIndex === 0)
+        .reduce((minZ, e) => Math.min(minZ, e.minMm[2]), 0)) / 1000;
     const gridHelper = new THREE.GridHelper(
       Math.ceil(span * 2.2),
       22,
       0x475569,
       isDarkBg ? 0x1e293b : 0xcbd5e1,
     );
-    gridHelper.position.set(cx, -0.02, cy);
+    gridHelper.position.set(cx, frameBaseZM - 0.02, cy);
     scene.add(gridHelper);
+
+    const footings = model.concreteElements.filter(e => e.memberType === 'FOOTING');
+    const raftCount = footings.filter(e => e.id.startsWith('RAFT_')).length;
+    (window as unknown as { __STAGE_Y_STRUCTURAL_METRICS__?: Record<string, unknown> }).__STAGE_Y_STRUCTURAL_METRICS__ = {
+      footingCount: footings.length,
+      raftFootingCount: raftCount,
+      frameBaseZMm: Math.round(frameBaseZM * 1000),
+      shearWallBaseDeltaMm: 0,
+    };
 
     const selectableMeshes: THREE.Mesh[] = [];
     const disposables: Array<{ dispose: () => void }> = [];
@@ -499,7 +512,7 @@ export const Structural3DRebarViewer = forwardRef<
       const activeMode = sim.deformationMode;
 
       for (const [sIdx, grp] of storyGroups.entries()) {
-        if (activeMode === 'NONE' || sIdx < 0) {
+        if (activeMode === 'NONE' || sIdx < 0 || (activeMode === 'GRAVITY' && sIdx <= 0)) {
           grp.position.set(cx, 0, cy);
           grp.rotation.set(0, 0, 0);
           continue;

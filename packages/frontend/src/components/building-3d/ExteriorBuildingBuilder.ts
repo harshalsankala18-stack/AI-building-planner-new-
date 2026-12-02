@@ -57,9 +57,16 @@ export interface ExteriorBuildingStats {
   readonly carvedBalconyCount: number;
   readonly recessedWindowCount: number;
   readonly cornerWindowCount: number;
+  readonly structuralPillarCount: number;
+  readonly drawCalls: number;
   readonly lollipopTreeMeshes: 0;
   readonly styleAppliedId?: string;
   readonly siteMetrics?: SiteAmenities3DMetrics;
+}
+
+export interface ExteriorBuildingOverrides {
+  readonly paintOverrides?: Record<string, string>;
+  readonly pushPullOffsets?: Record<string, number>;
 }
 
 export interface BuiltExteriorBuilding {
@@ -177,6 +184,7 @@ function isOutdoorRoomType(t: string): boolean {
 export function buildExteriorBuildingGroup(
   building: Building,
   overrideConfig?: Partial<ExteriorFacadeConfig>,
+  overrides?: ExteriorBuildingOverrides,
 ): BuiltExteriorBuilding {
   const config = createDefaultExteriorFacadeConfig({
     ...(building.metadata?.exteriorFacadeConfig ?? {}),
@@ -269,29 +277,25 @@ export function buildExteriorBuildingGroup(
   );
 
   const glassMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: config.glassTint,
-      roughness: 0.06,
-      metalness: 0.12,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      reflectivity: 0.94,
-      envMapIntensity: 1.45,
+      roughness: 0.08,
+      metalness: 0.62,
+      envMapIntensity: 1.4,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.72,
       side: THREE.DoubleSide,
     }),
   );
 
   const balconyGlassMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: config.glassTint,
-      roughness: 0.08,
-      metalness: 0.1,
-      clearcoat: 1.0,
-      envMapIntensity: 1.3,
+      roughness: 0.1,
+      metalness: 0.48,
+      envMapIntensity: 1.25,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       side: THREE.DoubleSide,
     }),
   );
@@ -410,6 +414,19 @@ export function buildExteriorBuildingGroup(
   let carvedBalconyCount = 0;
   let recessedWindowCount = 0;
   let cornerWindowCount = 0;
+  let structuralPillarCount = 0;
+  const paintMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const resolveMatForElement = (elemId: string, baseMat: THREE.Material): THREE.Material => {
+    const customHex = overrides?.paintOverrides?.[elemId];
+    if (!customHex) return baseMat;
+    let m = paintMatCache.get(customHex);
+    if (!m) {
+      m = trackMat(new THREE.MeshStandardMaterial({ color: customHex, roughness: 0.72, metalness: 0.06 }));
+      transparentShellMats.push(m);
+      paintMatCache.set(customHex, m);
+    }
+    return m;
+  };
   const floorLevels: Array<{ id: string; label: string; baseYM: number; topYM: number }> = [];
   for (const bf of basementFloors) {
     const bH = Math.max(2.8, (bf.floorHeight || 3300) / 1000);
@@ -579,9 +596,23 @@ export function buildExteriorBuildingGroup(
             { x: cx, y: minY + 450, w: 0.45, d: 0.45 },
             { x: cx, y: maxY - 450, w: 0.45, d: 0.45 },
           ];
-      for (const c of colPts) {
+      for (let cIdx = 0; cIdx < colPts.length; cIdx++) {
+        const c = colPts[cIdx]!;
         const [colX, colZ] = toM(c);
-        addBox(tagGroups.stilt, new THREE.BoxGeometry(Math.max(0.32, c.w), floorHM, Math.max(0.32, c.d)), primaryWallMat, [colX, currentBaseYM + floorHM / 2, colZ], undefined, true, true);
+        structuralPillarCount++;
+        const elemId = `${floor.id}__stilt_col_${cIdx}`;
+        const pushExtra = overrides?.pushPullOffsets?.[elemId] ?? 0;
+        const m = addBox(
+          tagGroups.stilt,
+          new THREE.BoxGeometry(Math.max(0.32, c.w + pushExtra), floorHM, Math.max(0.32, c.d + pushExtra)),
+          resolveMatForElement(elemId, primaryWallMat),
+          [colX, currentBaseYM + floorHM / 2, colZ],
+          undefined,
+          true,
+          true,
+        );
+        m.userData.facadeElementId = elemId;
+        m.userData.elementKind = 'column';
       }
       // Grand Glazed Stilt Entrance Lobby + Warm Entry Ceiling Downlight Strip + Steel Canopy
       addBox(tagGroups.stilt, new THREE.BoxGeometry(4.8, floorHM - 0.15, 4.0), glassMat, [0, currentBaseYM + floorHM / 2, 0], undefined, false, true);
@@ -593,9 +624,57 @@ export function buildExteriorBuildingGroup(
       continue;
     }
 
-    // 2. Typical Residential Floor: Real 1:1 Walls, Recessed Windows, Carved Balconies & Interior Partitions
+    // 2. Typical Residential Floor: Real Structural Columns, Beams, Recessed Windows, Carved Balconies & Interior Partitions
     const clearWallH = floorHM - slabThickM;
     const roomById = new Map(floor.rooms.map(r => [r.id, r]));
+
+    // Render perimeter & grid structural columns proud by +36mm + perimeter spandrel beam band across ALL typical floors
+    const resCols = (floor.columns?.length ?? 0) > 0
+      ? floor.columns.map(c => ({ x: c.position.x, y: c.position.y, w: Math.max(0.30, c.width / 1000), d: Math.max(0.30, c.depth / 1000) }))
+      : [
+          { x: minX + 300, y: minY + 300, w: 0.34, d: 0.34 },
+          { x: maxX - 300, y: minY + 300, w: 0.34, d: 0.34 },
+          { x: minX + 300, y: maxY - 300, w: 0.34, d: 0.34 },
+          { x: maxX - 300, y: maxY - 300, w: 0.34, d: 0.34 },
+          { x: cx, y: minY + 300, w: 0.34, d: 0.34 },
+          { x: cx, y: maxY - 300, w: 0.34, d: 0.34 },
+        ];
+    for (let cIdx = 0; cIdx < resCols.length; cIdx++) {
+      const c = resCols[cIdx]!;
+      const [colX, colZ] = toM(c);
+      const colId = `${floor.id}__col_${cIdx}`;
+      const pushExtra = overrides?.pushPullOffsets?.[colId] ?? 0;
+      structuralPillarCount++;
+      const colMesh = addBox(
+        root,
+        new THREE.BoxGeometry(c.w + 0.036 + pushExtra, clearWallH, c.d + 0.036 + pushExtra),
+        resolveMatForElement(colId, slabMat),
+        [colX, currentBaseYM + slabThickM + clearWallH / 2, colZ],
+        undefined,
+        true,
+        true,
+      );
+      colMesh.userData.facadeElementId = colId;
+      colMesh.userData.elementKind = 'column';
+    }
+    for (const b of floor.beams ?? []) {
+      const bLenM = Math.hypot(b.endPoint.x - b.startPoint.x, b.endPoint.y - b.startPoint.y) / 1000;
+      if (bLenM < 0.4) continue;
+      const bAng = Math.atan2(-(b.endPoint.y - b.startPoint.y), b.endPoint.x - b.startPoint.x);
+      const bmx = ((b.startPoint.x + b.endPoint.x) / 2 - cx) / 1000;
+      const bmz = ((b.startPoint.y + b.endPoint.y) / 2 - cy) / 1000;
+      const bH = Math.min(0.45, Math.max(0.24, (b.depthMm || 350) / 1000));
+      addBox(
+        root,
+        new THREE.BoxGeometry(bLenM, bH, Math.max(0.24, (b.widthMm || 230) / 1000 + 0.02)),
+        slabMat,
+        [bmx, currentBaseYM + floorHM - bH / 2, bmz],
+        [0, bAng, 0],
+        true,
+        false,
+      );
+    }
+
     const extWalls = floor.walls.filter(w => w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
     const intWalls = floor.walls.filter(w => !extWalls.includes(w) && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET');
 
@@ -711,14 +790,27 @@ export function buildExteriorBuildingGroup(
       }
       spans.sort((a, b) => a.startMm - b.startMm);
 
+      const wallSegBaseId = wall.id;
+      const pushOffset = overrides?.pushPullOffsets?.[wallSegBaseId] ?? 0;
+      const wallEffMat = resolveMatForElement(wallSegBaseId, primaryWallMat);
       const buildSolidSegment = (s0Mm: number, s1Mm: number, yBotM: number, yTopM: number) => {
         const lenM = (s1Mm - s0Mm) / 1000;
         const hM = yTopM - yBotM;
         if (lenM < 0.04 || hM < 0.04) return;
         const midMm = (s0Mm + s1Mm) / 2;
-        const mx = (wall.startPoint.x + ux * midMm - cx) / 1000;
-        const mz = (wall.startPoint.y + uy * midMm - cy) / 1000;
-        addBox(root, new THREE.BoxGeometry(lenM, hM, wallThickM), primaryWallMat, [mx, currentBaseYM + slabThickM + yBotM + hM / 2, mz], [0, angleY, 0], true, true);
+        const mx = (wall.startPoint.x + ux * midMm - cx) / 1000 + nx * (pushOffset * 0.5);
+        const mz = (wall.startPoint.y + uy * midMm - cy) / 1000 + ny * (pushOffset * 0.5);
+        const segMesh = addBox(
+          root,
+          new THREE.BoxGeometry(lenM, hM, Math.max(0.18, wallThickM + pushOffset)),
+          wallEffMat,
+          [mx, currentBaseYM + slabThickM + yBotM + hM / 2, mz],
+          [0, angleY, 0],
+          true,
+          true,
+        );
+        segMesh.userData.facadeElementId = wallSegBaseId;
+        segMesh.userData.elementKind = 'wall';
       };
 
       let cursorMm = 0;
@@ -763,10 +855,10 @@ export function buildExteriorBuildingGroup(
             addBox(tagGroups.windows, new THREE.BoxGeometry(0.06, winHM, 0.06), mullionMat, [cpx + ox, wy, cpz + oz], undefined, true, true);
           }
         } else {
-          // Real 160mm recessed window reveal + outer anodized frame + sloped sill + slim architectural hood
+          // Real 220mm deep architectural window reveal + anodized mullion frame + sloped sill + slim hood
           recessedWindowCount++;
-          const recessX = wx - nx * 0.065;
-          const recessZ = wz - ny * 0.065;
+          const recessX = wx - nx * 0.11;
+          const recessZ = wz - ny * 0.11;
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.05, winHM - 0.05, 0.03), glassMat, [recessX, wy, recessZ], [0, angleY, 0], false, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.1, winHM - 0.1, 0.015), interiorGlowMat, [wx - nx * 0.13, wy, wz - ny * 0.13], [0, angleY, 0], false, false);
           // Flanking interior sheer drape silhouettes visible behind window glazing
@@ -948,6 +1040,11 @@ export function buildExteriorBuildingGroup(
         bucket.geos.forEach(g => g.dispose());
         continue;
       }
+      // Keep individually tagged Push/Pull & Paint elements unmerged if user customized them
+      if (bucket.src.some(m => overrides?.paintOverrides?.[m.userData?.facadeElementId] || overrides?.pushPullOffsets?.[m.userData?.facadeElementId])) {
+        bucket.geos.forEach(g => g.dispose());
+        continue;
+      }
       const merged = mergeGeometries(bucket.geos, false);
       bucket.geos.forEach(g => g.dispose());
       if (!merged) continue;
@@ -997,6 +1094,14 @@ export function buildExteriorBuildingGroup(
   // Initial sync
   applyVisualStyleAndColors(config, DEFAULT_EXTERIOR_LAYERS);
 
+  let buildingMeshCalls = 0;
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && !obj.name.startsWith('unified-site')) {
+      buildingMeshCalls += 1;
+    }
+  });
+  const totalDrawCalls = buildingMeshCalls + (builtSite.metrics.drawCalls ?? 0);
+
   return {
     group: root,
     sectionCapGroup,
@@ -1012,6 +1117,8 @@ export function buildExteriorBuildingGroup(
       carvedBalconyCount,
       recessedWindowCount,
       cornerWindowCount,
+      structuralPillarCount,
+      drawCalls: totalDrawCalls,
       lollipopTreeMeshes: 0,
       styleAppliedId: activeStyle?.id,
       siteMetrics: builtSite.metrics,
