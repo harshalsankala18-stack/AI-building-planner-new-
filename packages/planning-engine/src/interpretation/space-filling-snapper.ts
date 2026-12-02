@@ -110,14 +110,17 @@ export function createConnectingDoor(
   // Entrance: 1050 mm (NBC min 1000 mm, fits on shared >= 1200mm)
   // Bedroom: 900 -> 800 mm (NBC min 800 mm)
   // Service/Bath: 750 -> 700 mm (NBC min 700 mm)
+  const maxOpenPassageHoriz = Math.floor((sharedXLen - 200) / 10) * 10;
   const effectiveHorizWidth =
-    sharedXLen >= width + 200 ? width :
-    width >= 1050 && sharedXLen >= 1200 ? 1000 :
-    width >= 1050 && sharedXLen >= 1000 ? 900 :
-    width >= 900 && sharedXLen >= 1000 ? 800 :
-    width < 900 && width >= 750 && sharedXLen >= width + 100 ? width :
-    width < 900 && width >= 750 && sharedXLen >= 900 ? 700 :
-    width;
+    options?.doorType === 'open_passage'
+      ? Math.min(width, Math.max(700, maxOpenPassageHoriz))
+      : sharedXLen >= width + 200 ? width :
+        width >= 1050 && sharedXLen >= 1200 ? 1000 :
+        width >= 1050 && sharedXLen >= 1000 ? 900 :
+        width >= 900 && sharedXLen >= 1000 ? 800 :
+        width < 900 && width >= 750 && sharedXLen >= width + 100 ? width :
+        width < 900 && width >= 750 && sharedXLen >= 900 ? 700 :
+        width;
 
   const isRoomBBath = /bath|toilet|wc|dress/i.test(roomB.id);
   const isRoomABath = /bath|toilet|wc|dress/i.test(roomA.id);
@@ -126,19 +129,23 @@ export function createConnectingDoor(
   const cornerNib = options?.isFlatEntrance ? 100 : 150;
   const reqMargin = options?.isFlatEntrance ? 100 : 200;
   const horizReqMargin =
-    !options?.isFlatEntrance && width < 900 && width >= 750 && sharedXLen >= width + 100 && sharedXLen < width + 200
-      ? 100
-      : reqMargin;
+    options?.doorType === 'open_passage'
+      ? 200
+      : !options?.isFlatEntrance && width < 900 && width >= 750 && sharedXLen >= width + 100 && sharedXLen < width + 200
+        ? 100
+        : reqMargin;
   const horizCornerNib = options?.isFlatEntrance
     ? 100
-    : Math.min(cornerNib, Math.max(50, Math.floor((sharedXLen - effectiveHorizWidth) / 2)));
+    : options?.doorType === 'open_passage'
+      ? Math.min(cornerNib, Math.max(100, Math.floor((sharedXLen - effectiveHorizWidth) / 2)))
+      : Math.min(cornerNib, Math.max(50, Math.floor((sharedXLen - effectiveHorizWidth) / 2)));
 
-  if (touchesHoriz && sharedXLen >= effectiveHorizWidth + horizReqMargin) {
+  if (touchesHoriz && sharedXLen >= effectiveHorizWidth + horizReqMargin && effectiveHorizWidth >= 700) {
     const sharedY = Math.abs(aRect.y + aRect.height - bRect.y) <= 1 ? aRect.y + aRect.height : bRect.y + bRect.height;
     const minDoorX = loX + horizCornerNib;
     const maxDoorX = hiX - horizCornerNib - effectiveHorizWidth;
-    const doorX = options?.doorType === 'open_passage' && effectiveHorizWidth >= 1200
-      ? snap10((loX + hiX - effectiveHorizWidth) / 2)
+    const doorX = options?.doorType === 'open_passage'
+      ? Math.max(Math.ceil(minDoorX), Math.min(Math.floor(maxDoorX), Math.round((loX + hiX - effectiveHorizWidth) / 2)))
       : options?.anchorSide === 'end'
         ? Math.max(minDoorX, Math.min(maxDoorX, Math.floor((hiX - horizCornerNib - effectiveHorizWidth) / 10) * 10))
         : Math.max(minDoorX, Math.min(maxDoorX, Math.ceil((loX + horizCornerNib) / 10) * 10));
@@ -164,29 +171,36 @@ export function createConnectingDoor(
   const touchesVert = Math.abs(aRect.x + aRect.width - bRect.x) <= 1 || Math.abs(bRect.x + bRect.width - aRect.x) <= 1;
   const sharedYLen = hiY - loY;
 
+  const maxOpenPassageVert = Math.floor((sharedYLen - 200) / 10) * 10;
   const effectiveVertWidth =
-    sharedYLen >= width + 200 ? width :
-    width >= 1050 && sharedYLen >= 1200 ? 1000 :
-    width >= 1050 && sharedYLen >= 1000 ? 900 :
-    width >= 900 && sharedYLen >= 1000 ? 800 :
-    width < 900 && width >= 750 && sharedYLen >= width + 100 ? width :
-    width < 900 && width >= 750 && sharedYLen >= 900 ? 700 :
-    width;
+    options?.doorType === 'open_passage'
+      ? Math.min(width, Math.max(700, maxOpenPassageVert))
+      : sharedYLen >= width + 200 ? width :
+        width >= 1050 && sharedYLen >= 1200 ? 1000 :
+        width >= 1050 && sharedYLen >= 1000 ? 900 :
+        width >= 900 && sharedYLen >= 1000 ? 800 :
+        width < 900 && width >= 750 && sharedYLen >= width + 100 ? width :
+        width < 900 && width >= 750 && sharedYLen >= 900 ? 700 :
+        width;
 
   const vertReqMargin =
-    !options?.isFlatEntrance && width < 900 && width >= 750 && sharedYLen >= width + 100 && sharedYLen < width + 200
-      ? 100
-      : reqMargin;
+    options?.doorType === 'open_passage'
+      ? 200
+      : !options?.isFlatEntrance && width < 900 && width >= 750 && sharedYLen >= width + 100 && sharedYLen < width + 200
+        ? 100
+        : reqMargin;
   const vertCornerNib = options?.isFlatEntrance
     ? 100
-    : Math.min(cornerNib, Math.max(50, Math.floor((sharedYLen - effectiveVertWidth) / 2)));
+    : options?.doorType === 'open_passage'
+      ? Math.min(cornerNib, Math.max(100, Math.floor((sharedYLen - effectiveVertWidth) / 2)))
+      : Math.min(cornerNib, Math.max(50, Math.floor((sharedYLen - effectiveVertWidth) / 2)));
 
-  if (touchesVert && sharedYLen >= effectiveVertWidth + vertReqMargin) {
+  if (touchesVert && sharedYLen >= effectiveVertWidth + vertReqMargin && effectiveVertWidth >= 700) {
     const sharedX = Math.abs(aRect.x + aRect.width - bRect.x) <= 1 ? aRect.x + aRect.width : bRect.x + bRect.width;
     const minDoorY = loY + vertCornerNib;
     const maxDoorY = hiY - vertCornerNib - effectiveVertWidth;
-    const doorY = options?.doorType === 'open_passage' && effectiveVertWidth >= 1200
-      ? snap10((loY + hiY - effectiveVertWidth) / 2)
+    const doorY = options?.doorType === 'open_passage'
+      ? Math.max(Math.ceil(minDoorY), Math.min(Math.floor(maxDoorY), Math.round((loY + hiY - effectiveVertWidth) / 2)))
       : options?.anchorSide === 'end'
         ? Math.max(minDoorY, Math.min(maxDoorY, Math.floor((hiY - vertCornerNib - effectiveVertWidth) / 10) * 10))
         : Math.max(minDoorY, Math.min(maxDoorY, Math.ceil((loY + vertCornerNib) / 10) * 10));
@@ -2308,8 +2322,7 @@ export function sliceFlatRooms(params: {
           ?? createConnectingDoor(`${flatId}__door_study`, bedPassage, study, 900)
           ?? createConnectingDoor(`${flatId}__door_study`, privatePassage, study, 900)
           ?? createConnectingDoor(`${flatId}__door_study`, livingRoom, study, 900)
-          ?? createConnectingDoor(`${flatId}__door_study`, diningRoom, study, 900)
-          ?? createConnectingDoor(`${flatId}__door_study`, bed2, study, 900);
+          ?? createConnectingDoor(`${flatId}__door_study`, diningRoom, study, 900);
         if (dStudy) flatOpenings.push(dStudy);
       }
 
@@ -2318,8 +2331,7 @@ export function sliceFlatRooms(params: {
           ?? createConnectingDoor(`${flatId}__door_pooja`, bedPassage, pooja, 800)
           ?? createConnectingDoor(`${flatId}__door_pooja`, privatePassage, pooja, 800)
           ?? createConnectingDoor(`${flatId}__door_pooja`, livingRoom, pooja, 800)
-          ?? createConnectingDoor(`${flatId}__door_pooja`, diningRoom, pooja, 800)
-          ?? createConnectingDoor(`${flatId}__door_pooja`, bed2, pooja, 800);
+          ?? createConnectingDoor(`${flatId}__door_pooja`, diningRoom, pooja, 800);
         if (dPooja) flatOpenings.push(dPooja);
       }
     } else {
@@ -2421,12 +2433,18 @@ export function sliceFlatRooms(params: {
         }
       }
 
+      const canExtendPassAlongBed2 = bedZoneW - passW >= 2900;
       const passage: ApartmentPlanRoom = {
         id: `${flatId}__internal_passage`,
         name: `${flatLabel} Internal Passage`,
         type: 'corridor',
         planningZone: 'SERVICE',
-        rect: { x: passX, y: bY, width: passW, height: bathBlockH },
+        rect: {
+          x: passX,
+          y: bY,
+          width: passW,
+          height: canExtendPassAlongBed2 ? bathBlockH + bed2H : bathBlockH,
+        },
       };
       rooms.push(passage);
       bY += bathBlockH;
@@ -2436,7 +2454,9 @@ export function sliceFlatRooms(params: {
         name: `${flatLabel} Bedroom 02`,
         type: 'bedroom',
         planningZone: 'PRIVATE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: bed2H },
+        rect: canExtendPassAlongBed2
+          ? { x: corridorIsEast ? bedZoneX : bedZoneX + passW, y: bY, width: bedZoneW - passW, height: bed2H }
+          : { x: bedZoneX, y: bY, width: bedZoneW, height: bed2H },
       };
       rooms.push(bed2);
       bY += bed2H;
@@ -3177,22 +3197,32 @@ export function sliceFlatRooms(params: {
           rect: { x: corridorIsEast ? bathX : bathX + stackedBathW4, y: bY, width: ductW4, height: bathBlockH },
         });
       }
+      const canExtendPass4 = bedZoneW - passW >= 2900;
       const passage: ApartmentPlanRoom = {
         id: `${flatId}__internal_passage`,
         name: `${flatLabel} Internal Passage`,
         type: 'corridor',
         planningZone: 'SERVICE',
-        rect: { x: passX, y: bY, width: passW, height: bathBlockH },
+        rect: {
+          x: passX,
+          y: bY,
+          width: passW,
+          height: canExtendPass4 ? bathBlockH + bed2H + bed3H : bathBlockH,
+        },
       };
       rooms.push(masterBath, commonBath, bath2, passage);
       bY += bathBlockH;
 
+      const bed4SubX = corridorIsEast ? bedZoneX : bedZoneX + passW;
+      const bed4SubW = bedZoneW - passW;
       const bed2: ApartmentPlanRoom = {
         id: `${flatId}__bed_2`,
         name: `${flatLabel} Bedroom 02`,
         type: 'bedroom',
         planningZone: 'PRIVATE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: bed2H },
+        rect: canExtendPass4
+          ? { x: bed4SubX, y: bY, width: bed4SubW, height: bed2H }
+          : { x: bedZoneX, y: bY, width: bedZoneW, height: bed2H },
       };
       rooms.push(bed2);
       bY += bed2H;
@@ -3202,7 +3232,9 @@ export function sliceFlatRooms(params: {
         name: `${flatLabel} Bedroom 03`,
         type: 'bedroom',
         planningZone: 'PRIVATE',
-        rect: { x: bedZoneX, y: bY, width: bedZoneW, height: bed3H },
+        rect: canExtendPass4
+          ? { x: bed4SubX, y: bY, width: bed4SubW, height: bed3H }
+          : { x: bedZoneX, y: bY, width: bedZoneW, height: bed3H },
       };
       rooms.push(bed3);
       bY += bed3H;
@@ -3237,14 +3269,14 @@ export function sliceFlatRooms(params: {
         createConnectingDoor(`${flatId}__door_bed_2`, livingRoom, bed2, 900);
       if (dBed2) flatOpenings.push(dBed2);
 
-      const dBed3 = createConnectingDoor(`${flatId}__door_bed_3`, livingRoom, bed3, 900) ??
-        createConnectingDoor(`${flatId}__door_bed_3`, diningRoom, bed3, 900) ??
-        createConnectingDoor(`${flatId}__door_bed_3`, bed2, bed3, 900);
+      const dBed3 = createConnectingDoor(`${flatId}__door_bed_3`, passage, bed3, 900) ??
+        createConnectingDoor(`${flatId}__door_bed_3`, livingRoom, bed3, 900) ??
+        createConnectingDoor(`${flatId}__door_bed_3`, diningRoom, bed3, 900);
       if (dBed3) flatOpenings.push(dBed3);
 
-      const dBed4 = createConnectingDoor(`${flatId}__door_bed_4`, livingRoom, bed4, 900) ??
-        createConnectingDoor(`${flatId}__door_bed_4`, diningRoom, bed4, 900) ??
-        createConnectingDoor(`${flatId}__door_bed_4`, bed3, bed4, 900);
+      const dBed4 = createConnectingDoor(`${flatId}__door_bed_4`, passage, bed4, 900) ??
+        createConnectingDoor(`${flatId}__door_bed_4`, livingRoom, bed4, 900) ??
+        createConnectingDoor(`${flatId}__door_bed_4`, diningRoom, bed4, 900);
       if (dBed4) flatOpenings.push(dBed4);
     }
   }

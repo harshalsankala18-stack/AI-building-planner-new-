@@ -276,6 +276,8 @@ export {
 export {
   synthesizeFloorOpenings,
   synthesizeBuildingOpenings,
+  auditPrivateRoomIndependence,
+  type PrivateRoomIndependenceAudit,
 } from './apartment/opening-synthesizer';
 export {
   solveFloorStructuralColumns,

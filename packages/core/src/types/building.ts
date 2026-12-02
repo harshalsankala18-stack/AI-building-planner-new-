@@ -326,13 +326,28 @@ export type ExteriorPaletteId =
   | 'concrete_teak'
   | 'ivory_charcoal'
   | 'terracotta_slate'
-  | 'nordic_white';
+  | 'nordic_white'
+  | 'mediterranean_limestone';
 
-export type ExteriorRenderMode = 'realistic_pbr' | 'sketchup_clean';
+export type ExteriorWallTextureStyle =
+  | 'limestone_ashlar'
+  | 'smooth_stucco'
+  | 'arch_concrete'
+  | 'warm_sandstone'
+  | 'exposed_brick';
+
+export type ExteriorRenderMode =
+  | 'realistic_pbr'
+  | 'sketchup_clean'
+  | 'photoreal_pbr'
+  | 'sketchup_shaded_edges'
+  | 'sketchup_hidden_line'
+  | 'sketchup_xray';
 export type ExteriorLightingPreset = 'morning' | 'midday' | 'golden' | 'dusk';
 
 export interface ExteriorFacadeConfig {
   readonly paletteId: ExteriorPaletteId;
+  readonly wallTextureStyle?: ExteriorWallTextureStyle;
   readonly primaryWallColor: string;
   readonly accentBandColor: string;
   readonly slabTrimColor: string;

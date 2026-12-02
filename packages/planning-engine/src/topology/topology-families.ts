@@ -239,6 +239,13 @@ export function planFootprint(
     ? unitTypes.map(t => FLAT_AREA_BOUNDS_SQM[t] ?? FLAT_AREA_BOUNDS_SQM['2BHK']!)
     : [FLAT_AREA_BOUNDS_SQM['2BHK']!];
   const maxFlatSqm = Math.max(...bounds.map(b => b.max));
+  const coreAcross = requiredCoreBandWidth({ compact, corridorSides: 'BOTH' });
+
+  // Fill standard/medium plots cleanly (88–98%) instead of chopping off usable buildable span;
+  // only treat genuine mega-estates (> 46m x 42m permissible envelope) as having open surplus.
+  if (envelope.w <= 46000 && envelope.h <= 42000) {
+    return { built: envelope, surplus: [], surplusAreaMm2: 0 };
+  }
 
   // A flat's footprint at that area, kept within the usable span/run window.
   // Prefer a span around 70% of the maximum, which gives a sensible depth.
@@ -249,12 +256,6 @@ export function planFootprint(
     FLAT_BOUNDS.maxRunMm,
   );
 
-  // The footprint has to be generous enough that the families still have room
-  // to arrange themselves differently. Sizing it to the tightest arrangement
-  // would leave only one viable organization, which is the defect this engine
-  // exists to fix. So allow for a single ROW of flats as well as two, and for a
-  // courtyard, taking the larger requirement on each axis.
-  const coreAcross = requiredCoreBandWidth({ compact, corridorSides: 'BOTH' });
   const courtAcross = 2 * requiredCoreBandWidth({ compact, corridorSides: 'NONE' })
     + 2 * corridorWidth(compact) + CORE_BOUNDS.otsMinSpan;
 

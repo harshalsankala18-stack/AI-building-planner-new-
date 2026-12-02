@@ -100,6 +100,7 @@ export type {
   ReraFlatAreaEntry,
   ReraAreaStatement,
   ExteriorPaletteId,
+  ExteriorWallTextureStyle,
   ExteriorRenderMode,
   ExteriorLightingPreset,
   ExteriorFacadeConfig,

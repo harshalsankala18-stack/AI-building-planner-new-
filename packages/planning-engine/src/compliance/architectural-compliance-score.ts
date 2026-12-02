@@ -291,39 +291,46 @@ export function evaluateArchitecturalComplianceScore(
       }
     }
 
-    // Ensure no bedroom or internal passage connects only through Kitchen
+    // NO_BEDROOM_THROUGH_BEDROOM: strictly forbid bedroom<->bedroom doors and isolated bedrooms
     for (const priv of unitRooms.filter(r => r.type === RoomType.Bedroom || r.type === RoomType.Corridor)) {
       const connectedRooms = typicalFloor.doors
         .filter(d => d.connectsRooms.includes(priv.id))
         .map(d => d.connectsRooms.find(id => id !== priv.id))
         .map(id => (id ? unitRoomMap.get(id) : undefined))
         .filter((r): r is Room => Boolean(r));
+      const connectsToBedroom = priv.type === RoomType.Bedroom && connectedRooms.some(r => r.type === RoomType.Bedroom);
       const connectsToPublicOrPassage = connectedRooms.some(
         r =>
           r.type === RoomType.Living ||
           r.type === RoomType.Dining ||
-          r.type === RoomType.Corridor ||
-          r.type === RoomType.Bedroom,
+          r.type === RoomType.Corridor,
       );
-      if (!connectsToPublicOrPassage) {
+      if (connectsToBedroom || !connectsToPublicOrPassage) {
         violations.push({
           category: 'CIRCULATION_HIERARCHY',
           penalty: 20,
           hardReject: true,
           roomId: priv.id,
           unitId: unit.id,
-          message: `${priv.name} has no valid internal circulation connection from Living/Dining or Internal Passage.`,
+          message: connectsToBedroom
+            ? `${priv.name} connects directly to another bedroom (NO_BEDROOM_THROUGH_BEDROOM violation).`
+            : `${priv.name} has no valid independent connection from Living/Dining or Internal Passage.`,
         });
         hardRejected = true;
       }
     }
   }
 
-  // Ban bedroom furniture inside corridors/passages
+  // Ban floor-standing furniture inside corridors/passages (ceiling lights/fans do not block walkway)
   for (const passage of typicalFloor.rooms.filter(
     r => r.type === RoomType.Corridor || /PASSAGE|CORRIDOR/i.test(r.name),
   )) {
-    const badFurn = (typicalFloor.furniture ?? []).filter(f => f.roomId === passage.id);
+    const badFurn = (typicalFloor.furniture ?? []).filter(
+      f =>
+        f.roomId === passage.id &&
+        f.mountType !== 'ceiling' &&
+        !/ceiling_/i.test(String(f.kind ?? f.type ?? '')),
+    );
     if (badFurn.length > 0) {
       violations.push({
         category: 'CIRCULATION_HIERARCHY',

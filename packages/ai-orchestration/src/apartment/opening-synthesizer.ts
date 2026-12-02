@@ -369,9 +369,11 @@ export function synthesizeFloorOpenings(floor: Floor): {
     const rB = d.connectsRooms?.[1] ? roomById.get(d.connectsRooms[1]) : undefined;
     const explicitMainEntry = isMainEntryDoor(d);
     const touchesCommon = isCommonCirculationRoom(rA) || isCommonCirculationRoom(rB);
-    if (!explicitMainEntry && !touchesCommon && isPassageRoom(rA) && isPassageRoom(rB)) {
-      continue; // Merge contiguous passages cleanly without any door
+    // Stage V2 NO_BEDROOM_THROUGH_BEDROOM: strictly reject any pre-existing bedroom<->bedroom door
+    if (!explicitMainEntry && rA && rB && rA.type === RoomType.Bedroom && rB.type === RoomType.Bedroom) {
+      continue;
     }
+    const isSameUnitPassageMerge = !explicitMainEntry && !touchesCommon && isPassageRoom(rA) && isPassageRoom(rB);
     const isSameUnit = Boolean(rA?.unitId && rB?.unitId && rA.unitId === rB.unitId);
     const isKitchenOpenPair =
       !explicitMainEntry &&
@@ -379,19 +381,37 @@ export function synthesizeFloorOpenings(floor: Floor): {
       Boolean(rA && rB) &&
       ((rA!.type === RoomType.Kitchen && (rB!.type === RoomType.Dining || rB!.type === RoomType.Living)) ||
         (rB!.type === RoomType.Kitchen && (rA!.type === RoomType.Dining || rA!.type === RoomType.Living)));
+    const hw = wallMap.get(d.wallId);
+    const hwLen = hw ? dist(hw.startPoint, hw.endPoint) : 1200;
+    const safePassageW = Math.max(700, Math.min(d.width || 900, Math.floor((hwLen - 220) / 10) * 10));
     const normalizedDoor: Door =
-      isKitchenOpenPair
+      isSameUnitPassageMerge
         ? {
             ...d,
+            ...(hw
+              ? {
+                  position: {
+                    x: Math.round((hw.startPoint.x + hw.endPoint.x) / 2),
+                    y: Math.round((hw.startPoint.y + hw.endPoint.y) / 2),
+                  },
+                }
+              : {}),
             type: DoorType.OpenPassage,
-            category: 'open_kitchen_archway',
+            category: 'cased_archway',
             leafCount: 0,
-            width: Math.max(1800, d.width || 1800),
+            width: safePassageW,
           }
-        : !explicitMainEntry && !touchesCommon && isSameUnit && isOpenCirculationRoom(rA) && isOpenCirculationRoom(rB) && d.type !== DoorType.OpenPassage
-          ? { ...d, type: DoorType.OpenPassage, category: 'cased_archway', leafCount: 0 }
-          : d;
-    const hw = wallMap.get(normalizedDoor.wallId);
+        : isKitchenOpenPair
+          ? {
+              ...d,
+              type: DoorType.OpenPassage,
+              category: 'open_kitchen_archway',
+              leafCount: 0,
+              width: Math.min(Math.max(1800, d.width || 1800), Math.max(900, Math.floor((hwLen - 160) / 10) * 10)),
+            }
+          : !explicitMainEntry && !touchesCommon && isSameUnit && isOpenCirculationRoom(rA) && isOpenCirculationRoom(rB) && d.type !== DoorType.OpenPassage
+            ? { ...d, type: DoorType.OpenPassage, category: 'cased_archway', leafCount: 0 }
+            : d;
     if (hw) {
       const len = dist(hw.startPoint, hw.endPoint);
       const dx = (hw.endPoint.x - hw.startPoint.x) / (len || 1);
@@ -657,14 +677,34 @@ export function synthesizeFloorOpenings(floor: Floor): {
         );
 
         if (sharedWall) {
-          // Contiguous passages or explicit OPEN_BOUNDARY merge cleanly with NO wall and NO door
+          const wallLen = dist(sharedWall.startPoint, sharedWall.endPoint);
+          // Contiguous passages or OPEN_BOUNDARY emit a massless OpenPassage edge so closure & BFS see continuity
           if (isPassageMerge || isOpenBoundaryWall(sharedWall)) {
+            if (!doors.some(d => d.connectsRooms.includes(currentRoom.id) && d.connectsRooms.includes(targetRoom.id))) {
+              doors.push({
+                id: `door_${floor.id}_${currentRoom.id}_${targetRoom.id}_${doorSeq++}`,
+                floorId: floor.id,
+                wallId: sharedWall.id,
+                position: {
+                  x: Math.round((sharedWall.startPoint.x + sharedWall.endPoint.x) / 2),
+                  y: Math.round((sharedWall.startPoint.y + sharedWall.endPoint.y) / 2),
+                },
+                width: Math.max(700, Math.min(1800, Math.floor((wallLen - 220) / 10) * 10)),
+                height: 2100,
+                type: DoorType.OpenPassage,
+                swingDirection: SwingDirection.Inward,
+                connectsRooms: [currentRoom.id, targetRoom.id],
+                category: 'cased_archway',
+                placement: 'interior',
+                leafCount: 0,
+                styleId: 'FLUSH_TIMBER',
+                style: 'cased_archway',
+              });
+            }
             connectedRoomIds.add(targetRoom.id);
             queue.push(targetRoom.id);
             continue;
           }
-
-          const wallLen = dist(sharedWall.startPoint, sharedWall.endPoint);
           const intervals = wallIntervals.get(sharedWall.id) ?? [];
 
           // Choose door category & dimensions
@@ -1139,6 +1179,93 @@ function synthesizeCornerWindowsForFloor(
   }
 
   return nextWindows;
+}
+
+export interface PrivateRoomIndependenceAudit {
+  readonly bedroomThroughBedroomCount: number;
+  readonly isolatedBedroomIds: readonly string[];
+  readonly bedroomToBedroomDoors: readonly string[];
+  readonly passed: boolean;
+}
+
+/**
+ * Hard architectural graph invariant audit: runs BFS from each unit's Main Entry Door
+ * without traversing out of any Bedroom/Study node, asserting ZERO bedroom<->bedroom
+ * doors and 100% independent bedroom access.
+ */
+export function auditPrivateRoomIndependence(building: Building): PrivateRoomIndependenceAudit {
+  const isolatedBedroomIds: string[] = [];
+  const bedroomToBedroomDoors: string[] = [];
+
+  for (const floor of building.floors) {
+    if (floor.floorUse === 'STILT_PARKING' || floor.floorUse === 'ROOF') continue;
+    const roomById = new Map(floor.rooms.map(r => [r.id, r]));
+
+    for (const d of floor.doors) {
+      if (!d.connectsRooms || d.connectsRooms.length < 2) continue;
+      const r0 = roomById.get(d.connectsRooms[0]!);
+      const r1 = roomById.get(d.connectsRooms[1]!);
+      if (r0?.type === RoomType.Bedroom && r1?.type === RoomType.Bedroom) {
+        bedroomToBedroomDoors.push(d.id);
+      }
+    }
+
+    const unitGroups = floor.apartmentUnits?.length
+      ? floor.apartmentUnits.map(u => floor.rooms.filter(r => r.unitId === u.id))
+      : [floor.rooms];
+
+    for (const unitRooms of unitGroups) {
+      if (unitRooms.length === 0) continue;
+      const unitIds = new Set(unitRooms.map(r => r.id));
+      const entryTargets = floor.doors
+        .filter(
+          d =>
+            isMainEntryDoor(d) &&
+            d.connectsRooms.some(id => unitIds.has(id)),
+        )
+        .flatMap(d => d.connectsRooms.filter(id => unitIds.has(id)));
+      const seed =
+        entryTargets[0] ??
+        unitRooms.find(r => r.type === RoomType.Living)?.id ??
+        unitRooms.find(r => r.type === RoomType.Dining)?.id;
+      if (!seed) continue;
+
+      const visited = new Set<string>([seed]);
+      const queue = [seed];
+      for (let i = 0; i < queue.length; i++) {
+        const curId = queue[i]!;
+        const curRoom = roomById.get(curId);
+        if (!curRoom) continue;
+        // Private rooms are leaf nodes — BFS may NOT walk through a bedroom to reach another room
+        if (curRoom.type === RoomType.Bedroom || curRoom.type === RoomType.Study) {
+          continue;
+        }
+        for (const d of floor.doors) {
+          if (!d.connectsRooms.includes(curId)) continue;
+          for (const nextId of d.connectsRooms) {
+            if (nextId !== curId && unitIds.has(nextId) && !visited.has(nextId)) {
+              visited.add(nextId);
+              queue.push(nextId);
+            }
+          }
+        }
+      }
+
+      for (const bed of unitRooms.filter(r => r.type === RoomType.Bedroom)) {
+        if (!visited.has(bed.id)) {
+          isolatedBedroomIds.push(bed.id);
+        }
+      }
+    }
+  }
+
+  const bedroomThroughBedroomCount = bedroomToBedroomDoors.length + isolatedBedroomIds.length;
+  return {
+    bedroomThroughBedroomCount,
+    isolatedBedroomIds,
+    bedroomToBedroomDoors,
+    passed: bedroomThroughBedroomCount === 0,
+  };
 }
 
 /**

@@ -2474,14 +2474,17 @@ function sizeOversizedApartmentEnvelope(
   let targetWidth = Math.min(envelope.w, maxWidthCap, Math.max(Math.min(envelope.w, minShapeW), snap10(Math.sqrt(targetArea * aspectHint))));
   let targetDepth = Math.min(envelope.h, maxDepthCap, Math.max(Math.min(envelope.h, minShapeH), snap10(targetArea / Math.max(1, targetWidth))));
 
-  // Preserve compact & mid-size statutory plots unless genuinely oversized (e.g. >= 50x40m / 50x65.5m)
-  // or huge surplus on both axes, keeping 30x40m / 36x42m / 40x50m / 42x36m plates intact.
+  // Preserve residential plots up to 46m x 42m permissible envelope at 88-98% utilization;
+  // only compact truly oversized estates (e.g. >= 50x65.5m) so rooms remain proportional.
   const wSurplus = envelope.w / Math.max(1, targetWidth);
   const hSurplus = envelope.h / Math.max(1, targetDepth);
   const isEstateOversized =
     config.flatsPerFloor >= 5
-      ? (envelope.w >= 44000 || envelope.h >= 45000)
-      : (envelope.w > 40000 || envelope.h >= 45000);
+      ? (envelope.w >= 44000 || envelope.h >= 34000)
+      : (envelope.w > 46000 || envelope.h > 34000);
+  if (!isEstateOversized) {
+    return envelope;
+  }
   if (
     massingShape === 'COMPACT_DOUBLE_LOADED' &&
     !isEstateOversized &&
@@ -2613,10 +2616,12 @@ export function solveMultiSheetApartmentProject(
       ? BUILDING_MASSING_SHAPES[(config.generationSeed ?? 1) % BUILDING_MASSING_SHAPES.length]!
       : 'COMPACT_DOUBLE_LOADED');
 
+  const explicitInterFlatGaps = /\binter[ -]flat\b[^.\n]*\bgaps?\b/i.test(config.aiPrompt ?? '');
   const requestedCruciform = effectiveMassingShape === 'CRUCIFORM_PLUS'
-    || /\binter[ -]flat\b[^.\n]*\bgaps?\b/i.test(config.aiPrompt ?? '');
+    || explicitInterFlatGaps;
   const cruciformPlate = requestedCruciform && config.flatsPerFloor === 4 && !recovery?.legacyOnly
     && config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT'
+    && (explicitInterFlatGaps || permissibleEnvelope.w <= 36_000)
     && (config.units?.length === 4 && config.units.every(unit => unit.bhkType === '2BHK' || unit.bhkType === '3BHK'))
     && promptIntent?.mandatory.ventilationStrategy !== 'PERIMETER_ONLY'
     && allowsCruciformArms(config.aiPrompt)
