@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor-store';
 import { ProjectSetupWizard, type ProjectSetupWizardData } from './ProjectSetupWizard';
+import { ReraAreaStatementCard } from './ReraAreaStatementCard';
 import { ArchitecturalCADWorkspace } from './ArchitecturalCADWorkspace';
 import { ArchLangPresentationSheet } from '../cad/ArchLangPresentationSheet';
 import { PascalStudioFrame } from '../model-3d/PascalStudioFrame';
@@ -12,6 +13,7 @@ import { projectStorage, createCanonical30x50_2BHK } from '../../services/storag
 import { authService, type AuthUser } from '../../services/auth-service';
 import { StructuralAnalysisWorkspace } from '../structural/StructuralAnalysisWorkspace';
 import { BimMepWorkspace } from '../bim/BimMepWorkspace';
+import { Building3DWorkspace } from '../building-3d/Building3DWorkspace';
 import { CadStudioFrame } from '../cad/CadStudioFrame';
 import { StudioTopBar, type StudioTabId } from './StudioTopBar';
 import { StudioContextBar } from './StudioContextBar';
@@ -44,6 +46,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isReraModalOpen, setIsReraModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -106,7 +109,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   // Support deep-link `/studio?project=<id>` and `/projects/<id>` project switching cleanly
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const queryPid = new URLSearchParams(window.location.search).get('project');
+    const searchParams = new URLSearchParams(window.location.search);
+    const queryPid = searchParams.get('project') || searchParams.get('projectId');
     const pathMatch = window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new'
       ? decodeURIComponent(window.location.pathname.slice('/projects/'.length))
       : null;
@@ -457,6 +461,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           canRegenerate={Boolean(lastBrief.current)}
           showInspector={showInspector}
           onToggleInspector={() => setShowInspector((prev) => !prev)}
+          onOpenReraStatement={() => setIsReraModalOpen(true)}
 
           // 2D Sheet
           autoFurnish={autoFurnish}
@@ -711,6 +716,16 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           />
         )}
 
+        {workspaceMode === 'studio' && activeTab === '3d-building' && (
+          <Building3DWorkspace
+            building={editor.building}
+            onBuildingUpdate={(updated) => {
+              buildingFrom3dRef.current = null;
+              editor.setBuilding(updated);
+            }}
+          />
+        )}
+
         {workspaceMode === 'studio' && activeTab === 'bim-mep' && (
           <BimMepWorkspace building={editor.building} />
         )}
@@ -732,6 +747,16 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       </main>
 
       {/* ── INTERACTIVE MODALS & DRAWERS ── */}
+      {isReraModalOpen && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl">
+            <ReraAreaStatementCard
+              building={editor.building}
+              onClose={() => setIsReraModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
       {/* Command Palette Modal (⌘K) */}
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}

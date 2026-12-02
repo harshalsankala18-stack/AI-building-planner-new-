@@ -7,7 +7,7 @@
  */
 
 import type { Building } from '@ai-floor-planner/core';
-import { withMepEngineering } from '@ai-floor-planner/planning-engine';
+import { withMepEngineering, computeReraAreaStatement } from '@ai-floor-planner/planning-engine';
 import { synthesizeBuildingOpenings } from './opening-synthesizer.js';
 import { solveBuildingStructuralGrid } from './structural-grid-solver.js';
 import { synthesizeBasicInteriors } from './interior-furnishing-engine.js';
@@ -27,5 +27,15 @@ export function synthesizeCanonicalBuilding(building: Building): Building {
   const withInteriors = synthesizeBasicInteriors(withStructure);
 
   // 4. Synthesize coordinated Electrical, Plumbing, Reflected Ceiling & Fire Safety MEP plan
-  return withMepEngineering(withInteriors);
+  const withMep = withMepEngineering(withInteriors);
+
+  // 5. Compute authoritative RERA Carpet / Built-Up / Super Built-Up statement
+  const reraAreaStatement = computeReraAreaStatement(withMep);
+  return {
+    ...withMep,
+    metadata: {
+      ...withMep.metadata,
+      reraAreaStatement,
+    },
+  };
 }

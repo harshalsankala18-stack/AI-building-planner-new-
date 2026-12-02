@@ -10,6 +10,7 @@
 
 import {
   type Building,
+  type CornerWindowConfig,
   type Floor,
   type Room,
   type Wall,
@@ -983,12 +984,177 @@ export function synthesizeFloorOpenings(floor: Floor): {
 }
 
 /**
+ * Stage V1: Converts exterior 90° corners of prioritized rooms (Bedrooms first, then Living)
+ * into coordinated CornerWindow legs touching right at `cornerPoint` with zero corner masonry stub.
+ */
+function synthesizeCornerWindowsForFloor(
+  floor: Floor,
+  walls: readonly Wall[],
+  windows: readonly Window[],
+  cornerCfg: CornerWindowConfig,
+): readonly Window[] {
+  if (!cornerCfg || cornerCfg.style === 'none') return windows;
+  if (floor.floorUse === 'STILT_PARKING' || floor.floorUse === 'ROOF') return windows;
+
+  const isBedroom = (r: Room) =>
+    r.type === RoomType.Bedroom ||
+    /bed|master/i.test(r.name) ||
+    r.tags?.some(t => /bed|master/i.test(t));
+  const isLiving = (r: Room) => r.type === RoomType.Living || /living|hall|drawing/i.test(r.name);
+
+  const candidateRooms = [
+    ...floor.rooms.filter(r => isBedroom(r)),
+    ...(cornerCfg.roomPriority === 'all_corners' ? floor.rooms.filter(r => isLiving(r) && !isBedroom(r)) : []),
+  ];
+  if (candidateRooms.length === 0) return windows;
+
+  const exteriorWalls = walls.filter(
+    w =>
+      w.wallUse === 'EXTERNAL' ||
+      w.type === WallType.External ||
+      ((w.roomIds?.length ?? 0) <= 1 && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET' && w.wallUse !== 'SHAFT'),
+  );
+  if (exteriorWalls.length < 2) return windows;
+
+  const nextWindows = [...windows];
+  const usedCornerKeys = new Set<string>();
+  const usedRooms = new Set<string>();
+  let cornerSeq = 1;
+
+  for (const room of candidateRooms) {
+    if (usedRooms.has(room.id)) continue;
+    const roomExtWalls = exteriorWalls.filter(w => isWallAdjacentToRoom(w, room));
+    if (roomExtWalls.length < 2) continue;
+
+    let bestPair: {
+      wA: Wall;
+      wB: Wall;
+      cornerPt: Point;
+      farA: Point;
+      farB: Point;
+      lenA: number;
+      lenB: number;
+    } | null = null;
+
+    for (let i = 0; i < roomExtWalls.length; i++) {
+      for (let j = i + 1; j < roomExtWalls.length; j++) {
+        const wA = roomExtWalls[i]!;
+        const wB = roomExtWalls[j]!;
+        const pairs: Array<[Point, Point, Point, Point]> = [
+          [wA.startPoint, wA.endPoint, wB.startPoint, wB.endPoint],
+          [wA.startPoint, wA.endPoint, wB.endPoint, wB.startPoint],
+          [wA.endPoint, wA.startPoint, wB.startPoint, wB.endPoint],
+          [wA.endPoint, wA.startPoint, wB.endPoint, wB.startPoint],
+        ];
+        for (const [aNear, aFar, bNear, bFar] of pairs) {
+          if (dist(aNear, bNear) > 85) continue;
+          const lenA = dist(aNear, aFar);
+          const lenB = dist(bNear, bFar);
+          if (lenA < 1350 || lenB < 1350) continue;
+          const ua = { x: (aFar.x - aNear.x) / lenA, y: (aFar.y - aNear.y) / lenA };
+          const ub = { x: (bFar.x - bNear.x) / lenB, y: (bFar.y - bNear.y) / lenB };
+          // Must meet close to 90 degrees
+          if (Math.abs(ua.x * ub.x + ua.y * ub.y) > 0.2) continue;
+          const cKey = `${Math.round(aNear.x / 100)}_${Math.round(aNear.y / 100)}`;
+          if (usedCornerKeys.has(cKey)) continue;
+          if (!bestPair || Math.min(lenA, lenB) > Math.min(bestPair.lenA, bestPair.lenB)) {
+            bestPair = {
+              wA,
+              wB,
+              cornerPt: { x: Math.round((aNear.x + bNear.x) / 2), y: Math.round((aNear.y + bNear.y) / 2) },
+              farA: aFar,
+              farB: bFar,
+              lenA,
+              lenB,
+            };
+          }
+        }
+      }
+    }
+
+    if (!bestPair) continue;
+
+    const { wA, wB, cornerPt, farA, farB, lenA, lenB } = bestPair;
+    const legAMm = Math.min(cornerCfg.legAMm ?? 1500, Math.max(1200, Math.floor((lenA - 200) / 50) * 50));
+    const legBMm = Math.min(cornerCfg.legBMm ?? 1500, Math.max(1200, Math.floor((lenB - 200) / 50) * 50));
+    const uA = { x: (farA.x - cornerPt.x) / lenA, y: (farA.y - cornerPt.y) / lenA };
+    const uB = { x: (farB.x - cornerPt.x) / lenB, y: (farB.y - cornerPt.y) / lenB };
+    const legAEnd = { x: snap(cornerPt.x + uA.x * legAMm), y: snap(cornerPt.y + uA.y * legAMm) };
+    const legBEnd = { x: snap(cornerPt.x + uB.x * legBMm), y: snap(cornerPt.y + uB.y * legBMm) };
+    const groupId = `corner_${floor.id}_${room.id}_${cornerSeq++}`;
+
+    // Remove plain single windows on either leg belonging to this room so corner glazing stays clean
+    for (let idx = nextWindows.length - 1; idx >= 0; idx--) {
+      const existing = nextWindows[idx]!;
+      if (existing.kind === 'corner_window') continue;
+      if (existing.roomId === room.id && (existing.wallId === wA.id || existing.wallId === wB.id)) {
+        nextWindows.splice(idx, 1);
+      }
+    }
+
+    const baseWinProps = {
+      floorId: floor.id,
+      height: cornerCfg.lintelHeightMm ? Math.max(1200, cornerCfg.lintelHeightMm - (cornerCfg.sillHeightMm ?? 450)) : 2000,
+      heightMm: cornerCfg.lintelHeightMm ? Math.max(1200, cornerCfg.lintelHeightMm - (cornerCfg.sillHeightMm ?? 450)) : 2000,
+      sillHeight: cornerCfg.sillHeightMm ?? 450,
+      sillHeightMm: cornerCfg.sillHeightMm ?? 450,
+      type: cornerCfg.style === 'curved_corner' ? WindowType.Fixed : WindowType.Sliding,
+      roomId: room.id,
+      category: cornerCfg.style === 'curved_corner' ? 'curved_panoramic_glazing' : 'sliding_wide',
+      placement: 'exterior' as const,
+      kind: 'corner_window' as const,
+      cornerStyle: cornerCfg.style,
+      cornerPoint: cornerPt,
+      legAEnd,
+      legBEnd,
+      legAMm,
+      legBMm,
+      mullionCount: 2,
+      curveGroupId: groupId,
+      ...(cornerCfg.style === 'curved_corner' ? { curveRadiusMm: cornerCfg.curveRadiusMm ?? 950 } : {}),
+    };
+
+    nextWindows.push(
+      {
+        ...baseWinProps,
+        id: `cwin_${groupId}_A`,
+        wallId: wA.id,
+        position: { x: snap(cornerPt.x + uA.x * (legAMm / 2)), y: snap(cornerPt.y + uA.y * (legAMm / 2)) },
+        width: legAMm,
+        widthMm: legAMm,
+      },
+      {
+        ...baseWinProps,
+        id: `cwin_${groupId}_B`,
+        wallId: wB.id,
+        position: { x: snap(cornerPt.x + uB.x * (legBMm / 2)), y: snap(cornerPt.y + uB.y * (legBMm / 2)) },
+        width: legBMm,
+        widthMm: legBMm,
+      },
+    );
+
+    usedCornerKeys.add(`${Math.round(cornerPt.x / 100)}_${Math.round(cornerPt.y / 100)}`);
+    usedRooms.add(room.id);
+    if (cornerSeq > 4) break;
+  }
+
+  return nextWindows;
+}
+
+/**
  * Synthesizes openings across all floors in a canonical building.
  */
 export function synthesizeBuildingOpenings(building: Building): Building {
+  const cornerCfg = building.metadata?.cornerWindowConfig;
   const updatedFloors = building.floors.map(floor => {
     const res = synthesizeFloorOpenings(floor);
-    return res.floor;
+    const finalWindows =
+      cornerCfg && cornerCfg.style !== 'none'
+        ? synthesizeCornerWindowsForFloor(res.floor, res.floor.walls, res.floor.windows, cornerCfg)
+        : res.floor.windows;
+    return finalWindows === res.floor.windows
+      ? res.floor
+      : { ...res.floor, windows: finalWindows };
   });
 
   return {

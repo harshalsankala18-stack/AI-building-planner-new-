@@ -1,6 +1,13 @@
 import React from 'react';
-import { Ruler, Compass, Layers, ShieldCheck } from 'lucide-react';
+import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle } from 'lucide-react';
 import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
+import {
+  clampLoadingPct,
+  convertReraMetricsFromBuiltUp,
+  convertReraMetricsFromCarpet,
+  convertReraMetricsFromSuperBuiltUp,
+  deriveCustomAreaProgram,
+} from '@ai-floor-planner/planning-engine';
 import { useStudioStore } from '../../../stores/useStudioStore';
 import {
   ArgonCard,
@@ -247,6 +254,190 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
             </span>
           </div>
         </div>
+      </ArgonCard>
+
+      {/* Stage V1: Custom RERA Carpet / Built-Up / Super Built-Up Sizing Mode */}
+      <ArgonCard className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text">
+              RERA Area &amp; Building Sizing Mode
+            </h3>
+            <p className="text-[11px] text-argon-muted">
+              Fill permissible plot envelope automatically, or specify target RERA Carpet / Built-Up / Super Built-Up.
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border border-argon-border bg-argon-surface p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="area-mode-auto"
+              onClick={() => updateWizard({ areaMode: 'auto_built_up' })}
+              className={`px-3 py-1 rounded-md font-semibold transition ${
+                wizard.areaMode !== 'custom_rera'
+                  ? 'bg-argon-btn text-white shadow-xs'
+                  : 'text-argon-muted hover:text-argon-text'
+              }`}
+            >
+              Auto Built-Up
+            </button>
+            <button
+              type="button"
+              data-testid="area-mode-custom"
+              onClick={() => updateWizard({ areaMode: 'custom_rera' })}
+              className={`px-3 py-1 rounded-md font-semibold transition ${
+                wizard.areaMode === 'custom_rera'
+                  ? 'bg-argon-btn text-white shadow-xs'
+                  : 'text-argon-muted hover:text-argon-text'
+              }`}
+            >
+              Custom RERA Areas
+            </button>
+          </div>
+        </div>
+
+        {wizard.areaMode === 'custom_rera' && (() => {
+          const cfg = wizard.customAreaConfig ?? {
+            targetCarpetAreaSqft: 1050,
+            loadingFactorPct: 28,
+            permissibleFsi: 2.5,
+            maxGroundCoveragePct: 45,
+          };
+          const linked = convertReraMetricsFromCarpet(cfg.targetCarpetAreaSqft, cfg.loadingFactorPct);
+          const program = deriveCustomAreaProgram({
+            plotWidthMm: Math.round(wizard.plotWidthM * 1000),
+            plotDepthMm: Math.round(wizard.plotDepthM * 1000),
+            setbacksMm: {
+              front: Math.round(wizard.frontSetbackM * 1000),
+              rear: Math.round(wizard.rearSetbackM * 1000),
+              left: Math.round(wizard.sideSetbackM * 1000),
+              right: Math.round(wizard.sideSetbackM * 1000),
+            },
+            flatsPerFloor: wizard.flatsPerFloor,
+            numTypicalFloors: wizard.floorsCount,
+            customAreaConfig: cfg,
+          });
+          const updateCfg = (patch: Partial<typeof cfg>) =>
+            updateWizard({ customAreaConfig: { ...cfg, ...patch } });
+
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <ArgonInput
+                  label="Target RERA Carpet / Flat"
+                  data-testid="custom-rera-carpet-input"
+                  type="number"
+                  min={350}
+                  max={4500}
+                  step={25}
+                  suffix="sq ft"
+                  value={linked.targetCarpetAreaSqft}
+                  onChange={(e) => {
+                    const next = convertReraMetricsFromCarpet(Number(e.target.value) || 850, cfg.loadingFactorPct);
+                    updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
+                  }}
+                  helperText="Usable wall-to-wall interior area"
+                />
+                <ArgonInput
+                  label="Derived Built-Up / Flat"
+                  data-testid="custom-rera-builtup-input"
+                  type="number"
+                  min={400}
+                  max={5200}
+                  step={25}
+                  suffix="sq ft"
+                  value={linked.targetBuiltUpSqft}
+                  onChange={(e) => {
+                    const next = convertReraMetricsFromBuiltUp(Number(e.target.value) || 950, cfg.loadingFactorPct);
+                    updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
+                  }}
+                  helperText="Carpet + walls + exclusive balcony"
+                />
+                <ArgonInput
+                  label="Super Built-Up / Flat"
+                  data-testid="custom-rera-sba-input"
+                  type="number"
+                  min={450}
+                  max={6500}
+                  step={25}
+                  suffix="sq ft"
+                  value={linked.targetSuperBuiltUpSqft}
+                  onChange={(e) => {
+                    const next = convertReraMetricsFromSuperBuiltUp(Number(e.target.value) || 1200, cfg.loadingFactorPct);
+                    updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
+                  }}
+                  helperText={`Saleable w/ ${linked.loadingFactorPct}% loading`}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs font-semibold text-argon-text">
+                    <span>Loading Factor</span>
+                    <span className="font-mono text-argon-btn">{linked.loadingFactorPct}%</span>
+                  </div>
+                  <input
+                    data-testid="custom-rera-loading-slider"
+                    type="range"
+                    min={18}
+                    max={45}
+                    step={1}
+                    value={linked.loadingFactorPct}
+                    onChange={(e) => updateCfg({ loadingFactorPct: clampLoadingPct(Number(e.target.value)) })}
+                    className="w-full accent-amber-500"
+                  />
+                  <p className="text-[11px] text-argon-muted">Lobby, corridor, stair &amp; lift share (18–45%)</p>
+                </div>
+
+                <ArgonInput
+                  label="Permissible FSI / FAR"
+                  type="number"
+                  min={0.5}
+                  max={8}
+                  step={0.1}
+                  value={cfg.permissibleFsi ?? 2.5}
+                  onChange={(e) => updateCfg({ permissibleFsi: Math.max(0.5, Number(e.target.value) || 2.5) })}
+                  helperText={`Projected FSI: ${program.projectedConsumedFsi.toFixed(2)}`}
+                />
+
+                <ArgonInput
+                  label="Max Ground Coverage"
+                  type="number"
+                  min={20}
+                  max={75}
+                  step={1}
+                  suffix="%"
+                  value={cfg.maxGroundCoveragePct ?? 45}
+                  onChange={(e) => updateCfg({ maxGroundCoveragePct: Math.max(20, Math.min(75, Number(e.target.value) || 45)) })}
+                  helperText={`Projected Cov: ${program.projectedGroundCoveragePct.toFixed(1)}%`}
+                />
+              </div>
+
+              <div
+                className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  program.warnings.length === 0
+                    ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-950/20 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  {program.warnings.length === 0 ? (
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {program.warnings.length === 0
+                      ? `RERA Program Feasible · Floor Total ~${Math.round(program.floorTotalBuiltUpSqm)} m² · Total ~${Math.round(program.totalBuildingBuiltUpSqm)} m²`
+                      : program.warnings[0]}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px]">
+                  Efficiency ~{Math.round((linked.targetCarpetAreaSqft / linked.targetSuperBuiltUpSqft) * 100)}%
+                </span>
+              </div>
+            </div>
+          );
+        })()}
       </ArgonCard>
     </div>
   );

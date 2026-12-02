@@ -1,5 +1,12 @@
 import React from 'react';
-import type { AuthorityType, BuildingShape, CongestionZone } from '@ai-floor-planner/core';
+import type {
+  AuthorityType,
+  BuildingShape,
+  CongestionZone,
+  CornerWindowStyle,
+  CustomReraAreaConfig,
+  ReraAreaMode,
+} from '@ai-floor-planner/core';
 import {
   Building2,
   Sparkles,
@@ -40,6 +47,10 @@ export interface ProjectSetupWizardData {
   }>;
   includeWindowChajjas?: boolean;
   staggeredBalconies?: boolean;
+  areaMode?: ReraAreaMode;
+  customAreaConfig?: CustomReraAreaConfig;
+  cornerWindowStyle?: CornerWindowStyle;
+  cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
   aiPrompt: string;
   referenceSketchName?: string;
   referenceImage?: { name: string; mimeType: string; dataUrl: string };

@@ -263,6 +263,90 @@ export interface Door {
   readonly curveGroupId?: string;
 }
 
+// ─── Stage V1: Corner Windows, RERA Custom Area & 3D Exterior Contracts ───────
+
+export type CornerWindowStyle = 'none' | 'wrap_around_90' | 'curved_corner' | 'projecting_bay';
+
+export interface CornerWindowConfig {
+  readonly style: CornerWindowStyle;
+  readonly roomPriority: 'bedrooms_first' | 'all_corners';
+  readonly legAMm?: number;
+  readonly legBMm?: number;
+  readonly sillHeightMm?: number;
+  readonly lintelHeightMm?: number;
+  readonly curveRadiusMm?: number;
+}
+
+export type ReraAreaMode = 'auto_built_up' | 'custom_rera';
+
+export interface CustomReraAreaConfig {
+  readonly targetCarpetAreaSqft: number;
+  readonly loadingFactorPct: number; // e.g., 28 => builtUp = carpet * 1.12, superBuiltUp = carpet * (1 + loading/100)
+  readonly permissibleFsi?: number;
+  readonly maxGroundCoveragePct?: number;
+  readonly setbacksMm?: {
+    readonly front?: number;
+    readonly rear?: number;
+    readonly left?: number;
+    readonly right?: number;
+  };
+}
+
+export interface ReraFlatAreaEntry {
+  readonly flatNumber: string;
+  readonly floorLabel: string;
+  readonly bhkType: string;
+  readonly reraCarpetSqft: number;
+  readonly reraCarpetSqm: number;
+  readonly exclusiveBalconySqft: number;
+  readonly externalWallAllowanceSqft: number;
+  readonly builtUpSqft: number;
+  readonly commonAreaShareSqft: number;
+  readonly superBuiltUpSqft: number;
+  readonly loadingPct: number;
+  readonly carpetEfficiencyPct: number;
+}
+
+export interface ReraAreaStatement {
+  readonly plotAreaSqft: number;
+  readonly plotAreaSqm: number;
+  readonly permissibleFsi: number;
+  readonly consumedFsi: number;
+  readonly groundCoveragePct: number;
+  readonly maxGroundCoveragePct: number;
+  readonly totalReraCarpetSqft: number;
+  readonly totalBuiltUpSqft: number;
+  readonly totalSuperBuiltUpSqft: number;
+  readonly averageLoadingPct: number;
+  readonly flats: readonly ReraFlatAreaEntry[];
+}
+
+export type ExteriorPaletteId =
+  | 'travertine_bronze'
+  | 'concrete_teak'
+  | 'ivory_charcoal'
+  | 'terracotta_slate'
+  | 'nordic_white';
+
+export type ExteriorRenderMode = 'realistic_pbr' | 'sketchup_clean';
+export type ExteriorLightingPreset = 'morning' | 'midday' | 'golden' | 'dusk';
+
+export interface ExteriorFacadeConfig {
+  readonly paletteId: ExteriorPaletteId;
+  readonly primaryWallColor: string;
+  readonly accentBandColor: string;
+  readonly slabTrimColor: string;
+  readonly mullionColor: string;
+  readonly glassTint: string;
+  readonly roofParapetColor: string;
+  readonly renderMode: ExteriorRenderMode;
+  readonly lightingPreset: ExteriorLightingPreset;
+  readonly showTerraceFeatures: boolean;
+  readonly showGroundLandscaping: boolean;
+  readonly showChajjas: boolean;
+  readonly showFacadeLouvers: boolean;
+}
+
 // ─── Window ─────────────────────────────────────────────────────────────────
 
 /** A window placed on a wall. */
@@ -292,6 +376,15 @@ export interface Window {
   readonly heightMm?: number;
   readonly sillHeightMm?: number;
   readonly curveGroupId?: string;
+  readonly kind?: 'standard' | 'corner_window';
+  readonly cornerStyle?: CornerWindowStyle;
+  readonly cornerPoint?: Point;
+  readonly legAEnd?: Point;
+  readonly legBEnd?: Point;
+  readonly legAMm?: number;
+  readonly legBMm?: number;
+  readonly mullionCount?: number;
+  readonly curveRadiusMm?: number;
 }
 
 // ─── Stair ──────────────────────────────────────────────────────────────────
@@ -332,6 +425,7 @@ export interface Column {
   readonly shape: ColumnShape;
   readonly isStructural: boolean;
   readonly gridReference?: string;
+  readonly cantileveredFromCorner?: boolean;
 }
 
 // ─── Floor ──────────────────────────────────────────────────────────────────
@@ -408,6 +502,10 @@ export interface BuildingMetadata {
   readonly description?: string;
   readonly tags?: readonly string[];
   readonly interiorTheme?: InteriorThemeId | string;
+  readonly reraAreaStatement?: ReraAreaStatement;
+  readonly customAreaConfig?: CustomReraAreaConfig;
+  readonly cornerWindowConfig?: CornerWindowConfig;
+  readonly exteriorFacadeConfig?: ExteriorFacadeConfig;
 }
 
 export interface ArchitecturalQualityPillar {

@@ -23,6 +23,7 @@ import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
  */
 
 import { interpretArchitecturalIntent } from '../topology/architectural-intent';
+import { computeReraAreaStatement } from '../rera-area-engine';
 import {
   type MultiSheetApartmentConfig,
   type MultiSheetApartmentResult,
@@ -695,10 +696,35 @@ export function deriveCleanStructuralColumns(
   const nonBalconyPoints = rawPoints.filter(p => !isOuterBalconyCorner(p) && !inVoidOnly(p) && !blocksDriveAisle(p));
 
   // 4. Deduplicate: merge any points closer than 500 mm
-  const deduplicated: Array<{ x: number; y: number }> = [];
+  const deduplicated: Array<{ x: number; y: number; cantileveredFromCorner?: boolean }> = [];
   for (const p of nonBalconyPoints) {
     if (!deduplicated.some(d => Math.hypot(d.x - p.x, d.y - p.y) < 500)) {
-      deduplicated.push(p);
+      deduplicated.push({ ...p });
+    }
+  }
+
+  // Stage V1: When a floor has wrap-around / curved / bay corner windows, never leave a heavy
+  // structural column right on the glazed corner — step it inward ~950mm as a cantilevered corner bay.
+  const cornerPoints = floor.windows
+    .filter(w => w.kind === 'corner_window' && w.cornerPoint)
+    .map(w => ({ pt: w.cornerPoint!, roomId: w.roomId }));
+  if (cornerPoints.length > 0) {
+    for (let i = 0; i < deduplicated.length; i++) {
+      const colPt = deduplicated[i]!;
+      const hit = cornerPoints.find(cp => Math.hypot(colPt.x - cp.pt.x, colPt.y - cp.pt.y) <= 650);
+      if (!hit) continue;
+      const room = floor.rooms.find(r => r.id === hit.roomId);
+      const rCx = room ? room.x + room.width / 2 : envelope.x + envelope.w / 2;
+      const rCy = room ? room.y + room.height / 2 : envelope.y + envelope.h / 2;
+      const dirX = rCx >= hit.pt.x ? 1 : -1;
+      const dirY = rCy >= hit.pt.y ? 1 : -1;
+      const shiftedX = snap(colPt.x + dirX * 950);
+      const shiftedY = snap(colPt.y + dirY * 950);
+      if (!blocksDriveAisle({ x: shiftedX, y: colPt.y })) {
+        deduplicated[i] = { x: shiftedX, y: colPt.y, cantileveredFromCorner: true };
+      } else if (!blocksDriveAisle({ x: colPt.x, y: shiftedY })) {
+        deduplicated[i] = { x: colPt.x, y: shiftedY, cantileveredFromCorner: true };
+      }
     }
   }
 
@@ -713,12 +739,13 @@ export function deriveCleanStructuralColumns(
   return deduplicated.map((p, idx) => ({
     id: `col_${idx + 1}`,
     floorId: floor.id,
-    position: p,
+    position: { x: p.x, y: p.y },
     width: 450,
     depth: 450,
     shape: ColumnShape.Rectangular,
     isStructural: true,
     gridReference: `C${idx + 1}`,
+    ...(p.cantileveredFromCorner ? { cantileveredFromCorner: true } : {}),
   }));
 }
 
@@ -2550,12 +2577,17 @@ export function solveMultiSheetApartmentProject(
       h: config.plotDepthMm,
     };
   } else {
-    const { left, rear, right, front } = config.setbacksMm ?? resolveDefaultSetbacks(config.plotWidthMm, config.plotDepthMm);
+    const baseSetbacks = config.setbacksMm ?? resolveDefaultSetbacks(config.plotWidthMm, config.plotDepthMm);
+    const customSb = config.areaMode === 'custom_rera' ? config.customAreaConfig?.setbacksMm : undefined;
+    const left = customSb?.left ?? baseSetbacks.left;
+    const rear = customSb?.rear ?? baseSetbacks.rear;
+    const right = customSb?.right ?? baseSetbacks.right;
+    const front = customSb?.front ?? baseSetbacks.front;
     permissibleEnvelope = {
       x: left,
       y: rear,
-      w: config.plotWidthMm - left - right,
-      h: config.plotDepthMm - rear - front,
+      w: Math.max(8000, config.plotWidthMm - left - right),
+      h: Math.max(8000, config.plotDepthMm - rear - front),
     };
   }
 
@@ -2590,9 +2622,15 @@ export function solveMultiSheetApartmentProject(
     && allowsCruciformArms(config.aiPrompt)
     ? sizeCruciformPlate(permissibleEnvelope)
     : undefined;
-  const effectiveTargetSqFt = config.targetAreaSqFt ?? promptIntent?.mandatory.targetAreaSqFt;
+  const customReraCarpetTarget =
+    config.areaMode === 'custom_rera' && config.customAreaConfig?.targetCarpetAreaSqft
+      ? config.customAreaConfig.targetCarpetAreaSqft
+      : undefined;
+  const effectiveTargetSqFt =
+    config.targetAreaSqFt ?? customReraCarpetTarget ?? promptIntent?.mandatory.targetAreaSqFt;
   const effectiveAreaScope: AreaTargetScope | undefined =
     config.areaTargetScope ??
+    (customReraCarpetTarget !== undefined ? 'PER_APARTMENT_CARPET' : undefined) ??
     promptIntent?.mandatory.areaTargetScope ??
     (effectiveTargetSqFt !== undefined ? 'PER_APARTMENT_CARPET' : undefined);
   const shouldCenterBuilding = Boolean(
@@ -2907,6 +2945,20 @@ export function solveMultiSheetApartmentProject(
       },
       description: `Coordinated 6-Sheet Apartment Project (${config.flatsPerFloor} Flats/Floor, ${config.numTypicalFloors} Floors)`,
       tags: ['apartment', 'multi_sheet', 'udcpr', 'rera', 'canonical_model'],
+      ...(config.customAreaConfig ? { customAreaConfig: config.customAreaConfig } : {}),
+      ...(config.cornerWindowStyle && config.cornerWindowStyle !== 'none'
+        ? {
+            cornerWindowConfig: {
+              style: config.cornerWindowStyle,
+              roomPriority: config.cornerWindowRoomPriority ?? 'bedrooms_first',
+              legAMm: 1500,
+              legBMm: 1500,
+              sillHeightMm: 450,
+              lintelHeightMm: 2450,
+              curveRadiusMm: config.cornerWindowStyle === 'curved_corner' ? 950 : undefined,
+            },
+          }
+        : {}),
     },
     version: 1,
     createdAt: new Date().toISOString(),
@@ -3090,10 +3142,20 @@ export function solveMultiSheetApartmentProject(
     (recovery?.complianceAttempt ?? 0) + 1,
   );
 
-  const finalizeWithMep = (res: MultiSheetApartmentResult): MultiSheetApartmentResult => ({
-    ...res,
-    building: res.building.mepEngineering ? res.building : withMepEngineering(res.building),
-  });
+  const finalizeWithMep = (res: MultiSheetApartmentResult): MultiSheetApartmentResult => {
+    const withMep = res.building.mepEngineering ? res.building : withMepEngineering(res.building);
+    const reraAreaStatement = computeReraAreaStatement(withMep);
+    return {
+      ...res,
+      building: {
+        ...withMep,
+        metadata: {
+          ...withMep.metadata,
+          reraAreaStatement,
+        },
+      },
+    };
+  };
 
   // Bounded Auto-Regeneration Quality Gate Loop (up to 12 total attempts):
   // If complianceScore < 85 or redConflictCount > 0, automatically reject the candidate,

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ETABSExportPanel } from './ETABSExportPanel';
+import { ReraAreaStatementCard } from './ReraAreaStatementCard';
 import type { ExportFileDescriptor } from '@ai-floor-planner/core';
 import type { EditorContextValue } from '../../stores/editor-store';
 import {
@@ -265,6 +266,9 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
       aria-label="Independent export center"
     >
       <h2 className="text-xl font-bold">Independent Export Center</h2>
+      <div className="my-4">
+        <ReraAreaStatementCard building={building} />
+      </div>
       <ETABSExportPanel building={building} />
       <p className="mt-2 text-slate-400">
         {building.name} · revision {building.version}

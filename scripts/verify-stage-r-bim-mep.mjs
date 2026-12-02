@@ -126,7 +126,7 @@ try {
   });
   assert.equal(
     tabMetrics.order,
-    '2d-plan,cad-editor,2d-sheet,3d-studio,split-view,structural,bim-mep,export',
+    '2d-plan,cad-editor,2d-sheet,3d-studio,3d-building,split-view,structural,bim-mep,export',
     `Unexpected tab order: ${tabMetrics.order}`,
   );
   assert.equal(tabMetrics.height, 52, `Top bar must remain 52px, got ${tabMetrics.height}`);
@@ -169,7 +169,10 @@ try {
     page.getByTestId('bim-auto-reroute-btn').click(),
   ]);
   assert.equal(rrHttpRes.status(), 200, 'Expected /bim/auto-reroute HTTP 200');
-  await page.waitForTimeout(800);
+  if (!lastBimReroute) {
+    lastBimReroute = await rrHttpRes.json().catch(() => null);
+  }
+  await page.waitForTimeout(400);
 
   assert.ok(lastBimReroute, 'Expected /bim/auto-reroute 200 response');
   if (lastBimReroute.rerouteSummary.hardClashesAfter !== 0) {

@@ -18,7 +18,7 @@ import {
 export interface CommandPaletteModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSwitchMode: (mode: '2d-plan' | '2d-sheet' | '3d-studio' | 'split-view' | 'export') => void;
+  onSwitchMode: (mode: '2d-plan' | '2d-sheet' | '3d-studio' | '3d-building' | 'split-view' | 'export') => void;
   onSwitchFloor: (floorId: string) => void;
   floors: readonly { id: string; name: string }[];
   onRefresh: () => void;

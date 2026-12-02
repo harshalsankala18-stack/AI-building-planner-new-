@@ -26,7 +26,12 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
     buildingMassingShape,
     plotWidthMm: mm(data.plotWidthM), plotDepthMm: mm(data.plotDepthM), roadWidthMm: mm(data.roadWidthM),
     roadAccessSides: [facing[data.roadFacing]],
-    setbacksMm: { front: mm(data.frontSetbackM), rear: mm(data.rearSetbackM), left: mm(data.sideSetbackM), right: mm(data.sideSetbackM) },
+    setbacksMm: {
+      front: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.front !== undefined ? data.customAreaConfig.setbacksMm.front / 1000 : data.frontSetbackM),
+      rear: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.rear !== undefined ? data.customAreaConfig.setbacksMm.rear / 1000 : data.rearSetbackM),
+      left: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.left !== undefined ? data.customAreaConfig.setbacksMm.left / 1000 : data.sideSetbackM),
+      right: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.right !== undefined ? data.customAreaConfig.setbacksMm.right / 1000 : data.sideSetbackM),
+    },
     flatsPerFloor: data.flatsPerFloor as 1 | 2 | 3 | 4 | 5 | 6, units, numTypicalFloors: data.floorsCount,
     floorToFloorHeightMm: 3150, stiltHeightMm: 3150,
     verticalStackType: data.hasStiltParking ? 'STILT_PLUS_N' : 'G_PLUS_N',
@@ -35,5 +40,12 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
     terraceAmenities: DEFAULT_TERRACE_AMENITIES, parkingMode: data.hasStiltParking ? 'STILT_ONLY' : 'STILT_AND_SURFACE',
     includeWindowChajjas: data.includeWindowChajjas ?? true,
     staggeredBalconies: data.staggeredBalconies ?? false,
+    areaMode: data.areaMode ?? 'auto_built_up',
+    ...(data.customAreaConfig ? { customAreaConfig: data.customAreaConfig } : {}),
+    ...(data.areaMode === 'custom_rera' && data.customAreaConfig?.targetCarpetAreaSqft
+      ? { targetAreaSqFt: data.customAreaConfig.targetCarpetAreaSqft, areaTargetScope: 'PER_APARTMENT_CARPET' as const }
+      : {}),
+    cornerWindowStyle: data.cornerWindowStyle ?? 'none',
+    cornerWindowRoomPriority: data.cornerWindowRoomPriority ?? 'bedrooms_first',
   };
 }

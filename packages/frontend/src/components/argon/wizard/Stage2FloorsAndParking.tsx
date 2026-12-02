@@ -213,6 +213,63 @@ export const Stage2FloorsAndParking: React.FC = () => {
         </div>
       </ArgonCard>
 
+      {/* Stage V1: Architectural Corner Windows Selector */}
+      <ArgonCard className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text">
+              Architectural Corner Windows (Bedrooms &amp; Facade Corners)
+            </h3>
+            <p className="text-[11px] text-argon-muted">
+              Steps corner structural columns inward (cantilevered bay) for continuous L-shaped or curved corner glazing.
+            </p>
+          </div>
+          <select
+            data-testid="corner-window-priority-select"
+            value={wizard.cornerWindowRoomPriority ?? 'bedrooms_first'}
+            onChange={(e) =>
+              updateWizard({
+                cornerWindowRoomPriority: e.target.value as 'bedrooms_first' | 'all_corners',
+              })
+            }
+            className="h-7 px-2 rounded border border-argon-border bg-argon-surface text-xs font-semibold text-argon-text"
+          >
+            <option value="bedrooms_first">Master &amp; Bedrooms First</option>
+            <option value="all_corners">Bedrooms + Living Corners</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {([
+            { id: 'none', title: 'Standard Windows', desc: 'Conventional wall punch openings' },
+            { id: 'wrap_around_90', title: '90° Wrap-Around', desc: 'Mitered L-glass with slim post' },
+            { id: 'curved_corner', title: 'Curved Corner Glass', desc: 'Swept radius corner glazing' },
+            { id: 'projecting_bay', title: 'Cantilevered Bay', desc: 'Projecting corner box window' },
+          ] as const).map((opt) => {
+            const active = (wizard.cornerWindowStyle ?? 'none') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`corner-window-${opt.id}`}
+                onClick={() => updateWizard({ cornerWindowStyle: opt.id })}
+                className={`p-3 rounded-xl border text-left transition ${
+                  active
+                    ? 'border-argon-btn bg-argon-btn/10 ring-1 ring-argon-btn'
+                    : 'border-argon-border bg-argon-surface/40 hover:bg-argon-surface/70'
+                }`}
+              >
+                <div className="text-xs font-bold text-argon-text flex items-center justify-between gap-1">
+                  <span>{opt.title}</span>
+                  {active && <Check className="w-3.5 h-3.5 text-argon-btn shrink-0" />}
+                </div>
+                <p className="text-[11px] text-argon-muted mt-1">{opt.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </ArgonCard>
+
       {/* Program Summary Summary Bar */}
       <ArgonCard variant="surface" className="p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">

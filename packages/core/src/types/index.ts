@@ -93,6 +93,16 @@ export type {
   Building,
   Project,
   PlanVersion,
+  CornerWindowStyle,
+  CornerWindowConfig,
+  ReraAreaMode,
+  CustomReraAreaConfig,
+  ReraFlatAreaEntry,
+  ReraAreaStatement,
+  ExteriorPaletteId,
+  ExteriorRenderMode,
+  ExteriorLightingPreset,
+  ExteriorFacadeConfig,
 } from './building';
 
 // Requirements

@@ -931,6 +931,7 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
 
 function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = true): string {
   const elements: string[] = [];
+  const renderedCornerGroups = new Set<string>();
   const occupied = floor.rooms.flatMap(room => {
     const dimension = roomDimensionLabel(room, transform);
     if (!dimension) return [];
@@ -940,6 +941,66 @@ function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = 
   });
 
   for (const win of floor.windows) {
+    if (win.kind === 'corner_window' && win.cornerPoint && win.legAEnd && win.legBEnd) {
+      const groupKey = win.curveGroupId ?? win.id;
+      if (renderedCornerGroups.has(groupKey)) continue;
+      renderedCornerGroups.add(groupKey);
+      const pC = worldToScreen(win.cornerPoint, transform);
+      const pA = worldToScreen(win.legAEnd, transform);
+      const pB = worldToScreen(win.legBEnd, transform);
+      const style = win.cornerStyle ?? 'wrap_around_90';
+      const winTag = getWindowTag(win);
+      const halfGlassPx = Math.max(1.4, scaleToScreen(45, transform));
+      const lenA = Math.max(1, Math.hypot(pA.x - pC.x, pA.y - pC.y));
+      const lenB = Math.max(1, Math.hypot(pB.x - pC.x, pB.y - pC.y));
+      const uAx = (pA.x - pC.x) / lenA;
+      const uAy = (pA.y - pC.y) / lenA;
+      const uBx = (pB.x - pC.x) / lenB;
+      const uBy = (pB.y - pC.y) / lenB;
+      // Offset toward room interior (~average of uA and uB points inward into the corner room)
+      const inAvgX = uAx + uBx;
+      const inAvgY = uAy + uBy;
+      const inNorm = Math.max(0.01, Math.hypot(inAvgX, inAvgY));
+      const ix = inAvgX / inNorm;
+      const iy = inAvgY / inNorm;
+
+      let cornerSvg = '';
+      if (style === 'curved_corner') {
+        const arcR = Math.min(lenA * 0.65, lenB * 0.65, Math.max(6, scaleToScreen(win.curveRadiusMm ?? 950, transform)));
+        const tAx = pC.x + uAx * arcR;
+        const tAy = pC.y + uAy * arcR;
+        const tBx = pC.x + uBx * arcR;
+        const tBy = pC.y + uBy * arcR;
+        const ctrlX = pC.x + ix * (-arcR * 0.12);
+        const ctrlY = pC.y + iy * (-arcR * 0.12);
+        cornerSvg = `<path d="M ${pA.x.toFixed(1)} ${pA.y.toFixed(1)} L ${tAx.toFixed(1)} ${tAy.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${tBx.toFixed(1)} ${tBy.toFixed(1)} L ${pB.x.toFixed(1)} ${pB.y.toFixed(1)}" fill="none" stroke="#0EA5E9" stroke-width="1.3"/>
+  <path d="M ${(pA.x + ix * halfGlassPx).toFixed(1)} ${(pA.y + iy * halfGlassPx).toFixed(1)} L ${(tAx + ix * halfGlassPx).toFixed(1)} ${(tAy + iy * halfGlassPx).toFixed(1)} Q ${(pC.x + ix * halfGlassPx).toFixed(1)} ${(pC.y + iy * halfGlassPx).toFixed(1)} ${(tBx + ix * halfGlassPx).toFixed(1)} ${(tBy + iy * halfGlassPx).toFixed(1)} L ${(pB.x + ix * halfGlassPx).toFixed(1)} ${(pB.y + iy * halfGlassPx).toFixed(1)}" fill="none" stroke="#38BDF8" stroke-width="0.9"/>`;
+      } else if (style === 'projecting_bay') {
+        const bayOff = Math.max(2.5, scaleToScreen(280, transform));
+        const bAx = pA.x - ix * bayOff;
+        const bAy = pA.y - iy * bayOff;
+        const bCx = pC.x - ix * bayOff;
+        const bCy = pC.y - iy * bayOff;
+        const bBx = pB.x - ix * bayOff;
+        const bBy = pB.y - iy * bayOff;
+        cornerSvg = `<polyline points="${pA.x.toFixed(1)},${pA.y.toFixed(1)} ${bAx.toFixed(1)},${bAy.toFixed(1)} ${bCx.toFixed(1)},${bCy.toFixed(1)} ${bBx.toFixed(1)},${bBy.toFixed(1)} ${pB.x.toFixed(1)},${pB.y.toFixed(1)}" fill="rgba(56,189,248,0.12)" stroke="#0EA5E9" stroke-width="1.2"/>
+  <rect x="${(bCx - 1.5).toFixed(1)}" y="${(bCy - 1.5).toFixed(1)}" width="3" height="3" fill="#0F172A"/>`;
+      } else {
+        // wrap_around_90: continuous mitered double-line glazing + crisp dark corner mullion post
+        cornerSvg = `<polyline points="${pA.x.toFixed(1)},${pA.y.toFixed(1)} ${pC.x.toFixed(1)},${pC.y.toFixed(1)} ${pB.x.toFixed(1)},${pB.y.toFixed(1)}" fill="none" stroke="#0EA5E9" stroke-width="1.3"/>
+  <polyline points="${(pA.x + ix * halfGlassPx).toFixed(1)},${(pA.y + iy * halfGlassPx).toFixed(1)} ${(pC.x + ix * halfGlassPx).toFixed(1)},${(pC.y + iy * halfGlassPx).toFixed(1)} ${(pB.x + ix * halfGlassPx).toFixed(1)},${(pB.y + iy * halfGlassPx).toFixed(1)}" fill="none" stroke="#38BDF8" stroke-width="0.95"/>
+  <polyline points="${(pA.x - ix * halfGlassPx).toFixed(1)},${(pA.y - iy * halfGlassPx).toFixed(1)} ${(pC.x - ix * halfGlassPx).toFixed(1)},${(pC.y - iy * halfGlassPx).toFixed(1)} ${(pB.x - ix * halfGlassPx).toFixed(1)},${(pB.y - iy * halfGlassPx).toFixed(1)}" fill="none" stroke="#0284C7" stroke-width="0.8"/>
+  <rect x="${(pC.x - 1.6).toFixed(1)}" y="${(pC.y - 1.6).toFixed(1)}" width="3.2" height="3.2" fill="#0F172A"/>`;
+      }
+      elements.push(
+        `<g data-entity-type="window" data-entity-id="${escapeXml(win.id)}" data-corner-style="${escapeXml(style)}" data-curve-group-id="${escapeXml(groupKey)}">
+  <title>Corner Window (${style}) ${winTag}</title>
+  ${cornerSvg}
+  <text data-fixed-annotation="true" x="${(pC.x - ix * 10).toFixed(1)}" y="${(pC.y - iy * 10).toFixed(1)}" dominant-baseline="central" font-size="6.8" fill="#0369A1" font-weight="bold" text-anchor="middle">CW</text>
+</g>`,
+      );
+      continue;
+    }
     let wall = floor.walls.find(w => w.id === win.wallId);
     let frame = wall ? wallFrame(wall) : undefined;
     let interval = wall ? openingInterval(wall, win.position, win.width) : undefined;

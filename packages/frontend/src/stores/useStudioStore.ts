@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import type { AuthorityType, BuildingShape, CongestionZone } from '@ai-floor-planner/core';
+import type {
+  AuthorityType,
+  BuildingShape,
+  CongestionZone,
+  CornerWindowStyle,
+  CustomReraAreaConfig,
+  ReraAreaMode,
+} from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
 import {
   ARCHITECTURAL_CLAUSES,
@@ -38,6 +45,10 @@ export interface WizardState {
   bhkCarpetAreas: Record<BhkType, number>;
   includeWindowChajjas: boolean;
   staggeredBalconies: boolean;
+  areaMode?: ReraAreaMode;
+  customAreaConfig?: CustomReraAreaConfig;
+  cornerWindowStyle?: CornerWindowStyle;
+  cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
   aiPrompt: string;
   aiPromptEdited?: boolean;
   aiPromptCustomNote?: string;
@@ -84,6 +95,15 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   },
   includeWindowChajjas: true,
   staggeredBalconies: false,
+  areaMode: 'auto_built_up',
+  customAreaConfig: {
+    targetCarpetAreaSqft: 1050,
+    loadingFactorPct: 28,
+    permissibleFsi: 2.5,
+    maxGroundCoveragePct: 45,
+  },
+  cornerWindowStyle: 'none',
+  cornerWindowRoomPriority: 'bedrooms_first',
   aiPrompt:
     'Modern multi-unit residential apartment with central elevator core, ventilated OTS shafts, private balconies for bedrooms, and Vastu-compliant kitchen placement.',
 };
@@ -119,6 +139,10 @@ function loadPersistedWizard(): WizardState {
       ...DEFAULT_WIZARD_STATE,
       ...parsed,
       buildingShape,
+      customAreaConfig: {
+        ...DEFAULT_WIZARD_STATE.customAreaConfig,
+        ...(parsed.customAreaConfig ?? {}),
+      },
       // Never persist an old project's prompt across fresh sessions
       aiPromptEdited: false,
       aiPromptCustomNote: '',
@@ -409,6 +433,10 @@ export const studioStoreActions = {
       bhkMix: bhkMixArray,
       includeWindowChajjas: wizard.includeWindowChajjas ?? true,
       staggeredBalconies: wizard.staggeredBalconies ?? false,
+      areaMode: wizard.areaMode ?? 'auto_built_up',
+      customAreaConfig: wizard.customAreaConfig ?? DEFAULT_WIZARD_STATE.customAreaConfig,
+      cornerWindowStyle: wizard.cornerWindowStyle ?? 'none',
+      cornerWindowRoomPriority: wizard.cornerWindowRoomPriority ?? 'bedrooms_first',
       aiPrompt: wizard.aiPrompt,
       referenceSketchName: wizard.referenceSketchName,
       referenceImage: wizard.referenceImage,

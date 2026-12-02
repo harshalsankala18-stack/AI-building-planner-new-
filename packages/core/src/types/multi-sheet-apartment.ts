@@ -204,6 +204,12 @@ export interface MultiSheetApartmentConfig {
   readonly staggeredBalconies?: boolean;
   /** Internal tag set during multi-floor coordination when generating Odd vs Even typical floor variants. */
   readonly floorVariant?: 'ODD' | 'EVEN';
+  /** Stage V1: Auto full permissible footprint vs user-customized RERA Carpet / Built-Up / Super Built-Up. */
+  readonly areaMode?: import('./building').ReraAreaMode;
+  readonly customAreaConfig?: import('./building').CustomReraAreaConfig;
+  /** Stage V1: Architectural corner window style prioritized on bedrooms/living corners. */
+  readonly cornerWindowStyle?: import('./building').CornerWindowStyle;
+  readonly cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
 }
 
 /** Default Indian apartment project amenities configuration. */

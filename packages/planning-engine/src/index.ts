@@ -250,3 +250,14 @@ export {
 } from './mep/mep-synthesizer';
 export { CRUCIFORM_VARIANT } from './topology/cruciform-partition';
 export { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
+export {
+  SQM_TO_SQFT,
+  SQFT_TO_SQM,
+  clampLoadingPct,
+  convertReraMetricsFromCarpet,
+  convertReraMetricsFromBuiltUp,
+  convertReraMetricsFromSuperBuiltUp,
+  deriveCustomAreaProgram,
+  computeReraAreaStatement,
+  type DerivedCustomAreaProgram,
+} from './rera-area-engine';

@@ -29,6 +29,7 @@ export interface StudioContextBarProps {
   canRegenerate?: boolean;
   showInspector?: boolean;
   onToggleInspector?: () => void;
+  onOpenReraStatement?: () => void;
 
   // 2D Sheet props
   autoFurnish?: boolean;
@@ -92,6 +93,7 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   canRegenerate = true,
   showInspector = true,
   onToggleInspector,
+  onOpenReraStatement,
 
   // 2D Sheet
   autoFurnish = true,
@@ -263,6 +265,17 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
                 <PanelRight className="h-4 w-4" />
               </button>
             )}
+
+            {onOpenReraStatement && (
+              <button
+                type="button"
+                data-testid="context-rera-statement-btn"
+                onClick={onOpenReraStatement}
+                className="flex items-center gap-1 px-2.5 py-1 rounded border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#181D23] text-xs font-semibold transition"
+              >
+                <span>RERA Statement</span>
+              </button>
+            )}
           </>
         )}
 
@@ -317,6 +330,17 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
               <span>Valid (0 errors)</span>
             </div>
+
+            {onOpenReraStatement && (
+              <button
+                type="button"
+                data-testid="context-rera-statement-btn"
+                onClick={onOpenReraStatement}
+                className="flex items-center gap-1 px-2.5 py-1 rounded border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#181D23] text-xs font-semibold transition"
+              >
+                <span>RERA Statement</span>
+              </button>
+            )}
 
             {/* Room Locks Toggle */}
             {onToggleRoomPadlocks && (

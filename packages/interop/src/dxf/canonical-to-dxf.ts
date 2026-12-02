@@ -71,10 +71,18 @@ function drawWall(
     cursor = Math.max(cursor, end);
     const door = 'connectsRooms' in o;
     const layer = door ? 'A-DOOR' : 'A-GLAZ';
-    d.line(layer, at(start, -half), at(start, half));
-    d.line(layer, at(end, -half), at(end, half));
     const mid = (start + end) / 2,
       width = end - start;
+    const isCornerWin = !door && (o as { kind?: string }).kind === 'corner_window';
+    const cornerPt = isCornerWin ? (o as { cornerPoint?: Point }).cornerPoint : undefined;
+    const cornerStartFlush = Boolean(
+      cornerPt && Math.hypot(at(start, 0).x - cornerPt.x, at(start, 0).y - cornerPt.y) <= 95,
+    );
+    const cornerEndFlush = Boolean(
+      cornerPt && Math.hypot(at(end, 0).x - cornerPt.x, at(end, 0).y - cornerPt.y) <= 95,
+    );
+    if (door || !cornerStartFlush) d.line(layer, at(start, -half), at(start, half));
+    if (door || !cornerEndFlush) d.line(layer, at(end, -half), at(end, half));
     if (door) {
       if (o.type === 'open_passage') continue;
       if (o.type === 'sliding') {

@@ -23,7 +23,16 @@ import {
 import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import { type AuthUser } from '../../services/auth-service';
 
-export type StudioTabId = '2d-plan' | 'cad-editor' | '2d-sheet' | '3d-studio' | 'split-view' | 'structural' | 'bim-mep' | 'export';
+export type StudioTabId =
+  | '2d-plan'
+  | 'cad-editor'
+  | '2d-sheet'
+  | '3d-studio'
+  | '3d-building'
+  | 'split-view'
+  | 'structural'
+  | 'bim-mep'
+  | 'export';
 
 export interface StudioTopBarProps {
   projectName: string;
@@ -98,17 +107,17 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
       className="studio-top-bar argon-topbar h-[52px] max-h-[52px] bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between px-2.5 2xl:px-4 z-50 shrink-0 shadow-2xs select-none whitespace-nowrap overflow-hidden"
     >
       {/* ── LEFT ZONE: BRAND & DEDUPLICATED PROJECT SWITCHER ── */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={onBackToHub}
-          className="flex items-center gap-2 group hover:opacity-90 transition cursor-pointer"
+          className="flex items-center gap-1.5 group hover:opacity-90 transition cursor-pointer"
           title="Back to Project Hub"
         >
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#B45309] text-white shadow-xs">
             <Building2 className="h-4 w-4" />
           </div>
-          <span className="font-black text-base tracking-tighter uppercase italic text-[#181D23]">
+          <span className="font-black text-sm 2xl:text-base tracking-tighter uppercase italic text-[#181D23]">
             ARGON<span className="text-[#B45309]">4</span>
           </span>
         </button>
@@ -121,7 +130,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             type="button"
             data-testid="project-switcher-btn"
             onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] transition text-left cursor-pointer max-w-[135px] 2xl:max-w-[200px]"
+            className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] transition text-left cursor-pointer max-w-[104px] 2xl:max-w-[190px]"
           >
             <FolderOpen className="h-3.5 w-3.5 text-[#5C6672] shrink-0" />
             <div className="truncate">
@@ -225,14 +234,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="cad-editor"
             data-testid="tab-cad-editor"
             onClick={() => onTabChange('cad-editor')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'cad-editor'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Layers className="h-3.5 w-3.5 text-amber-700" />
-            <span className="max-lg:sr-only">CAD Editor</span>
+            <Layers className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+            <span className="max-lg:sr-only"><span className="hidden 2xl:inline">CAD Editor</span><span className="2xl:hidden">CAD</span></span>
           </button>
 
           <button
@@ -240,13 +249,13 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="2d-sheet"
             data-testid="tab-2d-sheet"
             onClick={() => onTabChange('2d-sheet')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === '2d-sheet'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Layers className="h-3.5 w-3.5 text-emerald-600" />
+            <Layers className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
             <span className="max-lg:sr-only">2D Sheet</span>
           </button>
 
@@ -255,14 +264,29 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="3d-studio"
             data-testid="tab-3d-studio"
             onClick={() => onTabChange('3d-studio')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === '3d-studio'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Box className="h-3.5 w-3.5 text-sky-600" />
-            <span className="max-lg:sr-only">3D Studio</span>
+            <Box className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+            <span className="max-lg:sr-only">3D Interior</span>
+          </button>
+
+          <button
+            type="button"
+            data-tab="3d-building"
+            data-testid="tab-3d-building"
+            onClick={() => onTabChange('3d-building')}
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+              activeTab === '3d-building'
+                ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
+                : 'text-[#5C6672] hover:text-[#181D23]'
+            }`}
+          >
+            <Building2 className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <span className="max-lg:sr-only">3D Building</span>
           </button>
 
           <button
@@ -270,14 +294,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="split-view"
             data-testid="tab-split-view"
             onClick={() => onTabChange('split-view')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'split-view'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Split className="h-3.5 w-3.5 text-indigo-600" />
-            <span className="max-lg:sr-only">Split View</span>
+            <Split className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+            <span className="max-lg:sr-only"><span className="hidden 2xl:inline">Split View</span><span className="2xl:hidden">Split</span></span>
           </button>
 
           <button
@@ -285,7 +309,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="structural"
             data-testid="tab-structural"
             onClick={() => onTabChange('structural')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'structural'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -300,7 +324,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="bim-mep"
             data-testid="tab-bim-mep"
             onClick={() => onTabChange('bim-mep')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'bim-mep'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
@@ -315,14 +339,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             data-tab="export"
             data-testid="tab-export"
             onClick={() => onTabChange('export')}
-            className={`flex items-center gap-1 px-1.5 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
+            className={`flex items-center gap-1 px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-md text-[11px] 2xl:text-xs font-semibold transition ${
               activeTab === 'export'
                 ? 'bg-[#FFFFFF] text-[#B45309] shadow-xs font-bold'
                 : 'text-[#5C6672] hover:text-[#181D23]'
             }`}
           >
-            <Download className="h-3.5 w-3.5 text-amber-600" />
-            <span className="max-lg:sr-only">Export Center</span>
+            <Download className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <span className="max-lg:sr-only"><span className="hidden 2xl:inline">Export Center</span><span className="2xl:hidden">Export</span></span>
           </button>
         </nav>
       ) : (

@@ -61,6 +61,11 @@ function isColumnClashingWithOpenings(
   }
 
   for (const win of floor.windows ?? []) {
+    if (win.kind === 'corner_window' && win.cornerPoint) {
+      if (pointDist(colPos, win.cornerPoint) < 750) {
+        return true;
+      }
+    }
     const wPos = win.position;
     if (!wPos) continue;
     const wHalfW = (win.width ?? 1200) / 2;
@@ -194,7 +199,43 @@ export function solveFloorStructuralColumns(floor: Floor, totalFloors = 5): Colu
       const colW = isMidRise ? (isPerimeter ? 300 : 350) : 300;
       const colD = isMidRise ? (isPerimeter ? 500 : 600) : (isPerimeter ? 350 : 400);
 
-      // Verify no clash with openings
+      // Verify no clash with openings (if clashing at a corner_window corner, step column inward 950mm)
+      const hitCornerWin = (floor.windows ?? []).find(
+        w => w.kind === 'corner_window' && w.cornerPoint && pointDist({ x, y }, w.cornerPoint) < 750,
+      );
+      if (hitCornerWin && hitCornerWin.cornerPoint) {
+        const owner = floor.rooms?.find(r => r.id === hitCornerWin.roomId);
+        const rCx = owner ? owner.x + owner.width / 2 : x;
+        const rCy = owner ? owner.y + owner.height / 2 : y;
+        const sx = snap(x + (rCx >= hitCornerWin.cornerPoint.x ? 950 : -950));
+        const sy = snap(y + (rCy >= hitCornerWin.cornerPoint.y ? 950 : -950));
+        const candPts = [{ x: sx, y }, { x, y: sy }];
+        let placedSetback = false;
+        for (const cp of candPts) {
+          if (
+            !placedLocations.some(p => pointDist(p, cp) < 1600) &&
+            !isColumnClashingWithOpenings(cp, colW, colD, floor, 150)
+          ) {
+            const tag = `C${colIndex++}`;
+            columns.push({
+              id: `col_${floor.id}_${tag}`,
+              floorId: floor.id,
+              tag,
+              position: cp,
+              width: colW,
+              depth: colD,
+              shape: ColumnShape.Rectangular,
+              isStructural: true,
+              cantileveredFromCorner: true,
+              gridReference: `${String.fromCharCode(65 + (yi % 26))}${xi + 1}`,
+            });
+            placedLocations.push(cp);
+            placedSetback = true;
+            break;
+          }
+        }
+        if (placedSetback || true) continue;
+      }
       if (isColumnClashingWithOpenings({ x, y }, colW, colD, floor, 150)) {
         continue;
       }

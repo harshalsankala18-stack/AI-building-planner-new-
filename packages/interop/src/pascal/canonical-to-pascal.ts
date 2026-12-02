@@ -1090,14 +1090,17 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           curvedWindowCount++;
         }
 
+        const isCornerWindow = win.kind === 'corner_window';
         const effectiveWinWidthM = isCurvedPanoramic && wallLen > 0.35
-          ? Math.min(winWidthM, Math.max(0.45, wallLen - 0.14))
+          ? (isCornerWindow ? winWidthM : Math.min(winWidthM, Math.max(0.45, wallLen - 0.14)))
           : winWidthM;
-        const effectiveCenterS = isCurvedPanoramic && wallLen > 0.35
-          ? wallLen / 2
-          : centerS;
-        const effectiveSillM = isCurvedPanoramic ? Math.min(sillM, 0.12) : sillM;
-        const effectiveWinHeightM = isFullHeightGlazing
+        const effectiveCenterS = isCornerWindow
+          ? Math.max(effectiveWinWidthM / 2, Math.min(Math.max(effectiveWinWidthM / 2, wallLen - effectiveWinWidthM / 2), s))
+          : isCurvedPanoramic && wallLen > 0.35
+            ? wallLen / 2
+            : centerS;
+        const effectiveSillM = isCurvedPanoramic && !isCornerWindow ? Math.min(sillM, 0.12) : sillM;
+        const effectiveWinHeightM = isFullHeightGlazing || isCornerWindow
           ? Math.min(winHeightM, Math.max(1.2, floorHeightM - effectiveSillM - 0.12))
           : winHeightM;
 
@@ -1117,8 +1120,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             sill: '#363C44',
             hardware: '#1F242B',
           },
-          frameThickness: isFullHeightGlazing ? 0.05 : 0.04,
-          ...(isFullHeightGlazing
+          frameThickness: isFullHeightGlazing || isCornerWindow ? 0.05 : 0.04,
+          ...(isFullHeightGlazing || isCornerWindow
             ? {
                 sashGrid: true,
                 columnRatios: [1, 1],
@@ -1127,9 +1130,9 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
                 rowDividerThickness: 0.045,
               }
             : {}),
-          sill: !isCurvedPanoramic,
-          casingFaceA: true,
-          casingFaceB: true,
+          sill: !isCurvedPanoramic && !isCornerWindow,
+          casingFaceA: !isCornerWindow,
+          casingFaceB: !isCornerWindow,
           casingWidth: 0.05,
           metadata: {
             canonicalId: win.id,
@@ -1138,6 +1141,14 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             roomId: win.roomId,
             sillHeightMm: win.sillHeightMm,
             curveGroupId: win.curveGroupId,
+            ...(win.kind ? { kind: win.kind } : {}),
+            ...(win.cornerStyle ? { cornerStyle: win.cornerStyle } : {}),
+            ...(win.cornerPoint ? { cornerPoint: win.cornerPoint } : {}),
+            ...(win.legAEnd ? { legAEnd: win.legAEnd } : {}),
+            ...(win.legBEnd ? { legBEnd: win.legBEnd } : {}),
+            ...(win.legAMm ? { legAMm: win.legAMm } : {}),
+            ...(win.legBMm ? { legBMm: win.legBMm } : {}),
+            ...(win.curveRadiusMm ? { curveRadiusMm: win.curveRadiusMm } : {}),
             ...(win.style ? { windowStyle: win.style } : {}),
             ...(win.windowFrameFinish ? { windowFrameFinish: win.windowFrameFinish } : {}),
             ...(win.windowGlassTint ? { windowGlassTint: win.windowGlassTint } : {}),
