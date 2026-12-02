@@ -27,6 +27,8 @@ import {
   Sunset,
   Moon,
   Undo2,
+  Wand2,
+  X,
 } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Ai3DEditDrawer } from './Ai3DEditDrawer';
@@ -129,6 +131,27 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   // Phase 4: 3D AI editing state
   const [aiEditing3d, setAiEditing3d] = useState(false);
 
+  // Stage U: Studio Thumbnails, Floating Dimension Pill & Auto-Optimize Interior state
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const requestedThumbCatsRef = useRef(new Set<string>());
+  const [selectionAnchor, setSelectionAnchor] = useState<{
+    nodeId: string;
+    visible: boolean;
+    screenX: number;
+    screenY: number;
+    label?: string;
+    dimensionsText?: string;
+  } | null>(null);
+  const [isOptimizingInterior, setIsOptimizingInterior] = useState(false);
+  const [optimizeScorecard, setOptimizeScorecard] = useState<{
+    metricsBefore: { score: number; doorClashes: number; furnitureOverlapCount: number; circulationRatio: number };
+    metricsAfter: { score: number; doorClashes: number; furnitureOverlapCount: number; circulationRatio: number };
+    itemsAligned: number;
+    roomsOptimized: number;
+    summary: string;
+  } | null>(null);
+  const preOptimizeBuildingRef = useRef<Building | null>(null);
+
   const buildingRef = useRef(building);
   useEffect(() => {
     buildingRef.current = building;
@@ -169,6 +192,17 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       iframeRef.current.contentWindow.postMessage(message, targetOrigin);
     }
   }, []);
+
+  const requestThumbnails = useCallback(
+    (category: string) => {
+      const cat = String(category || '').trim().toLowerCase();
+      if (!cat || !studioReady) return;
+      if (requestedThumbCatsRef.current.has(cat)) return;
+      requestedThumbCatsRef.current.add(cat);
+      postToStudio({ type: 'REQUEST_THUMBNAILS', category: cat });
+    },
+    [studioReady, postToStudio],
+  );
 
   const loadSceneFromBackend = useCallback(
     async (force = false) => {
@@ -332,6 +366,12 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         }
 
         case 'ENTITY_SELECTED': {
+          if (!message.nodeId) {
+            setSelectedNode(null);
+            setSelectionAnchor(null);
+            setIsCustomizerOpen(false);
+            break;
+          }
           const mappedType =
             message.pickKind === 'room'
               ? 'zone'
@@ -357,6 +397,32 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
             });
             setIsCustomizerOpen(true);
             setIsThemesOpen(false);
+          } else {
+            setSelectedNode(null);
+            setSelectionAnchor(null);
+          }
+          break;
+        }
+
+        case 'THUMBNAILS_READY': {
+          if (message.thumbnails && typeof message.thumbnails === 'object') {
+            setThumbnails((prev) => ({ ...prev, ...message.thumbnails }));
+          }
+          break;
+        }
+
+        case 'SELECTION_ANCHOR': {
+          if (!message.visible || !message.nodeId) {
+            setSelectionAnchor(null);
+          } else {
+            setSelectionAnchor({
+              nodeId: message.nodeId,
+              visible: true,
+              screenX: Number(message.screenX ?? 0),
+              screenY: Number(message.screenY ?? 0),
+              label: message.label,
+              dimensionsText: message.dimensionsText,
+            });
           }
           break;
         }
@@ -555,6 +621,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           handleToggleFullscreen();
         } else if (isCustomizerOpen) {
           setIsCustomizerOpen(false);
+          setSelectionAnchor(null);
         } else if (isThemesOpen) {
           setIsThemesOpen(false);
         }
@@ -599,7 +666,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
-    const pascalDoorId = `door_${doorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const pascalDoorId =
+      selectedNode?.type === 'door' && selectedNode.id
+        ? selectedNode.id
+        : `door_${doorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     postToStudio({
       type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalDoorId,
@@ -617,7 +687,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
-    const pascalWinId = `window_${winId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const pascalWinId =
+      selectedNode?.type === 'window' && selectedNode.id
+        ? selectedNode.id
+        : `window_${winId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     postToStudio({
       type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalWinId,
@@ -635,7 +708,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     onBuildingUpdate?.({ ...building, floors: updatedFloors });
     setIsDirty(true);
 
-    const pascalZoneId = `zone_${roomId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const pascalZoneId =
+      selectedNode?.type === 'zone' && selectedNode.id
+        ? selectedNode.id
+        : `zone_${roomId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     postToStudio({
       type: 'APPLY_CUSTOMIZATION',
       nodeId: pascalZoneId,
@@ -723,6 +799,122 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       patch: updates as Record<string, unknown>,
     });
     setStatusMessage(`Applied finishes to all ${roomType.replace(/_/g, ' ')}s`);
+  };
+
+  const handleNudgeElement = (nodeId: string, dxM: number, dzM: number) => {
+    if (!nodeId) return;
+    setIsDirty(true);
+    postToStudio({ type: 'NUDGE_NODE', nodeId, dxM, dzM });
+    setStatusMessage('Moved 10 cm');
+  };
+
+  const handleBulkApplyFurniture = (kindFilter: string, updates: Partial<CanonicalFurnitureItem>) => {
+    if (!building) return;
+    const norm = kindFilter.toLowerCase();
+    const updatedFloors = building.floors.map((floor) => ({
+      ...floor,
+      furniture:
+        floor.furniture?.map((f) => {
+          const hay = `${f.kind || ''} ${f.styleId || ''} ${f.label || ''}`.toLowerCase();
+          return !norm || hay.includes(norm) ? { ...f, ...updates } : f;
+        }) ?? [],
+    }));
+    onBuildingUpdate?.({ ...building, floors: updatedFloors });
+    setIsDirty(true);
+    postToStudio({
+      type: 'BULK_CUSTOMIZE',
+      scope: 'all_similar_furniture',
+      roomType: kindFilter,
+      patch: updates as Record<string, unknown>,
+    });
+    setStatusMessage(`Applied style to similar ${kindFilter} items`);
+  };
+
+  const handleAutoOptimizeInterior = async () => {
+    if (!building || isOptimizingInterior) return;
+    preOptimizeBuildingRef.current = building;
+    setIsOptimizingInterior(true);
+    onSyncStatusChange?.('syncing');
+    setStatusMessage('Optimizing interior zoning & circulation...');
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/interior/auto-optimize`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ building, floorId: activeFloorId }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Optimization failed (${res.status})`);
+      }
+      const data = (await res.json()) as any;
+      if (data.building && data.scene) {
+        const nextBldg = data.building as Building;
+        lastLoadedSceneKeyRef.current = `${nextBldg.projectId ?? projectId}_${nextBldg.version ?? 0}_${nextBldg.updatedAt ?? ''}`;
+        last3dPatchedRevisionRef.current = nextBldg.version ?? null;
+        onBuildingUpdate?.(nextBldg, '3d');
+        const activeLevelId = activeFloorIdRef.current
+          ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+          : undefined;
+        postToStudio({
+          type: 'LOAD_SCENE',
+          projectId,
+          scene: data.scene,
+          activeLevelId,
+          revision: nextBldg.version ?? 1,
+          forceSync: true,
+        });
+        setOptimizeScorecard({
+          metricsBefore: data.metricsBefore,
+          metricsAfter: data.metricsAfter,
+          itemsAligned: Number(data.itemsAligned ?? 0),
+          roomsOptimized: Number(data.roomsOptimized ?? 0),
+          summary: String(data.summary ?? 'Interior optimized'),
+        });
+        setIsDirty(false);
+        onSyncStatusChange?.('synced');
+        setStatusMessage('Interior auto-optimized & synced');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onSyncStatusChange?.('error');
+      setStatusMessage(`Auto-optimize failed: ${msg}`);
+    } finally {
+      setIsOptimizingInterior(false);
+    }
+  };
+
+  const handleUndoAutoOptimize = async () => {
+    const prevBldg = preOptimizeBuildingRef.current;
+    if (!prevBldg) return;
+    setIsOptimizingInterior(true);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ building: prevBldg }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        lastLoadedSceneKeyRef.current = `${prevBldg.projectId ?? projectId}_${prevBldg.version ?? 0}_${prevBldg.updatedAt ?? ''}`;
+        last3dPatchedRevisionRef.current = prevBldg.version ?? null;
+        onBuildingUpdate?.(prevBldg, '3d');
+        if (data.scene) {
+          postToStudio({
+            type: 'LOAD_SCENE',
+            projectId,
+            scene: data.scene,
+            forceSync: true,
+          });
+        }
+        setOptimizeScorecard(null);
+        setIsDirty(false);
+        setStatusMessage('Restored pre-optimization layout');
+      }
+    } finally {
+      setIsOptimizingInterior(false);
+    }
   };
 
   const handleApplyTheme = (themeId: InteriorThemeId) => {
@@ -923,6 +1115,70 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         onLoad={() => postToStudio({ type: 'PING' })}
       />
 
+      {/* Stage U Floating Selection Dimension Pill */}
+      {selectionAnchor?.visible && selectedNode && (
+        <div
+          data-testid="3d-selection-dimension-pill"
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-full px-2.5 py-1 rounded-full bg-[#2563EB] text-white text-[11px] font-semibold shadow-lg border border-white/25 whitespace-nowrap"
+          style={{
+            left: `${Math.max(96, Math.min((containerRef.current?.clientWidth ?? 1280) - (isCustomizerOpen ? 360 : 96), selectionAnchor.screenX))}px`,
+            top: `${Math.max(66, Math.min((containerRef.current?.clientHeight ?? 720) - 90, selectionAnchor.screenY))}px`,
+          }}
+        >
+          {selectionAnchor.label || String(selectedNode.data?.name || selectedNode.data?.metadata?.kind || selectedNode.type)}
+          {selectionAnchor.dimensionsText ? ` · ${selectionAnchor.dimensionsText}` : ''}
+        </div>
+      )}
+
+      {/* Stage U Ergonomics Scorecard Toast */}
+      {optimizeScorecard && (
+        <div
+          data-testid="3d-ergonomics-scorecard"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-3 rounded-2xl bg-[#111827]/95 border border-emerald-400/50 text-[#F8FAFC] shadow-2xl backdrop-blur-xl flex items-center gap-4 text-xs"
+        >
+          <div>
+            <div className="flex items-center gap-2 font-bold text-emerald-300">
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Interior Auto-Optimized</span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-mono text-[11px]">
+                {optimizeScorecard.metricsBefore.score} → {optimizeScorecard.metricsAfter.score}/100
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-300 mt-0.5 flex items-center gap-3">
+              <span>Door Clashes: <b>{optimizeScorecard.metricsAfter.doorClashes}</b></span>
+              <span>Overlaps: <b>{optimizeScorecard.metricsAfter.furnitureOverlapCount}</b></span>
+              <span>Aligned: <b>{optimizeScorecard.itemsAligned} items</b></span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="3d-optimize-undo-btn"
+              onClick={handleUndoAutoOptimize}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 font-semibold transition cursor-pointer"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              data-testid="3d-optimize-save-btn"
+              onClick={handleSave}
+              className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition cursor-pointer"
+            >
+              Save 2D & 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setOptimizeScorecard(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              aria-label="Close scorecard"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Live 3D Hover Tooltip */}
       {hoverInfo && (
         <div
@@ -977,7 +1233,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         <button
           type="button"
           data-testid="3d-catalog-btn"
-          onClick={() => setIsCatalogOpen(true)}
+          onClick={() => {
+            setIsCatalogOpen(true);
+            requestThumbnails('door');
+            requestThumbnails('window');
+            requestThumbnails('sofa');
+            requestThumbnails('table');
+          }}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-white/10 text-slate-200 font-medium transition cursor-pointer"
           title="Place 3D Furniture & Elements"
         >
@@ -995,6 +1257,18 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         >
           <Sparkles className="w-3.5 h-3.5" />
           <span>AI 3D Edit</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="3d-auto-optimize-interior-btn"
+          onClick={handleAutoOptimizeInterior}
+          disabled={!studioReady || isOptimizingInterior}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold transition cursor-pointer whitespace-nowrap"
+          title="1-Click Parametric Interior & Open-Kitchen Optimizer"
+        >
+          {isOptimizingInterior ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+          <span>Auto-Optimize Interior</span>
         </button>
 
         <div
@@ -1274,6 +1548,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         selectedNode={selectedNode}
         building={building}
         activeFloorId={activeFloorId}
+        thumbnails={thumbnails}
+        onRequestThumbnails={requestThumbnails}
+        onNudgeElement={handleNudgeElement}
+        onBulkApplyFurniture={handleBulkApplyFurniture}
         onUpdateDoor={handleUpdateDoor}
         onUpdateWindow={handleUpdateWindow}
         onUpdateRoom={handleUpdateRoom}
@@ -1326,6 +1604,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         isOpen={isCatalogOpen}
         onClose={() => setIsCatalogOpen(false)}
         onPlaceElement={handlePlaceCatalogItem}
+        thumbnails={thumbnails}
       />
 
       {/* Reset Confirmation Themed Modal */}

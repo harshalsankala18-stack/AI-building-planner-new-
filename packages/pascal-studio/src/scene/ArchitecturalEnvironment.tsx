@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { PMREMGenerator as WebGPUPMREMGenerator } from 'three/webgpu';
 import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { getLevelElevations, useScene } from '@pascal-app/core';
+import { getLevelElevations, sceneRegistry, useScene } from '@pascal-app/core';
 import { SceneGroundReplacement, useViewer } from '@pascal-app/viewer';
 import {
   createProceduralStuccoBumpTexture,
@@ -32,11 +32,172 @@ import {
   inferFurnitureCategory,
   getDefaultFurnitureStyleForKind,
 } from '../catalog/procedural-catalog';
+import { FURNITURE_STYLE_CATALOG } from '@ai-floor-planner/interop/bridge';
 import { studioStageStore, useStudioStageStore, type StageTPickKind } from './studio-stage-store';
 
 function emitStageSBridgeEvent(payload: Record<string, unknown>): void {
   window.dispatchEvent(new CustomEvent('stage-s-bridge-emit', { detail: payload }));
 }
+
+const SelectionHighlightRig: React.FC<{
+  selectedNodeId: string | null;
+  selectedHighlightBox: THREE.Box3 | null;
+  selectedNode: any;
+  scene: THREE.Scene;
+}> = ({ selectedNodeId, selectedHighlightBox, selectedNode, scene }) => {
+  const { camera, gl } = useThree();
+  const lastEmitRef = useRef<{ at: number; nodeId: string | null; x: number; y: number }>({
+    at: 0,
+    nodeId: null,
+    x: -9999,
+    y: -9999,
+  });
+
+  // Subtle +0.12 electric blue emissive lift on selected mesh materials (reverted cleanly on deselect)
+  useEffect(() => {
+    if (!selectedNodeId || selectedNode?.type === 'zone') return;
+    const obj = scene.getObjectByName(`stage-t-${selectedNodeId}`) || scene.getObjectByName(selectedNodeId);
+    if (!obj) return;
+    const restores: Array<{ mesh: THREE.Mesh; prevMat: THREE.Material | THREE.Material[] }> = [];
+    const clonedMats: THREE.Material[] = [];
+
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !child.material) return;
+      const orig = child.material;
+      if (Array.isArray(orig)) {
+        const nextArr = orig.map((m) => {
+          if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) {
+            const c = m.clone();
+            c.emissive = new THREE.Color('#2563EB');
+            c.emissiveIntensity = Math.max(m.emissiveIntensity ?? 0, 0.12);
+            clonedMats.push(c);
+            return c;
+          }
+          return m;
+        });
+        restores.push({ mesh: child, prevMat: orig });
+        child.material = nextArr;
+      } else if (orig instanceof THREE.MeshStandardMaterial || orig instanceof THREE.MeshPhysicalMaterial) {
+        const c = orig.clone();
+        c.emissive = new THREE.Color('#2563EB');
+        c.emissiveIntensity = Math.max(orig.emissiveIntensity ?? 0, 0.12);
+        clonedMats.push(c);
+        restores.push({ mesh: child, prevMat: orig });
+        child.material = c;
+      }
+    });
+
+    return () => {
+      for (const r of restores) {
+        r.mesh.material = r.prevMat;
+      }
+      for (const m of clonedMats) {
+        m.dispose();
+      }
+    };
+  }, [selectedNodeId, selectedNode?.type, scene]);
+
+  const boxMetrics = useMemo(() => {
+    if (!selectedHighlightBox) return null;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    selectedHighlightBox.getCenter(center);
+    selectedHighlightBox.getSize(size);
+    const w = Math.max(0.28, size.x + 0.1);
+    const h = Math.max(0.1, size.y + 0.08);
+    const d = Math.max(0.28, size.z + 0.1);
+    const box = new THREE.BoxGeometry(w, h, d);
+    const edges = new THREE.EdgesGeometry(box);
+    box.dispose();
+    return {
+      center,
+      size,
+      minY: selectedHighlightBox.min.y,
+      maxY: selectedHighlightBox.max.y,
+      edges,
+    };
+  }, [selectedHighlightBox]);
+
+  useEffect(() => {
+    return () => {
+      boxMetrics?.edges.dispose();
+    };
+  }, [boxMetrics]);
+
+  // Clear floating dimension pill when deselected
+  useEffect(() => {
+    if (!selectedNodeId || !boxMetrics) {
+      if (lastEmitRef.current.nodeId !== null) {
+        lastEmitRef.current = { at: performance.now(), nodeId: null, x: -9999, y: -9999 };
+        emitStageSBridgeEvent({
+          type: 'SELECTION_ANCHOR',
+          nodeId: null,
+          visible: false,
+          screenX: 0,
+          screenY: 0,
+          dimensionsText: '',
+        });
+      }
+    }
+  }, [selectedNodeId, boxMetrics]);
+
+  useFrame(() => {
+    if (!selectedNodeId || !boxMetrics) return;
+    const now = performance.now();
+    if (lastEmitRef.current.nodeId === selectedNodeId && now - lastEmitRef.current.at < 66) return;
+
+    const anchorWorld = new THREE.Vector3(boxMetrics.center.x, boxMetrics.maxY + 0.14, boxMetrics.center.z);
+    const ndc = anchorWorld.project(camera);
+    const rect = gl.domElement.getBoundingClientRect();
+    const rawX = ((ndc.x + 1) * 0.5) * rect.width;
+    const rawY = ((1 - ndc.y) * 0.5) * rect.height;
+    const screenX = Math.max(24, Math.min(Math.max(24, rect.width - 24), rawX));
+    const screenY = Math.max(36, Math.min(Math.max(36, rect.height - 24), rawY));
+    const inFront = ndc.z < 1;
+
+    if (
+      lastEmitRef.current.nodeId === selectedNodeId &&
+      Math.hypot(screenX - lastEmitRef.current.x, screenY - lastEmitRef.current.y) < 2
+    ) {
+      return;
+    }
+
+    lastEmitRef.current = { at: now, nodeId: selectedNodeId, x: screenX, y: screenY };
+    emitStageSBridgeEvent({
+      type: 'SELECTION_ANCHOR',
+      nodeId: selectedNodeId,
+      visible: inFront,
+      label: String(selectedNode?.name || selectedNode?.metadata?.kind || selectedNode?.type || ''),
+      dimensionsText: `${boxMetrics.size.x.toFixed(2)}m × ${boxMetrics.size.z.toFixed(2)}m`,
+      screenX: Math.round(screenX),
+      screenY: Math.round(screenY),
+    });
+  });
+
+  if (!selectedNodeId || !boxMetrics) return null;
+
+  return (
+    <group name="SelectionHighlightRig" raycast={() => null}>
+      <mesh
+        name="SelectionFloorHalo"
+        position={[boxMetrics.center.x, Math.max(0.014, boxMetrics.minY + 0.012), boxMetrics.center.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        raycast={() => null}
+      >
+        <planeGeometry args={[Math.max(0.32, boxMetrics.size.x + 0.24), Math.max(0.32, boxMetrics.size.z + 0.24)]} />
+        <meshBasicMaterial color="#2563EB" transparent opacity={0.28} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      <lineSegments
+        name="SelectionCornerBrackets"
+        position={[boxMetrics.center.x, boxMetrics.center.y, boxMetrics.center.z]}
+        geometry={boxMetrics.edges}
+        raycast={() => null}
+      >
+        <lineBasicMaterial color="#2563EB" transparent opacity={0.95} />
+      </lineSegments>
+    </group>
+  );
+};
 
 function resolvePascalNodeIdFromObject(
   obj: THREE.Object3D | null,
@@ -391,7 +552,7 @@ const ArchitecturalCapsAndFascia: React.FC = () => {
         if (w.wallType === 'railing' || w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
         if (levelMode === 'solo' && selectedLevelId && w.parentId !== selectedLevelId) continue;
         const h = Number(w.height ?? 3.0);
-        if (h < 1.35 || h > 2.05) continue;
+        if (h < 1.15 || h > 2.05) continue;
         if (!Array.isArray(w.start) || !Array.isArray(w.end)) continue;
         const dx = w.end[0] - w.start[0];
         const dz = w.end[1] - w.start[1];
@@ -454,8 +615,8 @@ const ArchitecturalCapsAndFascia: React.FC = () => {
 
   const { capMaterial, bandMaterial, louverMaterial } = useMemo(
     () => ({
-      capMaterial: new THREE.MeshStandardMaterial({ color: '#272C33', roughness: 0.78, metalness: 0.06 }),
-      bandMaterial: new THREE.MeshStandardMaterial({ color: '#363C44', roughness: 0.56, metalness: 0.18 }),
+      capMaterial: new THREE.MeshStandardMaterial({ color: '#E6E8EC', roughness: 0.72, metalness: 0.04 }),
+      bandMaterial: new THREE.MeshStandardMaterial({ color: '#CBD2DA', roughness: 0.56, metalness: 0.14 }),
       louverMaterial: new THREE.MeshStandardMaterial({ color: '#9C6B43', roughness: 0.48, metalness: 0.22 }),
     }),
     [],
@@ -567,16 +728,16 @@ const LIGHTING_CONFIGS: Record<
     pascalTimeOfDay: 'dawn',
   },
   midday: {
-    exposure: 1.02,
+    exposure: 1.06,
     bgColor: '#F4F5F7',
     fogColor: '#F4F5F7',
-    envIntensity: 0.90,
+    envIntensity: 0.98,
     sunPos: [36, 48, 30],
     sunColor: '#FFFFFF',
-    sunIntensity: 1.25,
+    sunIntensity: 1.35,
     hemiSky: '#F7F8FA',
     hemiGround: '#DDE0E6',
-    hemiIntensity: 0.62,
+    hemiIntensity: 0.78,
     interiorGlow: false,
     pascalTimeOfDay: 'midday',
   },
@@ -1036,7 +1197,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
               p.name === 'StudioCycloramaFloor' ||
               p.name === 'StudioContactShadowPlinth' ||
               p.name === 'ArchitecturalCapsAndFascia' ||
-              p.name === 'SelectionHighlightOverlay'
+              p.name === 'SelectionHighlightOverlay' ||
+              p.name === 'SelectionHighlightRig' ||
+              p.name === 'SelectionFloorHalo' ||
+              p.name === 'SelectionCornerBrackets'
             ) {
               return null;
             }
@@ -1158,7 +1322,9 @@ export const ArchitecturalEnvironment: React.FC = () => {
           );
           hasBox = true;
         } else if (!hasBox && n.type === 'item' && Array.isArray(n.position)) {
-          const baseY = pascalLevelElevs.get(n.parentId)?.baseY ?? 0;
+          const itemParent = n.parentId ? (nodes[n.parentId] as any) : null;
+          const itemLevelId = itemParent?.type === 'ceiling' ? itemParent.parentId : n.parentId;
+          const baseY = pascalLevelElevs.get(itemLevelId)?.baseY ?? 0;
           const dims = n.asset?.dimensions ?? [1.0, 0.8, 0.8];
           const rotY = Array.isArray(n.rotation) ? Number(n.rotation[1] ?? 0) : 0;
           const wM = Number(dims[0] ?? 1.0);
@@ -1212,7 +1378,25 @@ export const ArchitecturalEnvironment: React.FC = () => {
       if (walkthroughMode || e.button !== 0) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
       const picked = pickAtPointer(e.clientX, e.clientY);
-      if (!picked) return;
+      if (!picked) {
+        studioStageStore.setSelectedEntity(null, null);
+        try {
+          useViewer.getState().setSelection({ selectedIds: [] });
+        } catch {
+          // ignore
+        }
+        emitStageSBridgeEvent({ type: 'ENTITY_SELECTED', pickKind: null, nodeId: null });
+        emitStageSBridgeEvent({ type: 'NODE_SELECTED', nodeId: null });
+        emitStageSBridgeEvent({
+          type: 'SELECTION_ANCHOR',
+          nodeId: null,
+          visible: false,
+          screenX: 0,
+          screenY: 0,
+          dimensionsText: '',
+        });
+        return;
+      }
       studioStageStore.setSelectedEntity(picked.nodeId, picked.pickKind);
       try {
         useViewer.getState().setSelection({ selectedIds: [picked.nodeId] });
@@ -1221,9 +1405,11 @@ export const ArchitecturalEnvironment: React.FC = () => {
       }
       const rawName = String(picked.node?.name || picked.node?.metadata?.kind || picked.nodeId);
       const canonicalId =
-        picked.node?.metadata?.canonicalId ??
-        picked.node?.metadata?.canonicalRoomId ??
-        picked.node?.metadata?.canonicalItemId;
+        picked.pickKind === 'room'
+          ? (picked.node?.metadata?.canonicalRoomId ?? picked.node?.metadata?.canonicalId)
+          : picked.pickKind === 'furniture'
+            ? (picked.node?.metadata?.canonicalItemId ?? picked.node?.metadata?.canonicalId)
+            : (picked.node?.metadata?.canonicalId ?? picked.nodeId);
       emitStageSBridgeEvent({
         type: 'ENTITY_SELECTED',
         pickKind: picked.pickKind,
@@ -1298,15 +1484,38 @@ export const ArchitecturalEnvironment: React.FC = () => {
       });
     };
 
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (!studioStageStore.getState().selectedNodeId) return;
+      studioStageStore.setSelectedEntity(null, null);
+      try {
+        useViewer.getState().setSelection({ selectedIds: [] });
+      } catch {
+        // ignore
+      }
+      emitStageSBridgeEvent({ type: 'ENTITY_SELECTED', pickKind: null, nodeId: null });
+      emitStageSBridgeEvent({ type: 'NODE_SELECTED', nodeId: null });
+      emitStageSBridgeEvent({
+        type: 'SELECTION_ANCHOR',
+        nodeId: null,
+        visible: false,
+        screenX: 0,
+        screenY: 0,
+        dimensionsText: '',
+      });
+    };
+
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       clearHoverHighlight();
       dom.style.cursor = '';
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [gl, scene, camera, nodes, walkthroughMode, showMeasurements, levelMode, selectedLevelId]);
 
@@ -1436,8 +1645,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
             }
           } else if (pNode.type === 'wall') {
             const wallUse = String(pMeta.wallUse || '');
-            const isInternal = wallUse !== 'EXTERNAL' && wallUse !== 'PARAPET' && wallUse !== 'BALCONY';
-            if (isInternal) {
+            const isRailing = pNode.wallType === 'railing' || Boolean(pMeta.isBalconyRailing) || wallUse === 'PARAPET';
+            if (!isRailing) {
               let explicitWallMat = pMeta.wallMaterial as string | undefined;
               let roomTypeHint: string | undefined;
               if (!explicitWallMat && Array.isArray(pMeta.roomIds)) {
@@ -1453,7 +1662,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
                   }
                 }
               }
-              if (explicitWallMat || activeThemeId) {
+              if (isNodeMat || explicitWallMat || activeThemeId) {
                 const resolvedWallId = resolveRoomWallMaterial(roomTypeHint, explicitWallMat, activeThemeId);
                 obj.material = getWallPBRMaterial(resolvedWallId);
               }
@@ -1528,17 +1737,17 @@ export const ArchitecturalEnvironment: React.FC = () => {
       gl.shadowMap.needsUpdate = true;
     };
     sweepFnRef.current = runSweep;
-    const timer = window.setTimeout(runSweep, 80);
+    const timers = [80, 350, 900].map((delay) => window.setTimeout(runSweep, delay));
     return () => {
       sweepFnRef.current = null;
-      window.clearTimeout(timer);
+      timers.forEach((t) => window.clearTimeout(t));
     };
   }, [scene, nodes, stuccoBumpTexture, customizationVersion]);
 
   // Expose lightweight world->viewport projection helper for automated Playwright click picking
   useEffect(() => {
     const dom = gl.domElement;
-    (window as any).__STAGE_T_PROJECT_TARGET__ = (pickKind: StageTPickKind, preferredId?: string) => {
+    const projectTargetFn = (pickKind: StageTPickKind, preferredId?: string) => {
       const rect = dom.getBoundingClientRect();
       const targetType = pickKind === 'furniture' ? 'item' : pickKind === 'room' ? 'zone' : pickKind;
       const pascalLevelElevs = getLevelElevations(nodes);
@@ -1666,7 +1875,9 @@ export const ArchitecturalEnvironment: React.FC = () => {
             customObj.getWorldPosition(worldPos);
           }
         } else if (Array.isArray(target.position)) {
-          const baseY = pascalLevelElevs.get(target.parentId)?.baseY ?? 0;
+          const itemParent = target.parentId ? (nodes[target.parentId] as any) : null;
+          const itemLevelId = itemParent?.type === 'ceiling' ? itemParent.parentId : target.parentId;
+          const baseY = pascalLevelElevs.get(itemLevelId)?.baseY ?? 0;
           worldPos.set(Number(target.position[0] ?? 0), baseY + Number(target.position[1] ?? 0.4) + 0.35, Number(target.position[2] ?? 0));
         }
       }
@@ -1698,6 +1909,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
         clientY: rect.top + ((1 - ndc.y) / 2) * rect.height,
       };
     };
+    (window as any).__STAGE_T_PROJECT_TARGET__ = projectTargetFn;
+    (window as any).__STAGE_U_PROJECT_TARGET__ = projectTargetFn;
   }, [gl, scene, camera, controls, nodes, levelMode, selectedLevelId]);
 
   // White Architectural Studio Void: zero outdoor terrain, zero trees, zero hedges, zero driveway
@@ -1725,6 +1938,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
       pickKind: StageTPickKind;
       canonicalId?: string;
       label: string;
+      renderKey: string;
       group: THREE.Group;
       pos: [number, number, number];
       rotY: number;
@@ -1736,8 +1950,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
       if (!n || typeof n !== 'object') continue;
       if (n.type === 'door') {
         const m = n.metadata ?? {};
-        const hasStageT = Boolean(m.doorStyle || m.doorFinish || m.doorHardware || m.openAngleDeg !== undefined || m.flipSwing !== undefined || m.colorHex);
-        if (!hasStageT) continue;
+        const cat = String(m.category || '');
+        if (cat === 'open_kitchen_archway' || cat === 'open_kitchen_counter' || cat === 'open_passage') continue;
         const wall = n.parentId ? (nodes[n.parentId] as any) : null;
         if (!wall || !Array.isArray(wall.start) || !Array.isArray(wall.end)) continue;
         if (levelMode === 'solo' && selectedLevelId && wall.parentId !== selectedLevelId) continue;
@@ -1750,15 +1964,25 @@ export const ArchitecturalEnvironment: React.FC = () => {
         const uz = dz / len;
         const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
         const cy = Array.isArray(n.position) ? Number(n.position[1] ?? 1.05) : 1.05;
+        const isExtWall = wall.metadata?.wallUse === 'EXTERNAL' || wall.wallType === 'external';
+        const effDoorH = wallMode === 'cutaway'
+          ? Math.min(Number(n.height ?? 2.1), isExtWall ? 1.52 : 1.32)
+          : Number(n.height ?? 2.1);
+        const effStyleId = String(m.doorStyle || m.style || 'flush_modern');
+        const effFinishId = String(m.doorFinish || activeTheme?.doorFinish || 'natural_teak');
+        const effHardwareId = String(m.doorHardware || activeTheme?.doorHardware || 'brushed_brass');
+        const effWidth = Number(n.width ?? 0.95);
+        const effOpenDeg = Number(m.openAngleDeg ?? 0);
+        const effFlip = Boolean(m.flipSwing);
         const built = buildDoorStyleGroup({
-          styleId: m.doorStyle || m.style || 'flush_modern',
-          finishId: m.doorFinish || activeTheme?.doorFinish || 'natural_teak',
-          hardwareId: m.doorHardware || activeTheme?.doorHardware || 'brushed_brass',
-          widthM: Number(n.width ?? 0.95),
-          heightM: Math.min(Number(n.height ?? 2.1), wallMode === 'cutaway' ? 1.65 : Number(n.height ?? 2.1)),
+          styleId: effStyleId,
+          finishId: effFinishId,
+          hardwareId: effHardwareId,
+          widthM: effWidth,
+          heightM: effDoorH,
           depthM: Number(wall.thickness ?? 0.16) + 0.02,
-          openAngleDeg: Number(m.openAngleDeg ?? 0),
-          flipSwing: Boolean(m.flipSwing),
+          openAngleDeg: effOpenDeg,
+          flipSwing: effFlip,
           colorHex: m.colorHex,
         });
         built.name = `stage-t-${n.id}`;
@@ -1770,15 +1994,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
           pickKind: 'door',
           canonicalId: m.canonicalId,
           label: String(n.name || 'Door'),
+          renderKey: `${effStyleId}:${effFinishId}:${effHardwareId}:${m.colorHex || ''}:${effOpenDeg}:${effFlip}:${effWidth.toFixed(3)}:${effDoorH.toFixed(3)}`,
           group: built,
-          pos: [wall.start[0] + ux * along, baseElev + (wallMode === 'cutaway' ? Math.min(cy, 0.825) : cy), wall.start[1] + uz * along],
+          pos: [wall.start[0] + ux * along, baseElev + (wallMode === 'cutaway' ? effDoorH / 2 : cy), wall.start[1] + uz * along],
           rotY: Math.atan2(-uz, ux),
           scale: [1, 1, 1],
         });
       } else if (n.type === 'window') {
         const m = n.metadata ?? {};
-        const hasStageT = Boolean(m.windowStyle || m.windowFrameFinish || m.windowGlassTint || m.windowMullions !== undefined || m.colorHex);
-        if (!hasStageT) continue;
         const wall = n.parentId ? (nodes[n.parentId] as any) : null;
         if (!wall || !Array.isArray(wall.start) || !Array.isArray(wall.end)) continue;
         if (levelMode === 'solo' && selectedLevelId && wall.parentId !== selectedLevelId) continue;
@@ -1792,18 +2015,23 @@ export const ArchitecturalEnvironment: React.FC = () => {
         const along = Array.isArray(n.position) ? Number(n.position[0] ?? len / 2) : len / 2;
         const rawSill = Math.max(0.08, Number(n.sillHeight ?? 0.9));
         const rawWinH = Number(n.height ?? 1.2);
-        const effWinH = wallMode === 'cutaway' ? Math.max(0.42, Math.min(rawSill + rawWinH, 1.62) - rawSill) : rawWinH;
+        const effWinH = wallMode === 'cutaway' ? Math.max(0.42, Math.min(rawSill + rawWinH, 1.52) - rawSill) : rawWinH;
         const cy = wallMode === 'cutaway'
-          ? Math.min(rawSill + effWinH / 2, 1.62 - effWinH / 2)
+          ? Math.min(rawSill + effWinH / 2, 1.52 - effWinH / 2)
           : (Array.isArray(n.position) ? Number(n.position[1] ?? rawSill + effWinH / 2) : rawSill + effWinH / 2);
+        const effWinStyle = String(m.windowStyle || m.style || 'single_casement');
+        const effFrameFinish = String(m.windowFrameFinish || activeTheme?.windowFrameFinish || 'anodized_black');
+        const effGlassTint = String(m.windowGlassTint || activeTheme?.windowGlassTint || 'clear');
+        const effMullions = Boolean(m.windowMullions);
+        const effWinW = Number(n.width ?? 1.2);
         const built = buildWindowStyleGroup({
-          styleId: m.windowStyle || m.style || 'single_casement',
-          frameFinishId: m.windowFrameFinish || activeTheme?.windowFrameFinish || 'anodized_black',
-          glassTintId: m.windowGlassTint || activeTheme?.windowGlassTint || 'clear',
-          widthM: Number(n.width ?? 1.2),
+          styleId: effWinStyle,
+          frameFinishId: effFrameFinish,
+          glassTintId: effGlassTint,
+          widthM: effWinW,
           heightM: effWinH,
           depthM: Number(wall.thickness ?? 0.16) + 0.02,
-          mullions: Boolean(m.windowMullions),
+          mullions: effMullions,
           colorHex: m.colorHex,
         });
         built.name = `stage-t-${n.id}`;
@@ -1815,6 +2043,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
           pickKind: 'window',
           canonicalId: m.canonicalId,
           label: String(n.name || 'Window'),
+          renderKey: `${effWinStyle}:${effFrameFinish}:${effGlassTint}:${effMullions}:${m.colorHex || ''}:${effWinW.toFixed(3)}:${effWinH.toFixed(3)}`,
           group: built,
           pos: [wall.start[0] + ux * along, baseElev + cy, wall.start[1] + uz * along],
           rotY: Math.atan2(-uz, ux),
@@ -1833,14 +2062,28 @@ export const ArchitecturalEnvironment: React.FC = () => {
         const kindOrLabel = String(m.kind || n.asset?.id || n.name || '');
         const catId = inferFurnitureCategory(m.styleId || kindOrLabel);
         const defStyle = getDefaultFurnitureStyleForKind(kindOrLabel);
+        const resolvedStyleId = String(m.styleId || defStyle.id);
+        const catalogSpec = m.styleId
+          ? FURNITURE_STYLE_CATALOG.find((s) => s.id === String(m.styleId))
+          : undefined;
+        const widthM = catalogSpec
+          ? catalogSpec.defaultWidthMm / 1000
+          : Number(dims[0] || defStyle.defaultWidthMm / 1000);
+        const heightM = catalogSpec
+          ? catalogSpec.defaultHeightMm / 1000
+          : Number(dims[1] || defStyle.defaultHeightMm / 1000);
+        const depthM = catalogSpec
+          ? catalogSpec.defaultDepthMm / 1000
+          : Number(dims[2] || defStyle.defaultDepthMm / 1000);
+        const effFinishId = String(m.furnitureFinish || activeTheme?.furnitureFinish || 'warm_linen');
         const built = buildFurnitureStyleGroup({
           categoryId: catId,
-          styleId: m.styleId || defStyle.id,
-          finishId: m.furnitureFinish || activeTheme?.furnitureFinish || 'warm_linen',
+          styleId: resolvedStyleId,
+          finishId: effFinishId,
           colorHex: m.color,
-          widthM: Number(dims[0] || defStyle.defaultWidthMm / 1000),
-          heightM: Number(dims[1] || defStyle.defaultHeightMm / 1000),
-          depthM: Number(dims[2] || defStyle.defaultDepthMm / 1000),
+          widthM,
+          heightM,
+          depthM,
         });
         built.name = `stage-t-${n.id}`;
         built.traverse((obj) => {
@@ -1854,6 +2097,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
           pickKind: 'furniture',
           canonicalId: m.canonicalItemId,
           label: String(n.name || 'Furniture'),
+          renderKey: `${resolvedStyleId}:${effFinishId}:${m.color || ''}:${widthM.toFixed(3)}:${heightM.toFixed(3)}:${depthM.toFixed(3)}:${sf.toFixed(3)}:${rotY.toFixed(3)}:${Math.round(Number(pos[0] || 0) * 100)}:${Math.round(Number(pos[2] || 0) * 100)}`,
           group: built,
           pos: [Number(pos[0] || 0), baseElev + Number(pos[1] || 0), Number(pos[2] || 0)],
           rotY,
@@ -1864,11 +2108,18 @@ export const ArchitecturalEnvironment: React.FC = () => {
     return out;
   }, [nodes, levelMode, selectedLevelId, wallMode, customizationVersion]);
 
-  // Hide stock Pascal meshes whenever our ProceduralCatalogLayer has replaced that node with live Stage T geometry
+  // Hide stock Pascal meshes whenever our ProceduralCatalogLayer has replaced that node with live Stage T/U geometry
+  // Run across staged intervals so lazily suspended GLTF assets are also hidden immediately after load.
   useEffect(() => {
     if (proceduralElements.length === 0) return;
     const replacedIds = new Set(proceduralElements.map((e) => e.nodeId));
-    const timer = window.setTimeout(() => {
+    const hideReplacedStock = () => {
+      for (const id of replacedIds) {
+        const regObj = sceneRegistry.nodes.get(id);
+        if (regObj && !regObj.name?.startsWith('stage-t-')) {
+          regObj.visible = false;
+        }
+      }
       scene.traverse((obj) => {
         let cur: THREE.Object3D | null = obj;
         while (cur) {
@@ -1882,8 +2133,11 @@ export const ArchitecturalEnvironment: React.FC = () => {
           obj.visible = false;
         }
       });
-    }, 16);
-    return () => window.clearTimeout(timer);
+    };
+    const timers = [16, 160, 450, 1000, 2000].map((delay) => window.setTimeout(hideReplacedStock, delay));
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
   }, [scene, proceduralElements]);
 
   // Sync subtle warm architectural glow on PBR interior floor plates during Golden/Evening at zero shader cost
@@ -1909,13 +2163,61 @@ export const ArchitecturalEnvironment: React.FC = () => {
   const selectedHighlightBox = useMemo(() => {
     if (!selectedNodeId) return null;
     const obj = scene.getObjectByName(`stage-t-${selectedNodeId}`) || scene.getObjectByName(selectedNodeId);
-    if (obj) {
+    if (obj && obj.visible) {
       const b = new THREE.Box3().setFromObject(obj);
       if (!b.isEmpty()) return b;
     }
     const node = nodes[selectedNodeId] as any;
-    if (node?.type === 'zone' && Array.isArray(node.polygon) && node.polygon.length >= 3) {
-      const pascalLevelElevs = getLevelElevations(nodes);
+    if (!node) return null;
+    const pascalLevelElevs = getLevelElevations(nodes);
+    if ((node.type === 'door' || node.type === 'window') && node.parentId && nodes[node.parentId]) {
+      const w = nodes[node.parentId] as any;
+      if (Array.isArray(w.start) && Array.isArray(w.end)) {
+        const dx = (w.end[0] ?? 0) - (w.start[0] ?? 0);
+        const dz = (w.end[1] ?? 0) - (w.start[1] ?? 0);
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = dx / len;
+        const uz = dz / len;
+        const along = Array.isArray(node.position) ? Number(node.position[0] ?? len / 2) : len / 2;
+        const baseY = pascalLevelElevs.get(w.parentId)?.baseY ?? 0;
+        const wx = (w.start[0] ?? 0) + ux * along;
+        const wz = (w.start[1] ?? 0) + uz * along;
+        const isExt = w.metadata?.wallUse === 'EXTERNAL' || w.wallType === 'external';
+        const effH =
+          node.type === 'door'
+            ? wallMode === 'cutaway'
+              ? Math.min(Number(node.height ?? 2.1), isExt ? 1.52 : 1.32)
+              : Number(node.height ?? 2.1)
+            : Number(node.height ?? 1.2);
+        const cy = node.type === 'door' ? effH / 2 : Number(Array.isArray(node.position) ? (node.position[1] ?? 1.2) : 1.2);
+        const span = Math.max(0.65, Number(node.width ?? 1.0));
+        const thick = Number(w.thickness ?? 0.2) + 0.14;
+        const hx = (Math.abs(ux) * span + Math.abs(uz) * thick) * 0.52;
+        const hz = (Math.abs(uz) * span + Math.abs(ux) * thick) * 0.52;
+        return new THREE.Box3(
+          new THREE.Vector3(wx - hx, baseY + Math.max(0.02, cy - effH / 2), wz - hz),
+          new THREE.Vector3(wx + hx, baseY + cy + effH / 2, wz + hz),
+        );
+      }
+    }
+    if (node.type === 'item' && Array.isArray(node.position)) {
+      const pNode = node.parentId ? (nodes[node.parentId] as any) : null;
+      const lvlId = pNode?.type === 'ceiling' ? pNode.parentId : node.parentId;
+      const baseY = pascalLevelElevs.get(lvlId)?.baseY ?? 0;
+      const dims = Array.isArray(node.asset?.dimensions) ? node.asset.dimensions : [1.0, 0.8, 0.8];
+      const sf = Number(node.metadata?.scaleFactor ?? 1) || 1;
+      const rotY = Array.isArray(node.rotation) ? Number(node.rotation[1] ?? 0) : 0;
+      const wM = Number(dims[0] ?? 1.0) * sf;
+      const hM = Number(dims[1] ?? 0.8) * sf;
+      const dM = Number(dims[2] ?? 0.8) * sf;
+      const hx = (Math.abs(Math.cos(rotY)) * wM + Math.abs(Math.sin(rotY)) * dM) * 0.5;
+      const hz = (Math.abs(Math.sin(rotY)) * wM + Math.abs(Math.cos(rotY)) * dM) * 0.5;
+      const px = Number(node.position[0] ?? 0);
+      const py = baseY + Number(node.position[1] ?? 0);
+      const pz = Number(node.position[2] ?? 0);
+      return new THREE.Box3(new THREE.Vector3(px - hx, py, pz - hz), new THREE.Vector3(px + hx, py + Math.max(0.3, hM), pz + hz));
+    }
+    if (node.type === 'zone' && Array.isArray(node.polygon) && node.polygon.length >= 3) {
       const baseY = pascalLevelElevs.get(node.parentId)?.baseY ?? 0;
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const [x, z] of node.polygon) {
@@ -1925,7 +2227,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
       return new THREE.Box3(new THREE.Vector3(minX, baseY + 0.01, minZ), new THREE.Vector3(maxX, baseY + 0.14, maxZ));
     }
     return null;
-  }, [scene, nodes, selectedNodeId, customizationVersion]);
+  }, [scene, nodes, selectedNodeId, customizationVersion, wallMode]);
 
   return (
     <group name="ArchitecturalEnvironment" raycast={() => null}>
@@ -1981,11 +2283,11 @@ export const ArchitecturalEnvironment: React.FC = () => {
       <RoomFloorPlates />
       <ArchitecturalCapsAndFascia />
 
-      {/* Stage T Live Procedural Doors, Windows & Furniture Mesh Layer */}
+      {/* Stage T/U Live Procedural Doors, Windows & Furniture Mesh Layer */}
       <group name="ProceduralCatalogLayer">
         {proceduralElements.map((el) => (
           <group
-            key={el.nodeId}
+            key={`${el.nodeId}:${el.renderKey}`}
             name={`stage-t-wrap-${el.nodeId}`}
             position={el.pos}
             rotation={[0, el.rotY, 0]}
@@ -1997,23 +2299,13 @@ export const ArchitecturalEnvironment: React.FC = () => {
         ))}
       </group>
 
-      {/* Crisp Amber Selection Highlight Frame */}
-      {selectedHighlightBox && (() => {
-        const c = new THREE.Vector3();
-        const sz = new THREE.Vector3();
-        selectedHighlightBox.getCenter(c);
-        selectedHighlightBox.getSize(sz);
-        return (
-          <mesh
-            name="SelectionHighlightOverlay"
-            position={[c.x, c.y, c.z]}
-            raycast={() => null}
-          >
-            <boxGeometry args={[Math.max(0.25, sz.x + 0.08), Math.max(0.08, sz.y + 0.06), Math.max(0.25, sz.z + 0.08)]} />
-            <meshBasicMaterial color="#F59E0B" wireframe transparent opacity={0.9} />
-          </mesh>
-        );
-      })()}
+      {/* Stage U 3-Part Electric Blue Selection Highlight Rig + Live Screen Projection */}
+      <SelectionHighlightRig
+        selectedNodeId={selectedNodeId}
+        selectedHighlightBox={selectedHighlightBox}
+        selectedNode={selectedNodeId ? nodes[selectedNodeId] : undefined}
+        scene={scene}
+      />
     </group>
   );
 };

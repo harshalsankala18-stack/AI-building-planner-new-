@@ -40,6 +40,7 @@ export interface ElementsCatalogDrawerProps {
     defaultHeightMm: number;
   }) => void;
   readonly onPlaceElement?: (item: CatalogPlacementItem) => void;
+  readonly thumbnails?: Record<string, string>;
 }
 
 export type CatalogCategoryTab =
@@ -57,6 +58,7 @@ export const ElementsCatalogDrawer: React.FC<ElementsCatalogDrawerProps> = ({
   onClose,
   onSelectElement,
   onPlaceElement,
+  thumbnails,
 }) => {
   const [activeTab, setActiveTab] = useState<CatalogCategoryTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -474,7 +476,9 @@ export const ElementsCatalogDrawer: React.FC<ElementsCatalogDrawerProps> = ({
                 <span>Interiors & Furniture ({interiorItems.length})</span>
               </div>
               <div className="space-y-2">
-                {interiorItems.filter(i => matchesSearch(i.label) || matchesSearch(i.tag)).map((item) => (
+                {interiorItems.filter(i => matchesSearch(i.label) || matchesSearch(i.tag)).map((item) => {
+                  const thumbUrl = thumbnails?.[item.id] || thumbnails?.[`${item.kind}`];
+                  return (
                   <div
                     key={item.id}
                     data-testid={`catalog-item-${item.id}`}
@@ -484,11 +488,20 @@ export const ElementsCatalogDrawer: React.FC<ElementsCatalogDrawerProps> = ({
                         : 'border-[#E2DDD5] bg-white hover:border-slate-400'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-800 text-[11px]">{item.label}</span>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-100 text-indigo-800">
-                        {item.tag}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      {thumbUrl && (
+                        <img
+                          src={thumbUrl}
+                          alt={item.label}
+                          className="w-12 h-9 rounded border border-slate-200 object-contain bg-[#F8FAFC] shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
+                        <span className="font-semibold text-slate-800 text-[11px] truncate">{item.label}</span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-100 text-indigo-800 shrink-0">
+                          {item.tag}
+                        </span>
+                      </div>
                     </div>
                     <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-2">
                       <span>{item.defaultWidthMm} × {item.defaultDepthMm} × {item.defaultHeightMm} mm</span>
@@ -521,7 +534,8 @@ export const ElementsCatalogDrawer: React.FC<ElementsCatalogDrawerProps> = ({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

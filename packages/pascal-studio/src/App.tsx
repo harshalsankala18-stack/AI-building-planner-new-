@@ -6,12 +6,14 @@ import { Editor, useEditor } from '@pascal-app/editor';
 import { Viewer, useViewer } from '@pascal-app/viewer';
 import { convertIfcToPascal } from '@pascal-app/ifc-converter';
 import {
+  FURNITURE_STYLE_CATALOG,
   isHostMessage,
   isValidBridgeOrigin,
   type HostToStudioMessage,
   type PascalScenePayload,
   type StudioToHostMessage,
 } from '@ai-floor-planner/interop/bridge';
+import { renderCategoryThumbnails } from './catalog/thumbnail-renderer';
 import { createStarterScene } from './starter-scene';
 import { ArchitecturalEnvironment } from './scene/ArchitecturalEnvironment';
 import { studioStageStore } from './scene/studio-stage-store';
@@ -251,7 +253,9 @@ export const App: React.FC = () => {
         const rawH = Number(w.height ?? 3.0);
         const fullH = Number.isFinite(storedFull) && storedFull > 1.85 ? storedFull : rawH > 1.85 ? rawH : 3.0;
         w.metadata = { ...(w.metadata ?? {}), fullHeightM: fullH };
-        w.height = visualMode === 'cutaway' ? Math.min(1.65, fullH) : fullH;
+        const isExtWall = w.metadata?.wallUse === 'EXTERNAL' || w.wallType === 'external';
+        const cutawayCap = isExtWall ? 1.55 : 1.35;
+        w.height = visualMode === 'cutaway' ? Math.min(cutawayCap, fullH) : fullH;
       }
     }
   };
@@ -559,15 +563,24 @@ export const App: React.FC = () => {
 
               isHydratingRef.current = true;
               const culled = buildActiveCulledNodes(fullSceneNodesRef.current, levelId, nextMode);
+              if (nextMode === 'solo') visualWallModeRef.current = 'cutaway';
               applyVisualWallModeToNodes(culled.nodes, visualWallModeRef.current);
 
               const state = useScene.getState();
               state.setScene(culled.nodes as any, state.rootNodeIds as any);
+              const dirtyWallSlabs = Object.values(culled.nodes)
+                .filter((n: any) => n && (n.type === 'wall' || n.type === 'slab'))
+                .map((n: any) => n.id);
+              if (dirtyWallSlabs.length > 0) {
+                useScene.setState((s) => ({
+                  dirtyNodes: new Set([...(s.dirtyNodes ?? []), ...dirtyWallSlabs]),
+                }));
+              }
               if (culled.nodes[levelId] && (state as any).setSelectedNodeId) {
                 (state as any).setSelectedNodeId(levelId);
               }
               try {
-                useViewer.setState({ hideLevelsAboveSelection: message.isolate !== false } as any);
+                useViewer.setState({ hideLevelsAboveSelection: false } as any);
                 useViewer.getState().setSelection({ levelId });
                 if (message.isolate !== false) {
                   useViewer.getState().setLevelMode('solo');
@@ -994,6 +1007,52 @@ export const App: React.FC = () => {
             break;
           }
 
+          case 'REQUEST_THUMBNAILS': {
+            try {
+              const thumbnails = renderCategoryThumbnails(message.category);
+              sendToHost({
+                type: 'THUMBNAILS_READY',
+                category: message.category,
+                thumbnails,
+              });
+            } catch {
+              sendToHost({
+                type: 'THUMBNAILS_READY',
+                category: message.category,
+                thumbnails: {},
+              });
+            }
+            break;
+          }
+
+          case 'NUDGE_NODE': {
+            const { nodeId, dxM, dzM } = message;
+            const state = useScene.getState();
+            const node = state.nodes[nodeId] as any;
+            if (node && Array.isArray(node.position)) {
+              pushUndoSnapshot([nodeId]);
+              mutationEpochRef.current += 1;
+              isHydratingRef.current = false;
+              userEditActiveRef.current = true;
+              const nextPos: [number, number, number] = [
+                Number(node.position[0] ?? 0) + Number(dxM || 0),
+                Number(node.position[1] ?? 0),
+                Number(node.position[2] ?? 0) + Number(dzM || 0),
+              ];
+              const updatedNode = { ...node, position: nextPos };
+              const nextNodes = { ...state.nodes, [nodeId]: updatedNode };
+              if (fullSceneNodesRef.current[nodeId]) {
+                fullSceneNodesRef.current[nodeId] = structuredClone(updatedNode);
+              }
+              useScene.setState({
+                nodes: nextNodes,
+                dirtyNodes: new Set([...(state.dirtyNodes ?? []), nodeId]),
+              });
+              studioStageStore.bumpCustomizationVersion();
+            }
+            break;
+          }
+
           case 'APPLY_CUSTOMIZATION': {
             const { nodeId, nodeType, patch } = message;
             const state = useScene.getState();
@@ -1052,7 +1111,22 @@ export const App: React.FC = () => {
                   nextMeta.sillHeightMm = Number(patch.sillHeight);
                 }
               } else if (nodeType === 'item') {
-                if (patch.styleId !== undefined) nextMeta.styleId = String(patch.styleId);
+                if (patch.styleId !== undefined) {
+                  const sid = String(patch.styleId);
+                  nextMeta.styleId = sid;
+                  const spec = FURNITURE_STYLE_CATALOG.find((s) => s.id === sid);
+                  if (spec) {
+                    topPatch.asset = {
+                      ...(node.asset ?? {}),
+                      id: sid,
+                      dimensions: [
+                        spec.defaultWidthMm / 1000,
+                        spec.defaultHeightMm / 1000,
+                        spec.defaultDepthMm / 1000,
+                      ],
+                    };
+                  }
+                }
                 if (patch.furnitureFinish !== undefined) nextMeta.furnitureFinish = patch.furnitureFinish;
                 if (patch.color !== undefined) nextMeta.color = String(patch.color);
                 if (patch.scaleFactor !== undefined) {
@@ -1072,6 +1146,7 @@ export const App: React.FC = () => {
                 }
               }
 
+              userEditActiveRef.current = true;
               const updatedNode = { ...node, ...topPatch, metadata: nextMeta };
               const nextNodes = { ...state.nodes, [nodeId]: updatedNode };
               if (fullSceneNodesRef.current[nodeId]) {
@@ -1095,7 +1170,33 @@ export const App: React.FC = () => {
                 (scope === 'all_windows' && n.type === 'window') ||
                 (scope === 'room_type' &&
                   n.type === 'zone' &&
-                  (!roomType || String(n.metadata?.type || '').toLowerCase() === String(roomType).toLowerCase())));
+                  (!roomType || String(n.metadata?.type || '').toLowerCase() === String(roomType).toLowerCase())) ||
+                (scope === 'all_similar_furniture' &&
+                  n.type === 'item' &&
+                  (!roomType ||
+                    String(n.metadata?.kind || '').toLowerCase().includes(String(roomType).toLowerCase()) ||
+                    String(n.metadata?.styleId || '').toLowerCase().includes(String(roomType).toLowerCase()))));
+
+            const bulkAssetPatch = (n: any) => {
+              if (n.type === 'item' && patch.styleId) {
+                const sid = String(patch.styleId);
+                const spec = FURNITURE_STYLE_CATALOG.find((s) => s.id === sid);
+                if (spec) {
+                  return {
+                    asset: {
+                      ...(n.asset ?? {}),
+                      id: sid,
+                      dimensions: [
+                        spec.defaultWidthMm / 1000,
+                        spec.defaultHeightMm / 1000,
+                        spec.defaultDepthMm / 1000,
+                      ],
+                    },
+                  };
+                }
+              }
+              return {};
+            };
 
             const matchedIds: string[] = [];
             for (const [nid, raw] of Object.entries(state.nodes)) {
@@ -1104,7 +1205,7 @@ export const App: React.FC = () => {
             for (const [nid, raw] of Object.entries(fullSceneNodesRef.current)) {
               if (matchPredicate(raw)) {
                 const n = raw as any;
-                fullSceneNodesRef.current[nid] = { ...n, metadata: { ...(n.metadata ?? {}), ...patch } };
+                fullSceneNodesRef.current[nid] = { ...n, ...bulkAssetPatch(n), metadata: { ...(n.metadata ?? {}), ...patch } };
               }
             }
             if (matchedIds.length > 0) {
@@ -1117,7 +1218,7 @@ export const App: React.FC = () => {
               for (const nid of matchedIds) {
                 const n = nextNodes[nid] as any;
                 const nextMeta = { ...(n.metadata ?? {}), ...patch };
-                const updated = { ...n, metadata: nextMeta };
+                const updated = { ...n, ...bulkAssetPatch(n), metadata: nextMeta };
                 nextNodes[nid] = updated;
                 dirty.add(nid);
               }
@@ -1419,7 +1520,7 @@ export const App: React.FC = () => {
       const currentId = selIds[0] ?? null;
       if (currentId !== prevSelectedId) {
         const stageState = studioStageStore.getState();
-        const justPriorityPicked = performance.now() - stageState.lastPriorityPickAt < 850;
+        const justPriorityPicked = performance.now() - stageState.lastPriorityPickAt < 1200;
         if (justPriorityPicked && stageState.selectedNodeId && currentId !== stageState.selectedNodeId) {
           return;
         }
@@ -1444,8 +1545,7 @@ export const App: React.FC = () => {
             nodeType: node?.type,
             nodeData: node,
           });
-        } else if (!justPriorityPicked) {
-          studioStageStore.setSelectedEntity(null, null);
+        } else if (!justPriorityPicked && !stageState.selectedNodeId) {
           sendToHost({
             type: 'NODE_SELECTED',
             nodeId: null,

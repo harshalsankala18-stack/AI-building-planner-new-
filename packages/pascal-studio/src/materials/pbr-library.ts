@@ -61,6 +61,7 @@ export interface InteriorThemeDefinition {
   description: string;
   palette: [string, string, string, string];
   livingFloor: FloorMaterialId;
+  diningFloor: FloorMaterialId;
   bedroomFloor: FloorMaterialId;
   bathFloor: FloorMaterialId;
   kitchenFloor: FloorMaterialId;
@@ -83,9 +84,10 @@ export const INTERIOR_THEMES: Record<InteriorThemeId, InteriorThemeDefinition> =
     description: 'Sunlit travertine, European oak floors, plaster walls & brushed brass.',
     palette: ['#E8DFD3', '#C9A97E', '#EFEAE2', '#C9A35E'],
     livingFloor: 'warm_travertine',
+    diningFloor: 'italian_marble',
     bedroomFloor: 'herringbone_oak',
     bathFloor: 'slate_ceramic',
-    kitchenFloor: 'warm_travertine',
+    kitchenFloor: 'slate_ceramic',
     lobbyFloor: 'terrazzo_lobby',
     balconyFloor: 'teak_deck',
     livingWall: 'warm_plaster',
@@ -103,9 +105,10 @@ export const INTERIOR_THEMES: Record<InteriorThemeId, InteriorThemeDefinition> =
     description: 'Calacatta marble salons, espresso walnut bedrooms & champagne bronze glazing.',
     palette: ['#F3EFE8', '#523523', '#8E795E', '#D5B574'],
     livingFloor: 'italian_marble',
+    diningFloor: 'warm_travertine',
     bedroomFloor: 'walnut_plank',
     bathFloor: 'italian_marble',
-    kitchenFloor: 'italian_marble',
+    kitchenFloor: 'slate_ceramic',
     lobbyFloor: 'terrazzo_lobby',
     balconyFloor: 'teak_deck',
     livingWall: 'linen_greige',
@@ -123,9 +126,10 @@ export const INTERIOR_THEMES: Record<InteriorThemeId, InteriorThemeDefinition> =
     description: 'Fluted oak accent walls, herringbone timber, warm linen & matte black.',
     palette: ['#C7A174', '#B79367', '#EFEAE2', '#1E2228'],
     livingFloor: 'herringbone_oak',
+    diningFloor: 'italian_marble',
     bedroomFloor: 'herringbone_oak',
     bathFloor: 'warm_travertine',
-    kitchenFloor: 'warm_travertine',
+    kitchenFloor: 'slate_ceramic',
     lobbyFloor: 'herringbone_oak',
     balconyFloor: 'teak_deck',
     livingWall: 'fluted_oak',
@@ -143,6 +147,7 @@ export const INTERIOR_THEMES: Record<InteriorThemeId, InteriorThemeDefinition> =
     description: 'Speckled terrazzo, charcoal feature walls, smoked glass & black steel.',
     palette: ['#343A42', '#D8D2C8', '#2B3037', '#697A88'],
     livingFloor: 'terrazzo_lobby',
+    diningFloor: 'warm_travertine',
     bedroomFloor: 'walnut_plank',
     bathFloor: 'slate_ceramic',
     kitchenFloor: 'slate_ceramic',
@@ -808,6 +813,9 @@ export function resolveRoomFloorMaterial(
   }
   if (t.includes('kitchen') || t.includes('pantry')) {
     return theme.kitchenFloor;
+  }
+  if (t.includes('dining')) {
+    return theme.diningFloor;
   }
   if (t.includes('bed') || t.includes('master') || t.includes('study')) {
     return theme.bedroomFloor;

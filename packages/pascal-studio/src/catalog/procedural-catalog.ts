@@ -168,7 +168,7 @@ export function buildDoorStyleGroup(params: {
   const jt = 0.05;
   const fDepth = Math.max(0.09, depthM);
   const innerW = Math.max(0.5, widthM - jt * 2);
-  const innerH = Math.max(1.5, heightM - jt);
+  const innerH = Math.max(0.85, heightM - jt);
   const slabT = 0.046;
 
   // Outer Jambs + Head + Threshold
@@ -259,15 +259,21 @@ export function buildDoorStyleGroup(params: {
           }
         }
       } else if (s === 'vertical_fluted_slats') {
-        const slats = 7;
+        const slats = 9;
         for (let i = 0; i < slats; i++) {
-          const sx = -lw * 0.38 + (lw * 0.76 * i) / Math.max(1, slats - 1);
-          leafGroup.add(makeMesh(boxGeo(0.028, lh * 0.88, slabT + 0.022), leafMat, sx, 0, 0));
+          const sx = -lw * 0.40 + (lw * 0.80 * i) / Math.max(1, slats - 1);
+          leafGroup.add(makeMesh(boxGeo(0.026, lh * 0.90, slabT + 0.028), leafMat, sx, 0, 0));
         }
       } else if (s === 'louvered_ventilated') {
         for (let i = -5; i <= 5; i++) {
-          leafGroup.add(makeMesh(boxGeo(lw - 0.22, 0.03, slabT + 0.024), leafMat, 0, i * 0.14, 0, 0.32, 0, 0));
+          leafGroup.add(makeMesh(boxGeo(lw - 0.22, 0.03, slabT + 0.024), leafMat, 0, i * (lh * 0.075), 0, 0.32, 0, 0));
         }
+      } else if (s === 'double_barn_track') {
+        // Bold X-brace cross bucks for unmistakable barn door look
+        leafGroup.add(makeMesh(boxGeo(lw * 0.88, 0.06, slabT + 0.024), leafMat, 0, lh * 0.32, 0));
+        leafGroup.add(makeMesh(boxGeo(lw * 0.88, 0.06, slabT + 0.024), leafMat, 0, -lh * 0.32, 0));
+        leafGroup.add(makeMesh(boxGeo(lw * 0.95, 0.055, slabT + 0.024), leafMat, 0, 0, 0, 0, 0, 0.65));
+        leafGroup.add(makeMesh(boxGeo(lw * 0.95, 0.055, slabT + 0.024), leafMat, 0, 0, 0, 0, 0, -0.65));
       } else if (isVision) {
         leafGroup.add(makeMesh(boxGeo(0.18, lh * 0.64, slabT + 0.018), glassMat, lw * 0.2, 0.05, 0));
       } else if (s === 'dutch_split_door') {
@@ -281,8 +287,8 @@ export function buildDoorStyleGroup(params: {
     const hx = isLeftLeaf ? lw / 2 - 0.09 : -lw / 2 + 0.09;
     const isPullBar = s.includes('sliding') || s.includes('pivot') || s === 'full_frameless_glass' || s === 'double_barn_track';
     if (isPullBar) {
-      leafGroup.add(makeMesh(cylGeo(0.012, 0.012, 0.44, 12), hwMat, hx, 0.02, slabT * 0.85));
-      leafGroup.add(makeMesh(cylGeo(0.012, 0.012, 0.44, 12), hwMat, hx, 0.02, -slabT * 0.85));
+      leafGroup.add(makeMesh(cylGeo(0.012, 0.012, Math.min(0.44, lh * 0.38), 12), hwMat, hx, 0.02, slabT * 0.85));
+      leafGroup.add(makeMesh(cylGeo(0.012, 0.012, Math.min(0.44, lh * 0.38), 12), hwMat, hx, 0.02, -slabT * 0.85));
     } else {
       leafGroup.add(makeMesh(boxGeo(0.11, 0.024, 0.032), hwMat, hx + (isLeftLeaf ? -0.04 : 0.04), -0.02, slabT * 0.8));
       leafGroup.add(makeMesh(boxGeo(0.11, 0.024, 0.032), hwMat, hx + (isLeftLeaf ? -0.04 : 0.04), -0.02, -slabT * 0.8));
@@ -303,19 +309,39 @@ export function buildDoorStyleGroup(params: {
 
   const isSliding = styleId.includes('slide') || styleId.includes('sliding') || styleId.includes('barn') || styleId.includes('accordion');
 
-  // Arched header for arched_double_entry
+  // Arched header for arched_double_entry (fits strictly inside heightM)
   if (styleId === 'arched_double_entry') {
-    group.add(makeMesh(cylGeo(innerW * 0.48, innerW * 0.48, fDepth * 0.6, 20), glassMat, 0, heightM * 0.36, 0, Math.PI / 2, 0, 0));
+    group.add(makeMesh(cylGeo(innerW * 0.44, innerW * 0.44, fDepth * 0.6, 20), glassMat, 0, heightM * 0.28, 0, Math.PI / 2, 0, 0));
   }
 
-  // Barn track top rail
-  if (styleId === 'double_barn_track' || styleId === 'single_pocket_slide') {
-    group.add(makeMesh(boxGeo(widthM + 0.25, 0.045, 0.035), hwMat, 0, heightM / 2 + 0.03, slabT * 0.9));
+  // Overhead track rail for barn/pocket/3-track panoramic sliders
+  if (styleId === 'double_barn_track' || styleId === 'single_pocket_slide' || styleId === 'sliding_3_track_panoramic') {
+    group.add(makeMesh(boxGeo(widthM + 0.16, 0.045, fDepth * 0.65), hwMat, 0, heightM / 2 - 0.025, slabT * 0.65));
   }
 
   const rad = ((Math.max(0, Math.min(90, openAngleDeg)) * Math.PI) / 180) * (flipSwing ? -1 : 1);
 
-  if (isDouble) {
+  if (styleId === 'sliding_3_track_panoramic') {
+    const panelW = innerW / 3 + 0.03;
+    for (let i = 0; i < 3; i++) {
+      const panelG = new THREE.Group();
+      addLeafContent(panelG, panelW, innerH, i === 0);
+      panelG.position.set(-innerW / 3 + i * (innerW / 3), -jt / 2, (i - 1) * 0.038);
+      group.add(panelG);
+    }
+  } else if (styleId === 'bifold_2_leaf' || styleId === 'accordion_multi_fold') {
+    const foldAngle = 0.38;
+    const lw = innerW / 2;
+    const g1 = new THREE.Group();
+    addLeafContent(g1, lw, innerH, true);
+    g1.position.set(-innerW / 4, -jt / 2, Math.sin(foldAngle) * lw * 0.35);
+    g1.rotation.y = foldAngle;
+    const g2 = new THREE.Group();
+    addLeafContent(g2, lw, innerH, false);
+    g2.position.set(innerW / 4, -jt / 2, Math.sin(foldAngle) * lw * 0.35);
+    g2.rotation.y = -foldAngle;
+    group.add(g1, g2);
+  } else if (isDouble) {
     const lw = innerW / 2 - 0.004;
     if (isSliding) {
       const leftG = new THREE.Group();
@@ -512,20 +538,29 @@ export function buildFurnitureStyleGroup(params: {
     // Backrest
     const backH = Math.max(0.32, h - legH - seatH);
     g.add(makeMesh(boxGeo(w * 0.96, backH, 0.16), mainMat, 0, legH + seatH + backH / 2 - 0.05, -d * 0.42));
-    // Style variations
+    // Style variations with unmistakable silhouette contrast
     if (styleId === 'sofa_l_sectional_modern' || styleId === 'sofa_u_shape_lounge') {
       g.add(makeMesh(boxGeo(w * 0.36, seatH, d * 0.96), mainMat, -w * 0.30, legH + seatH / 2, 0));
       if (styleId === 'sofa_u_shape_lounge') {
         g.add(makeMesh(boxGeo(w * 0.32, seatH, d * 0.96), mainMat, w * 0.32, legH + seatH / 2, 0));
       }
+      g.add(makeMesh(boxGeo(0.28, 0.24, 0.14), PORCELAIN_MAT, -w * 0.30, legH + seatH + 0.12, -d * 0.26, 0, 0.25, 0));
     } else if (styleId === 'sofa_curved_boucle') {
-      g.add(makeMesh(cylGeo(w * 0.44, w * 0.46, seatH * 1.1, 18), mainMat, 0, legH + seatH / 2, 0));
-      g.add(makeMesh(boxGeo(w * 0.85, backH, 0.18), mainMat, 0, legH + seatH + backH / 2 - 0.05, -d * 0.35));
+      g.add(makeMesh(cylGeo(w * 0.45, w * 0.47, seatH * 1.15, 22), mainMat, 0, legH + seatH / 2, 0.04));
+      for (let seg = -2; seg <= 2; seg++) {
+        const ang = seg * 0.34;
+        const bx = Math.sin(ang) * (w * 0.38);
+        const bz = -Math.cos(ang) * (d * 0.36) + 0.04;
+        g.add(makeMesh(boxGeo(w * 0.22, backH, 0.16), mainMat, bx, legH + seatH + backH / 2 - 0.04, bz, 0, -ang, 0));
+      }
     } else if (styleId !== 'sofa_chaise_daybed') {
-      // Arms
+      // Sculpted linear cushions & squared tuxedo arms
       const armH = seatH + 0.24;
       g.add(makeMesh(boxGeo(0.14, armH, d * 0.76), mainMat, -w * 0.44, legH + armH / 2, -d * 0.1));
       g.add(makeMesh(boxGeo(0.14, armH, d * 0.76), mainMat, w * 0.44, legH + armH / 2, -d * 0.1));
+      for (let cIdx = -1; cIdx <= 1; cIdx++) {
+        g.add(makeMesh(boxGeo(w * 0.24, 0.09, d * 0.56), mainMat, cIdx * (w * 0.26), legH + seatH + 0.04, -d * 0.08));
+      }
     }
     if (styleId === 'sofa_chesterfield_tufted') {
       for (let i = -2; i <= 2; i++) {
@@ -548,7 +583,13 @@ export function buildFurnitureStyleGroup(params: {
       const top = makeMesh(cylGeo(rx, rx, topT, 24), styleId.includes('glass') ? getWindowGlassMaterial('clear') : mainMat, 0, h - topT / 2, 0);
       if (styleId.includes('oval')) top.scale.z = d / w;
       g.add(top);
-      g.add(makeMesh(cylGeo(rx * 0.26, rx * 0.34, h - topT, 16), woodMat, 0, (h - topT) / 2, 0));
+      // Fluted central pedestal column
+      const pedH = h - topT;
+      g.add(makeMesh(cylGeo(rx * 0.25, rx * 0.35, pedH, 16), woodMat, 0, pedH / 2, 0));
+      for (let r = 0; r < 6; r++) {
+        const a = (r * Math.PI * 2) / 6;
+        g.add(makeMesh(cylGeo(0.032, 0.04, pedH * 0.92, 8), woodMat, Math.cos(a) * rx * 0.24, pedH / 2, Math.sin(a) * rx * 0.24));
+      }
       if (styleId === 'table_coffee_nested_dual') {
         g.add(makeMesh(cylGeo(rx * 0.65, rx * 0.65, topT * 0.9, 20), BRASS_ACCENT, w * 0.28, h * 0.72, d * 0.16));
       }
@@ -559,6 +600,16 @@ export function buildFurnitureStyleGroup(params: {
       for (const lx of [-w / 2 + 0.07, w / 2 - 0.07]) {
         for (const lz of [-d / 2 + 0.07, d / 2 - 0.07]) {
           g.add(makeMesh(boxGeo(0.055, h - topT, 0.055), legMat, lx, (h - topT) / 2, lz));
+        }
+      }
+      if (!isCoffee && w >= 1.35) {
+        // Tuck proportional dining chairs cleanly along long edges
+        for (const cx of [-w * 0.28, 0, w * 0.28]) {
+          for (const sideZ of [-1, 1]) {
+            const cz = sideZ * (d * 0.56);
+            g.add(makeMesh(boxGeo(0.38, 0.05, 0.38), mainMat, cx, 0.44, cz));
+            g.add(makeMesh(boxGeo(0.38, 0.36, 0.05), mainMat, cx, 0.64, cz + sideZ * 0.17));
+          }
         }
       }
       if (isCoffee) {
@@ -635,12 +686,22 @@ export function buildFurnitureStyleGroup(params: {
   }
 
   if (categoryId === 'kitchen') {
+    if (styleId === 'kitchen_open_bar_peninsula' || styleId === 'kitchen_breakfast_peninsula' || styleId === 'kitchen_island_breakfast') {
+      g.add(makeMesh(boxGeo(w * 0.96, h - 0.05, d * 0.72), mainMat, 0, (h - 0.05) / 2, -d * 0.1));
+      g.add(makeMesh(boxGeo(w + 0.06, 0.055, d + 0.06), getFurniturePBRMaterial('carrara_marble'), 0, h - 0.028, 0));
+      for (const sx of [-w * 0.26, w * 0.26]) {
+        g.add(makeMesh(cylGeo(0.18, 0.18, 0.05, 14), DARK_METAL, sx, 0.65, d * 0.45));
+        g.add(makeMesh(cylGeo(0.03, 0.04, 0.64, 8), DARK_METAL, sx, 0.32, d * 0.45));
+      }
+      return g;
+    }
     g.add(makeMesh(boxGeo(w, h - 0.05, d * 0.94), mainMat, 0, (h - 0.05) / 2, 0));
     // Stone Countertop
     g.add(makeMesh(boxGeo(w + 0.04, 0.05, d + 0.04), getFurniturePBRMaterial('carrara_marble'), 0, h - 0.025, 0));
-    // Hob / Sink accents
-    g.add(makeMesh(boxGeo(0.55, 0.02, 0.42), DARK_METAL, -w * 0.2, h + 0.01, 0));
-    g.add(makeMesh(boxGeo(0.45, 0.02, 0.38), CHROME_MAT, w * 0.22, h + 0.01, 0));
+    // Hob + burner rings / Sink + faucet
+    g.add(makeMesh(boxGeo(0.56, 0.02, 0.42), DARK_METAL, -w * 0.22, h + 0.01, 0));
+    g.add(makeMesh(boxGeo(0.46, 0.02, 0.38), CHROME_MAT, w * 0.22, h + 0.01, 0));
+    g.add(makeMesh(cylGeo(0.015, 0.015, 0.22, 8), CHROME_MAT, w * 0.22, h + 0.11, -0.14));
     if (styleId === 'kitchen_l_shape_quartz' || styleId === 'kitchen_u_shape_chef') {
       g.add(makeMesh(boxGeo(0.62, h - 0.05, d), mainMat, -w * 0.35, (h - 0.05) / 2, d * 0.25));
     }

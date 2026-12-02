@@ -1,7 +1,12 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalToPascal, pascalToCanonicalPatch, type PascalScenePayload } from '@ai-floor-planner/interop';
+import {
+  canonicalToPascal,
+  optimizeInteriorLayout,
+  pascalToCanonicalPatch,
+  type PascalScenePayload,
+} from '@ai-floor-planner/interop';
 import type { Building } from '@ai-floor-planner/core';
 import { createMockCanonicalBuilding } from '../__fixtures__/canonical-building.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
@@ -443,6 +448,76 @@ export async function handlePascalSceneRoute(
     }
 
     sendJson(response, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET and PUT are supported on this endpoint.' } });
+    return true;
+  }
+
+  // Match: POST /api/projects/:projectId/interior/auto-optimize
+  const optMatch = pathname.match(/^\/api\/projects\/([^/]+)\/interior\/auto-optimize$/);
+  if (optMatch) {
+    const projectId = decodeURIComponent(optMatch[1]!);
+    if (method !== 'POST') {
+      sendJson(response, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST for interior optimization.' } });
+      return true;
+    }
+
+    let body: any = null;
+    try {
+      const raw = await readBody(request);
+      body = raw.trim() ? JSON.parse(raw) : {};
+    } catch {
+      body = {};
+    }
+
+    const baseBuilding = body?.building || getProjectBuilding(projectId, true);
+    if (!baseBuilding) {
+      sendJson(response, 404, { error: { code: 'PROJECT_NOT_FOUND', message: `No building found for project ${projectId}` } });
+      return true;
+    }
+
+    const opt = optimizeInteriorLayout(baseBuilding, {
+      floorId: typeof body?.floorId === 'string' ? body.floorId : undefined,
+      roomId: typeof body?.roomId === 'string' ? body.roomId : undefined,
+      harmonizeMaterials: body?.harmonizeMaterials !== false,
+    });
+    const updatedBuilding = {
+      ...opt.building,
+      version: (baseBuilding.version || 1) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    const { scene, warnings } = canonicalToPascal(updatedBuilding);
+
+    registerProjectBuilding(projectId, updatedBuilding);
+    if (deps?.repository) {
+      try {
+        await deps.repository.saveProjectSnapshot(projectId, {
+          building: updatedBuilding,
+          versionNumber: updatedBuilding.version,
+        });
+        await deps.repository.savePascalScene(projectId, scene);
+      } catch (err) {
+        console.warn(`Failed to persist optimized interior snapshot for ${projectId}:`, err);
+      }
+    }
+
+    const filePath = getSceneFilePath(projectId);
+    ensureStorageDir();
+    try {
+      fs.writeFileSync(filePath, JSON.stringify({ projectId, scene, savedAt: updatedBuilding.updatedAt }, null, 2), 'utf8');
+    } catch {
+      // non-fatal disk cache failure
+    }
+
+    sendJson(response, 200, {
+      success: true,
+      building: updatedBuilding,
+      scene,
+      warnings,
+      metricsBefore: opt.metricsBefore,
+      metricsAfter: opt.metricsAfter,
+      itemsAligned: opt.itemsAligned,
+      roomsOptimized: opt.roomsOptimized,
+      summary: opt.summary,
+    });
     return true;
   }
 

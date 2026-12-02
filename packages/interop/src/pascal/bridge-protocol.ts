@@ -1,4 +1,9 @@
 import type { PascalScene } from './canonical-to-pascal';
+export {
+  FURNITURE_STYLE_CATALOG,
+  DOOR_STYLE_CATALOG,
+  WINDOW_STYLE_CATALOG,
+} from '@ai-floor-planner/core';
 
 export type PascalScenePayload = PascalScene;
 
@@ -93,7 +98,7 @@ export interface ApplyCustomizationMessage {
 
 export interface BulkCustomizeMessage {
   type: 'BULK_CUSTOMIZE';
-  scope: 'all_doors' | 'all_windows' | 'room_type';
+  scope: 'all_doors' | 'all_windows' | 'room_type' | 'all_similar_furniture';
   roomType?: string;
   patch: Record<string, unknown>;
 }
@@ -127,6 +132,18 @@ export interface PlaceElementMessage {
   item?: Record<string, unknown>;
 }
 
+export interface RequestThumbnailsMessage {
+  type: 'REQUEST_THUMBNAILS';
+  category: string;
+}
+
+export interface NudgeNodeMessage {
+  type: 'NUDGE_NODE';
+  nodeId: string;
+  dxM: number;
+  dzM: number;
+}
+
 export type HostToStudioMessage =
   | LoadSceneMessage
   | RequestSaveMessage
@@ -149,7 +166,9 @@ export type HostToStudioMessage =
   | CaptureStudioRenderMessage
   | Undo3DMessage
   | DuplicateNodeMessage
-  | PlaceElementMessage;
+  | PlaceElementMessage
+  | RequestThumbnailsMessage
+  | NudgeNodeMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type ParentToStudioMessage = HostToStudioMessage;
@@ -231,9 +250,26 @@ export interface EntitySelectedMessage {
   type: 'ENTITY_SELECTED';
   pickKind: 'door' | 'window' | 'furniture' | 'room';
   canonicalId?: string;
-  nodeId: string;
+  nodeId: string | null;
   label: string;
   currentProps?: Record<string, any>;
+  dimensionsM?: { width: number; depth: number; height: number };
+}
+
+export interface ThumbnailsReadyMessage {
+  type: 'THUMBNAILS_READY';
+  category: string;
+  thumbnails: Record<string, string>;
+}
+
+export interface SelectionAnchorMessage {
+  type: 'SELECTION_ANCHOR';
+  nodeId: string | null;
+  label?: string;
+  dimensionsText?: string;
+  screenX?: number;
+  screenY?: number;
+  visible: boolean;
 }
 
 export type StudioToHostMessage =
@@ -248,7 +284,9 @@ export type StudioToHostMessage =
   | EntitySelectedMessage
   | HoverNodeMessage
   | StudioRenderReadyMessage
-  | LightingPresetChangedMessage;
+  | LightingPresetChangedMessage
+  | ThumbnailsReadyMessage
+  | SelectionAnchorMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type StudioToParentMessage = StudioToHostMessage;
@@ -276,6 +314,8 @@ const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['typ
   'UNDO_3D',
   'DUPLICATE_NODE',
   'PLACE_ELEMENT',
+  'REQUEST_THUMBNAILS',
+  'NUDGE_NODE',
 ]);
 
 const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['type']>([
@@ -291,6 +331,8 @@ const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['t
   'HOVER_NODE',
   'STUDIO_RENDER_READY',
   'LIGHTING_PRESET_CHANGED',
+  'THUMBNAILS_READY',
+  'SELECTION_ANCHOR',
 ]);
 
 export function isHostMessage(data: unknown): data is HostToStudioMessage {

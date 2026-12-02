@@ -457,6 +457,7 @@ async function route(
           : (url.pathname.includes('/pascal-scene') ||
               url.pathname.includes('/canonical') ||
               url.pathname.includes('/sync-from-2d') ||
+              url.pathname.includes('/interior/') ||
               url.pathname.includes('/structural') ||
               url.pathname.includes('/export') ||
               url.pathname.includes('/archlang'))
