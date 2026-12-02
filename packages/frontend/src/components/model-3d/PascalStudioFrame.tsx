@@ -3,6 +3,7 @@ import type {
   Building,
   CanonicalFurnitureItem,
   Door,
+  Floor,
   InteriorThemeId,
   LightingPresetId,
   Room,
@@ -10,22 +11,26 @@ import type {
 } from '@ai-floor-planner/core';
 import {
   Boxes,
+  Building2,
   Camera,
   CheckCircle2,
   Footprints,
   Layers,
   Loader2,
+  LogOut,
   Maximize2,
   Minimize2,
   Paintbrush,
   Palette,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Sun,
   Sunrise,
   Sunset,
   Moon,
+  Tag,
   Undo2,
   Wand2,
   X,
@@ -34,6 +39,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { Ai3DEditDrawer } from './Ai3DEditDrawer';
 import { ElementsCatalogDrawer, type CatalogPlacementItem } from './ElementsCatalogDrawer';
 import type { SelectedNodeInfo } from './ElementPropertiesInspector';
+import { FloorMiniMap2D } from './FloorMiniMap2D';
 import { InteriorCustomizerPanel } from './InteriorCustomizerPanel';
 import { InteriorThemesDrawer } from './InteriorThemesDrawer';
 import { StudioPhotoRenderModal } from './StudioPhotoRenderModal';
@@ -41,7 +47,10 @@ import {
   isStudioMessage,
   isValidBridgeOrigin,
   type HostToStudioMessage,
+  type RoomBadgeProjection,
+  type SemanticQueryEvaluation,
   type StudioToHostMessage,
+  type WalkthroughTelemetryMessage,
 } from '@ai-floor-planner/interop/bridge';
 
 export interface PascalStudioFrameProps {
@@ -172,6 +181,78 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     summary: string;
   } | null>(null);
   const preOptimizeBuildingRef = useRef<Building | null>(null);
+
+  // Stage W2 Digital Twin, Unit Isolation, Semantic Queries & Pro Walkthrough state
+  const [isolatedUnitId, setIsolatedUnitId] = useState<string | null>(null);
+  const [showRoomLabels, setShowRoomLabels] = useState(true);
+  const [roomBadges, setRoomBadges] = useState<RoomBadgeProjection[]>([]);
+  const [semanticQueryInput, setSemanticQueryInput] = useState('');
+  const [semanticResult, setSemanticResult] = useState<SemanticQueryEvaluation | null>(null);
+  const [semanticBarExpanded, setSemanticBarExpanded] = useState(true);
+  const [walkthroughTelemetry, setWalkthroughTelemetry] = useState<WalkthroughTelemetryMessage | null>(null);
+  const [isBakingHq, setIsBakingHq] = useState(false);
+  const [bakeStatusMsg, setBakeStatusMsg] = useState<string | null>(null);
+  const [ultraGiEnabled, setUltraGiEnabled] = useState(false);
+  const semanticInputRef = useRef<HTMLInputElement>(null);
+
+  const activeFloor: Floor | undefined = useMemo(() => {
+    const floors = building?.floors ?? [];
+    return floors.find((f) => f.id === activeFloorId) ?? floors[0];
+  }, [building?.floors, activeFloorId]);
+
+  const availableUnits = useMemo(() => {
+    const rooms = (activeFloor?.rooms ?? []).filter((r) => r && r.spaceUse !== 'VOID');
+    if (rooms.length === 0) return [];
+    const unitRooms = rooms.filter((r) => Boolean(r.unitId));
+    const srcRooms = unitRooms.length > 0 ? unitRooms : rooms;
+    const byUnit = new Map<string, { id: string; label: string; areaSqm: number; roomCount: number }>();
+    const floorNum = Math.max(1, activeFloor?.level ?? 0);
+    let seq = 1;
+    for (const r of srcRooms) {
+      const uid = r.unitId || 'unit_main';
+      const existing = byUnit.get(uid);
+      const areaSqm = (r.area || r.width * r.height) / 1_000_000;
+      if (existing) {
+        existing.areaSqm += areaSqm;
+        existing.roomCount += 1;
+      } else {
+        const flatMatch = uid.match(/(\d+)$/);
+        const flatSeq = flatMatch ? Math.max(1, Number(flatMatch[1])) : seq;
+        const flatNum = r.unitId ? `${floorNum * 100 + flatSeq}` : 'Main';
+        byUnit.set(uid, {
+          id: uid,
+          label: r.unitId ? `Flat ${flatNum}` : 'Main Residence',
+          areaSqm,
+          roomCount: 1,
+        });
+        seq += 1;
+      }
+    }
+    return Array.from(byUnit.values()).sort((a, b) => a.id.localeCompare(b.id));
+  }, [activeFloor]);
+
+  const walkthroughJumpRooms = useMemo(() => {
+    const rooms = (activeFloor?.rooms ?? []).filter((r) => r && r.spaceUse !== 'VOID');
+    const scoreRoom = (r: Room) => {
+      const h = `${r.type || ''} ${r.name || ''}`.toLowerCase();
+      if (/duct|shaft|chase|utility|balcony|corridor|lobby|stair|lift/.test(h)) return 10;
+      if (/living/.test(h)) return 0;
+      if (/kitchen/.test(h)) return 1;
+      if (/master|bedroom/.test(h)) return 2;
+      if (/dining/.test(h)) return 3;
+      return 5;
+    };
+    const sorted = [...rooms].sort((a, b) => scoreRoom(a) - scoreRoom(b));
+    const seen = new Set<string>();
+    return sorted
+      .filter((r) => {
+        const slug = (r.name || r.type || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        if (!slug || seen.has(slug)) return false;
+        seen.add(slug);
+        return true;
+      })
+      .slice(0, 4);
+  }, [activeFloor]);
 
   const buildingRef = useRef(building);
   useEffect(() => {
@@ -543,6 +624,24 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           setIsRenderingPhoto(false);
           break;
         }
+
+        case 'ROOM_BADGES_PROJECTION': {
+          setRoomBadges(Array.isArray(message.badges) ? message.badges : []);
+          break;
+        }
+
+        case 'SEMANTIC_QUERY_RESULT': {
+          setSemanticResult(message.evaluation.queryType === 'clear' ? null : message.evaluation);
+          break;
+        }
+
+        case 'WALKTHROUGH_TELEMETRY': {
+          setWalkthroughTelemetry(message);
+          if (!message.active) {
+            setWalkthroughActive(false);
+          }
+          break;
+        }
       }
     };
 
@@ -584,9 +683,92 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setWalkthroughActive((prev) => {
       const next = !prev;
       postToStudio({ type: 'SET_WALKTHROUGH_MODE', enabled: next });
-      setStatusMessage(next ? 'Walk Inside (WASD + Mouse, Esc/V to exit)' : 'Synced');
+      setStatusMessage(next ? 'Walk Inside Pro (Eye 1.65m · Drag Look + WASD)' : 'Synced');
       return next;
     });
+  };
+
+  const handleSelectIsolatedUnit = (nextUnitId: string | null) => {
+    setIsolatedUnitId(nextUnitId);
+    postToStudio({ type: 'SET_ISOLATED_UNIT', unitId: nextUnitId });
+  };
+
+  const handleToggleRoomLabels = () => {
+    setShowRoomLabels((prev) => {
+      const next = !prev;
+      postToStudio({ type: 'SET_ROOM_LABELS_VISIBLE', visible: next });
+      return next;
+    });
+  };
+
+  const handleRunSemanticQuery = (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'clear') {
+      setSemanticQueryInput('');
+      setSemanticResult(null);
+      postToStudio({ type: 'CLEAR_SEMANTIC_QUERY' });
+      return;
+    }
+    setSemanticQueryInput(trimmed);
+    postToStudio({
+      type: 'RUN_SEMANTIC_QUERY',
+      query: trimmed,
+      requestId: `sem_${Date.now()}`,
+    });
+  };
+
+  const handleMiniMapJump = (room: Room) => {
+    if (walkthroughActive) {
+      postToStudio({
+        type: 'WALKTHROUGH_JUMP_ROOM',
+        roomId: room.id,
+        zoneId: `zone_${room.id}`,
+      });
+    } else {
+      setSelectedNode({
+        id: `zone_${room.id}`,
+        type: 'zone',
+        data: { canonicalRoomId: room.id, name: room.name, type: room.type },
+      });
+    }
+  };
+
+  const handleBakeHqWalkthrough = async () => {
+    if (isBakingHq) return;
+    setIsBakingHq(true);
+    setBakeStatusMsg('Checking Cycles Lightmap Baker...');
+    try {
+      let authToken = '';
+      try {
+        authToken = JSON.parse(localStorage.getItem('argon_auth_session') || '{}').token || '';
+      } catch {
+        authToken = '';
+      }
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/walkthrough/bake-hq`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ quality: 'studio-hq', levelId: activeFloorId }),
+      });
+      const data = (await res.json()) as any;
+      setUltraGiEnabled(true);
+      postToStudio({ type: 'SET_ULTRA_GI_MODE', enabled: true });
+      setBakeStatusMsg(
+        data?.message ||
+          (data?.mode === 'blender-cycles'
+            ? 'Blender Cycles bake started'
+            : 'Real-Time Ultra GI Studio lighting activated'),
+      );
+    } catch {
+      setUltraGiEnabled(true);
+      postToStudio({ type: 'SET_ULTRA_GI_MODE', enabled: true });
+      setBakeStatusMsg('Real-Time Ultra GI Studio activated');
+    } finally {
+      setIsBakingHq(false);
+    }
   };
 
   const handleToggleMeasure = () => {
@@ -635,6 +817,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         handleToggleFullscreen();
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setSemanticBarExpanded(true);
+        setTimeout(() => semanticInputRef.current?.focus(), 0);
       } else if (e.key === 'Escape') {
         if (walkthroughActive) {
           handleToggleWalkthrough();
@@ -1216,10 +1402,11 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       )}
 
       {/* Slim Floating Top HUD — Left Controls */}
-      <div
-        data-testid="3d-top-hud-left"
-        className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
-      >
+      {!walkthroughActive && (
+        <div
+          data-testid="3d-top-hud-left"
+          className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
+        >
         <button
           type="button"
           data-testid="3d-hierarchy-drawer-toggle"
@@ -1322,12 +1509,282 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span>{isDirty ? 'Unsaved 3D edits' : statusMessage || 'Synced'}</span>
         </div>
       </div>
+      )}
+
+      {/* Stage W2 Floating Room Callout Badges (pointer-events-none so canvas picking never blocks) */}
+      {!walkthroughActive && showRoomLabels && roomBadges.length > 0 && (
+        <div className="pointer-events-none fixed md:absolute inset-0 z-10 overflow-hidden">
+          {roomBadges
+            .filter((b) => b.visible)
+            .map((b) => (
+              <div
+                key={b.zoneId}
+                data-testid="3d-room-callout-badge"
+                className="absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-slate-900/85 border border-white/25 backdrop-blur-sm text-[10px] font-medium text-white shadow-md whitespace-nowrap"
+                style={{ left: `${b.screenX}px`, top: `${b.screenY}px` }}
+              >
+                <span>{b.name}</span>
+                <span className="ml-1 text-sky-300">{b.areaSqm} m²</span>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* Stage W2 Compact Unit Showcase, Labels & Semantic Building Query Bar */}
+      {!walkthroughActive && (
+        <div
+          data-testid="3d-semantic-query-bar"
+          className="absolute top-[52px] left-3 z-20 flex flex-col gap-1 max-w-[min(560px,calc(100vw-24px))]"
+        >
+          <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]">
+            {/* Unit Isolation Showcase Selector */}
+            <div className="flex items-center gap-1">
+              <Building2 className="w-3.5 h-3.5 text-amber-400" />
+              <select
+                data-testid="3d-unit-selector"
+                value={isolatedUnitId ?? ''}
+                onChange={(e) => handleSelectIsolatedUnit(e.target.value || null)}
+                className="bg-slate-900/90 border border-white/15 rounded-lg px-2 py-0.5 text-[11px] text-slate-100 outline-none cursor-pointer"
+                title="Isolate & Frame Apartment Unit Showcase"
+              >
+                <option value="">All Units ({Math.max(1, availableUnits.length)})</option>
+                {availableUnits.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.label} ({u.areaSqm.toFixed(0)} m²)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Room Callout Labels Toggle */}
+            <button
+              type="button"
+              data-testid="3d-toggle-room-labels"
+              onClick={handleToggleRoomLabels}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border transition cursor-pointer ${
+                showRoomLabels
+                  ? 'bg-sky-500/25 border-sky-400 text-sky-200 font-semibold'
+                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+              }`}
+              title="Toggle Floating Room Callouts"
+            >
+              <Tag className="w-3 h-3" />
+              <span>Labels</span>
+            </button>
+
+            {/* Semantic Query Input (shortcut '/') */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRunSemanticQuery(semanticQueryInput);
+              }}
+              className="flex items-center gap-1 bg-black/35 border border-white/15 rounded-lg px-2 py-0.5"
+            >
+              <Search className="w-3 h-3 text-sky-400 shrink-0" />
+              <input
+                ref={semanticInputRef}
+                type="text"
+                data-testid="3d-semantic-query-input"
+                value={semanticQueryInput}
+                onChange={(e) => setSemanticQueryInput(e.target.value)}
+                placeholder="Ask 3D Twin (/)..."
+                className="bg-transparent text-[11px] text-slate-100 placeholder:text-slate-400 outline-none w-32 sm:w-36"
+              />
+              {semanticResult && (
+                <button
+                  type="button"
+                  data-testid="3d-semantic-query-clear"
+                  onClick={() => handleRunSemanticQuery('clear')}
+                  className="text-slate-300 hover:text-white px-1 cursor-pointer"
+                  title="Clear Semantic Overlay"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </form>
+
+            <button
+              type="button"
+              data-testid="3d-semantic-chips-toggle"
+              onClick={() => setSemanticBarExpanded((p) => !p)}
+              className="px-1.5 py-0.5 rounded-md bg-white/5 hover:bg-white/10 text-[10px] text-slate-300 cursor-pointer"
+            >
+              {semanticBarExpanded ? 'Hide' : 'Queries'}
+            </button>
+
+            {semanticResult && (
+              <span
+                data-testid="3d-semantic-telemetry"
+                className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-medium truncate max-w-[230px]"
+                title={semanticResult.summary}
+              >
+                {semanticResult.summary}
+              </span>
+            )}
+          </div>
+
+          {semanticBarExpanded && (
+            <div className="flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl bg-[#1B1F24]/85 border border-white/10 backdrop-blur-md shadow-lg text-[10px]">
+              {[
+                { id: 'south-windows', label: 'South Windows', query: 'Show South Windows' },
+                { id: 'kitchen-lights', label: 'Kitchen Lights', query: 'Toggle Kitchen Lights' },
+                { id: 'hvac', label: 'HVAC', query: 'Show HVAC System' },
+                { id: 'plumbing', label: 'Plumbing', query: 'Show Plumbing Wet Zones' },
+                { id: 'wifi', label: 'Wi-Fi Map', query: 'Show Wi-Fi Coverage' },
+                { id: 'sunlight', label: 'Sunlight', query: 'Show Sunlight & Solar Gain' },
+              ].map((chip) => {
+                const isActive =
+                  semanticResult &&
+                  semanticQueryInput.toLowerCase() === chip.query.toLowerCase();
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    data-testid={`semantic-chip-${chip.id}`}
+                    onClick={() => handleRunSemanticQuery(chip.query)}
+                    className={`px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'bg-sky-500 text-slate-950 border-sky-400 font-semibold'
+                        : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/15'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Stage W2 Bottom-Left 2D Interactive Floor Mini-Map */}
+      {!walkthroughActive && activeFloor && (
+        <div className="absolute bottom-[68px] left-3 z-20 pointer-events-none hidden sm:block">
+          <FloorMiniMap2D
+            floor={activeFloor}
+            isolatedUnitId={isolatedUnitId}
+            activeRoomId={selectedNode?.data?.canonicalRoomId ?? selectedNode?.id ?? null}
+            walkthroughActive={false}
+            onJumpToRoom={handleMiniMapJump}
+          />
+        </div>
+      )}
+
+      {/* Stage W2 Pro First-Person Walkthrough HUD */}
+      {walkthroughActive && (
+        <div data-testid="walkthrough-pro-hud" className="pointer-events-none fixed md:absolute inset-0 z-40">
+          <div className="pointer-events-none absolute top-3 inset-x-3 flex flex-col items-end gap-1.5">
+            <div className="pointer-events-auto w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#11161D]/95 border border-white/15 backdrop-blur-md shadow-2xl text-[11px] text-slate-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold">
+                  {walkthroughTelemetry?.currentRoomName || 'Living Room'}
+                </span>
+                <span className="px-2 py-1 rounded-lg bg-white/10 text-sky-200 font-mono text-[10px]">
+                  Eye {(walkthroughTelemetry?.eyeHeightM ?? 1.65).toFixed(2)}m · Ceil {(walkthroughTelemetry?.ceilingHeightM ?? 3.0).toFixed(1)}m
+                </span>
+                <div className="flex items-center gap-1">
+                  {walkthroughJumpRooms.map((rm) => {
+                    const slug = (rm.name || rm.type || 'room').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                    return (
+                      <button
+                        key={rm.id}
+                        type="button"
+                        data-testid={`walkthrough-jump-${slug}`}
+                        onClick={() => handleMiniMapJump(rm)}
+                        className="px-2 py-1 rounded-lg bg-white/10 hover:bg-sky-500/30 border border-white/10 text-slate-100 transition cursor-pointer whitespace-nowrap"
+                      >
+                        {rm.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['midday', 'golden', 'evening'] as const).map((presetId) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    data-testid={`walkthrough-mood-${presetId}`}
+                    onClick={() => handleSetLightingPreset(presetId)}
+                    className={`px-2 py-1 rounded-lg transition cursor-pointer capitalize ${
+                      lightingPreset === presetId
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {presetId === 'midday' ? 'Bright' : presetId}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-testid="walkthrough-capture-4k-btn"
+                  onClick={handleCaptureStudioRender}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 font-semibold cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Capture 4K</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="walkthrough-bake-hq-btn"
+                  onClick={handleBakeHqWalkthrough}
+                  disabled={isBakingHq}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                    ultraGiEnabled
+                      ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                      : 'bg-sky-500/25 hover:bg-sky-500/40 border-sky-400 text-sky-100'
+                  }`}
+                >
+                  {isBakingHq ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  <span>{ultraGiEnabled ? 'Ultra GI Active' : 'Bake HQ GI'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="walkthrough-exit-btn"
+                  onClick={handleToggleWalkthrough}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Exit</span>
+                </button>
+              </div>
+            </div>
+
+            {bakeStatusMsg && (
+              <div
+                data-testid="walkthrough-bake-status"
+                className="pointer-events-auto px-3 py-1.5 rounded-xl bg-slate-900/95 border border-emerald-400/45 text-emerald-200 text-[11px] shadow-xl"
+              >
+                {bakeStatusMsg}
+              </div>
+            )}
+          </div>
+
+          {activeFloor && (
+            <div className="absolute bottom-3 left-3">
+              <FloorMiniMap2D
+                floor={activeFloor}
+                isolatedUnitId={isolatedUnitId}
+                walkthroughTelemetry={walkthroughTelemetry}
+                walkthroughActive={true}
+                onJumpToRoom={handleMiniMapJump}
+              />
+            </div>
+          )}
+
+          <div className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-[10px] text-slate-300">
+            Drag to look · WASD / Arrows to walk · Click floor to teleport · Esc to exit
+          </div>
+        </div>
+      )}
 
       {/* Slim Floating Top HUD — Right Lighting & Fullscreen */}
-      <div
-        data-testid="3d-top-hud-right"
-        className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
-      >
+      {!walkthroughActive && (
+        <div
+          data-testid="3d-top-hud-right"
+          className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-xl text-[11px]"
+        >
         <div className="flex items-center gap-0.5 bg-black/30 p-0.5 rounded-lg border border-white/10">
           {(
             [
@@ -1373,12 +1830,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span className="hidden lg:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
         </button>
       </div>
+      )}
 
       {/* Right-Edge Vertical Story Stack Rail */}
-      {sortedFloorsDesc.length > 0 && (
+      {!walkthroughActive && sortedFloorsDesc.length > 0 && (
         <div
           data-testid="3d-story-rail"
-          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1 p-1.5 rounded-2xl bg-[#1B1F24]/92 border border-white/15 backdrop-blur-md shadow-2xl transition-all ${
+          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1 p-1.5 rounded-2xl bg-[#1B1F24]/90 border border-white/15 backdrop-blur-md shadow-2xl transition-all ${
             isCustomizerOpen ? 'right-[344px]' : 'right-3'
           }`}
         >
@@ -1419,10 +1877,11 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       )}
 
       {/* High-Contrast Floating Charcoal Bottom Dock */}
-      <div
-        data-testid="3d-bottom-dock"
-        className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#1B1F24]/95 border border-white/15 text-[#F8FAFC] shadow-2xl backdrop-blur-xl text-[11px]"
-      >
+      {!walkthroughActive && (
+        <div
+          data-testid="3d-bottom-dock"
+          className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#1B1F24]/95 border border-white/15 text-[#F8FAFC] shadow-2xl backdrop-blur-xl text-[11px]"
+        >
         {/* Wall Cutaway vs Full */}
         <div className="flex items-center rounded-xl bg-black/35 p-0.5 border border-white/10">
           <button
@@ -1482,20 +1941,22 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         </div>
 
         {/* Walk Inside */}
-        <button
-          type="button"
-          data-testid="walkthrough-btn"
-          onClick={handleToggleWalkthrough}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border transition cursor-pointer whitespace-nowrap ${
-            walkthroughActive
-              ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
-              : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-100'
-          }`}
-          title="First-Person Walk Inside (V)"
-        >
-          <Footprints className="w-3.5 h-3.5 text-amber-400" />
-          <span>Walk Inside</span>
-        </button>
+        <span data-testid="walkthrough-btn" className="inline-flex">
+          <button
+            type="button"
+            data-testid="3d-walk-inside-btn"
+            onClick={handleToggleWalkthrough}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border transition cursor-pointer whitespace-nowrap ${
+              walkthroughActive
+                ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+                : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-100'
+            }`}
+            title="First-Person Walk Inside Pro (V)"
+          >
+            <Footprints className="w-3.5 h-3.5 text-amber-400" />
+            <span>Walk Inside</span>
+          </button>
+        </span>
 
         <div className="h-5 w-px bg-white/15" />
 
@@ -1579,6 +2040,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span className="hidden xl:inline">Undo</span>
         </button>
       </div>
+      )}
 
       {/* Right Slide-Over Interior Customizer Panel */}
       <InteriorCustomizerPanel

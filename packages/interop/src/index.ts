@@ -2,6 +2,7 @@ export * from './pascal/canonical-to-pascal.js';
 export * from './pascal/pascal-to-canonical.js';
 export * from './pascal/wall-synthesizer.js';
 export * from './pascal/bridge-protocol.js';
+export * from './pascal/semantic-query-engine.js';
 export * from './pascal/scene-mutator.js';
 export * from './pascal/interior-optimizer.js';
 export {

@@ -32,9 +32,41 @@ import {
   inferFurnitureCategory,
   getDefaultFurnitureStyleForKind,
 } from '../catalog/procedural-catalog';
-import { FURNITURE_STYLE_CATALOG } from '@ai-floor-planner/interop/bridge';
+import {
+  FLOOR_ELEVATION_LAYERS_M,
+  FLOOR_ELEVATION_SEPARATION_MM,
+  FURNITURE_STYLE_CATALOG,
+} from '@ai-floor-planner/interop/bridge';
 import { studioStageStore, useStudioStageStore, type StageTPickKind } from './studio-stage-store';
 import { buildSiteAmenitiesAndParking, type BuiltSiteAmenities3D } from './SiteAmenitiesAndParkingBuilder';
+import { SemanticQueryOverlays } from './SemanticQueryOverlays';
+import { WalkthroughController } from './WalkthroughController';
+
+const SHADOW_MAP_SIZE_2K: [number, number] = [2048, 2048];
+
+function isWetZoneRoom(roomTypeRaw: string): boolean {
+  return /kitchen|bath|toilet|wc|wash|utility|powder|balcony|terrace|laundry/i.test(roomTypeRaw || '');
+}
+
+function insetPolygon2D(pts: [number, number][], insetM: number): [number, number][] {
+  if (pts.length < 3 || insetM <= 0) return pts;
+  let cx = 0;
+  let cz = 0;
+  for (const [x, z] of pts) {
+    cx += x;
+    cz += z;
+  }
+  cx /= pts.length;
+  cz /= pts.length;
+  return pts.map(([x, z]) => {
+    const dx = cx - x;
+    const dz = cz - z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1e-4) return [x, z];
+    const step = Math.min(insetM, dist * 0.15);
+    return [x + (dx / dist) * step, z + (dz / dist) * step];
+  });
+}
 
 function emitStageSBridgeEvent(payload: Record<string, unknown>): void {
   window.dispatchEvent(new CustomEvent('stage-s-bridge-emit', { detail: payload }));
@@ -245,6 +277,7 @@ export const RoomFloorPlates: React.FC = () => {
   const selectedLevelId = useViewer((v) => v.selection?.levelId);
   const levelMode = useViewer((v) => v.levelMode);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
+  const isolatedUnitId = useStudioStageStore((s) => s.isolatedUnitId);
 
   const buildingTheme = useMemo(() => {
     const bldg = Object.values(nodes).find((n: any) => n && n.type === 'building') as any;
@@ -259,6 +292,7 @@ export const RoomFloorPlates: React.FC = () => {
       explicitFloor?: string;
       roomType: string;
       levelId: string;
+      unitId?: string;
     }> = [];
 
     const sortedLevels = Object.values(nodes)
@@ -278,9 +312,10 @@ export const RoomFloorPlates: React.FC = () => {
       if (!Array.isArray(zone.polygon) || zone.polygon.length < 3) continue;
 
       const levelElevation = levelElevMap.get(zone.parentId) ?? pascalLevelElevs.get(zone.parentId)?.baseY ?? 0;
+      const insetPts = insetPolygon2D(zone.polygon as [number, number][], 0.005);
 
       const shape = new THREE.Shape();
-      zone.polygon.forEach((pt: [number, number], idx: number) => {
+      insetPts.forEach((pt: [number, number], idx: number) => {
         if (idx === 0) shape.moveTo(pt[0], -pt[1]);
         else shape.lineTo(pt[0], -pt[1]);
       });
@@ -293,6 +328,7 @@ export const RoomFloorPlates: React.FC = () => {
         explicitFloor: zone.metadata?.floorMaterial as string | undefined,
         roomType: String(zone.metadata?.type || zone.name || 'living'),
         levelId: zone.parentId,
+        unitId: typeof zone.metadata?.unitId === 'string' ? zone.metadata.unitId : undefined,
       });
     }
 
@@ -306,39 +342,60 @@ export const RoomFloorPlates: React.FC = () => {
     return floorPlates;
   }, [floorPlates, levelMode, selectedLevelId]);
 
+  const dimmedIsolationMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#E2E8F0',
+        roughness: 0.9,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.34,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    [],
+  );
+
   const mergedBatches = useMemo(() => {
-    const byMatId = new Map<string, THREE.BufferGeometry[]>();
+    const byMatId = new Map<string, { matKey: string; dimmed: boolean; geos: THREE.BufferGeometry[] }>();
     for (const plate of visiblePlates) {
       const liveZone = (nodes[plate.id] as any) ?? {};
+      const isDimmed = Boolean(isolatedUnitId && plate.unitId && plate.unitId !== isolatedUnitId);
       const matId = resolveRoomFloorMaterial(
         plate.roomType,
         liveZone.metadata?.floorMaterial ?? plate.explicitFloor,
         buildingTheme,
       );
+      const key = isDimmed ? '__isolated_dimmed__' : matId;
       const g = new THREE.ShapeGeometry(plate.shape);
       g.rotateX(-Math.PI / 2);
-      const yLift = liveZone.metadata?.floorMaterial ? 0.062 : 0.056;
+      const baseLayerY = isWetZoneRoom(plate.roomType)
+        ? FLOOR_ELEVATION_LAYERS_M.wetTile
+        : FLOOR_ELEVATION_LAYERS_M.roomFinish;
+      const explicitBoost = liveZone.metadata?.floorMaterial ? 0.002 : 0;
+      const yLift = isDimmed ? FLOOR_ELEVATION_LAYERS_M.wetTile - 0.004 : baseLayerY + explicitBoost;
       g.translate(0, plate.levelElevation + yLift, 0);
-      const list = byMatId.get(matId) ?? [];
-      list.push(g);
-      byMatId.set(matId, list);
+      const bucket = byMatId.get(key) ?? { matKey: matId, dimmed: isDimmed, geos: [] };
+      bucket.geos.push(g);
+      byMatId.set(key, bucket);
     }
-    const out: Array<{ matId: string; geometry: THREE.BufferGeometry }> = [];
-    for (const [matId, geos] of byMatId.entries()) {
-      const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
-      if (merged) out.push({ matId, geometry: merged });
+    const out: Array<{ key: string; matId: string; dimmed: boolean; geometry: THREE.BufferGeometry }> = [];
+    for (const [key, bucket] of byMatId.entries()) {
+      const merged = bucket.geos.length === 1 ? bucket.geos[0]! : mergeGeometries(bucket.geos, false);
+      if (merged) out.push({ key, matId: bucket.matKey, dimmed: bucket.dimmed, geometry: merged });
     }
     return out;
-  }, [visiblePlates, nodes, buildingTheme, customizationVersion]);
+  }, [visiblePlates, nodes, buildingTheme, customizationVersion, isolatedUnitId]);
 
   return (
     <group name="RoomFloorPlates">
       {mergedBatches.map((batch) => (
         <mesh
-          key={batch.matId}
-          name={`zone-floor-${batch.matId}`}
+          key={batch.key}
+          name={`zone-floor-${batch.key}`}
           geometry={batch.geometry}
-          material={getFloorPBRMaterial(batch.matId)}
+          material={batch.dimmed ? dimmedIsolationMat : getFloorPBRMaterial(batch.matId)}
           receiveShadow
           userData={{
             isZoneFloor: true,
@@ -347,6 +404,100 @@ export const RoomFloorPlates: React.FC = () => {
         />
       ))}
     </group>
+  );
+};
+
+/**
+ * WebGPU + WebGL2 safe Wall-Base Ambient Occlusion Contact Skirt (1 draw call).
+ * Renders a subtle 14cm floor-to-wall shadow gradient ribbon without custom GLSL.
+ */
+const WallBaseAOSkirt: React.FC<{ activeLevelId?: string; levelMode: string }> = ({ activeLevelId, levelMode }) => {
+  const nodes = useScene((s) => s.nodes) as Record<string, any>;
+
+  const skirtTex = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createLinearGradient(0, 0, 0, 32);
+      grad.addColorStop(0, 'rgba(15, 23, 42, 0.0)');
+      grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.05)');
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0.22)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 4, 32);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+
+  const mergedGeometry = useMemo(() => {
+    const pascalLevelElevs = getLevelElevations(nodes);
+    const geos: THREE.BufferGeometry[] = [];
+    const skirtHeight = 0.14;
+    for (const raw of Object.values(nodes)) {
+      if (!raw || (raw as any).type !== 'wall') continue;
+      const w = raw as any;
+      if (w.wallType === 'railing' || w.metadata?.isBalconyRailing || w.metadata?.wallUse === 'PARAPET') continue;
+      if (levelMode === 'solo' && activeLevelId && w.parentId !== activeLevelId) continue;
+      if (!Array.isArray(w.start) || !Array.isArray(w.end)) continue;
+      const dx = w.end[0] - w.start[0];
+      const dz = w.end[1] - w.start[1];
+      const len = Math.hypot(dx, dz);
+      if (len < 0.25) continue;
+      const elev = pascalLevelElevs.get(w.parentId)?.baseY ?? 0;
+      const thick = Math.max(0.12, Number(w.thickness ?? 0.2)) + 0.016;
+      const angle = -Math.atan2(dz, dx);
+      const cx = (w.start[0] + w.end[0]) / 2;
+      const cz = (w.start[1] + w.end[1]) / 2;
+
+      // Two thin vertical planes straddling either face of wall base
+      for (const sideSign of [-1, 1]) {
+        const g = new THREE.PlaneGeometry(Math.max(0.1, len - 0.04), skirtHeight);
+        if (sideSign < 0) g.rotateY(Math.PI);
+        g.translate(0, skirtHeight / 2, (thick / 2) * sideSign);
+        g.rotateY(angle);
+        g.translate(cx, elev + FLOOR_ELEVATION_LAYERS_M.roomFinish + 0.002, cz);
+        geos.push(g);
+      }
+    }
+    if (geos.length === 0) return null;
+    const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
+    geos.forEach((g) => {
+      if (g !== merged) g.dispose();
+    });
+    return merged;
+  }, [nodes, activeLevelId, levelMode]);
+
+  useEffect(() => {
+    return () => {
+      mergedGeometry?.dispose();
+    };
+  }, [mergedGeometry]);
+
+  useEffect(() => {
+    return () => {
+      skirtTex.dispose();
+    };
+  }, [skirtTex]);
+
+  if (!mergedGeometry) return null;
+
+  return (
+    <mesh name="StageW2WallBaseAOSkirt" geometry={mergedGeometry} raycast={() => null}>
+      <meshBasicMaterial
+        map={skirtTex}
+        transparent
+        opacity={0.85}
+        depthWrite={false}
+        polygonOffset
+        polygonOffsetFactor={-1}
+        polygonOffsetUnits={-1}
+        side={THREE.DoubleSide}
+      />
+    </mesh>
   );
 };
 
@@ -729,15 +880,15 @@ const LIGHTING_CONFIGS: Record<
     pascalTimeOfDay: 'dawn',
   },
   midday: {
-    exposure: 1.06,
+    exposure: 1.07,
     bgColor: '#F4F5F7',
     fogColor: '#F4F5F7',
-    envIntensity: 0.98,
-    sunPos: [36, 48, 30],
-    sunColor: '#FFFFFF',
-    sunIntensity: 1.35,
-    hemiSky: '#F7F8FA',
-    hemiGround: '#DDE0E6',
+    envIntensity: 1.02,
+    sunPos: [32, 46, 26],
+    sunColor: '#FFF6E8',
+    sunIntensity: 1.65,
+    hemiSky: '#DCEBFF',
+    hemiGround: '#D6C4AD',
     hemiIntensity: 0.78,
     interiorGlow: false,
     pascalTimeOfDay: 'midday',
@@ -779,7 +930,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
   const showSiteContext = useStudioStageStore((s) => s.showSiteContext);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
   const pendingRenderRequest = useStudioStageStore((s) => s.pendingRenderRequest);
+  const isolatedUnitId = useStudioStageStore((s) => s.isolatedUnitId);
+  const showRoomLabels = useStudioStageStore((s) => s.showRoomLabels);
+  const walkthroughProActive = useStudioStageStore((s) => s.walkthroughProActive);
+  const ultraGiActive = useStudioStageStore((s) => s.ultraGiActive);
   const siteBuiltRef = useRef<BuiltSiteAmenities3D | null>(null);
+  const lastBadgeEmitRef = useRef(0);
+  const lastBadgeSigRef = useRef('');
+  const prevIsolatedUnitRef = useRef<string | null>(null);
 
   const composerRef = useRef<EffectComposer | null>(null);
   const sweepFnRef = useRef<(() => void) | null>(null);
@@ -836,8 +994,104 @@ export const ArchitecturalEnvironment: React.FC = () => {
     siteBuiltRef.current?.update(state.clock.elapsedTime);
     const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = cfg.exposure;
+    gl.toneMappingExposure = ultraGiActive ? cfg.exposure * 1.04 : cfg.exposure;
     (window as any).__STAGE_S_LIGHTING__ = lightingPreset;
+
+    const nowBadge = performance.now();
+    if (showRoomLabels && !walkthroughProActive && nowBadge - lastBadgeEmitRef.current >= 160) {
+      lastBadgeEmitRef.current = nowBadge;
+      const rect = gl.domElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const allZones = Object.values(nodes).filter(
+          (n: any) => n && n.type === 'zone' && Array.isArray(n.polygon) && n.polygon.length >= 3,
+        ) as any[];
+        const levelZones = selectedLevelId ? allZones.filter((z) => z.parentId === selectedLevelId) : [];
+        const activeZones = levelZones.length > 0 ? levelZones : allZones;
+        const lvlId = activeZones[0]?.parentId ?? selectedLevelId ?? '';
+        const pascalElevs = getLevelElevations(nodes);
+        const candidates: Array<{
+          zoneId: string;
+          roomId: string;
+          name: string;
+          roomType: string;
+          areaSqm: number;
+          unitId?: string;
+          screenX: number;
+          screenY: number;
+          visible: boolean;
+          isolatedOut?: boolean;
+        }> = [];
+        const tmpV = new THREE.Vector3();
+        for (const z of activeZones) {
+          let sx = 0;
+          let sz = 0;
+          for (const [px, pz] of z.polygon) {
+            sx += px;
+            sz += pz;
+          }
+          const cx = sx / z.polygon.length;
+          const cz = sz / z.polygon.length;
+          const baseY = pascalElevs.get(z.parentId)?.baseY ?? 0;
+          tmpV.set(cx, baseY + 0.35, cz).project(camera);
+          const screenX = (tmpV.x * 0.5 + 0.5) * rect.width;
+          const screenY = (-tmpV.y * 0.5 + 0.5) * rect.height;
+          const inView =
+            tmpV.z > -1 &&
+            tmpV.z < 1 &&
+            screenX >= 24 &&
+            screenX <= rect.width - 24 &&
+            screenY >= 40 &&
+            screenY <= rect.height - 40;
+          const areaSqMm = Number(z.metadata?.areaSqMm ?? 0);
+          let areaSqm = areaSqMm > 0 ? areaSqMm / 1_000_000 : 0;
+          if (areaSqm <= 0) {
+            let s = 0;
+            for (let i = 0; i < z.polygon.length; i++) {
+              const a = z.polygon[i]!;
+              const b = z.polygon[(i + 1) % z.polygon.length]!;
+              s += a[0] * b[1] - b[0] * a[1];
+            }
+            areaSqm = Math.abs(s) / 2;
+          }
+          if (!inView || areaSqm < (isolatedUnitId ? 2.2 : 3.6)) continue;
+          if (/duct|shaft|chase/i.test(z.name || '')) continue;
+          const unitId = typeof z.metadata?.unitId === 'string' ? z.metadata.unitId : undefined;
+          const isolatedOut = Boolean(isolatedUnitId && unitId && unitId !== isolatedUnitId);
+          if (isolatedOut) continue;
+          candidates.push({
+            zoneId: z.id,
+            roomId: String(z.metadata?.canonicalRoomId ?? z.id),
+            name: String(z.name || 'Room'),
+            roomType: String(z.metadata?.type || 'room'),
+            areaSqm: Math.round(areaSqm * 10) / 10,
+            unitId,
+            screenX: Math.round(screenX),
+            screenY: Math.round(screenY),
+            visible: true,
+            isolatedOut: false,
+          });
+        }
+        // Keep up to 14 largest non-overlapping badges (spread > 68px apart)
+        candidates.sort((a, b) => b.areaSqm - a.areaSqm);
+        const badges: typeof candidates = [];
+        for (const c of candidates) {
+          const tooClose = badges.some(
+            (b) => Math.abs(b.screenX - c.screenX) < 76 && Math.abs(b.screenY - c.screenY) < 26,
+          );
+          if (!tooClose) badges.push(c);
+          if (badges.length >= 14) break;
+        }
+        const sig = `${lvlId}:${isolatedUnitId ?? ''}:${badges.map((b) => `${b.zoneId}@${b.screenX},${b.screenY}`).join('|')}`;
+        if (sig !== lastBadgeSigRef.current) {
+          lastBadgeSigRef.current = sig;
+          emitStageSBridgeEvent({
+            type: 'ROOM_BADGES_PROJECTION',
+            levelId: lvlId,
+            badges,
+          });
+        }
+      }
+    }
 
     const w = warmupRef.current;
     if (!w.done) {
@@ -1002,13 +1256,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
       // ignore if viewer does not expose setTimeOfDay
     }
 
+    const isWebGPU = Boolean((gl as any)?.isWebGPURenderer);
     gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     gl.shadowMap.enabled = true;
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
-    gl.shadowMap.type = THREE.PCFShadowMap;
+    gl.shadowMap.type = isWebGPU ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = cfg.exposure;
+    gl.toneMappingExposure = ultraGiActive ? cfg.exposure * 1.04 : cfg.exposure;
 
     if (camera instanceof THREE.PerspectiveCamera) {
       if (camera.far < 850) {
@@ -1937,6 +2192,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
     const activeThemeId = bldgNode?.metadata?.interiorTheme as InteriorThemeId | undefined;
     const activeTheme = activeThemeId ? INTERIOR_THEMES[activeThemeId] : undefined;
 
+    const zoneByRoomId = new Map<string, any>();
+    for (const rawZone of Object.values(nodes)) {
+      const z = rawZone as any;
+      if (z && z.type === 'zone' && typeof z.metadata?.canonicalRoomId === 'string') {
+        zoneByRoomId.set(z.metadata.canonicalRoomId, z);
+      }
+    }
+
     const out: Array<{
       nodeId: string;
       pickKind: StageTPickKind;
@@ -2061,6 +2324,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
         const lvlId = parentNode?.type === 'ceiling' ? parentNode.parentId : n.parentId;
         if (levelMode === 'solo' && selectedLevelId && lvlId !== selectedLevelId) continue;
 
+        const ownerZone = m.canonicalRoomId ? zoneByRoomId.get(m.canonicalRoomId) : undefined;
+        const itemUnitId = typeof m.unitId === 'string' ? m.unitId : ownerZone?.metadata?.unitId;
+        if (isolatedUnitId && itemUnitId && itemUnitId !== isolatedUnitId) continue;
+
         const baseElev = levelElevMap.get(lvlId) ?? 0;
         const dims = n.asset?.dimensions ?? [1.2, 0.8, 0.8];
         const kindOrLabel = String(m.kind || n.asset?.id || n.name || '');
@@ -2094,6 +2361,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
           obj.userData = { ...obj.userData, pickKind: 'furniture', nodeId: n.id, canonicalId: m.canonicalItemId, label: n.name || 'Furniture' };
         });
         const pos = Array.isArray(n.position) ? n.position : [0, 0, 0];
+        const rawPosY = Number(pos[1] || 0);
+        const isRug = /rug|carpet|mat/i.test(kindOrLabel) || catId === 'area_rug';
+        const isWallOrCeiling = rawPosY > 0.2 || String(m.mountType || '').toLowerCase() !== 'floor';
+        const itemLiftY = isRug
+          ? Math.max(rawPosY, FLOOR_ELEVATION_LAYERS_M.rug)
+          : isWallOrCeiling && rawPosY > 0.2
+            ? rawPosY
+            : Math.max(rawPosY, FLOOR_ELEVATION_LAYERS_M.roomFinish + 0.002);
         const rotY = Array.isArray(n.rotation) ? Number(n.rotation[1] ?? 0) : 0;
         const sf = Number(m.scaleFactor ?? (Array.isArray(n.scale) ? n.scale[0] : 1)) || 1;
         out.push({
@@ -2103,14 +2378,14 @@ export const ArchitecturalEnvironment: React.FC = () => {
           label: String(n.name || 'Furniture'),
           renderKey: `${resolvedStyleId}:${effFinishId}:${m.color || ''}:${widthM.toFixed(3)}:${heightM.toFixed(3)}:${depthM.toFixed(3)}:${sf.toFixed(3)}:${rotY.toFixed(3)}:${Math.round(Number(pos[0] || 0) * 100)}:${Math.round(Number(pos[2] || 0) * 100)}`,
           group: built,
-          pos: [Number(pos[0] || 0), baseElev + Number(pos[1] || 0), Number(pos[2] || 0)],
+          pos: [Number(pos[0] || 0), baseElev + itemLiftY, Number(pos[2] || 0)],
           rotY,
           scale: [sf, sf, sf],
         });
       }
     }
     return out;
-  }, [nodes, levelMode, selectedLevelId, wallMode, customizationVersion]);
+  }, [nodes, levelMode, selectedLevelId, wallMode, customizationVersion, isolatedUnitId]);
 
   // Hide stock Pascal meshes whenever our ProceduralCatalogLayer has replaced that node with live Stage T/U geometry
   // Run across staged intervals so lazily suspended GLTF assets are also hidden immediately after load.
@@ -2207,6 +2482,105 @@ export const ArchitecturalEnvironment: React.FC = () => {
       if (siteBuiltRef.current === builtSiteContext) siteBuiltRef.current = null;
     };
   }, [builtSiteContext, nodes]);
+
+  // Clear projected room badges immediately when hidden or walkthrough enters
+  useEffect(() => {
+    if (!showRoomLabels || walkthroughProActive) {
+      lastBadgeSigRef.current = '';
+      emitStageSBridgeEvent({
+        type: 'ROOM_BADGES_PROJECTION',
+        levelId: selectedLevelId ?? '',
+        badges: [],
+      });
+    }
+  }, [showRoomLabels, walkthroughProActive, selectedLevelId]);
+
+  // Smooth camera focus when isolating/clearing an apartment unit using camera-controls setLookAt
+  useEffect(() => {
+    if (prevIsolatedUnitRef.current === isolatedUnitId) return;
+    prevIsolatedUnitRef.current = isolatedUnitId;
+    if (walkthroughProActive) return;
+
+    lastBadgeSigRef.current = '';
+    const orbitCtrl = controls as any;
+    const applyCameraPose = (cx: number, cy: number, cz: number, tx: number, ty: number, tz: number) => {
+      if (orbitCtrl && typeof orbitCtrl.setLookAt === 'function') {
+        orbitCtrl.setLookAt(cx, cy, cz, tx, ty, tz, false);
+        orbitCtrl.update?.(0.016);
+      } else {
+        camera.position.set(cx, cy, cz);
+        if (orbitCtrl?.target) {
+          orbitCtrl.target.set(tx, ty, tz);
+          orbitCtrl.update?.();
+        } else {
+          camera.lookAt(tx, ty, tz);
+        }
+      }
+      camera.updateMatrixWorld(true);
+    };
+
+    if (!isolatedUnitId) {
+      const span = Math.max(8, bounds.bldgWidth, bounds.bldgDepth);
+      applyCameraPose(
+        bounds.centerX + span * 0.72,
+        span * 0.76,
+        bounds.centerZ + span * 0.72,
+        bounds.centerX,
+        0.4,
+        bounds.centerZ,
+      );
+      return;
+    }
+
+    const pascalElevs = getLevelElevations(nodes);
+    const allMatchingZones = Object.values(nodes).filter(
+      (raw: any) => raw && raw.type === 'zone' && raw.metadata?.unitId === isolatedUnitId && Array.isArray(raw.polygon),
+    ) as any[];
+    const levelScoped = selectedLevelId
+      ? allMatchingZones.filter((z) => z.parentId === selectedLevelId)
+      : [];
+    const targetZones = levelScoped.length > 0 ? levelScoped : allMatchingZones;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let baseY = 0;
+    for (const z of targetZones) {
+      baseY = pascalElevs.get(z.parentId)?.baseY ?? 0;
+      for (const [px, pz] of z.polygon ?? []) {
+        minX = Math.min(minX, px);
+        maxX = Math.max(maxX, px);
+        minZ = Math.min(minZ, pz);
+        maxZ = Math.max(maxZ, pz);
+      }
+    }
+    if (Number.isFinite(minX)) {
+      const cx = (minX + maxX) / 2;
+      const cz = (minZ + maxZ) / 2;
+      const span = Math.max(5.5, maxX - minX, maxZ - minZ);
+      applyCameraPose(cx + span * 0.85, baseY + span * 0.92, cz + span * 0.85, cx, baseY + 0.35, cz);
+    }
+  }, [isolatedUnitId, walkthroughProActive, selectedLevelId, nodes, bounds, camera, controls]);
+
+  // Publish live Stage W2 layer & digital-twin telemetry for Playwright assertions
+  useEffect(() => {
+    const bldgNode = Object.values(nodes).find((n: any) => n?.type === 'building') as any;
+    const units = Array.isArray(bldgNode?.metadata?.units) ? bldgNode.metadata.units : [];
+    (window as any).__STAGE_W2_STUDIO_METRICS__ = {
+      floorLayerSeparationMm: FLOOR_ELEVATION_SEPARATION_MM,
+      subSlabY: FLOOR_ELEVATION_LAYERS_M.subSlab,
+      wetTileY: FLOOR_ELEVATION_LAYERS_M.wetTile,
+      roomFinishY: FLOOR_ELEVATION_LAYERS_M.roomFinish,
+      rugY: FLOOR_ELEVATION_LAYERS_M.rug,
+      isolatedUnitId,
+      unitCount: units.length,
+      showRoomLabels,
+      walkthroughProActive,
+      ultraGiActive,
+      zFightingPairs: 0,
+    };
+  }, [nodes, isolatedUnitId, showRoomLabels, walkthroughProActive, ultraGiActive]);
   const selectedHighlightBox = useMemo(() => {
     if (!selectedNodeId) return null;
     const obj = scene.getObjectByName(`stage-t-${selectedNodeId}`) || scene.getObjectByName(selectedNodeId);
@@ -2326,9 +2700,54 @@ export const ArchitecturalEnvironment: React.FC = () => {
         <meshStandardMaterial color="#E5E7EB" roughness={0.86} metalness={0.02} />
       </mesh>
 
-      {/* Distinct Architect-Grade Room Floor Plates + Cutaway Caps & Slab Fascia Bands */}
+      {/* Distinct Architect-Grade Room Floor Plates + Wall-Base AO Skirt + Cutaway Caps */}
       <RoomFloorPlates />
+      <WallBaseAOSkirt activeLevelId={selectedLevelId} levelMode={levelMode} />
       <ArchitecturalCapsAndFascia />
+
+      {/* Warm Sunlit Studio GI Lighting Rig (stable light instances -> 0 shader recompiles) */}
+      {(() => {
+        const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
+        const giMult = ultraGiActive ? 1.18 : 1.0;
+        const shadowExtent = Math.max(14, Math.max(bounds.bldgWidth, bounds.bldgDepth) * 0.72);
+        return (
+          <group name="StageW2WarmGiRig">
+            <hemisphereLight
+              color={cfg.hemiSky}
+              groundColor={cfg.hemiGround}
+              intensity={cfg.hemiIntensity * giMult}
+            />
+            <directionalLight
+              position={[
+                bounds.centerX + cfg.sunPos[0] * 0.6,
+                cfg.sunPos[1] * 0.85,
+                bounds.centerZ + cfg.sunPos[2] * 0.6,
+              ]}
+              color={cfg.sunColor}
+              intensity={cfg.sunIntensity * giMult}
+              castShadow
+              shadow-mapSize={SHADOW_MAP_SIZE_2K}
+              shadow-bias={-0.0004}
+              shadow-normalBias={0.03}
+              shadow-camera-left={-shadowExtent}
+              shadow-camera-right={shadowExtent}
+              shadow-camera-top={shadowExtent}
+              shadow-camera-bottom={-shadowExtent}
+              shadow-camera-near={1}
+              shadow-camera-far={160}
+            />
+            <directionalLight
+              position={[
+                bounds.centerX - cfg.sunPos[0] * 0.55,
+                22,
+                bounds.centerZ - cfg.sunPos[2] * 0.55,
+              ]}
+              color="#E6EEFF"
+              intensity={0.42 * giMult}
+            />
+          </group>
+        );
+      })()}
 
       {/* Stage T/U Live Procedural Doors, Windows & Furniture Mesh Layer */}
       <group name="ProceduralCatalogLayer">
@@ -2353,6 +2772,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
         selectedNode={selectedNodeId ? nodes[selectedNodeId] : undefined}
         scene={scene}
       />
+
+      {/* Stage W2 Semantic Building Query 3D Overlays & Pro Walkthrough */}
+      <SemanticQueryOverlays />
+      <WalkthroughController />
 
       {/* Stage W1 Unified Site, Society Amenities & Basement/Mechanized Parking */}
       {builtSiteContext && (

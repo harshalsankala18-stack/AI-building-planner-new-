@@ -25,6 +25,35 @@ import {
 } from '@pascal-app/core';
 import { synthesizeFloorWalls, type SynthesizedWall } from './wall-synthesizer.js';
 
+export const FLOOR_ELEVATION_LAYERS_M = {
+  subSlab: -0.045,
+  wetTile: 0.006,
+  roomFinish: 0.016,
+  rug: 0.028,
+} as const;
+
+export const FLOOR_ELEVATION_SEPARATION_MM = 10;
+
+export interface PascalUnitSummary {
+  readonly unitId: string;
+  readonly unitLabel: string;
+  readonly unitType: string;
+  readonly levelId: string;
+  readonly floorLevel: number;
+  readonly reraCarpetSqm: number;
+  readonly reraCarpetSqft: number;
+  readonly roomIds: readonly string[];
+  readonly zoneIds: readonly string[];
+  readonly bounds: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+    readonly centerX: number;
+    readonly centerZ: number;
+  };
+}
+
 export interface PascalScene {
   nodes: Record<string, AnyNode>;
   rootNodeIds: string[];
@@ -485,6 +514,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
   let curvedWallCount = 0;
   let curvedWindowCount = 0;
   let courtyardCount = 0;
+  const allBuildingUnits: PascalUnitSummary[] = [];
 
   const groundLevelFloor = building.floors.find(f => f.level === 0) ?? building.floors[0];
   const groundLevelId = groundLevelFloor ? toPascalId('level', groundLevelFloor.id) : undefined;
@@ -628,6 +658,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       parentId: levelId,
       polygon: slabPoints,
       holes: slabHoles.length > 0 ? slabHoles : undefined,
+      elevation: FLOOR_ELEVATION_LAYERS_M.subSlab,
       thickness: safeNum(floor.slabThicknessMm, 200) / 1000,
     });
     nodes[slabId] = slabNode;
@@ -652,14 +683,78 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           name: `${room.name} Cantilever Slab`,
           parentId: levelId,
           polygon: bPts,
+          elevation: FLOOR_ELEVATION_LAYERS_M.subSlab,
           thickness: 0.16,
-          metadata: { isBalconySlab: true, canonicalRoomId: room.id },
+          metadata: { isBalconySlab: true, canonicalRoomId: room.id, ...(room.unitId ? { unitId: room.unitId } : {}) },
         });
         levelChildren.push(balSlabId);
       }
     }
 
-    // 2b. Apartment Units (groupings)
+    // 2b. Apartment Units (Stage W2 semantic Unit Showcase grouping)
+    const floorUnitsSummary: PascalUnitSummary[] = [];
+    const floorUnitRoomGroups = new Map<string, typeof floor.rooms[number][]>();
+    for (const room of floor.rooms) {
+      if (!room.unitId) continue;
+      const grp = floorUnitRoomGroups.get(room.unitId) ?? [];
+      grp.push(room);
+      floorUnitRoomGroups.set(room.unitId, grp);
+    }
+    const unitMetaMap = new Map<string, string>();
+    (floor.apartmentUnits ?? []).forEach((u) => {
+      unitMetaMap.set(u.id, u.unitType);
+    });
+    const sortedUnitEntries = [...floorUnitRoomGroups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    sortedUnitEntries.forEach(([uid, uRooms], uIdx) => {
+      const floorNum = Math.max(1, floor.level);
+      const flatNumMatch = uid.match(/(\d+)$/);
+      const flatSeq = flatNumMatch ? Math.max(1, Number(flatNumMatch[1])) : uIdx + 1;
+      const unitLabel = `Flat ${floorNum * 100 + flatSeq}`;
+      let uMinX = Infinity;
+      let uMaxX = -Infinity;
+      let uMinZ = Infinity;
+      let uMaxZ = -Infinity;
+      let carpetMm2 = 0;
+      const roomIds: string[] = [];
+      const zoneIds: string[] = [];
+      for (const rm of uRooms) {
+        roomIds.push(rm.id);
+        zoneIds.push(toPascalId('zone', rm.id));
+        const rb = roomBoundsM(rm);
+        uMinX = Math.min(uMinX, rb.minX);
+        uMaxX = Math.max(uMaxX, rb.maxX);
+        uMinZ = Math.min(uMinZ, rb.minZ);
+        uMaxZ = Math.max(uMaxZ, rb.maxZ);
+        if (rm.type !== RoomType.Balcony && rm.type !== RoomType.Utility && rm.type !== RoomType.OTS && !rm.openToSky) {
+          carpetMm2 += Number(rm.area ?? rm.width * rm.height ?? 0);
+        }
+      }
+      const bedCount = uRooms.filter((r) => r.type === RoomType.Bedroom).length;
+      const resolvedType = unitMetaMap.get(uid) ?? `${Math.max(1, bedCount)}BHK`;
+      const reraCarpetSqm = Math.round((carpetMm2 / 1e6) * 100) / 100;
+      const reraCarpetSqft = Math.round(reraCarpetSqm * 10.7639);
+      floorUnitsSummary.push({
+        unitId: uid,
+        unitLabel,
+        unitType: resolvedType,
+        levelId,
+        floorLevel: floor.level,
+        reraCarpetSqm,
+        reraCarpetSqft,
+        roomIds,
+        zoneIds,
+        bounds: {
+          minX: Number.isFinite(uMinX) ? uMinX : 0,
+          maxX: Number.isFinite(uMaxX) ? uMaxX : 10,
+          minZ: Number.isFinite(uMinZ) ? uMinZ : 0,
+          maxZ: Number.isFinite(uMaxZ) ? uMaxZ : 10,
+          centerX: Number.isFinite(uMinX) ? (uMinX + uMaxX) / 2 : 5,
+          centerZ: Number.isFinite(uMinZ) ? (uMinZ + uMaxZ) / 2 : 5,
+        },
+      });
+    });
+    allBuildingUnits.push(...floorUnitsSummary);
+
     if (floor.apartmentUnits && floor.apartmentUnits.length > 0) {
       warnings.push(
         `Floor ${floor.name} has ${floor.apartmentUnits.length} apartment unit(s) (${floor.apartmentUnits.map(u => u.id).join(', ')}). Unit boundaries mapped via zone metadata.`
@@ -1029,6 +1124,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             doorType: door.type,
             swingDirection: door.swingDirection,
             connectsRooms: door.connectsRooms,
+            ...(r0?.unitId || r1?.unitId ? { unitId: r0?.unitId ?? r1?.unitId } : {}),
             ...(door.style ? { doorStyle: door.style } : {}),
             ...(door.doorFinish ? { doorFinish: door.doorFinish } : {}),
             ...(door.doorHardware ? { doorHardware: door.doorHardware } : {}),
@@ -1104,6 +1200,32 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           ? Math.min(winHeightM, Math.max(1.2, floorHeightM - effectiveSillM - 0.12))
           : winHeightM;
 
+        const floorCenterXM = (floorSlabBox.minX + floorSlabBox.maxX) / 2;
+        const floorCenterZM = (floorSlabBox.minZ + floorSlabBox.maxZ) / 2;
+        const wallLenM = Math.max(0.1, wallLen);
+        const wux = dx / wallLenM;
+        const wuz = dy / wallLenM;
+        const n1x = -wuz;
+        const n1z = wux;
+        const wMidX = (hx1 + hx2) / 2000;
+        const wMidZ = (hy1 + hy2) / 2000;
+        const outDot = n1x * (wMidX - floorCenterXM) + n1z * (wMidZ - floorCenterZM);
+        const outNx = outDot >= 0 ? n1x : -n1x;
+        const outNz = outDot >= 0 ? n1z : -n1z;
+        const cardinalFacing: 'north' | 'south' | 'east' | 'west' =
+          Math.abs(outNz) >= Math.abs(outNx)
+            ? outNz >= 0
+              ? 'south'
+              : 'north'
+            : outNx >= 0
+              ? 'east'
+              : 'west';
+        const winRoom = win.roomId ? floorRoomMap.get(win.roomId) : undefined;
+        const winWallUnitIds = (hostWall.roomIds ?? [])
+          .map((rid) => floorRoomMap.get(rid)?.unitId)
+          .filter((u): u is string => Boolean(u));
+        const winUnitId = winRoom?.unitId ?? winWallUnitIds[0];
+
         const winNode = WindowNode.parse({
           id: winId,
           name: `Window ${win.id}`,
@@ -1139,6 +1261,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             category: win.category,
             windowType: win.type,
             roomId: win.roomId,
+            ...(winUnitId ? { unitId: winUnitId } : {}),
+            cardinalFacing,
             sillHeightMm: win.sillHeightMm,
             curveGroupId: win.curveGroupId,
             ...(win.kind ? { kind: win.kind } : {}),
@@ -1260,6 +1384,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           canonicalId: wall.canonicalWallId ?? wall.id,
           wallUse: wallUseStr,
           roomIds: wall.roomIds,
+          unitIds: [...new Set((wall.roomIds ?? []).map((rid) => floorRoomMap.get(rid)?.unitId).filter((u): u is string => Boolean(u)))],
           isSynthesized: wall.isSynthesized,
           isBalconyRailing: isBalconyWall,
           isGlassBalustrade,
@@ -1533,8 +1658,14 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       const resolvedKind = resolveFurnitureAssetKind(item as any);
       const xM = safeNum(item.xMm, item.positionMm?.x ?? 0) / 1000;
       const yM = safeNum(item.yMm, item.positionMm?.y ?? 0) / 1000;
-      const defaultElev = isCeiling ? Math.max(2200, (floor.floorHeight ?? 3000) - (item.heightMm ?? 320)) : 0;
-      const elevationM = safeNum(item.elevationMm, item.positionMm?.z ?? defaultElev) / 1000;
+      const isRug = resolvedKind === 'area_rug';
+      const defaultElev = isCeiling
+        ? Math.max(2200, (floor.floorHeight ?? 3000) - (item.heightMm ?? 320))
+        : isRug
+          ? Math.round(FLOOR_ELEVATION_LAYERS_M.rug * 1000)
+          : 0;
+      const rawElevMm = safeNum(item.elevationMm, item.positionMm?.z ?? defaultElev);
+      const elevationM = isRug ? Math.max(FLOOR_ELEVATION_LAYERS_M.rug, rawElevMm / 1000) : rawElevMm / 1000;
       const wM = safeNum(item.widthMm, item.dimensionsMm?.width ?? 1000) / 1000;
       const dM = safeNum(item.depthMm, item.dimensionsMm?.depth ?? 800) / 1000;
       const hM = safeNum(item.heightMm, item.dimensionsMm?.height ?? 800) / 1000;
@@ -1599,6 +1730,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         metadata: {
           canonicalItemId: item.id,
           canonicalRoomId: item.roomId,
+          ...(owningRoom?.unitId ? { unitId: owningRoom.unitId } : {}),
           kind: resolvedKind,
           rawKind: item.kind ?? (item as any).type,
           category: item.category,
@@ -1666,6 +1798,11 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       baseElevation: storeyOffsetM,
       height: floorHeightM,
       children: levelChildren,
+      metadata: {
+        floorId: floor.id,
+        level: floor.level,
+        units: floorUnitsSummary,
+      },
     });
 
     nodes[levelId] = levelNode;
@@ -1709,6 +1846,9 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       projectId: building.projectId,
       version: building.version,
       buildingShape,
+      units: allBuildingUnits,
+      floorElevationLayersM: FLOOR_ELEVATION_LAYERS_M,
+      floorElevationSeparationMm: FLOOR_ELEVATION_SEPARATION_MM,
       ...(building.metadata?.interiorTheme ? { interiorTheme: building.metadata.interiorTheme } : {}),
       ...(building.metadata?.buildingStyleId ? { buildingStyleId: building.metadata.buildingStyleId } : {}),
       ...(building.metadata?.siteConfig ? { siteConfig: building.metadata.siteConfig } : {}),

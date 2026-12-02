@@ -35,6 +35,7 @@ import { resolveServiceConfig, type ServiceConfig } from './env.js';
 import { handleArchitecturalEvaluation } from './api/evaluation-routes.js';
 import { createStructuralAnalysisRoutes } from './api/structural-analysis-routes.js';
 import { createBimMepRoutes } from './api/bim-mep-routes.js';
+import { createWalkthroughBakeRoutes } from './api/walkthrough-bake-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 
@@ -205,8 +206,9 @@ export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 export function createBackendServer(deps: ServerDeps): Server {
   const structuralRoute = createStructuralAnalysisRoutes();
   const bimMepRoute = createBimMepRoutes();
+  const walkthroughBakeRoute = createWalkthroughBakeRoutes();
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void route(request, response, deps, structuralRoute, bimMepRoute);
+    void route(request, response, deps, structuralRoute, bimMepRoute, walkthroughBakeRoute);
   });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   return server;
@@ -345,6 +347,7 @@ async function route(
   deps: ServerDeps,
   structuralRoute: ReturnType<typeof createStructuralAnalysisRoutes>,
   bimMepRoute: ReturnType<typeof createBimMepRoutes>,
+  walkthroughBakeRoute: ReturnType<typeof createWalkthroughBakeRoutes>,
 ): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const method = request.method ?? 'GET';
@@ -458,6 +461,7 @@ async function route(
               url.pathname.includes('/canonical') ||
               url.pathname.includes('/sync-from-2d') ||
               url.pathname.includes('/interior/') ||
+              url.pathname.includes('/walkthrough') ||
               url.pathname.includes('/structural') ||
               url.pathname.includes('/export') ||
               url.pathname.includes('/archlang'))
@@ -495,6 +499,7 @@ async function route(
     if (await handleCadDxfRoute(request, response, url, readBody, sendJson, repository, storage)) return;
     if (await structuralRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
     if (await bimMepRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository, storage)) return;
+    if (await walkthroughBakeRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS, repository)) return;
 
     if (await handleAuthRoute(request, response, url, readBodyForRoute, sendJson, CORS_HEADERS)) return;
 
@@ -546,6 +551,27 @@ async function route(
           const candidate = path.resolve(baseDir, relMaterialPath);
           if (candidate.startsWith(baseDir) && fs.existsSync(candidate) && serveStaticFile(candidate, response)) {
             return;
+          }
+        }
+        if (url.pathname.toLowerCase().endsWith('.ktx2')) {
+          const channelMatch = url.pathname.match(/(ao|basecolor|normal|roughness)(?:_\d+)?\.ktx2$/i);
+          const channel = (channelMatch?.[1] ?? 'basecolor').toLowerCase();
+          const fallbackRelPath = url.pathname.startsWith('/material/wood/')
+            ? `material/wood/woodplank_48/woodplank_48_${channel}_512.ktx2`
+            : url.pathname.startsWith('/material/metal/') && channel !== 'ao'
+              ? `material/metal/stainless_steel_brushed/stainless_steel_brushed_${channel}_512.ktx2`
+              : `material/concrete/plaster_painted/plaster_painted_${channel}_512.ktx2`;
+          for (const rootDirName of ['packages/frontend/dist', 'packages/frontend/public']) {
+            const baseDir = resolveStaticDirectory(rootDirName);
+            if (!baseDir) continue;
+            const fallbackCandidate = path.resolve(baseDir, fallbackRelPath);
+            if (
+              fallbackCandidate.startsWith(baseDir) &&
+              fs.existsSync(fallbackCandidate) &&
+              serveStaticFile(fallbackCandidate, response)
+            ) {
+              return;
+            }
           }
         }
         sendJson(response, 404, { error: { code: 'NOT_FOUND', message: 'Material asset not found.' } });

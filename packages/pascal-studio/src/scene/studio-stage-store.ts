@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { SemanticQueryEvaluation } from '@ai-floor-planner/interop/bridge';
 import type { LightingPresetName } from './procedural-textures';
 
 export type StageTPickKind = 'furniture' | 'door' | 'window' | 'room';
@@ -7,6 +8,23 @@ export interface RenderCaptureRequest {
   requestId: string;
   width: number;
   height: number;
+}
+
+export interface WalkthroughSpawnPose {
+  x: number;
+  y: number;
+  z: number;
+  yawRad: number;
+  pitchRad?: number;
+  roomId?: string;
+  roomName?: string;
+  levelId?: string;
+}
+
+export interface WalkthroughJumpRequest {
+  roomId: string;
+  zoneId?: string;
+  at: number;
 }
 
 interface StudioStageState {
@@ -19,6 +37,16 @@ interface StudioStageState {
   selectedPickKind: StageTPickKind | null;
   lastPriorityPickAt: number;
   pendingRenderRequest: RenderCaptureRequest | null;
+  // Stage W2 Digital Twin & Walkthrough states
+  isolatedUnitId: string | null;
+  showRoomLabels: boolean;
+  semanticQueryResult: SemanticQueryEvaluation | null;
+  roomLightsState: Record<string, boolean>;
+  walkthroughProActive: boolean;
+  walkthroughSpawn: WalkthroughSpawnPose | null;
+  pendingWalkthroughJump: WalkthroughJumpRequest | null;
+  ultraGiActive: boolean;
+  bakedGlbUrl: string | null;
 }
 
 let state: StudioStageState = {
@@ -31,6 +59,15 @@ let state: StudioStageState = {
   selectedPickKind: null,
   lastPriorityPickAt: 0,
   pendingRenderRequest: null,
+  isolatedUnitId: null,
+  showRoomLabels: true,
+  semanticQueryResult: null,
+  roomLightsState: {},
+  walkthroughProActive: false,
+  walkthroughSpawn: null,
+  pendingWalkthroughJump: null,
+  ultraGiActive: false,
+  bakedGlbUrl: null,
 };
 
 const listeners = new Set<() => void>();
@@ -87,6 +124,77 @@ export const studioStageStore = {
   clearCaptureRender: (): void => {
     if (!state.pendingRenderRequest) return;
     state = { ...state, pendingRenderRequest: null };
+    emit();
+  },
+  setIsolatedUnitId: (isolatedUnitId: string | null): void => {
+    if (state.isolatedUnitId === isolatedUnitId) return;
+    state = { ...state, isolatedUnitId };
+    emit();
+  },
+  setShowRoomLabels: (showRoomLabels: boolean): void => {
+    if (state.showRoomLabels === showRoomLabels) return;
+    state = { ...state, showRoomLabels };
+    emit();
+  },
+  setSemanticQueryResult: (semanticQueryResult: SemanticQueryEvaluation | null): void => {
+    state = { ...state, semanticQueryResult };
+    emit();
+  },
+  toggleRoomLights: (roomIds?: string[]): void => {
+    const next = { ...state.roomLightsState };
+    if (!roomIds || roomIds.length === 0) {
+      const anyOn = Object.values(next).some(Boolean);
+      for (const k of Object.keys(next)) {
+        next[k] = !anyOn;
+      }
+      state = { ...state, roomLightsState: next };
+      emit();
+      return;
+    }
+    const currentlyAllOn = roomIds.every((id) => Boolean(next[id]));
+    for (const id of roomIds) {
+      next[id] = !currentlyAllOn;
+    }
+    state = { ...state, roomLightsState: next };
+    emit();
+  },
+  setRoomLights: (roomIds: string[], on: boolean): void => {
+    const next = { ...state.roomLightsState };
+    for (const id of roomIds) {
+      next[id] = on;
+    }
+    state = { ...state, roomLightsState: next };
+    emit();
+  },
+  setWalkthroughProActive: (walkthroughProActive: boolean, spawn?: WalkthroughSpawnPose | null): void => {
+    state = {
+      ...state,
+      walkthroughProActive,
+      ...(spawn !== undefined ? { walkthroughSpawn: spawn } : {}),
+      ...(!walkthroughProActive ? { pendingWalkthroughJump: null } : {}),
+    };
+    emit();
+  },
+  requestWalkthroughJump: (roomId: string, zoneId?: string): void => {
+    state = {
+      ...state,
+      pendingWalkthroughJump: { roomId, zoneId, at: performance.now() },
+    };
+    emit();
+  },
+  clearWalkthroughJump: (): void => {
+    if (!state.pendingWalkthroughJump) return;
+    state = { ...state, pendingWalkthroughJump: null };
+    emit();
+  },
+  setUltraGiActive: (ultraGiActive: boolean): void => {
+    if (state.ultraGiActive === ultraGiActive) return;
+    state = { ...state, ultraGiActive };
+    emit();
+  },
+  setBakedGlbUrl: (bakedGlbUrl: string | null): void => {
+    if (state.bakedGlbUrl === bakedGlbUrl) return;
+    state = { ...state, bakedGlbUrl };
     emit();
   },
 };

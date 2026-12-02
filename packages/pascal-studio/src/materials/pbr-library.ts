@@ -528,6 +528,9 @@ export function getFloorPBRMaterial(idRaw: string): THREE.MeshStandardMaterial {
     roughness: baseRoughness,
     metalness: 0.04,
     envMapIntensity,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   floorMatCache.set(id, mat);
   return mat;

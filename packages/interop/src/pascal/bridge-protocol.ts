@@ -1,9 +1,16 @@
 import type { PascalScene } from './canonical-to-pascal';
+import type { SemanticQueryEvaluation } from './semantic-query-engine';
 export {
   FURNITURE_STYLE_CATALOG,
   DOOR_STYLE_CATALOG,
   WINDOW_STYLE_CATALOG,
 } from '@ai-floor-planner/core';
+export {
+  FLOOR_ELEVATION_LAYERS_M,
+  FLOOR_ELEVATION_SEPARATION_MM,
+  type PascalUnitSummary,
+} from './canonical-to-pascal';
+export * from './semantic-query-engine';
 
 export type PascalScenePayload = PascalScene;
 
@@ -149,6 +156,37 @@ export interface SetSiteContextVisibleMessage {
   visible: boolean;
 }
 
+export interface SetIsolatedUnitMessage {
+  type: 'SET_ISOLATED_UNIT';
+  unitId: string | null;
+}
+
+export interface SetRoomLabelsVisibleMessage {
+  type: 'SET_ROOM_LABELS_VISIBLE';
+  visible: boolean;
+}
+
+export interface RunSemanticQueryMessage {
+  type: 'RUN_SEMANTIC_QUERY';
+  query: string;
+  requestId?: string;
+}
+
+export interface ClearSemanticQueryMessage {
+  type: 'CLEAR_SEMANTIC_QUERY';
+}
+
+export interface WalkthroughJumpRoomMessage {
+  type: 'WALKTHROUGH_JUMP_ROOM';
+  roomId: string;
+  zoneId?: string;
+}
+
+export interface SetUltraGiModeMessage {
+  type: 'SET_ULTRA_GI_MODE';
+  enabled: boolean;
+}
+
 export type HostToStudioMessage =
   | LoadSceneMessage
   | RequestSaveMessage
@@ -174,7 +212,13 @@ export type HostToStudioMessage =
   | PlaceElementMessage
   | RequestThumbnailsMessage
   | NudgeNodeMessage
-  | SetSiteContextVisibleMessage;
+  | SetSiteContextVisibleMessage
+  | SetIsolatedUnitMessage
+  | SetRoomLabelsVisibleMessage
+  | RunSemanticQueryMessage
+  | ClearSemanticQueryMessage
+  | WalkthroughJumpRoomMessage
+  | SetUltraGiModeMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type ParentToStudioMessage = HostToStudioMessage;
@@ -278,6 +322,46 @@ export interface SelectionAnchorMessage {
   visible: boolean;
 }
 
+export interface RoomBadgeProjection {
+  zoneId: string;
+  roomId: string;
+  name: string;
+  roomType: string;
+  areaSqm: number;
+  unitId?: string;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+  isolatedOut?: boolean;
+}
+
+export interface RoomBadgesProjectionMessage {
+  type: 'ROOM_BADGES_PROJECTION';
+  levelId: string;
+  badges: RoomBadgeProjection[];
+}
+
+export interface SemanticQueryResultMessage {
+  type: 'SEMANTIC_QUERY_RESULT';
+  requestId?: string;
+  evaluation: SemanticQueryEvaluation;
+}
+
+export interface WalkthroughTelemetryMessage {
+  type: 'WALKTHROUGH_TELEMETRY';
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yawRad: number;
+  pitchRad: number;
+  eyeHeightM: number;
+  ceilingHeightM: number;
+  currentRoomId?: string;
+  currentRoomName?: string;
+  levelId?: string;
+}
+
 export type StudioToHostMessage =
   | StudioReadyMessage
   | SceneLoadedMessage
@@ -292,7 +376,10 @@ export type StudioToHostMessage =
   | StudioRenderReadyMessage
   | LightingPresetChangedMessage
   | ThumbnailsReadyMessage
-  | SelectionAnchorMessage;
+  | SelectionAnchorMessage
+  | RoomBadgesProjectionMessage
+  | SemanticQueryResultMessage
+  | WalkthroughTelemetryMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type StudioToParentMessage = StudioToHostMessage;
@@ -322,6 +409,13 @@ const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['typ
   'PLACE_ELEMENT',
   'REQUEST_THUMBNAILS',
   'NUDGE_NODE',
+  'SET_SITE_CONTEXT_VISIBLE',
+  'SET_ISOLATED_UNIT',
+  'SET_ROOM_LABELS_VISIBLE',
+  'RUN_SEMANTIC_QUERY',
+  'CLEAR_SEMANTIC_QUERY',
+  'WALKTHROUGH_JUMP_ROOM',
+  'SET_ULTRA_GI_MODE',
 ]);
 
 const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['type']>([
@@ -339,6 +433,9 @@ const STUDIO_MESSAGE_TYPES: ReadonlySet<string> = new Set<StudioToHostMessage['t
   'LIGHTING_PRESET_CHANGED',
   'THUMBNAILS_READY',
   'SELECTION_ANCHOR',
+  'ROOM_BADGES_PROJECTION',
+  'SEMANTIC_QUERY_RESULT',
+  'WALKTHROUGH_TELEMETRY',
 ]);
 
 export function isHostMessage(data: unknown): data is HostToStudioMessage {
