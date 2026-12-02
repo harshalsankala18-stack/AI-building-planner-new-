@@ -2,9 +2,12 @@ import React from 'react';
 import type {
   AuthorityType,
   BuildingShape,
+  BuildingSiteConfig,
   CongestionZone,
   CornerWindowStyle,
   CustomReraAreaConfig,
+  IndianBuildingStyleId,
+  ParkingEngineeringConfig,
   ReraAreaMode,
 } from '@ai-floor-planner/core';
 import {
@@ -51,6 +54,9 @@ export interface ProjectSetupWizardData {
   customAreaConfig?: CustomReraAreaConfig;
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
+  buildingStyleId?: IndianBuildingStyleId;
+  siteConfig?: BuildingSiteConfig;
+  parkingConfig?: ParkingEngineeringConfig;
   aiPrompt: string;
   referenceSketchName?: string;
   referenceImage?: { name: string; mimeType: string; dataUrl: string };

@@ -42,6 +42,19 @@ export interface EditorEngineOptions {
   initialViewport?: Partial<ViewportState>;
 }
 
+function pickDefaultActiveFloorId(building: Building): string {
+  const hasBasement = building.floors.some(f => f.floorUse === 'BASEMENT' || (f.level ?? 0) < 0);
+  if (hasBasement) {
+    return (
+      building.floors.find(f => f.floorUse === 'RESIDENTIAL')?.id ??
+      building.floors.find(f => (f.level ?? 0) >= 0)?.id ??
+      building.floors[0]?.id ??
+      ''
+    );
+  }
+  return building.floors[0]?.id ?? '';
+}
+
 export class EditorEngine {
   private building: Building;
   private state: EditorState;
@@ -52,9 +65,7 @@ export class EditorEngine {
     this.building = building;
     this.history = new CommandHistory(options.historyDepth ?? 50);
 
-    const defaultFloorId = options.initialFloorId
-      ?? building.floors[0]?.id
-      ?? '';
+    const defaultFloorId = options.initialFloorId ?? pickDefaultActiveFloorId(building);
 
     this.state = {
       activeFloorId: defaultFloorId,
@@ -361,7 +372,7 @@ export class EditorEngine {
     const activeFloorExists = building.floors.some(f => f.id === this.state.activeFloorId);
     const activeFloorId = activeFloorExists
       ? this.state.activeFloorId
-      : building.floors[0]?.id ?? '';
+      : pickDefaultActiveFloorId(building);
 
     this.state = {
       ...this.state,

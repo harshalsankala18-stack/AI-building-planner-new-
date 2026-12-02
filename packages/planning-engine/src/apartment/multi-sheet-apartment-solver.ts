@@ -24,6 +24,7 @@ import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
 
 import { interpretArchitecturalIntent } from '../topology/architectural-intent';
 import { computeReraAreaStatement } from '../rera-area-engine';
+import { computeParkingEngineeringSummary } from './parking-engineering';
 import {
   type MultiSheetApartmentConfig,
   type MultiSheetApartmentResult,
@@ -48,6 +49,7 @@ import {
   type ApartmentBhkType,
   type BuildingShape,
   type BuildingMassingShape,
+  type BuildingSiteConfig,
   mapBuildingShapeToMassingShape,
   mapMassingShapeToBuildingShape,
   RoomType,
@@ -61,6 +63,10 @@ import {
   DEFAULT_SITE_AMENITIES,
   DEFAULT_STILT_AMENITIES,
   DEFAULT_TERRACE_AMENITIES,
+  DEFAULT_SOCIETY_AMENITIES,
+  DEFAULT_PARKING_CONFIG,
+  getIndianBuildingStyleById,
+  indianStyleToFacadeConfig,
 } from '@ai-floor-planner/core';
 import { repairApartmentPlan, healFloorGeometryForCompliance } from '../repair/apartment-error-repair';
 import { populateCanonicalFurniture } from '../plancraft/auto-furnish-apartment.js';
@@ -113,13 +119,33 @@ export interface BuildingStackParameters {
 }
 
 export function computeBuildingStackParameters(config: MultiSheetApartmentConfig): BuildingStackParameters {
-  const floorToFloorHeightMm = config.floorToFloorHeightMm ?? 3000;
-  const isStack = config.parkingMode === 'MECHANICAL_STACK';
-  const stiltHeightMm = config.stiltHeightMm ?? (isStack ? 4500 : 3000);
+  const selectedStyle = getIndianBuildingStyleById(config.buildingStyleId ?? config.siteConfig?.buildingStyleId);
+  const floorToFloorHeightMm = config.floorToFloorHeightMm ?? selectedStyle?.floorToFloorMm ?? 3000;
+  const parkingCfg = config.parkingConfig ?? config.siteConfig?.parkingConfig;
+  const isStack =
+    config.parkingMode === 'MECHANICAL_STACK' ||
+    parkingCfg?.systemType === 'hydraulic_stack' ||
+    parkingCfg?.systemType === 'puzzle_lift_slide';
+  const stackMinHeight =
+    parkingCfg?.systemType === 'puzzle_lift_slide'
+      ? parkingCfg?.stackLevels === 3
+        ? 6200
+        : 4800
+      : parkingCfg?.systemType === 'hydraulic_stack'
+        ? parkingCfg?.stackLevels === 3
+          ? 5800
+          : 4500
+        : isStack
+          ? 4500
+          : 3000;
+  const stiltHeightMm = Math.max(config.stiltHeightMm ?? 0, parkingCfg?.clearParkingHeightMm ?? 0, stackMinHeight);
   const basementHeightMm = config.basementHeightMm ?? 3300;
 
   const hasStilt = config.verticalStackType === 'STILT_PLUS_N' || config.verticalStackType === 'BASEMENT_STILT_PLUS_N';
-  const hasBasement = config.verticalStackType === 'BASEMENT_STILT_PLUS_N';
+  const hasBasement =
+    config.verticalStackType === 'BASEMENT_STILT_PLUS_N' ||
+    (parkingCfg?.basementLevels ?? 0) > 0 ||
+    parkingCfg?.systemType === 'underground_basement';
 
   const baseHeight = hasStilt ? stiltHeightMm : 0;
   const totalBuildingHeightMm = baseHeight + config.numTypicalFloors * floorToFloorHeightMm;
@@ -1383,6 +1409,305 @@ export function solveStiltParkingSheet(
   return { floor, carBaysCount, bikeBaysCount, audit };
 }
 
+export interface BasementParkingSheetResult {
+  readonly floor: Floor;
+  readonly carBaysCount: number;
+  readonly bikeBaysCount: number;
+  readonly audit: SheetLedgerAudit;
+}
+
+/**
+ * Generates an underground Basement Parking Sheet (B1 / B2, level -1 / -2, negative elevationMm)
+ * with locked vertical core continuation, 1:8 vehicular ramp, and packed 2.5×5.0m ECS bays.
+ */
+export function solveBasementParkingSheet(
+  config: MultiSheetApartmentConfig,
+  envelope: Box2D,
+  macro: MacroPartition,
+  stackParams: BuildingStackParameters,
+  basementIndex: 1 | 2 = 1,
+): BasementParkingSheetResult {
+  const floorId = `floor_basement_b${basementIndex}`;
+  const prefix = `b${basementIndex}`;
+  const rooms: Room[] = [];
+  const doors: Door[] = [];
+
+  for (let i = 0; i < macro.stairBoxes.length; i++) {
+    rooms.push(
+      createBoxRoom({
+        id: `${prefix}__stair_${i + 1}`,
+        name: `Basement B${basementIndex} Staircase 0${i + 1}`,
+        type: RoomType.Staircase,
+        spaceUse: 'CORE',
+        box: macro.stairBoxes[i]!,
+        floorId,
+        tags: ['core:stair', `basement:B${basementIndex}`],
+      }),
+    );
+  }
+
+  for (let i = 0; i < macro.liftBoxes.length; i++) {
+    rooms.push(
+      createBoxRoom({
+        id: `${prefix}__lift_${i + 1}`,
+        name: `Basement B${basementIndex} Lift 0${i + 1}`,
+        type: RoomType.Lift,
+        spaceUse: 'CORE',
+        box: macro.liftBoxes[i]!,
+        floorId,
+        tags: ['core:lift', `basement:B${basementIndex}`],
+      }),
+    );
+  }
+
+  const lobbyBoxes = macroLobbyBoxes(macro);
+  for (let i = 0; i < lobbyBoxes.length; i++) {
+    rooms.push(
+      createBoxRoom({
+        id: i === 0 ? `${prefix}__core_lobby` : `${prefix}__core_lobby_${i + 1}`,
+        architecturalRole: 'LIFT_LOBBY',
+        name: `Basement B${basementIndex} Lift Lobby`,
+        type: RoomType.Corridor,
+        spaceUse: 'CORE',
+        box: lobbyBoxes[i]!,
+        floorId,
+        tags: ['core:lobby', `basement:B${basementIndex}`],
+      }),
+    );
+  }
+
+  const corrBoxes = macroCorridorBoxes(macro);
+  for (let i = 0; i < corrBoxes.length; i++) {
+    rooms.push(
+      createBoxRoom({
+        id: i === 0 ? `${prefix}__corridor_spine` : `${prefix}__corridor_spine_${i + 1}`,
+        name: `Basement B${basementIndex} Circulation Corridor`,
+        type: RoomType.Corridor,
+        spaceUse: 'CORE',
+        box: corrBoxes[i]!,
+        floorId,
+        tags: ['core:corridor', `basement:B${basementIndex}`],
+      }),
+    );
+  }
+
+  for (let s = 0; s < macro.shaftBoxes.length; s++) {
+    rooms.push(
+      createBoxRoom({
+        id: `${prefix}__shaft_${s + 1}`,
+        architecturalRole: macro.shaftRoles?.[s],
+        name: `Basement B${basementIndex} MEP Ventilation Shaft 0${s + 1}`,
+        type: RoomType.ServiceShaft,
+        spaceUse: 'SERVICE',
+        box: macro.shaftBoxes[s]!,
+        floorId,
+        tags: ['core:shaft', `basement:B${basementIndex}`],
+      }),
+    );
+  }
+
+  const occupied: Box2D[] = rooms.map(r => ({ x: r.x, y: r.y, w: r.width, h: r.height }));
+
+  // Carve dedicated 1:8 vehicular ramp zone from the largest perimeter free strip
+  const rampMinW = 3600;
+  const rampTargetLen = Math.min(18000, Math.max(8000, Math.round(envelope.w * 0.42)));
+  let rampPlaced = false;
+  const initialFree = subtractBoxes(envelope, occupied).sort((a, b) => b.w * b.h - a.w * a.h);
+  for (const free of initialFree) {
+    if (rampPlaced) break;
+    if (free.w >= 6500 && free.h >= rampMinW) {
+      const rw = Math.min(free.w, rampTargetLen);
+      const rh = Math.min(free.h, 4000);
+      const rampBox: Box2D = { x: free.x, y: free.y, w: rw, h: rh };
+      rooms.push(
+        createBoxRoom({
+          id: `${prefix}__vehicular_ramp`,
+          architecturalRole: 'VEHICLE_AISLE',
+          name: `Basement B${basementIndex} 1:8 Vehicular Access Ramp`,
+          type: RoomType.Corridor,
+          spaceUse: 'COMMON',
+          box: rampBox,
+          floorId,
+          tags: ['ramp:1_in_8', `basement:B${basementIndex}`],
+        }),
+      );
+      occupied.push(rampBox);
+      rampPlaced = true;
+    }
+  }
+  if (!rampPlaced && initialFree[0]) {
+    const f = initialFree[0];
+    rooms.push(
+      createBoxRoom({
+        id: `${prefix}__vehicular_ramp`,
+        architecturalRole: 'VEHICLE_AISLE',
+        name: `Basement B${basementIndex} 1:8 Vehicular Access Ramp`,
+        type: RoomType.Corridor,
+        spaceUse: 'COMMON',
+        box: f,
+        floorId,
+        tags: ['ramp:1_in_8', `basement:B${basementIndex}`],
+      }),
+    );
+    occupied.push(f);
+  }
+
+  let carBaysCount = 0;
+  let bikeBaysCount = 0;
+
+  const packBasementBox = (box: Box2D, zoneKey: string) => {
+    const stallW = 2500;
+    const stallD = 5000;
+    const minAisle = 3600;
+    const canHoriz = box.w >= stallW && box.h >= stallD + minAisle;
+    if (canHoriz) {
+      const numStalls = Math.floor(box.w / stallW);
+      const stallsW = numStalls * stallW;
+      const remW = box.w - stallsW;
+      const doubleRow = box.h >= 2 * stallD + 6000;
+      for (let s = 0; s < numStalls; s++) {
+        carBaysCount++;
+        const tag = `B${basementIndex}-P${String(carBaysCount).padStart(2, '0')}`;
+        rooms.push(
+          createBoxRoom({
+            id: `${prefix}__car_bay_p${String(carBaysCount).padStart(2, '0')}`,
+            architecturalRole: 'PARKING_BAY',
+            name: `Basement B${basementIndex} Car Bay ${tag}`,
+            type: RoomType.Parking,
+            spaceUse: 'COMMON',
+            box: { x: box.x + s * stallW, y: box.y, w: stallW, h: stallD },
+            floorId,
+            tags: [`parking:${tag}`, `basement:B${basementIndex}`],
+          }),
+        );
+      }
+      if (remW > 0) {
+        bikeBaysCount += remW >= 1000 ? 2 : 0;
+        rooms.push(
+          createBoxRoom({
+            id: `${prefix}__bike_rem_n_${zoneKey}_${rooms.length}`,
+            name: remW >= 1000 ? `Basement B${basementIndex} 2-Wheeler Bay` : `Basement B${basementIndex} Utility Bay`,
+            type: RoomType.Parking,
+            spaceUse: 'COMMON',
+            box: { x: box.x + stallsW, y: box.y, w: remW, h: stallD },
+            floorId,
+          }),
+        );
+      }
+      if (doubleRow) {
+        const southY = box.y + box.h - stallD;
+        for (let s = 0; s < numStalls; s++) {
+          carBaysCount++;
+          const tag = `B${basementIndex}-P${String(carBaysCount).padStart(2, '0')}`;
+          rooms.push(
+            createBoxRoom({
+              id: `${prefix}__car_bay_p${String(carBaysCount).padStart(2, '0')}`,
+              architecturalRole: 'PARKING_BAY',
+              name: `Basement B${basementIndex} Car Bay ${tag}`,
+              type: RoomType.Parking,
+              spaceUse: 'COMMON',
+              box: { x: box.x + s * stallW, y: southY, w: stallW, h: stallD },
+              floorId,
+              tags: [`parking:${tag}`, `basement:B${basementIndex}`],
+            }),
+          );
+        }
+        if (remW > 0) {
+          rooms.push(
+            createBoxRoom({
+              id: `${prefix}__bike_rem_s_${zoneKey}_${rooms.length}`,
+              name: `Basement B${basementIndex} Utility Bay`,
+              type: RoomType.Parking,
+              spaceUse: 'COMMON',
+              box: { x: box.x + stallsW, y: southY, w: remW, h: stallD },
+              floorId,
+            }),
+          );
+        }
+        rooms.push(
+          createBoxRoom({
+            id: `${prefix}__driveway_${zoneKey}_${rooms.length}`,
+            architecturalRole: 'VEHICLE_AISLE',
+            name: `Basement B${basementIndex} Two-Way Driveway`,
+            type: RoomType.Corridor,
+            spaceUse: 'COMMON',
+            box: { x: box.x, y: box.y + stallD, w: box.w, h: box.h - 2 * stallD },
+            floorId,
+            tags: ['driveway:two_way'],
+          }),
+        );
+      } else {
+        rooms.push(
+          createBoxRoom({
+            id: `${prefix}__driveway_${zoneKey}_${rooms.length}`,
+            architecturalRole: 'VEHICLE_AISLE',
+            name: `Basement B${basementIndex} Driveway Aisle`,
+            type: RoomType.Corridor,
+            spaceUse: 'COMMON',
+            box: { x: box.x, y: box.y + stallD, w: box.w, h: box.h - stallD },
+            floorId,
+            tags: ['driveway:one_way'],
+          }),
+        );
+      }
+      return;
+    }
+
+    rooms.push(
+      createBoxRoom({
+        id: `${prefix}__circulation_${zoneKey}_${rooms.length}`,
+        architecturalRole: Math.min(box.w, box.h) >= 3600 ? 'VEHICLE_AISLE' : 'OPEN_CIRCULATION',
+        name: `Basement B${basementIndex} Circulation & Services`,
+        type: RoomType.Corridor,
+        spaceUse: 'COMMON',
+        box,
+        floorId,
+      }),
+    );
+  };
+
+  let zoneIdx = 0;
+  for (const free of subtractBoxes(envelope, occupied)) {
+    zoneIdx++;
+    packBasementBox(free, `z${zoneIdx}`);
+    occupied.push(free);
+  }
+
+  const boundary = rectPolygon(envelope.x, envelope.y, envelope.w, envelope.h);
+  const walls = generateApartmentWalls(rooms, floorId, boundary, true, config.architectureOptions?.guardHeightMm);
+  const elevationMm = -basementIndex * stackParams.basementHeightMm;
+  const floor: Floor = {
+    id: floorId,
+    buildingId: 'apartment_building',
+    level: -basementIndex,
+    elevationMm,
+    floorUse: 'BASEMENT',
+    parkingClearHeightMm: stackParams.basementHeightMm,
+    name: `BASEMENT_B${basementIndex}_PLAN`,
+    floorHeight: stackParams.basementHeightMm,
+    boundary,
+    rooms,
+    walls,
+    doors,
+    windows: [],
+    stairs: [],
+    columns: [],
+  };
+
+  const ledger = measureApartmentAreaLedger(floor);
+  const audit: SheetLedgerAudit = {
+    sheetId: `sheet_00_basement_b${basementIndex}`,
+    sheetName: `Sheet B${basementIndex}: Underground Basement Parking Plan`,
+    grossAreaMm2: ledger.gross,
+    accountedAreaMm2: ledger.accounted,
+    deltaMm2: ledger.delta,
+    unassignedMm2: ledger.unassigned,
+    isPlanarConserved: Math.abs(ledger.delta) < 0.001 && ledger.unassigned === 0,
+  };
+
+  return { floor, carBaysCount, bikeBaysCount, audit };
+}
+
 // ─── Sheet 3 Solver: TYPICAL_FLOOR_PLAN (Delta = 0.000 mm²) ──────────────────
 
 function applyCurvedArcPerimeter(floor: Floor, envelope: Box2D): Floor {
@@ -2537,16 +2862,48 @@ export function solveMultiSheetApartmentProject(
   );
   const flatsPerFloor = (applyMixed ? parsedMixed!.length : rawConfig.flatsPerFloor ?? 4) as 1 | 2 | 3 | 4 | 5 | 6;
   const resolvedUnits = applyMixed ? mixedUnitSpecs(parsedMixed!) : rawConfig.units;
+  const selectedStyle = getIndianBuildingStyleById(
+    rawConfig.buildingStyleId ?? rawConfig.siteConfig?.buildingStyleId,
+  );
+  const resolvedParkingInput = rawConfig.parkingConfig ?? rawConfig.siteConfig?.parkingConfig;
+  const resolvedDevelopmentType = rawConfig.siteConfig?.developmentType ?? 'standalone';
+  const resolvedAmenities = rawConfig.siteConfig?.societyAmenities ?? DEFAULT_SOCIETY_AMENITIES;
+
   const siteAmenities = rawConfig.siteAmenities ?? DEFAULT_SITE_AMENITIES;
   const stiltAmenities = rawConfig.stiltAmenities ?? DEFAULT_STILT_AMENITIES;
   const terraceAmenities = rawConfig.terraceAmenities ?? DEFAULT_TERRACE_AMENITIES;
-  const parkingMode = rawConfig.parkingMode ?? 'STILT_AND_SURFACE';
+  const parkingMode =
+    rawConfig.parkingMode ??
+    (resolvedParkingInput?.systemType === 'hydraulic_stack' ||
+    resolvedParkingInput?.systemType === 'puzzle_lift_slide'
+      ? 'MECHANICAL_STACK'
+      : 'STILT_AND_SURFACE');
   const requestedBuildingShape: BuildingShape | undefined =
     rawConfig.buildingShape ??
-    (rawConfig.buildingMassingShape ? mapMassingShapeToBuildingShape(rawConfig.buildingMassingShape) : undefined);
+    (rawConfig.buildingMassingShape ? mapMassingShapeToBuildingShape(rawConfig.buildingMassingShape) : undefined) ??
+    selectedStyle?.recommendedMassingShape;
   const requestedMassingShape: BuildingMassingShape | undefined =
     rawConfig.buildingMassingShape ??
-    (rawConfig.buildingShape ? mapBuildingShapeToMassingShape(rawConfig.buildingShape) : undefined);
+    (requestedBuildingShape ? mapBuildingShapeToMassingShape(requestedBuildingShape) : undefined);
+
+  const parkingSummary = computeParkingEngineeringSummary({
+    systemType: resolvedParkingInput?.systemType ?? (parkingMode === 'MECHANICAL_STACK' ? 'hydraulic_stack' : DEFAULT_PARKING_CONFIG.systemType),
+    parkingConfig: resolvedParkingInput,
+    totalResidentialUnits: flatsPerFloor * numTypicalFloors,
+    plotWidthMm,
+    plotDepthMm,
+    basementHeightMm: rawConfig.basementHeightMm ?? 3300,
+  });
+
+  const resolvedSiteConfig: BuildingSiteConfig | undefined =
+    rawConfig.siteConfig || rawConfig.parkingConfig || selectedStyle
+      ? {
+          ...(selectedStyle ? { buildingStyleId: selectedStyle.id } : {}),
+          developmentType: resolvedDevelopmentType,
+          societyAmenities: resolvedAmenities,
+          parkingConfig: parkingSummary.resolvedConfig,
+        }
+      : undefined;
 
   const config: MultiSheetApartmentConfig = {
     ...rawConfig,
@@ -2559,6 +2916,23 @@ export function solveMultiSheetApartmentProject(
     jurisdiction,
     verticalStackType,
     flatsPerFloor,
+    ...(selectedStyle ? { buildingStyleId: selectedStyle.id } : {}),
+    ...(resolvedSiteConfig ? { siteConfig: resolvedSiteConfig, parkingConfig: parkingSummary.resolvedConfig } : {}),
+    ...(rawConfig.floorToFloorHeightMm !== undefined
+      ? { floorToFloorHeightMm: rawConfig.floorToFloorHeightMm }
+      : selectedStyle
+        ? { floorToFloorHeightMm: selectedStyle.floorToFloorMm }
+        : {}),
+    ...(rawConfig.cornerWindowStyle !== undefined
+      ? { cornerWindowStyle: rawConfig.cornerWindowStyle }
+      : selectedStyle
+        ? { cornerWindowStyle: selectedStyle.cornerWindowDefault }
+        : {}),
+    ...(rawConfig.staggeredBalconies !== undefined
+      ? { staggeredBalconies: rawConfig.staggeredBalconies }
+      : selectedStyle?.planningBiases.staggeredBalconies !== undefined
+        ? { staggeredBalconies: selectedStyle.planningBiases.staggeredBalconies }
+        : {}),
     ...(requestedBuildingShape ? { buildingShape: requestedBuildingShape } : {}),
     ...(requestedMassingShape ? { buildingMassingShape: requestedMassingShape } : {}),
     ...(resolvedUnits ? { units: resolvedUnits } : {}),
@@ -2775,8 +3149,15 @@ export function solveMultiSheetApartmentProject(
   // 3. Solve Sheet 1: SITE_PLAN
   const siteSheet = solveSitePlanSheet(config, envelope);
 
-  // 4. Solve Sheet 2: STILT_PARKING_PLAN
+  // 4. Solve Sheet 2: STILT_PARKING_PLAN (+ optional Underground Basement B1/B2 Sheets)
   const stiltSheet = solveStiltParkingSheet(config, envelope, macro, stackParams);
+  const basementCount = stackParams.hasBasement
+    ? Math.max(1, Math.min(2, config.parkingConfig?.basementLevels ?? (config.verticalStackType === 'BASEMENT_STILT_PLUS_N' ? 1 : 0)))
+    : 0;
+  const basementSheets: BasementParkingSheetResult[] = [];
+  for (let b = 1; b <= basementCount; b++) {
+    basementSheets.push(solveBasementParkingSheet(config, envelope, macro, stackParams, b as 1 | 2));
+  }
 
   // 5. Solve Residential Floor Sheets (1st Floor to Nth Floor)
   const numFloors = Math.max(1, config.numTypicalFloors ?? 4);
@@ -2846,6 +3227,13 @@ export function solveMultiSheetApartmentProject(
       site: siteSheet.site,
       audit: siteSheet.audit,
     },
+    ...basementSheets.map((bs, idx) => ({
+      sheetType: 'STILT_PARKING_PLAN' as const,
+      sheetNumber: `A-102B${idx + 1}`,
+      title: `Basement B${idx + 1} Underground Parking & Ramp Plan`,
+      floor: bs.floor,
+      audit: bs.audit,
+    })),
     {
       sheetType: 'STILT_PARKING_PLAN',
       sheetNumber: 'A-102',
@@ -2897,7 +3285,11 @@ export function solveMultiSheetApartmentProject(
   ];
 
   // 11. Assemble Complete Multi-Floor Canonical Building
+  const orderedBasements = [...basementSheets]
+    .map(b => b.floor)
+    .sort((a, b) => a.level - b.level);
   const buildingFloors: Floor[] = [
+    ...orderedBasements,
     ...(config.verticalStackType === 'G_PLUS_N' ? [] : [stiltSheet.floor]),
     ...residentialSheets.map(s => refugeSheet && s.floor.level === refugeSheet.floor.level ? refugeSheet.floor : s.floor),
     terraceSheet.floor,
@@ -2917,13 +3309,42 @@ export function solveMultiSheetApartmentProject(
     projectId: config.projectId ?? 'apartment_project',
     name: config.projectName ?? 'Coordinated Multi-Sheet Indian Residential Apartment',
     site: { ...siteSheet.site, roadFacing: config.roadAccessSides[0] ?? Direction.North, roadWidth: config.roadWidthMm },
-    floors: buildingFloors.map(floor => ({ ...floor,
+    floors: buildingFloors.map(floor => ({
+      ...floor,
       buildingShape: floor.buildingShape ?? resolvedFinalBuildingShape,
-      floorUse: floor.id === terraceSheet.floor.id ? 'ROOF' as const : floor.id === stiltSheet.floor.id ? 'STILT_PARKING' as const : 'RESIDENTIAL' as const,
-      elevationMm: floor.id === stiltSheet.floor.id ? 0 : buildingFloors.filter(other => other.level < floor.level && other.id !== terraceSheet.floor.id).reduce((sum, other) => sum + other.floorHeight, 0),
-      buildingId: config.projectId ? `building:${config.projectId}` : 'multi_sheet_apartment_building' })),
+      floorUse:
+        floor.floorUse === 'BASEMENT' || floor.level < 0
+          ? ('BASEMENT' as const)
+          : floor.id === terraceSheet.floor.id
+            ? ('ROOF' as const)
+            : floor.id === stiltSheet.floor.id
+              ? ('STILT_PARKING' as const)
+              : ('RESIDENTIAL' as const),
+      elevationMm:
+        floor.level < 0
+          ? (floor.elevationMm ?? floor.level * floor.floorHeight)
+          : floor.id === stiltSheet.floor.id
+            ? 0
+            : buildingFloors
+                .filter(other => other.level >= 0 && other.level < floor.level && other.id !== terraceSheet.floor.id)
+                .reduce((sum, other) => sum + other.floorHeight, 0),
+      buildingId: config.projectId ? `building:${config.projectId}` : 'multi_sheet_apartment_building',
+    })),
     metadata: {
       projectId: config.projectId ?? 'apartment_project',
+      ...(selectedStyle ? { buildingStyleId: selectedStyle.id } : {}),
+      ...(resolvedSiteConfig ? { siteConfig: resolvedSiteConfig } : {}),
+      ...(selectedStyle || rawConfig.exteriorFacadeConfig
+        ? {
+            exteriorFacadeConfig: {
+              ...(selectedStyle ? indianStyleToFacadeConfig(selectedStyle) : {}),
+              ...(rawConfig.exteriorFacadeConfig ?? {}),
+            } as Building['metadata']['exteriorFacadeConfig'],
+          }
+        : {}),
+      ...(rawConfig.interiorTheme ?? selectedStyle?.interiorThemeDefault
+        ? { interiorTheme: rawConfig.interiorTheme ?? selectedStyle?.interiorThemeDefault }
+        : {}),
       generationBrief: {
         source: config.aiTelemetryOverride?.geminiInvoked ? 'HYBRID' : 'DETERMINISTIC',
         aiPrompt: config.aiPrompt,

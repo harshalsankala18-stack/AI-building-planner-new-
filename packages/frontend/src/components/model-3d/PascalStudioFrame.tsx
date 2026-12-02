@@ -59,6 +59,7 @@ export interface PascalStudioFrameProps {
 
 function getShortFloorBadge(name: string, level: number): string {
   const n = (name || '').toLowerCase();
+  if (level < 0 || n.includes('basement')) return `B${Math.abs(level) || 1}`;
   if (n.includes('terrace') || n.includes('roof')) return 'TERR';
   if (n.includes('stilt') || n.includes('parking')) return 'STILT';
   if (n.includes('ground')) return 'GF';
@@ -95,6 +96,26 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [lightingPreset, setLightingPreset] = useState<LightingPresetId>('midday');
+  const [showSiteContext, setShowSiteContext] = useState<boolean>(() => {
+    const sc = building?.metadata?.siteConfig;
+    const sys = String(sc?.parkingConfig?.systemType ?? '');
+    return Boolean(
+      sc?.developmentType === 'gated_society' ||
+      (sc?.parkingConfig?.basementLevels ?? 0) > 0 ||
+      ['underground_basement', 'hydraulic_stack', 'puzzle_lift_slide', 'rotary_tower'].includes(sys),
+    );
+  });
+  useEffect(() => {
+    const sc = building?.metadata?.siteConfig;
+    const sys = String(sc?.parkingConfig?.systemType ?? '');
+    setShowSiteContext(
+      Boolean(
+        sc?.developmentType === 'gated_society' ||
+        (sc?.parkingConfig?.basementLevels ?? 0) > 0 ||
+        ['underground_basement', 'hydraulic_stack', 'puzzle_lift_slide', 'rotary_tower'].includes(sys),
+      ),
+    );
+  }, [building?.id, building?.metadata?.siteConfig]);
   const [selectedNode, setSelectedNode] = useState<SelectedNodeInfo | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     nodeId: string;
@@ -1269,6 +1290,24 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         >
           {isOptimizingInterior ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
           <span>Auto-Optimize Interior</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="3d-toggle-site-context"
+          onClick={() => {
+            const next = !showSiteContext;
+            setShowSiteContext(next);
+            postToStudio({ type: 'SET_SITE_CONTEXT_VISIBLE', visible: next });
+          }}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer whitespace-nowrap ${
+            showSiteContext
+              ? 'bg-sky-500/25 border-sky-400 text-sky-200 font-semibold'
+              : 'bg-white/5 border-white/15 hover:bg-white/10 text-slate-300'
+          }`}
+          title="Show/Hide Society Amenities, Pool, Garden & Basement/Hydraulic Parking"
+        >
+          <span>Site &amp; Society</span>
         </button>
 
         <div

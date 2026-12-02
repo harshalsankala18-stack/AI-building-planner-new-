@@ -1,11 +1,17 @@
 import { useSyncExternalStore } from 'react';
-import type {
-  AuthorityType,
-  BuildingShape,
-  CongestionZone,
-  CornerWindowStyle,
-  CustomReraAreaConfig,
-  ReraAreaMode,
+import {
+  DEFAULT_PARKING_CONFIG,
+  DEFAULT_SOCIETY_AMENITIES,
+  type AuthorityType,
+  type BuildingShape,
+  type CongestionZone,
+  type CornerWindowStyle,
+  type CustomReraAreaConfig,
+  type DevelopmentType,
+  type IndianBuildingStyleId,
+  type ParkingEngineeringConfig,
+  type ReraAreaMode,
+  type SocietyAmenitiesConfig,
 } from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
 import {
@@ -49,6 +55,10 @@ export interface WizardState {
   customAreaConfig?: CustomReraAreaConfig;
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
+  buildingStyleId?: IndianBuildingStyleId;
+  developmentType?: DevelopmentType;
+  societyAmenities?: SocietyAmenitiesConfig;
+  parkingConfig?: ParkingEngineeringConfig;
   aiPrompt: string;
   aiPromptEdited?: boolean;
   aiPromptCustomNote?: string;
@@ -104,6 +114,10 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   },
   cornerWindowStyle: 'none',
   cornerWindowRoomPriority: 'bedrooms_first',
+  buildingStyleId: undefined,
+  developmentType: 'standalone',
+  societyAmenities: { ...DEFAULT_SOCIETY_AMENITIES },
+  parkingConfig: { ...DEFAULT_PARKING_CONFIG },
   aiPrompt:
     'Modern multi-unit residential apartment with central elevator core, ventilated OTS shafts, private balconies for bedrooms, and Vastu-compliant kitchen placement.',
 };
@@ -142,6 +156,14 @@ function loadPersistedWizard(): WizardState {
       customAreaConfig: {
         ...DEFAULT_WIZARD_STATE.customAreaConfig,
         ...(parsed.customAreaConfig ?? {}),
+      },
+      societyAmenities: {
+        ...DEFAULT_SOCIETY_AMENITIES,
+        ...(parsed.societyAmenities ?? {}),
+      },
+      parkingConfig: {
+        ...DEFAULT_PARKING_CONFIG,
+        ...(parsed.parkingConfig ?? {}),
       },
       // Never persist an old project's prompt across fresh sessions
       aiPromptEdited: false,
@@ -437,6 +459,16 @@ export const studioStoreActions = {
       customAreaConfig: wizard.customAreaConfig ?? DEFAULT_WIZARD_STATE.customAreaConfig,
       cornerWindowStyle: wizard.cornerWindowStyle ?? 'none',
       cornerWindowRoomPriority: wizard.cornerWindowRoomPriority ?? 'bedrooms_first',
+      buildingStyleId: wizard.buildingStyleId,
+      parkingConfig: wizard.parkingConfig,
+      siteConfig: wizard.buildingStyleId || wizard.developmentType === 'gated_society' || (wizard.parkingConfig && wizard.parkingConfig.systemType !== DEFAULT_PARKING_CONFIG.systemType) || (wizard.parkingConfig?.basementLevels ?? 0) > 0
+        ? {
+            ...(wizard.buildingStyleId ? { buildingStyleId: wizard.buildingStyleId } : {}),
+            developmentType: wizard.developmentType ?? 'standalone',
+            societyAmenities: wizard.societyAmenities ?? DEFAULT_SOCIETY_AMENITIES,
+            parkingConfig: wizard.parkingConfig ?? DEFAULT_PARKING_CONFIG,
+          }
+        : undefined,
       aiPrompt: wizard.aiPrompt,
       referenceSketchName: wizard.referenceSketchName,
       referenceImage: wizard.referenceImage,

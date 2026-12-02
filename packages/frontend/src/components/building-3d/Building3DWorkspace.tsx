@@ -22,13 +22,17 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import type {
-  Building,
-  ExteriorFacadeConfig,
-  ExteriorLightingPreset,
-  ExteriorPaletteId,
-  ExteriorRenderMode,
-  ExteriorWallTextureStyle,
+import {
+  getIndianBuildingStyleById,
+  INDIAN_BUILDING_STYLES,
+  indianStyleToFacadeConfig,
+  type Building,
+  type ExteriorFacadeConfig,
+  type ExteriorLightingPreset,
+  type ExteriorPaletteId,
+  type ExteriorRenderMode,
+  type ExteriorWallTextureStyle,
+  type IndianBuildingStyleId,
 } from '@ai-floor-planner/core';
 import { computeReraAreaStatement } from '@ai-floor-planner/planning-engine';
 import { ReraAreaStatementCard } from '../argon/ReraAreaStatementCard';
@@ -422,19 +426,24 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
         controls.update();
       }
 
+      builtRef.current?.update?.(now / 1000);
       renderer.render(scene, cam);
 
       frameCount++;
       if (now - lastTime >= 500) {
         const measured = Math.min(120, Math.round((frameCount * 1000) / (now - lastTime)));
         setFps(measured);
-        (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = {
+        const w1Metrics = {
           ...(builtRef.current?.stats ?? {}),
+          ...(builtRef.current?.stats?.siteMetrics ?? {}),
+          buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
           measuredFps: measured,
           floorCount: boundsRef.current.floorCount,
           heightM: boundsRef.current.heightM,
           renderMode: configRef.current.renderMode,
         };
+        (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = w1Metrics;
+        (window as unknown as { __STAGE_W1_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_W1_BUILDING_METRICS__ = w1Metrics;
         frameCount = 0;
         lastTime = now;
       }
@@ -531,14 +540,18 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       controlsRef.current.update();
     }
 
-    (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = {
+    const initialMetrics = {
       ...built.stats,
+      ...(built.stats.siteMetrics ?? {}),
+      buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
       measuredFps: fps,
       floorCount: built.bounds.floorCount,
       heightM: built.bounds.heightM,
       renderMode: configRef.current.renderMode,
     };
-  }, [building, config.wallTextureStyle, config.showChajjas]);
+    (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = initialMetrics;
+    (window as unknown as { __STAGE_W1_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_W1_BUILDING_METRICS__ = initialMetrics;
+  }, [building, config.wallTextureStyle, config.showChajjas, config.buildingStyleId]);
 
   // Fast <20ms Live Material / Style / Layer Swapper (no geometry rebuild!)
   useEffect(() => {
@@ -855,6 +868,17 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     }));
   };
 
+  const applyIndianStyle = (styleId: IndianBuildingStyleId) => {
+    const spec = getIndianBuildingStyleById(styleId);
+    if (!spec) return;
+    const facade = indianStyleToFacadeConfig(spec);
+    setConfig(prev => ({
+      ...prev,
+      ...facade,
+      buildingStyleId: spec.id,
+    }));
+  };
+
   const handleSaveFacadeStyle = async () => {
     const updated: Building = {
       ...building,
@@ -1158,6 +1182,63 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
+              </div>
+
+              {/* Stage W1: 24 Indian Metro Building Styles Live Switcher */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-400">Indian Metro City Style (24)</div>
+                <select
+                  data-testid="building-style-live-select"
+                  value={config.buildingStyleId ?? building.metadata?.buildingStyleId ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value) applyIndianStyle(e.target.value as IndianBuildingStyleId);
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-100 font-semibold"
+                >
+                  <option value="">Default Contemporary</option>
+                  {(['mumbai', 'pune', 'delhi', 'bengaluru'] as const).map((city) => (
+                    <optgroup
+                      key={city}
+                      label={
+                        city === 'mumbai'
+                          ? 'Mumbai (DCPR 2034)'
+                          : city === 'pune'
+                            ? 'Pune (UDCPR)'
+                            : city === 'delhi'
+                              ? 'Delhi NCR (UBBL 2016)'
+                              : 'Bengaluru (BBMP)'
+                      }
+                    >
+                      {INDIAN_BUILDING_STYLES.filter((s) => s.city === city).map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <div className="grid grid-cols-4 gap-1">
+                  {([
+                    { city: 'mumbai', label: 'Mumbai', id: 'mumbai_worli_sky_tower' },
+                    { city: 'pune', label: 'Pune', id: 'pune_baner_rotated_trays' },
+                    { city: 'delhi', label: 'Delhi', id: 'delhi_modern_jaali' },
+                    { city: 'bengaluru', label: 'Bengaluru', id: 'blr_whitefield_sky_garden' },
+                  ] as const).map((q) => (
+                    <button
+                      key={q.city}
+                      type="button"
+                      data-testid={`quick-style-${q.city}`}
+                      onClick={() => applyIndianStyle(q.id)}
+                      className={`px-1.5 py-1 rounded border text-[10px] font-semibold truncate ${
+                        (config.buildingStyleId ?? building.metadata?.buildingStyleId) === q.id
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* 6 Architectural Palettes */}

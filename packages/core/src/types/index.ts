@@ -104,6 +104,16 @@ export type {
   ExteriorRenderMode,
   ExteriorLightingPreset,
   ExteriorFacadeConfig,
+  DevelopmentType,
+  SocietyAmenitiesConfig,
+  ParkingSystemType,
+  ParkingEngineeringConfig,
+  BuildingSiteConfig,
+} from './building';
+
+export {
+  DEFAULT_SOCIETY_AMENITIES,
+  DEFAULT_PARKING_CONFIG,
 } from './building';
 
 // Requirements

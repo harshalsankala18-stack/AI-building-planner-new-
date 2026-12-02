@@ -17,6 +17,22 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
   const facing = { North: Direction.North, East: Direction.East, South: Direction.South, West: Direction.West };
   const buildingShape: BuildingShape = data.buildingShape ?? 'rectangular';
   const buildingMassingShape = mapBuildingShapeToMassingShape(buildingShape);
+  const parkingConfig = data.parkingConfig ?? data.siteConfig?.parkingConfig;
+  const hasBasement = (parkingConfig?.basementLevels ?? 0) > 0 || parkingConfig?.systemType === 'underground_basement';
+  const verticalStackType = hasBasement
+    ? 'BASEMENT_STILT_PLUS_N'
+    : data.hasStiltParking
+      ? 'STILT_PLUS_N'
+      : 'G_PLUS_N';
+  const parkingMode =
+    parkingConfig?.systemType === 'hydraulic_stack' || parkingConfig?.systemType === 'puzzle_lift_slide'
+      ? 'MECHANICAL_STACK'
+      : data.hasStiltParking
+        ? 'STILT_ONLY'
+        : 'STILT_AND_SURFACE';
+  const stiltHeightMm =
+    parkingConfig?.clearParkingHeightMm ?? (parkingMode === 'MECHANICAL_STACK' ? 4500 : 3150);
+
   return {
     structuralLayoutMode: 'DEFERRED',
     architectureOptions: { liftSystem: 'UNSPECIFIED' },
@@ -33,11 +49,14 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
       right: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.right !== undefined ? data.customAreaConfig.setbacksMm.right / 1000 : data.sideSetbackM),
     },
     flatsPerFloor: data.flatsPerFloor as 1 | 2 | 3 | 4 | 5 | 6, units, numTypicalFloors: data.floorsCount,
-    floorToFloorHeightMm: 3150, stiltHeightMm: 3150,
-    verticalStackType: data.hasStiltParking ? 'STILT_PLUS_N' : 'G_PLUS_N',
+    floorToFloorHeightMm: 3150, stiltHeightMm, basementHeightMm: 3300,
+    verticalStackType,
     lotAllotmentMode: 'STATUTORY_SETBACK_100_PERCENT', jurisdiction: 'generic_maharashtra',
     siteAmenities: DEFAULT_SITE_AMENITIES, stiltAmenities: { ...DEFAULT_STILT_AMENITIES, societyOffice: false, fitnessGymnasium: false, multipurposeHall: false },
-    terraceAmenities: DEFAULT_TERRACE_AMENITIES, parkingMode: data.hasStiltParking ? 'STILT_ONLY' : 'STILT_AND_SURFACE',
+    terraceAmenities: DEFAULT_TERRACE_AMENITIES, parkingMode,
+    ...(data.buildingStyleId ? { buildingStyleId: data.buildingStyleId } : {}),
+    ...(data.siteConfig ? { siteConfig: data.siteConfig } : {}),
+    ...(parkingConfig ? { parkingConfig } : {}),
     includeWindowChajjas: data.includeWindowChajjas ?? true,
     staggeredBalconies: data.staggeredBalconies ?? false,
     areaMode: data.areaMode ?? 'auto_built_up',

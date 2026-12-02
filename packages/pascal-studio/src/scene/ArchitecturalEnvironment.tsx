@@ -34,6 +34,7 @@ import {
 } from '../catalog/procedural-catalog';
 import { FURNITURE_STYLE_CATALOG } from '@ai-floor-planner/interop/bridge';
 import { studioStageStore, useStudioStageStore, type StageTPickKind } from './studio-stage-store';
+import { buildSiteAmenitiesAndParking, type BuiltSiteAmenities3D } from './SiteAmenitiesAndParkingBuilder';
 
 function emitStageSBridgeEvent(payload: Record<string, unknown>): void {
   window.dispatchEvent(new CustomEvent('stage-s-bridge-emit', { detail: payload }));
@@ -775,8 +776,10 @@ export const ArchitecturalEnvironment: React.FC = () => {
   const { scene, camera, gl, controls, size } = useThree();
   const nodes = useScene((s) => s.nodes) as Record<string, any>;
   const lightingPreset = useStudioStageStore((s) => s.lightingPreset);
+  const showSiteContext = useStudioStageStore((s) => s.showSiteContext);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
   const pendingRenderRequest = useStudioStageStore((s) => s.pendingRenderRequest);
+  const siteBuiltRef = useRef<BuiltSiteAmenities3D | null>(null);
 
   const composerRef = useRef<EffectComposer | null>(null);
   const sweepFnRef = useRef<(() => void) | null>(null);
@@ -829,7 +832,8 @@ export const ArchitecturalEnvironment: React.FC = () => {
     return () => window.clearTimeout(tCompile);
   }, [sceneStructureKey, gl, scene, camera]);
 
-  useFrame(() => {
+  useFrame((state) => {
+    siteBuiltRef.current?.update(state.clock.elapsedTime);
     const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
     gl.toneMappingExposure = cfg.exposure;
@@ -2160,6 +2164,49 @@ export const ArchitecturalEnvironment: React.FC = () => {
   }, [scene, lightingPreset, customizationVersion]);
 
   const selectedNodeId = useStudioStageStore((s) => s.selectedNodeId);
+
+  const builtSiteContext = useMemo(() => {
+    if (!showSiteContext) return null;
+    const bldgNode = Object.values(nodes).find((n: any) => n?.type === 'building') as any;
+    const bldgMeta = bldgNode?.metadata ?? {};
+    const siteCfg = bldgMeta.siteConfig;
+    const bldgHeightM = Number(bldgMeta.bounds?.max?.[1] ?? 14);
+    const plotW = Number(bldgMeta.plotWidthM ?? bounds.bldgWidth + 8);
+    const plotD = Number(bldgMeta.plotDepthM ?? bounds.bldgDepth + 8);
+    return buildSiteAmenitiesAndParking({
+      centerX: bounds.centerX,
+      centerZ: bounds.centerZ,
+      footprintWidthM: Math.max(8, bounds.bldgWidth),
+      footprintDepthM: Math.max(8, bounds.bldgDepth),
+      plotWidthM: Math.max(bounds.bldgWidth + 6, plotW),
+      plotDepthM: Math.max(bounds.bldgDepth + 6, plotD),
+      buildingHeightM: Math.max(6, bldgHeightM),
+      basementHeightM: 3.3,
+      developmentType: siteCfg?.developmentType ?? 'gated_society',
+      societyAmenities: siteCfg?.societyAmenities,
+      parkingConfig: siteCfg?.parkingConfig,
+    });
+  }, [showSiteContext, nodes, bounds.centerX, bounds.centerZ, bounds.bldgWidth, bounds.bldgDepth]);
+
+  useEffect(() => {
+    siteBuiltRef.current = builtSiteContext;
+    if (builtSiteContext) {
+      (window as any).__STAGE_W1_INTERIOR_METRICS__ = {
+        showSiteContext: true,
+        ...builtSiteContext.metrics,
+      };
+    } else {
+      const bldgNode = Object.values(nodes).find((n: any) => n?.type === 'building') as any;
+      (window as any).__STAGE_W1_INTERIOR_METRICS__ = {
+        showSiteContext: false,
+        developmentType: bldgNode?.metadata?.siteConfig?.developmentType ?? 'standalone',
+      };
+    }
+    return () => {
+      builtSiteContext?.dispose();
+      if (siteBuiltRef.current === builtSiteContext) siteBuiltRef.current = null;
+    };
+  }, [builtSiteContext, nodes]);
   const selectedHighlightBox = useMemo(() => {
     if (!selectedNodeId) return null;
     const obj = scene.getObjectByName(`stage-t-${selectedNodeId}`) || scene.getObjectByName(selectedNodeId);
@@ -2306,6 +2353,13 @@ export const ArchitecturalEnvironment: React.FC = () => {
         selectedNode={selectedNodeId ? nodes[selectedNodeId] : undefined}
         scene={scene}
       />
+
+      {/* Stage W1 Unified Site, Society Amenities & Basement/Mechanized Parking */}
+      {builtSiteContext && (
+        <group name="StageW1UnifiedSiteContext" raycast={() => null}>
+          <primitive object={builtSiteContext.group} />
+        </group>
+      )}
     </group>
   );
 };

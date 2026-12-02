@@ -210,6 +210,12 @@ export interface MultiSheetApartmentConfig {
   /** Stage V1: Architectural corner window style prioritized on bedrooms/living corners. */
   readonly cornerWindowStyle?: import('./building').CornerWindowStyle;
   readonly cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
+  /** Stage W1: Selected Indian metro building style + site/society & parking engineering config. */
+  readonly buildingStyleId?: import('../indian-building-styles').IndianBuildingStyleId;
+  readonly siteConfig?: import('./building').BuildingSiteConfig;
+  readonly parkingConfig?: import('./building').ParkingEngineeringConfig;
+  readonly exteriorFacadeConfig?: Partial<import('./building').ExteriorFacadeConfig>;
+  readonly interiorTheme?: import('./building').InteriorThemeId | string;
 }
 
 /** Default Indian apartment project amenities configuration. */

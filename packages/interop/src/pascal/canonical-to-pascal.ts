@@ -1710,6 +1710,11 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       version: building.version,
       buildingShape,
       ...(building.metadata?.interiorTheme ? { interiorTheme: building.metadata.interiorTheme } : {}),
+      ...(building.metadata?.buildingStyleId ? { buildingStyleId: building.metadata.buildingStyleId } : {}),
+      ...(building.metadata?.siteConfig ? { siteConfig: building.metadata.siteConfig } : {}),
+      ...(building.metadata?.exteriorFacadeConfig ? { exteriorFacadeConfig: building.metadata.exteriorFacadeConfig } : {}),
+      plotWidthM: safeNum(building.site?.plotWidth, (maxX - minX) * 1000) / 1000,
+      plotDepthM: safeNum(building.site?.plotDepth, (maxY - minY) * 1000) / 1000,
       diagnostics: {
         livingEntryDoorCount: residentialEntryCounts.length ? Math.min(...residentialEntryCounts) : 0,
         stairOverhangMm: maxStairOverhangMm,
@@ -1724,7 +1729,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       },
       camera: {
         target: [(minX + maxX) / 2, runningElevation / 2, (minY + maxY) / 2],
-        distance: Math.max(maxX - minX, maxY - minY, runningElevation) * 1.5,
+        distance: Math.max(maxX - minX, maxY - minY, runningElevation) * 1.56,
       },
     },
   });

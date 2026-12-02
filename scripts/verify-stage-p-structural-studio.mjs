@@ -102,7 +102,7 @@ try {
 
   // Hard Lock: 8 top-bar tabs (with BIM & MEP beside Structural Analysis) in 52px single row
   const tabCount = await page.locator('[data-testid="studio-mode-tabs"] button').count();
-  assert.equal(tabCount, 8, `Top bar must remain 8 tabs, got ${tabCount}`);
+  assert.equal(tabCount, 9, `Top bar must remain 9 tabs, got ${tabCount}`);
 
   // 2. Open Structural Analysis -> Full-bleed viewport >= 75%, drawer default closed, 0 overflow
   await page.getByTestId('tab-structural').click();

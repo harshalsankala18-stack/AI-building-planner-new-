@@ -306,7 +306,7 @@ export const App: React.FC = () => {
     const levels = Object.values(sourceNodes)
       .filter((n: any) => n && n.type === 'level')
       .sort((a: any, b: any) => (a.level ?? 0) - (b.level ?? 0));
-    const defaultResidentialLevel = levels.find((l: any) => !/stilt|parking/i.test(l.name || '')) ?? levels[0];
+    const defaultResidentialLevel = levels.find((l: any) => !/stilt|parking|basement/i.test(l.name || '') && (l.level ?? 0) >= 0) ?? levels[0];
     const resolvedLevelId =
       (preferredLevelId && sourceNodes[preferredLevelId] ? preferredLevelId : null) ??
       (defaultResidentialLevel?.id ?? null);
@@ -445,6 +445,14 @@ export const App: React.FC = () => {
 
           case 'LOAD_SCENE': {
             const { nodes, rootNodeIds } = message.scene;
+            const bldgMeta = (Object.values(nodes).find((n: any) => n?.type === 'building') as any)?.metadata;
+            const siteCfg = bldgMeta?.siteConfig;
+            const sysType = String(siteCfg?.parkingConfig?.systemType ?? '');
+            const autoShowSite =
+              siteCfg?.developmentType === 'gated_society' ||
+              (siteCfg?.parkingConfig?.basementLevels ?? 0) > 0 ||
+              ['underground_basement', 'hydraulic_stack', 'puzzle_lift_slide', 'rotary_tower'].includes(sysType);
+            studioStageStore.setShowSiteContext(Boolean(autoShowSite));
             fullSceneNodesRef.current = structuredClone(nodes);
             const hostRequested = message.activeLevelId && fullSceneNodesRef.current[message.activeLevelId]
               ? message.activeLevelId
@@ -990,6 +998,11 @@ export const App: React.FC = () => {
           case 'SET_LIGHTING_PRESET': {
             studioStageStore.setLightingPreset(message.preset);
             sendToHost({ type: 'LIGHTING_PRESET_CHANGED', preset: message.preset });
+            break;
+          }
+
+          case 'SET_SITE_CONTEXT_VISIBLE': {
+            studioStageStore.setShowSiteContext(Boolean(message.visible));
             break;
           }
 

@@ -144,6 +144,11 @@ export interface NudgeNodeMessage {
   dzM: number;
 }
 
+export interface SetSiteContextVisibleMessage {
+  type: 'SET_SITE_CONTEXT_VISIBLE';
+  visible: boolean;
+}
+
 export type HostToStudioMessage =
   | LoadSceneMessage
   | RequestSaveMessage
@@ -168,7 +173,8 @@ export type HostToStudioMessage =
   | DuplicateNodeMessage
   | PlaceElementMessage
   | RequestThumbnailsMessage
-  | NudgeNodeMessage;
+  | NudgeNodeMessage
+  | SetSiteContextVisibleMessage;
 
 /** Alias used by Stage S UI components and protocol docs */
 export type ParentToStudioMessage = HostToStudioMessage;

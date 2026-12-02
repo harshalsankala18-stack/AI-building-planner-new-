@@ -1,7 +1,19 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Building, Floor, Point, Wall, Window as CanonicalWindow } from '@ai-floor-planner/core';
-import { WallType } from '@ai-floor-planner/core';
+import {
+  getIndianBuildingStyleById,
+  WallType,
+  type Building,
+  type Floor,
+  type IndianBuildingStyleSpec,
+  type Point,
+  type Wall,
+  type Window as CanonicalWindow,
+} from '@ai-floor-planner/core';
+import {
+  buildSiteAmenitiesAndParking,
+  type SiteAmenities3DMetrics,
+} from '../shared-3d/SiteAmenitiesAndParkingBuilder';
 import {
   createConcreteSlabTexture,
   createDefaultExteriorFacadeConfig,
@@ -46,6 +58,8 @@ export interface ExteriorBuildingStats {
   readonly recessedWindowCount: number;
   readonly cornerWindowCount: number;
   readonly lollipopTreeMeshes: 0;
+  readonly styleAppliedId?: string;
+  readonly siteMetrics?: SiteAmenities3DMetrics;
 }
 
 export interface BuiltExteriorBuilding {
@@ -56,6 +70,7 @@ export interface BuiltExteriorBuilding {
   readonly tagGroups: Readonly<Record<keyof ExteriorLayerVisibility, THREE.Group>>;
   readonly applyVisualStyleAndColors: (cfg: ExteriorFacadeConfig, layers: ExteriorLayerVisibility) => void;
   readonly applyClippingPlanes: (planes: readonly THREE.Plane[], showDatumLines: boolean) => void;
+  readonly update?: (elapsedSec: number) => void;
   readonly dispose: () => void;
 }
 
@@ -167,6 +182,9 @@ export function buildExteriorBuildingGroup(
     ...(building.metadata?.exteriorFacadeConfig ?? {}),
     ...(overrideConfig ?? {}),
   });
+  const activeStyle: IndianBuildingStyleSpec | undefined = getIndianBuildingStyleById(
+    config.buildingStyleId ?? building.metadata?.buildingStyleId,
+  );
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -289,8 +307,6 @@ export function buildExteriorBuildingGroup(
   );
 
   const plinthMat = trackMat(new THREE.MeshStandardMaterial({ color: '#535C68', roughness: 0.84, metalness: 0.06 }));
-  const apronMat = trackMat(new THREE.MeshStandardMaterial({ color: '#DCD7CE', roughness: 0.92 }));
-  const lawnStripMat = trackMat(new THREE.MeshStandardMaterial({ color: '#6E8F64', roughness: 0.94 }));
   const planterFoliageMat = trackMat(new THREE.MeshStandardMaterial({ color: '#456B45', roughness: 0.88 }));
   const solarMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1E3A5F', roughness: 0.22, metalness: 0.55 }));
 
@@ -370,20 +386,15 @@ export function buildExteriorBuildingGroup(
   const footprintWidthM = Math.max(8, (maxX - minX) / 1000);
   const footprintDepthM = Math.max(8, (maxY - minY) / 1000);
 
+  const basementFloors = building.floors
+    .filter(f => f.floorUse === 'BASEMENT' || f.level < 0)
+    .sort((a, b) => a.level - b.level);
   const stiltFloors = building.floors.filter(f => f.floorUse === 'STILT_PARKING');
   const residentialFloors = building.floors
-    .filter(f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'ROOF')
+    .filter(f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'ROOF' && f.floorUse !== 'BASEMENT' && f.level >= 0)
     .sort((a, b) => a.level - b.level);
   const roofFloors = building.floors.filter(f => f.floorUse === 'ROOF');
   const orderedFloors = [...stiltFloors, ...residentialFloors, ...roofFloors];
-
-  // Architectural Site Apron & Granite Plinth (Zero cartoon ball trees!)
-  const siteW = Math.max(footprintWidthM + 7, (building.site?.plotWidth ?? 0) / 1000);
-  const siteD = Math.max(footprintDepthM + 7, (building.site?.plotDepth ?? 0) / 1000);
-  addBox(tagGroups.site, new THREE.BoxGeometry(siteW, 0.08, siteD), apronMat, [0, -0.04, 0], undefined, false, true);
-  // Subtle recessed architectural landscape borders
-  addBox(tagGroups.site, new THREE.BoxGeometry(siteW - 1.4, 0.045, 1.15), lawnStripMat, [0, 0.022, -siteD / 2 + 0.9], undefined, false, false);
-  addBox(tagGroups.site, new THREE.BoxGeometry(siteW - 1.4, 0.045, 1.15), lawnStripMat, [0, 0.022, siteD / 2 - 0.9], undefined, false, false);
 
   // Raised Granite Site Plinth under built footprint
   const basePlinthPts = getFloorBoundaryPoints(orderedFloors[0] ?? residentialFloors[0] ?? building.floors[0]!);
@@ -400,6 +411,16 @@ export function buildExteriorBuildingGroup(
   let recessedWindowCount = 0;
   let cornerWindowCount = 0;
   const floorLevels: Array<{ id: string; label: string; baseYM: number; topYM: number }> = [];
+  for (const bf of basementFloors) {
+    const bH = Math.max(2.8, (bf.floorHeight || 3300) / 1000);
+    const bBase = bf.elevationMm !== undefined ? bf.elevationMm / 1000 : bf.level * bH;
+    floorLevels.push({
+      id: bf.id,
+      label: `B${Math.abs(bf.level) || 1}`,
+      baseYM: Math.round(bBase * 100) / 100,
+      topYM: Math.round((bBase + bH) * 100) / 100,
+    });
+  }
 
   for (let floorIdx = 0; floorIdx < orderedFloors.length; floorIdx++) {
     const floor = orderedFloors[floorIdx]!;
@@ -511,6 +532,18 @@ export function buildExteriorBuildingGroup(
         }
         for (let col = 0; col < 3; col++) {
           addBox(tagGroups.roof, new THREE.BoxGeometry(1.6, 0.05, 1.0), solarMat, [coreX - 4.4 + col * 1.85, currentBaseYM + slabThickM + 0.65, coreZ + 2.8], [0.3, 0, 0], true, false);
+        }
+
+        // Style-specific Regional Architectural Roofline Crown
+        if (activeStyle?.roofStyle === 'art_deco_crown' || activeStyle?.roofStyle === 'classical_cornice') {
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.45, 0.35, footprintDepthM + 0.45), slabMat, [0, currentBaseYM + slabThickM + 1.25, 0], undefined, true, true);
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.55, 0.9, 1.8), accentMat, [0, currentBaseYM + slabThickM + 1.75, footprintDepthM / 2 - 0.85], undefined, true, true);
+        } else if (activeStyle?.roofStyle === 'pitched_eave') {
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.9, 0.14, 1.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 1.25, footprintDepthM / 2 + 0.15], [0.24, 0, 0], true, true);
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.9, 0.14, 1.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 1.25, -footprintDepthM / 2 - 0.15], [-0.24, 0, 0], true, true);
+        } else if (activeStyle?.roofStyle === 'pergola_garden' || activeStyle?.roofStyle === 'club_deck') {
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.72, 0.12, 2.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 2.65, footprintDepthM / 2 - 1.4], undefined, true, true);
+          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.65, 0.12, 2.0), planterFoliageMat, [0, currentBaseYM + slabThickM + 0.08, footprintDepthM / 2 - 1.4], undefined, false, false);
         }
       }
       currentBaseYM += slabThickM + 1.15;
@@ -731,6 +764,37 @@ export function buildExteriorBuildingGroup(
       if (wallLenMm > cursorMm + 40) buildSolidSegment(cursorMm, wallLenMm, 0, clearWallH);
     }
 
+    // Style-specific Regional Architectural Louvers, Screens & Balcony Detailing per Floor
+    if (activeStyle) {
+      const styleMidY = currentBaseYM + slabThickM + clearWallH / 2;
+      if (config.showFacadeLouvers && activeStyle.louverStyle !== 'none') {
+        const spanW = Math.max(6, footprintWidthM * 0.78);
+        const count = activeStyle.louverStyle === 'cnc_jaali' || activeStyle.louverStyle === 'terracotta_screen' ? 7 : 5;
+        const finMat = activeStyle.louverStyle === 'vertical_teak' || activeStyle.louverStyle === 'terracotta_screen'
+          ? soffitWoodMat
+          : activeStyle.louverStyle === 'stone_pilasters'
+            ? slabMat
+            : accentMat;
+        for (let lf = 0; lf < count; lf++) {
+          const lx = -spanW / 2 + (spanW * lf) / Math.max(1, count - 1);
+          const finW = activeStyle.louverStyle === 'stone_pilasters' ? 0.34 : 0.08;
+          const finD = activeStyle.louverStyle === 'cnc_jaali' ? 0.42 : 0.24;
+          addBox(tagGroups.louvers, new THREE.BoxGeometry(finW, clearWallH, finD), finMat, [lx, styleMidY, footprintDepthM / 2 + 0.14], undefined, true, false);
+        }
+      }
+
+      if (activeStyle.balconyStyle === 'rotated_trays' || activeStyle.balconyStyle === 'staggered_planted' || activeStyle.balconyStyle === 'sky_deck') {
+        const shiftX = (floorIdx % 2 === 0 ? -1 : 1) * (footprintWidthM * 0.18);
+        const trayW = activeStyle.balconyStyle === 'sky_deck' ? footprintWidthM * 0.48 : footprintWidthM * 0.28;
+        const trayD = activeStyle.balconyStyle === 'sky_deck' ? 1.35 : 0.95;
+        addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW, 0.14, trayD), slabMat, [shiftX, currentBaseYM + slabThickM, footprintDepthM / 2 + trayD / 2], undefined, true, true);
+        addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW, 0.92, 0.05), balconyGlassMat, [shiftX, currentBaseYM + slabThickM + 0.48, footprintDepthM / 2 + trayD - 0.04], undefined, false, false);
+        if (activeStyle.balconyStyle === 'staggered_planted') {
+          addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW * 0.72, 0.28, 0.32), planterFoliageMat, [shiftX, currentBaseYM + slabThickM + 0.18, footprintDepthM / 2 + trayD - 0.2], undefined, false, false);
+        }
+      }
+    }
+
     currentBaseYM += floorHM;
   }
 
@@ -877,6 +941,25 @@ export function buildExteriorBuildingGroup(
   edgeSegs.length = 0;
   edgeSegs.push(...batchedEdgeSegs);
 
+  // Mount Unified 3D Site, Underground Basement / Mechanized Parking & Society Amenities AFTER batching
+  // so animated GLSL caustics ShaderMaterial stays unmerged and ticks cleanly every frame.
+  const siteConfig = building.metadata?.siteConfig;
+  const basementHeightM = Math.max(2.9, (basementFloors[0]?.floorHeight ?? 3300) / 1000);
+  const builtSite = buildSiteAmenitiesAndParking({
+    centerX: 0,
+    centerZ: 0,
+    footprintWidthM,
+    footprintDepthM,
+    plotWidthM: Math.max(footprintWidthM + 6, (building.site?.plotWidth ?? 0) / 1000),
+    plotDepthM: Math.max(footprintDepthM + 6, (building.site?.plotDepth ?? 0) / 1000),
+    buildingHeightM: totalHeightM,
+    basementHeightM,
+    developmentType: siteConfig?.developmentType ?? 'standalone',
+    societyAmenities: siteConfig?.societyAmenities,
+    parkingConfig: siteConfig?.parkingConfig,
+  });
+  tagGroups.site.add(builtSite.group);
+
   // Initial sync
   applyVisualStyleAndColors(config, DEFAULT_EXTERIOR_LAYERS);
 
@@ -888,7 +971,7 @@ export function buildExteriorBuildingGroup(
       depthM: Math.round(footprintDepthM * 10) / 10,
       heightM: totalHeightM,
       radiusM: Math.round(radiusM * 10) / 10,
-      floorCount: orderedFloors.length,
+      floorCount: orderedFloors.length + basementFloors.length,
       floorLevels,
     },
     stats: {
@@ -896,11 +979,15 @@ export function buildExteriorBuildingGroup(
       recessedWindowCount,
       cornerWindowCount,
       lollipopTreeMeshes: 0,
+      styleAppliedId: activeStyle?.id,
+      siteMetrics: builtSite.metrics,
     },
     tagGroups,
     applyVisualStyleAndColors,
     applyClippingPlanes,
+    update: builtSite.update,
     dispose: () => {
+      builtSite.dispose();
       geometries.forEach(g => g.dispose());
       materials.forEach(m => m.dispose());
       textures.forEach(t => t.dispose());

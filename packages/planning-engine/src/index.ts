@@ -170,6 +170,7 @@ export {
   computeBuildingStackParameters,
   solveSitePlanSheet,
   solveStiltParkingSheet,
+  solveBasementParkingSheet,
   solveTypicalFloorSheet,
   solveRefugeFloorSheet,
   solveTerraceSheet,
@@ -177,10 +178,16 @@ export {
   type BuildingStackParameters,
   type SitePlanSheetResult,
   type StiltParkingSheetResult,
+  type BasementParkingSheetResult,
   type TypicalFloorSheetResult,
   type RefugeFloorSheetResult,
   type TerraceSheetResult,
 } from './apartment/multi-sheet-apartment-solver';
+export {
+  computeParkingEngineeringSummary,
+  type ParkingEngineeringInput,
+  type ParkingEngineeringSummary,
+} from './apartment/parking-engineering';
 export type {
   MultiSheetApartmentConfig,
   MultiSheetApartmentResult,

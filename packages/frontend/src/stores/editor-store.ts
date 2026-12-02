@@ -237,7 +237,16 @@ export function useEditorStore() {
 
   const activeFloor = useMemo(() => {
     const currentFloor = building.floors.find(f => f.id === editorState.activeFloorId);
-    return currentFloor ?? building.floors[0]!;
+    if (currentFloor) return currentFloor;
+    const hasBasement = building.floors.some(f => f.floorUse === 'BASEMENT' || (f.level ?? 0) < 0);
+    if (hasBasement) {
+      return (
+        building.floors.find(f => f.floorUse === 'RESIDENTIAL') ??
+        building.floors.find(f => (f.level ?? 0) >= 0) ??
+        building.floors[0]!
+      );
+    }
+    return building.floors[0]!;
   }, [building, editorState.activeFloorId]);
 
   const executeCommand = useCallback((cmd: IEditorCommand) => {

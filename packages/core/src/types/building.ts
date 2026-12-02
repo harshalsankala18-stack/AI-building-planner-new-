@@ -346,6 +346,7 @@ export type ExteriorRenderMode =
 export type ExteriorLightingPreset = 'morning' | 'midday' | 'golden' | 'dusk';
 
 export interface ExteriorFacadeConfig {
+  readonly buildingStyleId?: import('../indian-building-styles').IndianBuildingStyleId;
   readonly paletteId: ExteriorPaletteId;
   readonly wallTextureStyle?: ExteriorWallTextureStyle;
   readonly primaryWallColor: string;
@@ -360,6 +361,75 @@ export interface ExteriorFacadeConfig {
   readonly showGroundLandscaping: boolean;
   readonly showChajjas: boolean;
   readonly showFacadeLouvers: boolean;
+}
+
+// ─── Stage W1: Standalone vs. Gated Society & Parking Engineering ───────────
+
+export type DevelopmentType = 'standalone' | 'gated_society';
+
+export interface SocietyAmenitiesConfig {
+  readonly causticSwimmingPool: boolean;
+  readonly kidsSplashPool: boolean;
+  readonly poolsideDeckCabanas: boolean;
+  readonly glassClubhouseGym: boolean;
+  readonly landscapedGardenJogging: boolean;
+  readonly childrensPlayArea: boolean;
+  readonly multiSportsCourt: boolean;
+  readonly seniorSitoutAmphitheatre: boolean;
+  readonly evChargingBays: boolean;
+  readonly rooftopSolarPv: boolean;
+  readonly rooftopInfinityPool: boolean;
+}
+
+export const DEFAULT_SOCIETY_AMENITIES: SocietyAmenitiesConfig = {
+  causticSwimmingPool: true,
+  kidsSplashPool: true,
+  poolsideDeckCabanas: true,
+  glassClubhouseGym: true,
+  landscapedGardenJogging: true,
+  childrensPlayArea: true,
+  multiSportsCourt: true,
+  seniorSitoutAmphitheatre: true,
+  evChargingBays: true,
+  rooftopSolarPv: true,
+  rooftopInfinityPool: false,
+};
+
+export type ParkingSystemType =
+  | 'surface_open'
+  | 'standard_stilt'
+  | 'underground_basement'
+  | 'hydraulic_stack'
+  | 'puzzle_lift_slide'
+  | 'rotary_tower';
+
+export interface ParkingEngineeringConfig {
+  readonly systemType: ParkingSystemType;
+  readonly basementLevels: 0 | 1 | 2;
+  readonly stackLevels?: 2 | 3;
+  readonly includeRotaryTower?: boolean;
+  readonly hasBasementRamp?: boolean;
+  readonly rampSlopeRatio?: number;
+  readonly estimatedEcsCapacity?: number;
+  readonly clearParkingHeightMm?: number;
+  readonly rotarySetbackMm?: number;
+}
+
+export const DEFAULT_PARKING_CONFIG: ParkingEngineeringConfig = {
+  systemType: 'standard_stilt',
+  basementLevels: 0,
+  stackLevels: 2,
+  includeRotaryTower: false,
+  hasBasementRamp: false,
+  rampSlopeRatio: 8,
+  clearParkingHeightMm: 3150,
+};
+
+export interface BuildingSiteConfig {
+  readonly buildingStyleId?: import('../indian-building-styles').IndianBuildingStyleId;
+  readonly developmentType: DevelopmentType;
+  readonly societyAmenities: SocietyAmenitiesConfig;
+  readonly parkingConfig: ParkingEngineeringConfig;
 }
 
 // ─── Window ─────────────────────────────────────────────────────────────────
@@ -450,7 +520,7 @@ export interface Floor {
   readonly architecture?: ArchitecturalFloorModel;
   readonly parkingClearHeightMm?: number;
   readonly elevationMm?: number;
-  readonly floorUse?: 'RESIDENTIAL' | 'STILT_PARKING' | 'ROOF';
+  readonly floorUse?: 'BASEMENT' | 'RESIDENTIAL' | 'STILT_PARKING' | 'ROOF';
   readonly slabThicknessMm?: number;
   readonly buildingShape?: BuildingShape;
   /** Column dimensions (mm) — used for P-M interaction checks in ETABS */
@@ -521,6 +591,8 @@ export interface BuildingMetadata {
   readonly customAreaConfig?: CustomReraAreaConfig;
   readonly cornerWindowConfig?: CornerWindowConfig;
   readonly exteriorFacadeConfig?: ExteriorFacadeConfig;
+  readonly buildingStyleId?: import('../indian-building-styles').IndianBuildingStyleId;
+  readonly siteConfig?: BuildingSiteConfig;
 }
 
 export interface ArchitecturalQualityPillar {

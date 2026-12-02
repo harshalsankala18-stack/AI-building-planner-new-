@@ -13,6 +13,7 @@ interface StudioStageState {
   lightingPreset: LightingPresetName;
   customizationVersion: number;
   aoEnabled: boolean;
+  showSiteContext: boolean;
   hoveredNodeId: string | null;
   selectedNodeId: string | null;
   selectedPickKind: StageTPickKind | null;
@@ -24,6 +25,7 @@ let state: StudioStageState = {
   lightingPreset: 'midday',
   customizationVersion: 0,
   aoEnabled: true,
+  showSiteContext: false,
   hoveredNodeId: null,
   selectedNodeId: null,
   selectedPickKind: null,
@@ -57,6 +59,11 @@ export const studioStageStore = {
   setAoEnabled: (aoEnabled: boolean): void => {
     if (state.aoEnabled === aoEnabled) return;
     state = { ...state, aoEnabled };
+    emit();
+  },
+  setShowSiteContext: (showSiteContext: boolean): void => {
+    if (state.showSiteContext === showSiteContext) return;
+    state = { ...state, showSiteContext };
     emit();
   },
   setHoveredNodeId: (hoveredNodeId: string | null): void => {

@@ -1,7 +1,46 @@
-import React from 'react';
-import { Building2, Car, Check, ShieldAlert, Sparkles } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Building2, Car, Check, ShieldAlert, Sparkles, Trees, Waves } from 'lucide-react';
+import {
+  DEFAULT_PARKING_CONFIG,
+  DEFAULT_SOCIETY_AMENITIES,
+  type ParkingEngineeringConfig,
+  type ParkingSystemType,
+  type SocietyAmenitiesConfig,
+} from '@ai-floor-planner/core';
+import { computeParkingEngineeringSummary } from '@ai-floor-planner/planning-engine';
 import { useStudioStore } from '../../../stores/useStudioStore';
 import { ArgonCard, ArgonBadge } from '../ui';
+
+const AMENITY_ITEMS: ReadonlyArray<{
+  readonly key: keyof SocietyAmenitiesConfig;
+  readonly label: string;
+  readonly desc: string;
+}> = [
+  { key: 'causticSwimmingPool', label: 'Swimming Pool (GLSL Water)', desc: 'Main pool basin & sun deck' },
+  { key: 'kidsSplashPool', label: 'Kids Splash Pool', desc: 'Shallow wading zone' },
+  { key: 'poolsideDeckCabanas', label: 'Pool Deck & Cabanas', desc: 'Loungers, umbrellas & pergola' },
+  { key: 'glassClubhouseGym', label: 'Glass Clubhouse & Gym', desc: 'Double-height pavilion' },
+  { key: 'landscapedGardenJogging', label: 'Garden & Jogging Track', desc: 'Lawn, palms & perimeter loop' },
+  { key: 'childrensPlayArea', label: "Children's Play Park", desc: 'EPDM pad, swings & slide' },
+  { key: 'multiSportsCourt', label: 'Multi-Sports Court', desc: 'Acrylic court & hoop posts' },
+  { key: 'seniorSitoutAmphitheatre', label: 'Senior Sitout / Amphitheatre', desc: 'Stepped pergola seating' },
+  { key: 'evChargingBays', label: 'EV Charging Bays', desc: 'Fast chargers at parking bays' },
+  { key: 'rooftopSolarPv', label: 'Rooftop Solar PV Array', desc: 'Clean grid-tied terrace panels' },
+  { key: 'rooftopInfinityPool', label: 'Rooftop Infinity Pool', desc: 'Terrace sky-club pool edge' },
+];
+
+const PARKING_SYSTEM_OPTIONS: ReadonlyArray<{
+  readonly id: ParkingSystemType;
+  readonly title: string;
+  readonly spec: string;
+}> = [
+  { id: 'surface_open', title: 'Surface Open Bays', spec: 'Setback apron parking · 3.0m ground clear' },
+  { id: 'standard_stilt', title: 'Standard Stilt', spec: '2.5×5.0m covered bays · 3.15m clear' },
+  { id: 'underground_basement', title: 'Underground Basement (B1/B2)', spec: '1:8 ramp + B1/B2 vaults · 3.3m clear' },
+  { id: 'hydraulic_stack', title: 'Hydraulic Stack Lifts', spec: '2–3× vertical ECS · ≥ 4.5m clear height' },
+  { id: 'puzzle_lift_slide', title: 'Puzzle Lift & Slide', spec: 'Automated pallet matrix · 4.8m clear' },
+  { id: 'rotary_tower', title: 'Vertical Rotary Tower', spec: '+12 ECS steel carousel · 1.5m setback' },
+];
 
 export const Stage2FloorsAndParking: React.FC = () => {
   const {
@@ -11,7 +50,53 @@ export const Stage2FloorsAndParking: React.FC = () => {
   } = useStudioStore();
 
   const floorOptions = [1, 2, 3, 4, 5, 6, 7, 8];
-  const isHighRise = estimatedBuildingHeightM > 15;
+  const developmentType = wizard.developmentType ?? 'standalone';
+  const amenities: SocietyAmenitiesConfig = {
+    ...DEFAULT_SOCIETY_AMENITIES,
+    ...(wizard.societyAmenities ?? {}),
+  };
+  const parkingCfg: ParkingEngineeringConfig = {
+    ...DEFAULT_PARKING_CONFIG,
+    ...(wizard.parkingConfig ?? {}),
+  };
+
+  const parkingSummary = useMemo(
+    () =>
+      computeParkingEngineeringSummary({
+        systemType: parkingCfg.systemType,
+        parkingConfig: parkingCfg,
+        totalResidentialUnits: wizard.floorsCount * wizard.flatsPerFloor,
+        plotWidthMm: Math.round(wizard.plotWidthM * 1000),
+        plotDepthMm: Math.round(wizard.plotDepthM * 1000),
+        basementHeightMm: 3300,
+      }),
+    [parkingCfg, wizard.floorsCount, wizard.flatsPerFloor, wizard.plotWidthM, wizard.plotDepthM],
+  );
+
+  const effectiveClearM = Math.max(3.15, parkingSummary.clearParkingHeightMm / 1000);
+  const actualBuildingHeightM = Math.round(
+    ((wizard.hasStiltParking ? effectiveClearM : 0) + wizard.floorsCount * 3.15) * 10,
+  ) / 10;
+  const isHighRise = actualBuildingHeightM > 15 || estimatedBuildingHeightM > 15;
+
+  const updateParkingConfig = (patch: Partial<ParkingEngineeringConfig>) => {
+    const nextRaw: ParkingEngineeringConfig = {
+      ...parkingCfg,
+      ...patch,
+    };
+    const nextSummary = computeParkingEngineeringSummary({
+      systemType: nextRaw.systemType,
+      parkingConfig: nextRaw,
+      totalResidentialUnits: wizard.floorsCount * wizard.flatsPerFloor,
+      plotWidthMm: Math.round(wizard.plotWidthM * 1000),
+      plotDepthMm: Math.round(wizard.plotDepthM * 1000),
+      basementHeightMm: 3300,
+    });
+    updateWizard({
+      parkingConfig: nextSummary.resolvedConfig,
+      ...(nextRaw.systemType !== 'surface_open' ? { hasStiltParking: true } : {}),
+    });
+  };
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -267,6 +352,212 @@ export const Stage2FloorsAndParking: React.FC = () => {
               </button>
             );
           })}
+        </div>
+      </ArgonCard>
+
+      {/* Stage W1: Development Type & Gated Society Amenities */}
+      <ArgonCard className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text flex items-center gap-2">
+              <Trees className="w-4 h-4 text-argon-pass" />
+              <span>Site Development &amp; Society Amenities</span>
+            </h3>
+            <p className="text-[11px] text-argon-muted">
+              Choose standalone infill plot vs. gated residential township rendered across both 3D Building &amp; 3D Interior.
+            </p>
+          </div>
+          <ArgonBadge variant={developmentType === 'gated_society' ? 'pass' : 'neutral'} size="sm">
+            {developmentType === 'gated_society' ? 'Gated Society Amenities Active' : 'Standalone Plot'}
+          </ArgonBadge>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            data-testid="dev-type-standalone"
+            onClick={() => updateWizard({ developmentType: 'standalone' })}
+            className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
+              developmentType === 'standalone'
+                ? 'bg-argon-card border-argon-btn ring-1 ring-argon-btn/40 shadow-xs'
+                : 'bg-argon-surface/40 border-argon-border hover:bg-argon-surface/70'
+            }`}
+          >
+            <Building2 className="w-4 h-4 text-argon-btn mt-0.5 shrink-0" />
+            <div>
+              <div className="text-xs font-bold text-argon-text">Standalone Residential Plot</div>
+              <p className="text-[11px] text-argon-muted mt-0.5">
+                Compound wall, security gate, fire driveway, landscape borders &amp; ground parking.
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-testid="dev-type-society"
+            onClick={() => updateWizard({ developmentType: 'gated_society' })}
+            className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
+              developmentType === 'gated_society'
+                ? 'bg-argon-card border-argon-btn ring-1 ring-argon-btn/40 shadow-xs'
+                : 'bg-argon-surface/40 border-argon-border hover:bg-argon-surface/70'
+            }`}
+          >
+            <Waves className="w-4 h-4 text-sky-500 mt-0.5 shrink-0" />
+            <div>
+              <div className="text-xs font-bold text-argon-text">Gated Society / Township Complex</div>
+              <p className="text-[11px] text-argon-muted mt-0.5">
+                Clubhouse, animated GLSL caustic pool, jogging track, play zone, sports court &amp; EV bays.
+              </p>
+            </div>
+          </button>
+        </div>
+
+        {developmentType === 'gated_society' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+            {AMENITY_ITEMS.map((item) => (
+              <label
+                key={item.key}
+                className="flex items-start gap-2.5 p-2.5 rounded-lg border border-argon-border bg-argon-surface/40 hover:bg-argon-surface/70 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`amenity-${item.key}`}
+                  checked={Boolean(amenities[item.key])}
+                  onChange={(e) =>
+                    updateWizard({
+                      societyAmenities: {
+                        ...amenities,
+                        [item.key]: e.target.checked,
+                      },
+                    })
+                  }
+                  className="mt-0.5 accent-amber-500"
+                />
+                <span className="text-xs leading-tight">
+                  <strong className="block text-argon-text">{item.label}</strong>
+                  <span className="text-[10px] text-argon-muted">{item.desc}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </ArgonCard>
+
+      {/* Stage W1: Parking System & Underground Basement Engineering */}
+      <ArgonCard data-testid="parking-system-selector" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text flex items-center gap-2">
+              <Car className="w-4 h-4 text-argon-btn" />
+              <span>Parking System &amp; Basement Engineering (B1/B2 / Mechanized ECS)</span>
+            </h3>
+            <p className="text-[11px] text-argon-muted">
+              Auto-adjusts basement slabs, 1:8 vehicular ramps, stilt clear height (4.5m–6.2m) &amp; ECS compliance.
+            </p>
+          </div>
+          <span
+            data-testid="parking-compliance-pill"
+            className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-bold border ${
+              parkingSummary.compliant
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+            }`}
+          >
+            {parkingSummary.estimatedEcsCapacity} ECS Provided / {parkingSummary.requiredEcs} Req · {(parkingSummary.clearParkingHeightMm / 1000).toFixed(2)}m Clear
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {PARKING_SYSTEM_OPTIONS.map((opt) => {
+            const active = parkingCfg.systemType === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`parking-system-${opt.id}`}
+                onClick={() => {
+                  if (opt.id === 'underground_basement') {
+                    updateParkingConfig({
+                      systemType: opt.id,
+                      basementLevels: parkingCfg.basementLevels > 0 ? parkingCfg.basementLevels : 1,
+                    });
+                  } else if (opt.id === 'rotary_tower') {
+                    updateParkingConfig({ systemType: opt.id, includeRotaryTower: true });
+                  } else {
+                    updateParkingConfig({ systemType: opt.id });
+                  }
+                }}
+                className={`p-3 rounded-xl border text-left transition ${
+                  active
+                    ? 'border-argon-btn bg-argon-btn/10 ring-1 ring-argon-btn shadow-xs'
+                    : 'border-argon-border bg-argon-surface/40 hover:bg-argon-surface/70'
+                }`}
+              >
+                <div className="text-xs font-bold text-argon-text flex items-center justify-between gap-1">
+                  <span>{opt.title}</span>
+                  {active && <Check className="w-3.5 h-3.5 text-argon-btn shrink-0" />}
+                </div>
+                <p className="text-[11px] text-argon-muted mt-1">{opt.spec}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center pt-1">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-argon-text">Basements:</span>
+            {([0, 1, 2] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                data-testid={`basement-levels-${lvl}`}
+                onClick={() => updateParkingConfig({ basementLevels: lvl })}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition ${
+                  parkingCfg.basementLevels === lvl
+                    ? 'bg-argon-btn text-white border-argon-btn'
+                    : 'bg-argon-surface text-argon-muted border-argon-border hover:text-argon-text'
+                }`}
+              >
+                {lvl === 0 ? 'None' : `B${lvl}`}
+              </button>
+            ))}
+          </div>
+
+          {(parkingCfg.systemType === 'hydraulic_stack' || parkingCfg.systemType === 'puzzle_lift_slide') && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-argon-text">Stack Tiers:</span>
+              {([2, 3] as const).map((tiers) => (
+                <button
+                  key={tiers}
+                  type="button"
+                  data-testid={`stack-levels-${tiers}`}
+                  onClick={() => updateParkingConfig({ stackLevels: tiers })}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition ${
+                    (parkingCfg.stackLevels ?? 2) === tiers
+                      ? 'bg-argon-btn text-white border-argon-btn'
+                      : 'bg-argon-surface text-argon-muted border-argon-border'
+                  }`}
+                >
+                  {tiers}× ECS
+                </button>
+              ))}
+            </div>
+          )}
+
+          <label className="flex items-center gap-2 text-xs text-argon-text cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="parking-rotary-addon"
+              checked={Boolean(parkingCfg.includeRotaryTower)}
+              onChange={(e) => updateParkingConfig({ includeRotaryTower: e.target.checked })}
+              className="accent-amber-500"
+            />
+            <span className="font-semibold">Add Vertical Rotary Tower (+12 ECS)</span>
+          </label>
+        </div>
+
+        <div className="text-[11px] text-argon-muted font-mono bg-argon-surface/50 px-3 py-2 rounded-lg border border-argon-border/60">
+          {parkingSummary.codeReference} — {parkingSummary.notes[0]}
         </div>
       </ArgonCard>
 

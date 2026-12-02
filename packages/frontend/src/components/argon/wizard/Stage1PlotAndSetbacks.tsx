@@ -16,6 +16,7 @@ import {
   ArgonBadge,
 } from '../ui';
 import { BuildingShapeSelector } from './BuildingShapeSelector';
+import { BuildingStyleGallery } from '../../intake/BuildingStyleGallery';
 
 export const Stage1PlotAndSetbacks: React.FC = () => {
   const {
@@ -182,6 +183,9 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           </div>
         </ArgonCard>
       </div>
+
+      {/* Indian Metro Architectural Style Gallery */}
+      <BuildingStyleGallery />
 
       {/* Building Shape & Massing Selector */}
       <BuildingShapeSelector />

@@ -130,7 +130,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             showToast('Restored project from the server. Local snapshot validation failed.');
           }
           const firstResidential = data.building.floors?.find(
-            (floor: any) => floor.apartmentUnits?.length || !/stilt|parking/i.test(floor.name || ''),
+            (floor: any) =>
+              floor.floorUse === 'RESIDENTIAL' ||
+              Boolean(floor.apartmentUnits?.length) ||
+              (!/stilt|parking|basement/i.test(floor.name || '') && (floor.level ?? 0) >= 0),
           );
           if (firstResidential) {
             editor.switchFloor(firstResidential.id);
