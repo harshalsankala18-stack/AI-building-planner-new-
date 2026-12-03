@@ -1,14 +1,17 @@
 import React from 'react';
 import type {
   AuthorityType,
+  BuildingArchetypeId,
   BuildingShape,
   BuildingSiteConfig,
+  BuildingStructuralPreferences,
   CongestionZone,
   CornerWindowStyle,
   CustomReraAreaConfig,
   IndianBuildingStyleId,
   ParkingEngineeringConfig,
   ReraAreaMode,
+  StaircaseStyleId,
 } from '@ai-floor-planner/core';
 import {
   Building2,
@@ -55,6 +58,9 @@ export interface ProjectSetupWizardData {
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
   buildingStyleId?: IndianBuildingStyleId;
+  archetypeId?: BuildingArchetypeId;
+  staircaseStyleId?: StaircaseStyleId;
+  structuralPreferences?: BuildingStructuralPreferences;
   siteConfig?: BuildingSiteConfig;
   parkingConfig?: ParkingEngineeringConfig;
   aiPrompt: string;

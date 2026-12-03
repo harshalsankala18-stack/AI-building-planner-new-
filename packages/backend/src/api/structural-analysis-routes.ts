@@ -4,6 +4,11 @@ import {
   parseStructuralProjectForExport,
   structuralProjectReviewJson,
   type Building,
+  type BuildingArchetypeId,
+  type ColumnSectionType,
+  type FoundationSystemType,
+  type FramingSystemId,
+  type StaircaseStyleId,
   type StructuralAnalysisInput,
 } from '@ai-floor-planner/core';
 import { structuralDetailingToDxf } from '@ai-floor-planner/interop/dxf';
@@ -13,6 +18,7 @@ import {
   evaluateStructuralDesign,
   generateBestStructure,
   memberDiagram,
+  optimizeBuildingForFloorCount,
   optimizeSectionSizes,
   reviewedProjectToFrame,
   scoreStructuralDesign,
@@ -133,6 +139,12 @@ function extractWorkbenchOptions(
     soilType: typeof payload?.soilType === 'string' ? payload.soilType : existing?.soilType ?? 'II',
     concreteGrade: typeof payload?.concreteGrade === 'string' ? payload.concreteGrade : existing?.concreteGrade ?? 'M30',
     steelGrade: typeof payload?.steelGrade === 'string' ? payload.steelGrade : existing?.steelGrade ?? 'Fe500',
+    columnType: (typeof payload?.columnType === 'string' ? payload.columnType : existing?.columnType) as ColumnSectionType | undefined,
+    framingSystem: (typeof payload?.framingSystem === 'string' ? payload.framingSystem : existing?.framingSystem) as FramingSystemId | undefined,
+    foundationPreference: (typeof payload?.foundationPreference === 'string' ? payload.foundationPreference : existing?.foundationPreference) as ('auto' | FoundationSystemType) | undefined,
+    waterTableDepthM: numOpt(payload?.waterTableDepthM, existing?.waterTableDepthM),
+    staircaseStyleId: (typeof payload?.staircaseStyleId === 'string' ? payload.staircaseStyleId : existing?.staircaseStyleId) as StaircaseStyleId | undefined,
+    archetypeId: (typeof payload?.archetypeId === 'string' ? payload.archetypeId : existing?.archetypeId) as BuildingArchetypeId | undefined,
     concreteDensityKnM3: numOpt(payload?.concreteDensityKnM3, existing?.concreteDensityKnM3),
     steelDensityKgM3: numOpt(payload?.steelDensityKgM3, existing?.steelDensityKgM3),
     masonryDensityKnM3: numOpt(payload?.masonryDensityKnM3, existing?.masonryDensityKnM3),
@@ -203,11 +215,11 @@ export function createStructuralAnalysisRoutes() {
     repository: ProjectRepository,
     storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram)$/.exec(url.pathname);
+    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram)$/.exec(url.pathname);
     if (!match) return false;
     const [, encodedId, action] = match;
     const projectId = decodeURIComponent(encodedId!);
-    const postActions = new Set(['analyze', 'optimize', 'generate-best', 'simulate-column-failure', 'open-in-cad']);
+    const postActions = new Set(['analyze', 'optimize', 'optimize-floors', 'generate-best', 'simulate-column-failure', 'open-in-cad']);
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
@@ -231,7 +243,7 @@ export function createStructuralAnalysisRoutes() {
     }
 
     let rawBody = '';
-    let parsedPayload: (StructuralAnalysisInput & {
+    let parsedPayload: (StructuralAnalysisInput & Record<string, any> & {
       structuralProject?: unknown;
       building?: Building;
       snapshotPngBase64?: string;
@@ -463,6 +475,57 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
+    if (action === 'optimize-floors') {
+      const targetFloorCount = Number((parsedPayload as Record<string, unknown> | null)?.targetFloorCount ?? 4);
+      const optFloors = await optimizeBuildingForFloorCount(building, {
+        targetFloorCount,
+        archetypeId: (parsedPayload as Record<string, unknown> | null)?.archetypeId as BuildingArchetypeId | undefined,
+        staircaseStyleId: (parsedPayload as Record<string, unknown> | null)?.staircaseStyleId as StaircaseStyleId | undefined,
+        seismicZone: typeof parsedPayload?.seismicZone === 'string' ? parsedPayload.seismicZone : undefined,
+        soilType: typeof parsedPayload?.soilType === 'string' ? parsedPayload.soilType : undefined,
+        sbcKnM2: typeof parsedPayload?.sbcKnM2 === 'number' ? parsedPayload.sbcKnM2 : undefined,
+        basicWindSpeedMs: typeof parsedPayload?.basicWindSpeedMs === 'number' ? parsedPayload.basicWindSpeedMs : undefined,
+        columnType: (parsedPayload as Record<string, unknown> | null)?.columnType as ColumnSectionType | undefined,
+        concreteGrade: typeof parsedPayload?.concreteGrade === 'string' ? parsedPayload.concreteGrade : undefined,
+        steelGrade: typeof parsedPayload?.steelGrade === 'string' ? parsedPayload.steelGrade : undefined,
+        solverBackend: requested,
+      });
+      registerProjectBuilding(projectId, optFloors.updatedBuilding);
+      await repository.saveProjectSnapshot(projectId, {
+        building: optFloors.updatedBuilding,
+        versionNumber: optFloors.updatedBuilding.version,
+        source: 'floor_optimizer',
+      });
+      const structuralRating = scoreStructuralDesign(optFloors.evaluation, optFloors.updatedBuilding);
+      const result: WorkbenchResult = {
+        backend: requested === 'pynite' ? 'pynite' : 'builtin-fea',
+        cases: [],
+        pDeltaApplied: false,
+        ...optFloors.evaluation,
+        revision,
+        columnsAnalyzed: optFloors.evaluation.columns.length,
+        beamsAnalyzed: optFloors.evaluation.beams.length,
+        shearWallsAnalyzed: optFloors.evaluation.shearWalls.length,
+        designStatus: 'PRELIMINARY_CODE_CHECKED',
+        structuralRating,
+        updatedBuilding: optFloors.updatedBuilding,
+      };
+      sendJson(response, 200, {
+        ...result,
+        targetFloorCount: optFloors.targetFloorCount,
+        previousFloorCount: optFloors.previousFloorCount,
+        totalHeightM: optFloors.totalHeightM,
+        insertedRefugeFloors: optFloors.insertedRefugeFloors,
+        liftCountRecommended: optFloors.liftCountRecommended,
+        recommendedColumnType: optFloors.recommendedColumnType,
+        recommendedFramingSystem: optFloors.recommendedFramingSystem,
+        recommendedFoundation: optFloors.recommendedFoundation,
+        changes: optFloors.changes,
+        summary: optFloors.summary,
+      });
+      return true;
+    }
+
     if (action === 'optimize') {
       const existing = reports.get(cacheKey);
       const baseOptions: BuildingToFrameOptions & { solverBackend?: SolverBackend } = {
@@ -534,13 +597,40 @@ export function createStructuralAnalysisRoutes() {
     }
 
     const workbenchOptions = extractWorkbenchOptions(payload, undefined, requested);
-    const computed = await runWorkbenchAnalysis(building, revision, workbenchOptions);
+    const activeBuilding: Building =
+      workbenchOptions.columnType || workbenchOptions.framingSystem || workbenchOptions.foundationPreference
+        ? {
+            ...building,
+            metadata: {
+              ...building.metadata,
+              ...(workbenchOptions.archetypeId ? { archetypeId: workbenchOptions.archetypeId } : {}),
+              ...(workbenchOptions.staircaseStyleId ? { staircaseStyleId: workbenchOptions.staircaseStyleId } : {}),
+              structuralPreferences: {
+                ...building.metadata?.structuralPreferences,
+                ...(workbenchOptions.columnType ? { columnType: workbenchOptions.columnType } : {}),
+                ...(workbenchOptions.framingSystem ? { framingSystem: workbenchOptions.framingSystem } : {}),
+                ...(workbenchOptions.foundationPreference ? { foundationPreference: workbenchOptions.foundationPreference } : {}),
+                ...(workbenchOptions.seismicZone ? { seismicZone: workbenchOptions.seismicZone as 'II' | 'III' | 'IV' | 'V' } : {}),
+                ...(workbenchOptions.soilType ? { soilType: workbenchOptions.soilType as 'I' | 'II' | 'III' } : {}),
+                ...(typeof workbenchOptions.sbcKnM2 === 'number' ? { sbcKnM2: workbenchOptions.sbcKnM2 } : {}),
+                ...(typeof workbenchOptions.waterTableDepthM === 'number' ? { waterTableDepthM: workbenchOptions.waterTableDepthM } : {}),
+                ...(typeof workbenchOptions.basicWindSpeedMs === 'number' ? { basicWindSpeedMs: workbenchOptions.basicWindSpeedMs } : {}),
+                ...(workbenchOptions.concreteGrade ? { concreteGrade: workbenchOptions.concreteGrade } : {}),
+                ...(workbenchOptions.steelGrade ? { steelGrade: workbenchOptions.steelGrade } : {}),
+              },
+            },
+          }
+        : building;
+    if (activeBuilding !== building) {
+      registerProjectBuilding(projectId, activeBuilding);
+    }
+    const computed = await runWorkbenchAnalysis(activeBuilding, revision, workbenchOptions);
     setCache(cacheKey, {
       result: computed.result,
       frame: computed.frame,
       shearWallSegments: computed.shearWallSegments,
-      building,
-      buildingName: building.name,
+      building: activeBuilding,
+      buildingName: activeBuilding.name,
       options: workbenchOptions,
       upsizedMembers: {},
     });

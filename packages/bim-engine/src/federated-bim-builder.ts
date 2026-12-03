@@ -5,6 +5,11 @@ import {
   evaluateStructuralDesign,
 } from '@ai-floor-planner/structural-engine';
 import { build5dBoqSummary } from './boq-5d.js';
+import {
+  buildBwicSleeveSchedule,
+  buildCobieHandoverCsv,
+  buildEmbodiedCarbonSummary,
+} from './bwic-cobie.js';
 import { compileIfcWithEngine, collectFederatedBimElements } from './canonical-to-ifc4.js';
 import { autoRerouteClashes, computeMinClearHeadroomMm, detectBimClashes } from './clash-engine.js';
 import { auditIdsCompliance } from './ids-auditor.js';
@@ -31,6 +36,10 @@ export function computeCanonicalRevisionHash(input: BimBuildInput): string {
     })),
     reroute: Boolean(input.rerouteClashes),
     currency: input.currency ?? 'INR',
+    structuralPreferences: b.metadata?.structuralPreferences,
+    archetypeId: b.metadata?.archetypeId,
+    staircaseStyleId: b.metadata?.staircaseStyleId,
+    structuralInput: input.structuralInput,
   };
   return createHash('sha256').update(JSON.stringify(sig)).digest('hex').slice(0, 16);
 }
@@ -116,8 +125,11 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     input.useIfcOpenShell ?? true,
   );
 
-  // 6. Generate 6-discipline 5D BOQ + `@ifc-lite/lists` CSV
+  // 6. Generate 6-discipline 5D BOQ, BWIC Structural Sleeves, 6D Carbon & COBie 2.4 Handover Sheet
   const boq5d = build5dBoqSummary(elements, structural, mep, currency);
+  const bwicSleeves = buildBwicSleeveSchedule(activeSegments, structural);
+  const embodiedCarbon = buildEmbodiedCarbonSummary(structural, elements, boq5d.builtUpAreaSqM);
+  const cobieCsv = buildCobieHandoverCsv(building, storeys, elements, mep);
 
   // 7. Run IDS 5-pillar Compliance Audit & weighted 0-100 BimScore
   const idsAudit = auditIdsCompliance({
@@ -137,11 +149,24 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     buildingName: building.name,
     canonicalRevisionHash: computeCanonicalRevisionHash(input),
     generatedAt: new Date().toISOString(),
+    structuralSyncInfo: {
+      columnType: structural.columnType,
+      framingSystem: structural.framingSystem,
+      foundationType: structural.foundationSummary.selectedType,
+      concreteGrade: structural.concreteGrade,
+      steelGrade: structural.steelGrade,
+      staircaseStyleId: structural.staircaseStyleId,
+      archetypeId: structural.archetypeId,
+      floorCount: storeys.length,
+    },
     boundsMm: structural.structural3dModel.boundsMm,
     storeys,
     elements,
     mep,
     clashes: activeClashes,
+    bwicSleeves,
+    embodiedCarbon,
+    cobieCsv,
     rerouteSummary,
     idsAudit,
     boq5d,

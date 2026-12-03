@@ -1454,8 +1454,27 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         const stairRot = alongZ ? 0 : Math.PI / 2;
 
         const riserCount = Math.max(4, Math.round(safeNum(stair.riserCount, 18)));
+        const staircaseStyleId = building.metadata?.staircaseStyleId ?? 'dog_legged_rcc';
         const stairChildren: string[] = [];
-        const useDogLeg = stair.type !== 'straight' && crossSpan >= 1.75 && runSpan >= 2.2;
+        const useStraightSingleFlight =
+          staircaseStyleId === 'straight_floating' ||
+          staircaseStyleId === 'spiral_steel' ||
+          staircaseStyleId === 'curved_helical';
+        const useDogLeg = !useStraightSingleFlight && stair.type !== 'straight' && crossSpan >= 1.75 && runSpan >= 2.2;
+        const pascalStairType: 'straight' | 'curved' | 'spiral' =
+          staircaseStyleId === 'curved_helical'
+            ? 'curved'
+            : staircaseStyleId === 'spiral_steel'
+              ? 'spiral'
+              : 'straight';
+        const pascalRailingStyle: 'balusters' | 'cable' | 'glass' | 'metal' =
+          staircaseStyleId === 'open_well_u'
+            ? 'cable'
+            : staircaseStyleId === 'l_quarter_turn'
+              ? 'balusters'
+              : staircaseStyleId === 'spiral_steel' || staircaseStyleId === 'scissor_fire_highrise'
+                ? 'metal'
+                : 'glass';
 
         let stairPosX = cMinX;
         let stairPosZ = cMinZ;
@@ -1473,7 +1492,8 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         if (useDogLeg) {
           const halfRisers = Math.max(2, Math.floor(riserCount / 2));
           const maxFlightRisers = Math.max(halfRisers, riserCount - halfRisers);
-          const flightWidth = crossSpan / 2;
+          const wellGapM = staircaseStyleId === 'open_well_u' ? Math.min(0.45, crossSpan * 0.2) : 0;
+          const flightWidth = Math.max(0.75, (crossSpan - wellGapM) / 2);
           const landingDepth = Math.min(
             flightWidth * 1.1,
             Math.max(0.85, runSpan * 0.28),
@@ -1519,14 +1539,14 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             position: [0, 0, 0],
             rotation: 0,
             attachmentSide: 'front',
-            width: flightWidth,
+            width: flightWidth + wellGapM * 0.5,
             length: landingDepth,
             height: 0,
             thickness: 0.18,
             segmentType: 'landing',
           });
           stairChildren.push(land1Id);
-          segSpecs.push({ w: flightWidth, l: landingDepth, rot: 0, px: 0, pz: flightLength });
+          segSpecs.push({ w: flightWidth + wellGapM * 0.5, l: landingDepth, rot: 0, px: 0, pz: flightLength });
 
           const land2Id = toPascalId('sseg', `${stair.id}_land2`);
           nodes[land2Id] = StairSegmentNode.parse({
@@ -1537,22 +1557,23 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             rotation: 0,
             attachmentSide: 'left',
             width: landingDepth,
-            length: flightWidth,
+            length: flightWidth + wellGapM * 0.5,
             height: 0,
             thickness: 0.18,
             segmentType: 'landing',
           });
           stairChildren.push(land2Id);
-          segSpecs.push({ w: landingDepth, l: flightWidth, rot: Math.PI / 2, px: flightWidth / 2, pz: flightLength + landingDepth / 2 });
+          segSpecs.push({ w: landingDepth, l: flightWidth + wellGapM * 0.5, rot: Math.PI / 2, px: flightWidth / 2, pz: flightLength + landingDepth / 2 });
 
           const flight2Id = toPascalId('sseg', `${stair.id}_fl2`);
+          const fl2Attach = staircaseStyleId === 'l_quarter_turn' ? 'front' : 'left';
           nodes[flight2Id] = StairSegmentNode.parse({
             id: flight2Id,
             name: `${stair.id} Flight 2`,
             parentId: stairId,
             position: [0, 0, 0],
             rotation: 0,
-            attachmentSide: 'left',
+            attachmentSide: fl2Attach,
             width: flightWidth,
             length: flightLength,
             height: floorHeightM - midHeight,
@@ -1560,7 +1581,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             segmentType: 'stair',
           });
           stairChildren.push(flight2Id);
-          segSpecs.push({ w: flightWidth, l: flightLength, rot: Math.PI, px: flightWidth, pz: flightLength });
+          segSpecs.push({ w: flightWidth, l: flightLength, rot: fl2Attach === 'front' ? Math.PI / 2 : Math.PI, px: flightWidth + wellGapM, pz: flightLength });
         } else {
           const treadDepth = Math.min(0.28, Math.max(0.20, runSpan / riserCount));
           const flightLength = Math.min(runSpan, Math.max(0.8, riserCount * treadDepth));
@@ -1587,6 +1608,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
             length: flightLength,
             height: floorHeightM,
             stepCount: riserCount,
+            fillToFloor: staircaseStyleId !== 'straight_floating',
             segmentType: 'stair',
           });
           stairChildren.push(flight1Id);
@@ -1627,10 +1649,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           rotation: stairRot,
           width: stairWidthProp,
           totalRise: floorHeightM,
-          stairType: 'straight',
+          stairType: pascalStairType,
           stepCount: riserCount,
           railingMode: 'both',
-          railingStyle: 'glass',
+          railingStyle: pascalRailingStyle,
           treadMaterial: { properties: { color: '#B78C5F', roughness: 0.45, metalness: 0.04 } },
           sideMaterial: { properties: { color: '#363C44', roughness: 0.55, metalness: 0.15 } },
           railingMaterial: { properties: { color: '#1F242B', roughness: 0.3, metalness: 0.7 } },
@@ -1638,6 +1660,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
           metadata: {
             canonicalId: stair.id,
             stairType: stair.type,
+            staircaseStyleId,
             risers: riserCount,
             treadDepthMm: stair.treadDepth ?? 250,
             connectsFloors: stair.connectsFloors,

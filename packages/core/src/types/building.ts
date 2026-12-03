@@ -593,6 +593,10 @@ export interface BuildingMetadata {
   readonly exteriorFacadeConfig?: ExteriorFacadeConfig;
   readonly buildingStyleId?: import('../indian-building-styles').IndianBuildingStyleId;
   readonly siteConfig?: BuildingSiteConfig;
+  readonly archetypeId?: import('./stage-z3').BuildingArchetypeId;
+  readonly staircaseStyleId?: import('./stage-z3').StaircaseStyleId;
+  readonly structuralPreferences?: import('./stage-z3').BuildingStructuralPreferences;
+  readonly exteriorEditSpec?: import('./stage-z3').ExteriorInstructionSpec;
 }
 
 export interface ArchitecturalQualityPillar {

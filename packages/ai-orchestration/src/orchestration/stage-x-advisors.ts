@@ -4,6 +4,16 @@ import {
   FURNITURE_STYLE_CATALOG,
   INDIAN_BUILDING_STYLES,
   WINDOW_STYLE_CATALOG,
+  type BuildingArchetypeId,
+  type ColumnSectionType,
+  type ExteriorBalconyStyle,
+  type ExteriorEditPatch,
+  type ExteriorFacadeMaterialId,
+  type ExteriorFinStyle,
+  type ExteriorInstructionSpec,
+  type ExteriorLightingPreset,
+  type ExteriorPodiumColumnShape,
+  type ExteriorRoofCrownStyle,
   type IndianBuildingStyleId,
 } from '@ai-floor-planner/core';
 import type { GeminiProvider } from '../providers/gemini';
@@ -557,4 +567,353 @@ export async function runAiBimAdvisor(
     model: res.model,
     latencyMs: res.latencyMs,
   };
+}
+
+// ============================================================================
+// Stage Z3: Prompt-Driven 3D Exterior Instruction Editor (Multi-turn Patch)
+// ============================================================================
+
+export const DEFAULT_EXTERIOR_INSTRUCTION_SPEC: ExteriorInstructionSpec = {
+  facadeMaterial: 'limestone_ashlar',
+  primaryColor: '#e8e0d5',
+  accentColor: '#7a5c43',
+  frameColor: '#2c2520',
+  glassTint: 'bronze_tint',
+  windowToWallRatio: 0.48,
+  finStyle: 'vertical_teak_louvers',
+  balconyDepthM: 1.8,
+  balconyStyle: 'recessed_glass',
+  podiumColumnShape: 'rectangular',
+  skyGardenEveryNFloors: 0,
+  roofCrownStyle: 'slatted_pergola',
+  lightingPreset: 'golden',
+};
+
+const VALID_FACADE_MATERIALS: readonly ExteriorFacadeMaterialId[] = [
+  'limestone_ashlar',
+  'travertine',
+  'exposed_brick',
+  'board_concrete',
+  'smooth_plaster',
+  'unitized_glass_curtain',
+  'terracotta_cladding',
+];
+
+const VALID_FIN_STYLES: readonly ExteriorFinStyle[] = [
+  'none',
+  'vertical_bronze_fins',
+  'vertical_teak_louvers',
+  'horizontal_eyebrows',
+  'parametric_wave_fins',
+  'jaali_screens',
+];
+
+const VALID_BALCONY_STYLES: readonly ExteriorBalconyStyle[] = [
+  'recessed_glass',
+  'staggered_trays',
+  'planted_terraces',
+  'juliet',
+  'cantilevered_deck',
+];
+
+const VALID_PODIUM_SHAPES: readonly ExteriorPodiumColumnShape[] = [
+  'rectangular',
+  'circular_colonnade',
+  'fluted_classical',
+  'steel_v_struts',
+];
+
+const VALID_CROWN_STYLES: readonly ExteriorRoofCrownStyle[] = [
+  'flat_parapet',
+  'slatted_pergola',
+  'infinity_pool_deck',
+  'curved_canopy',
+  'helipad_crown',
+  'pitched_peb',
+];
+
+const VALID_EXT_LIGHTING: readonly ExteriorLightingPreset[] = ['morning', 'midday', 'golden', 'dusk'];
+const VALID_GLASS_TINTS = ['solar_blue', 'clear_low_e', 'smoke_grey', 'bronze_tint', 'emerald_low_e'] as const;
+
+export interface AiEditExteriorInstructionsRequest {
+  readonly instruction: string;
+  readonly currentExteriorSpec?: Partial<ExteriorInstructionSpec>;
+  readonly buildingArchetype?: BuildingArchetypeId | string;
+  readonly floorCount?: number;
+  readonly columnType?: ColumnSectionType | string;
+  readonly history?: ReadonlyArray<{ readonly instruction: string; readonly summary?: string }>;
+}
+
+export interface AiEditExteriorInstructionsResult {
+  readonly patch: ExteriorEditPatch;
+  readonly nextSpec: ExteriorInstructionSpec;
+  readonly model: string;
+  readonly latencyMs: number;
+}
+
+const EXTERIOR_INSTRUCTION_PATCH_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  required: ['appliedSummary', 'changeList'],
+  properties: {
+    appliedSummary: { type: 'string' },
+    changeList: { type: 'array', items: { type: 'string' } },
+    facadeMaterial: { type: 'string', enum: [...VALID_FACADE_MATERIALS] },
+    primaryColor: { type: 'string' },
+    accentColor: { type: 'string' },
+    frameColor: { type: 'string' },
+    glassTint: { type: 'string', enum: [...VALID_GLASS_TINTS] },
+    windowToWallRatio: { type: 'number' },
+    finStyle: { type: 'string', enum: [...VALID_FIN_STYLES] },
+    balconyDepthM: { type: 'number' },
+    balconyStyle: { type: 'string', enum: [...VALID_BALCONY_STYLES] },
+    podiumColumnShape: { type: 'string', enum: [...VALID_PODIUM_SHAPES] },
+    skyGardenEveryNFloors: { type: 'integer' },
+    roofCrownStyle: { type: 'string', enum: [...VALID_CROWN_STYLES] },
+    lightingPreset: { type: 'string', enum: [...VALID_EXT_LIGHTING] },
+  },
+};
+
+function sanitizeSkyGardenInterval(val: unknown, fallback: 0 | 3 | 4 | 5 | 7): 0 | 3 | 4 | 5 | 7 {
+  const n = Math.round(Number(val));
+  if (n === 0 || n === 3 || n === 4 || n === 5 || n === 7) return n;
+  if (n > 0 && n <= 3) return 3;
+  if (n === 6) return 5;
+  if (n >= 7) return 7;
+  return fallback;
+}
+
+export function normalizeExteriorInstructionSpec(
+  base?: Partial<ExteriorInstructionSpec> | null,
+): ExteriorInstructionSpec {
+  const b = base ?? {};
+  const wwrRaw = Number(b.windowToWallRatio);
+  const balcRaw = Number(b.balconyDepthM);
+  return {
+    facadeMaterial: pickEnum(b.facadeMaterial, VALID_FACADE_MATERIALS, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.facadeMaterial),
+    primaryColor: clampHexColor(b.primaryColor, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.primaryColor),
+    accentColor: clampHexColor(b.accentColor, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.accentColor),
+    frameColor: clampHexColor(b.frameColor, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.frameColor),
+    glassTint: pickEnum(b.glassTint, VALID_GLASS_TINTS, 'bronze_tint'),
+    windowToWallRatio: Number.isFinite(wwrRaw) ? Math.min(0.85, Math.max(0.2, Number(wwrRaw.toFixed(2)))) : DEFAULT_EXTERIOR_INSTRUCTION_SPEC.windowToWallRatio,
+    finStyle: pickEnum(b.finStyle, VALID_FIN_STYLES, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.finStyle),
+    balconyDepthM: Number.isFinite(balcRaw) ? Math.min(3.5, Math.max(0, Number(balcRaw.toFixed(2)))) : DEFAULT_EXTERIOR_INSTRUCTION_SPEC.balconyDepthM,
+    balconyStyle: pickEnum(b.balconyStyle, VALID_BALCONY_STYLES, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.balconyStyle),
+    podiumColumnShape: pickEnum(b.podiumColumnShape, VALID_PODIUM_SHAPES, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.podiumColumnShape),
+    skyGardenEveryNFloors: sanitizeSkyGardenInterval(b.skyGardenEveryNFloors, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.skyGardenEveryNFloors),
+    roofCrownStyle: pickEnum(b.roofCrownStyle, VALID_CROWN_STYLES, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.roofCrownStyle),
+    lightingPreset: pickEnum(b.lightingPreset, VALID_EXT_LIGHTING, DEFAULT_EXTERIOR_INSTRUCTION_SPEC.lightingPreset),
+  };
+}
+
+export function deterministicParseExteriorInstruction(
+  instruction: string,
+  current?: Partial<ExteriorInstructionSpec> | null,
+): AiEditExteriorInstructionsResult {
+  const prev = normalizeExteriorInstructionSpec(current);
+  const lower = instruction.toLowerCase();
+  const patchObj: Record<string, unknown> = {};
+  const changes: string[] = [];
+
+  if (lower.includes('travertine') || lower.includes('cream stone')) {
+    patchObj.facadeMaterial = 'travertine';
+    patchObj.primaryColor = '#ebe1d0';
+    changes.push('Clad facade walls in warm travertine stone (#ebe1d0)');
+  } else if (lower.includes('limestone')) {
+    patchObj.facadeMaterial = 'limestone_ashlar';
+    patchObj.primaryColor = '#e8dfd2';
+    changes.push('Applied limestone ashlar stonework cladding');
+  } else if (lower.includes('terracotta')) {
+    patchObj.facadeMaterial = 'terracotta_cladding';
+    patchObj.primaryColor = '#b95d42';
+    changes.push('Applied terracotta facade cladding');
+  } else if (lower.includes('brick')) {
+    patchObj.facadeMaterial = 'exposed_brick';
+    patchObj.primaryColor = '#a9513c';
+    changes.push('Applied wire-cut exposed brick facade finish');
+  } else if (lower.includes('concrete') || lower.includes('brutalist')) {
+    patchObj.facadeMaterial = 'board_concrete';
+    patchObj.primaryColor = '#b9b7b2';
+    changes.push('Applied architectural board-formed concrete finish');
+  } else if (lower.includes('glass curtain') || lower.includes('all-glass') || lower.includes('curtain wall')) {
+    patchObj.facadeMaterial = 'unitized_glass_curtain';
+    patchObj.windowToWallRatio = 0.78;
+    patchObj.glassTint = 'solar_blue';
+    changes.push('Upgraded envelope to unitized double-glazed glass curtain wall (WWR 0.78)');
+  }
+
+  if (lower.includes('bronze fin') || lower.includes('bronze')) {
+    patchObj.finStyle = 'vertical_bronze_fins';
+    patchObj.accentColor = '#8d6a3c';
+    patchObj.frameColor = '#5e4526';
+    changes.push('Added full-height vertical bronze fins and bronze mullions');
+  } else if (lower.includes('teak') || lower.includes('timber') || lower.includes('wooden louver') || lower.includes('louver')) {
+    patchObj.finStyle = 'vertical_teak_louvers';
+    patchObj.accentColor = '#8f5a38';
+    changes.push('Fitted vertical teak timber shading louvers');
+  } else if (lower.includes('jaali') || lower.includes('screen')) {
+    patchObj.finStyle = 'jaali_screens';
+    changes.push('Installed perforated architectural jaali shading screens');
+  } else if (lower.includes('wave')) {
+    patchObj.finStyle = 'parametric_wave_fins';
+    changes.push('Applied sculpted parametric wave facade fins');
+  } else if (lower.includes('eyebrow') || lower.includes('chajja') || lower.includes('horizontal')) {
+    patchObj.finStyle = 'horizontal_eyebrows';
+    changes.push('Added deep horizontal sun-breaker eyebrows');
+  }
+
+  if (lower.includes('sky garden') || lower.includes('planted terrace') || lower.includes('double-height green') || lower.includes('biophilic')) {
+    const matchN = lower.match(/every\s+(\d+)\s+floor/);
+    const nVal = matchN ? sanitizeSkyGardenInterval(Number(matchN[1]), 4) : 4;
+    patchObj.skyGardenEveryNFloors = nVal;
+    patchObj.balconyStyle = 'planted_terraces';
+    changes.push(`Inserted double-height sky-garden terraces every ${nVal} floors`);
+  }
+
+  if (lower.includes('circular') && (lower.includes('column') || lower.includes('pier') || lower.includes('colonnade') || lower.includes('podium'))) {
+    patchObj.podiumColumnShape = 'circular_colonnade';
+    changes.push('Replaced podium columns with sculpted circular double-height colonnade piers');
+  } else if (lower.includes('v-strut') || lower.includes('v strut')) {
+    patchObj.podiumColumnShape = 'steel_v_struts';
+    changes.push('Converted podium columns to dramatic steel V-strut diagrid piers');
+  } else if (lower.includes('fluted')) {
+    patchObj.podiumColumnShape = 'fluted_classical';
+    changes.push('Applied fluted neoclassical colonnade piers at podium');
+  }
+
+  if (lower.includes('larger balcon') || lower.includes('deeper balcon') || lower.includes('cantilever')) {
+    patchObj.balconyDepthM = Math.min(3.4, Math.max(2.4, prev.balconyDepthM + 0.7));
+    if (lower.includes('staggered')) patchObj.balconyStyle = 'staggered_trays';
+    else if (lower.includes('cantilever')) patchObj.balconyStyle = 'cantilevered_deck';
+    changes.push(`Expanded exterior balconies to ${Number(patchObj.balconyDepthM).toFixed(1)} m depth`);
+  }
+
+  if (lower.includes('infinity pool') || lower.includes('rooftop pool')) {
+    patchObj.roofCrownStyle = 'infinity_pool_deck';
+    changes.push('Added rooftop infinity pool club crown');
+  } else if (lower.includes('helipad')) {
+    patchObj.roofCrownStyle = 'helipad_crown';
+    changes.push('Fitted rooftop reinforced helipad deck & safety perimeter');
+  } else if (lower.includes('canopy') || lower.includes('sail')) {
+    patchObj.roofCrownStyle = 'curved_canopy';
+    changes.push('Added sculptural curved rooftop canopy');
+  } else if (lower.includes('pergola')) {
+    patchObj.roofCrownStyle = 'slatted_pergola';
+    changes.push('Crowned roof with slatted timber/metal sky pergola');
+  }
+
+  if (lower.includes('dusk') || lower.includes('night') || lower.includes('evening')) {
+    patchObj.lightingPreset = 'dusk';
+    changes.push('Switched lighting to luxury blue-hour dusk with warm architectural uplighting');
+  } else if (lower.includes('golden') || lower.includes('sunset')) {
+    patchObj.lightingPreset = 'golden';
+    changes.push('Set warm golden-hour sunlight angle');
+  } else if (lower.includes('morning')) {
+    patchObj.lightingPreset = 'morning';
+    changes.push('Set crisp morning daylight illumination');
+  }
+
+  if (lower.includes('charcoal') || lower.includes('dark') || lower.includes('graphite')) {
+    patchObj.frameColor = '#23262d';
+    changes.push('Shifted window mullions & trims to anodized charcoal (#23262d)');
+  }
+
+  if (changes.length === 0) {
+    patchObj.facadeMaterial = prev.facadeMaterial === 'travertine' ? 'limestone_ashlar' : 'travertine';
+    patchObj.lightingPreset = 'golden';
+    changes.push(`Applied architectural exterior refinement for "${instruction.slice(0, 80)}"`);
+  }
+
+  const nextSpec = normalizeExteriorInstructionSpec({ ...prev, ...patchObj });
+  const summary = changes[0] ?? 'Updated architectural exterior specification';
+  return {
+    patch: {
+      ...(patchObj as Partial<ExteriorInstructionSpec>),
+      appliedSummary: summary,
+      changeList: changes,
+      modelUsed: 'deterministic-exterior-parser',
+    },
+    nextSpec,
+    model: 'deterministic-exterior-parser',
+    latencyMs: 2,
+  };
+}
+
+export async function runAiEditExteriorInstructions(
+  provider: GeminiProvider,
+  input: AiEditExteriorInstructionsRequest,
+): Promise<AiEditExteriorInstructionsResult> {
+  const current = normalizeExteriorInstructionSpec(input.currentExteriorSpec);
+  try {
+    const res = await provider.complete({
+      taskType: AITaskType.NaturalLanguageEdit,
+      responseFormat: 'json',
+      responseSchema: EXTERIOR_INSTRUCTION_PATCH_SCHEMA,
+      thinkingLevel: 'MEDIUM',
+      systemPrompt:
+        'You are a principal exterior facade architect editing a parametric 3D building tower in real time. Convert the user natural-language instruction into an exact JSON patch against the provided ExteriorInstructionSpec without altering room geometry or floor count. Keep colors valid #RRGGBB hex strings and enums strictly from the schema.',
+      userPrompt: JSON.stringify({
+        instruction: input.instruction.slice(0, 600),
+        buildingArchetype: input.buildingArchetype ?? 'residential_apartment',
+        floorCount: input.floorCount ?? 6,
+        columnType: input.columnType ?? 'rectangular_rcc',
+        currentExteriorSpec: current,
+        recentHistory: (input.history ?? []).slice(-4),
+      }),
+    });
+
+    const p = res.parsed ?? {};
+    const partialPatch: Record<string, unknown> = {};
+    if (p.facadeMaterial !== undefined) partialPatch.facadeMaterial = pickEnum(p.facadeMaterial, VALID_FACADE_MATERIALS, current.facadeMaterial);
+    if (p.primaryColor !== undefined) partialPatch.primaryColor = clampHexColor(p.primaryColor, current.primaryColor);
+    if (p.accentColor !== undefined) partialPatch.accentColor = clampHexColor(p.accentColor, current.accentColor);
+    if (p.frameColor !== undefined) partialPatch.frameColor = clampHexColor(p.frameColor, current.frameColor);
+    if (p.glassTint !== undefined) partialPatch.glassTint = pickEnum(p.glassTint, VALID_GLASS_TINTS, 'bronze_tint');
+    if (p.windowToWallRatio !== undefined && Number.isFinite(Number(p.windowToWallRatio))) {
+      partialPatch.windowToWallRatio = Math.min(0.85, Math.max(0.2, Number(Number(p.windowToWallRatio).toFixed(2))));
+    }
+    if (p.finStyle !== undefined) partialPatch.finStyle = pickEnum(p.finStyle, VALID_FIN_STYLES, current.finStyle);
+    if (p.balconyDepthM !== undefined && Number.isFinite(Number(p.balconyDepthM))) {
+      partialPatch.balconyDepthM = Math.min(3.5, Math.max(0, Number(Number(p.balconyDepthM).toFixed(2))));
+    }
+    if (p.balconyStyle !== undefined) partialPatch.balconyStyle = pickEnum(p.balconyStyle, VALID_BALCONY_STYLES, current.balconyStyle);
+    if (p.podiumColumnShape !== undefined) partialPatch.podiumColumnShape = pickEnum(p.podiumColumnShape, VALID_PODIUM_SHAPES, current.podiumColumnShape);
+    if (p.skyGardenEveryNFloors !== undefined) {
+      partialPatch.skyGardenEveryNFloors = sanitizeSkyGardenInterval(p.skyGardenEveryNFloors, current.skyGardenEveryNFloors);
+    }
+    if (p.roofCrownStyle !== undefined) partialPatch.roofCrownStyle = pickEnum(p.roofCrownStyle, VALID_CROWN_STYLES, current.roofCrownStyle);
+    if (p.lightingPreset !== undefined) partialPatch.lightingPreset = pickEnum(p.lightingPreset, VALID_EXT_LIGHTING, current.lightingPreset);
+
+    // Ensure deterministic keyword cues (e.g. travertine, circular colonnade, sky gardens, dusk) are never missed by model brevity
+    const keywordPatch = deterministicParseExteriorInstruction(input.instruction, current).patch;
+    const mergedPartial: Record<string, unknown> = {
+      ...keywordPatch,
+      ...partialPatch,
+    };
+    delete mergedPartial.appliedSummary;
+    delete mergedPartial.changeList;
+    delete mergedPartial.modelUsed;
+
+    const nextSpec = normalizeExteriorInstructionSpec({ ...current, ...mergedPartial });
+    const changeList = Array.isArray(p.changeList) && p.changeList.length > 0
+      ? p.changeList.map((x) => String(x)).slice(0, 6)
+      : [...keywordPatch.changeList];
+    const appliedSummary =
+      typeof p.appliedSummary === 'string' && p.appliedSummary.trim()
+        ? p.appliedSummary.trim()
+        : keywordPatch.appliedSummary;
+
+    return {
+      patch: {
+        ...mergedPartial,
+        appliedSummary,
+        changeList,
+        modelUsed: res.model,
+      },
+      nextSpec,
+      model: res.model,
+      latencyMs: res.latencyMs,
+    };
+  } catch {
+    return deterministicParseExteriorInstruction(input.instruction, current);
+  }
 }

@@ -1152,10 +1152,111 @@ ${tag}`,
   return `<g class="layer-windows" data-layer="${RenderLayer.Openings}">\n${elements.join('\n')}\n</g>`;
 }
 
-function renderStairs(floor: Floor, transform: ViewTransform): string {
+function renderStyledStairVectorSvg(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  staircaseStyleId: string,
+  entityId: string,
+): string {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const isVertical = h >= w;
+  const lines: string[] = [];
+
+  if (staircaseStyleId === 'spiral_steel') {
+    const r = Math.min(w, h) * 0.44;
+    const hubR = Math.max(2.5, r * 0.16);
+    lines.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="#f8fafc" stroke="#334155" stroke-width="1"/>`);
+    for (let i = 0; i < 12; i++) {
+      const ang = (Math.PI * 2 * i) / 12;
+      lines.push(`<line x1="${(cx + Math.cos(ang) * hubR).toFixed(1)}" y1="${(cy + Math.sin(ang) * hubR).toFixed(1)}" x2="${(cx + Math.cos(ang) * r).toFixed(1)}" y2="${(cy + Math.sin(ang) * r).toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+    }
+    lines.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${hubR.toFixed(1)}" fill="#334155"/>`);
+    lines.push(`<path class="stair-up-route" d="M ${(cx + r * 0.6).toFixed(1)} ${cy.toFixed(1)} A ${(r * 0.6).toFixed(1)} ${(r * 0.6).toFixed(1)} 0 1 1 ${(cx - r * 0.35).toFixed(1)} ${(cy - r * 0.48).toFixed(1)}" fill="none" stroke="#1e293b" stroke-width="1.1" marker-end="url(#arrow)"/>`);
+  } else if (staircaseStyleId === 'curved_helical') {
+    const outerR = Math.min(w, h) * 0.48;
+    const innerR = outerR * 0.42;
+    lines.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${outerR.toFixed(1)}" fill="none" stroke="#334155" stroke-width="0.9"/>`);
+    lines.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${innerR.toFixed(1)}" fill="#ffffff" stroke="#64748b" stroke-width="0.8"/>`);
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI * 0.8 + (Math.PI * 1.6 * i) / 9;
+      lines.push(`<line x1="${(cx + Math.cos(a) * innerR).toFixed(1)}" y1="${(cy + Math.sin(a) * innerR).toFixed(1)}" x2="${(cx + Math.cos(a) * outerR).toFixed(1)}" y2="${(cy + Math.sin(a) * outerR).toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+    }
+    const midR = (innerR + outerR) / 2;
+    lines.push(`<path class="stair-up-route" d="M ${(cx - midR).toFixed(1)} ${cy.toFixed(1)} A ${midR.toFixed(1)} ${midR.toFixed(1)} 0 0 1 ${(cx + midR).toFixed(1)} ${cy.toFixed(1)}" fill="none" stroke="#1e293b" stroke-width="1.1" marker-end="url(#arrow)"/>`);
+  } else if (staircaseStyleId === 'straight_floating') {
+    const steps = 11;
+    if (isVertical) {
+      for (let i = 1; i < steps; i++) {
+        const ty = y + (h * i) / steps;
+        lines.push(`<line x1="${(x + w * 0.14).toFixed(1)}" y1="${ty.toFixed(1)}" x2="${(x + w * 0.86).toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#64748b" stroke-width="0.75"/>`);
+      }
+      lines.push(`<line x1="${cx.toFixed(1)}" y1="${(y + h * 0.08).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(y + h * 0.92).toFixed(1)}" stroke="#475569" stroke-width="1.4" stroke-dasharray="3,2"/>`);
+      lines.push(`<line class="stair-up-route" x1="${cx.toFixed(1)}" y1="${(y + h * 0.82).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(y + h * 0.16).toFixed(1)}" stroke="#1e293b" stroke-width="1.15" marker-end="url(#arrow)"/>`);
+    } else {
+      for (let i = 1; i < steps; i++) {
+        const tx = x + (w * i) / steps;
+        lines.push(`<line x1="${tx.toFixed(1)}" y1="${(y + h * 0.14).toFixed(1)}" x2="${tx.toFixed(1)}" y2="${(y + h * 0.86).toFixed(1)}" stroke="#64748b" stroke-width="0.75"/>`);
+      }
+      lines.push(`<line x1="${(x + w * 0.08).toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(x + w * 0.92).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="#475569" stroke-width="1.4" stroke-dasharray="3,2"/>`);
+      lines.push(`<line class="stair-up-route" x1="${(x + w * 0.16).toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(x + w * 0.82).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="#1e293b" stroke-width="1.15" marker-end="url(#arrow)"/>`);
+    }
+  } else if (staircaseStyleId === 'l_quarter_turn') {
+    const splitX = x + w * 0.55;
+    const splitY = y + h * 0.55;
+    lines.push(`<rect x="${x.toFixed(1)}" y="${splitY.toFixed(1)}" width="${(w * 0.55).toFixed(1)}" height="${(h * 0.45).toFixed(1)}" fill="#e2e8f0" stroke="#64748b" stroke-width="0.7"/>`);
+    for (let i = 1; i <= 5; i++) {
+      const ty = y + (h * 0.55 * i) / 6;
+      lines.push(`<line x1="${x.toFixed(1)}" y1="${ty.toFixed(1)}" x2="${splitX.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+      const tx = splitX + (w * 0.45 * i) / 6;
+      lines.push(`<line x1="${tx.toFixed(1)}" y1="${splitY.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${(y + h).toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+    }
+    lines.push(`<polyline class="stair-up-route" points="${(x + w * 0.27).toFixed(1)},${(y + h * 0.12).toFixed(1)} ${(x + w * 0.27).toFixed(1)},${(y + h * 0.77).toFixed(1)} ${(x + w * 0.88).toFixed(1)},${(y + h * 0.77).toFixed(1)}" fill="none" stroke="#1e293b" stroke-width="1.1" marker-end="url(#arrow)"/>`);
+  } else if (staircaseStyleId === 'open_well_u' || staircaseStyleId === 'scissor_fire_highrise') {
+    const isScissor = staircaseStyleId === 'scissor_fire_highrise';
+    const wellW = isScissor ? Math.max(2.5, w * 0.08) : Math.max(4, w * 0.24);
+    const flW = (w - wellW) / 2;
+    const steps = 8;
+    for (let i = 1; i < steps; i++) {
+      const ty = y + (h * 0.18) + (h * 0.64 * i) / steps;
+      lines.push(`<line x1="${x.toFixed(1)}" y1="${ty.toFixed(1)}" x2="${(x + flW).toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+      lines.push(`<line x1="${(x + flW + wellW).toFixed(1)}" y1="${ty.toFixed(1)}" x2="${(x + w).toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#64748b" stroke-width="0.7"/>`);
+    }
+    lines.push(`<rect x="${(x + flW).toFixed(1)}" y="${(y + h * 0.16).toFixed(1)}" width="${wellW.toFixed(1)}" height="${(h * 0.68).toFixed(1)}" fill="${isScissor ? '#334155' : '#ffffff'}" stroke="#475569" stroke-width="0.8"/>`);
+    if (isScissor) {
+      lines.push(`<line x1="${x.toFixed(1)}" y1="${(y + h * 0.18).toFixed(1)}" x2="${(x + flW).toFixed(1)}" y2="${(y + h * 0.82).toFixed(1)}" stroke="#94a3b8" stroke-width="0.6" stroke-dasharray="2,2"/>`);
+      lines.push(`<line x1="${(x + flW + wellW).toFixed(1)}" y1="${(y + h * 0.82).toFixed(1)}" x2="${(x + w).toFixed(1)}" y2="${(y + h * 0.18).toFixed(1)}" stroke="#94a3b8" stroke-width="0.6" stroke-dasharray="2,2"/>`);
+    }
+    lines.push(`<line class="stair-up-route" x1="${(x + flW / 2).toFixed(1)}" y1="${(y + h * 0.82).toFixed(1)}" x2="${(x + flW / 2).toFixed(1)}" y2="${(y + h * 0.18).toFixed(1)}" stroke="#1e293b" stroke-width="1.1" marker-end="url(#arrow)"/>`);
+    lines.push(`<line class="stair-dn-route" x1="${(x + flW + wellW + flW / 2).toFixed(1)}" y1="${(y + h * 0.18).toFixed(1)}" x2="${(x + flW + wellW + flW / 2).toFixed(1)}" y2="${(y + h * 0.82).toFixed(1)}" stroke="#475569" stroke-width="1.1" marker-end="url(#arrow)"/>`);
+  }
+
+  return `<g data-entity-type="stair" data-entity-id="${escapeXml(entityId)}" data-stair-style="${escapeXml(staircaseStyleId)}">${lines.join('')}</g>`;
+}
+
+function renderStairs(floor: Floor, transform: ViewTransform, staircaseStyleId = 'dog_legged_rcc'): string {
   const elements: string[] = [];
   if (floor.canonicalStaircases?.length) {
     for (const stair of floor.canonicalStaircases) {
+      if (staircaseStyleId !== 'dog_legged_rcc') {
+        const sBox = polygonBoundingBox(stair.polygon);
+        const tl = worldToScreen({ x: sBox.x, y: sBox.y }, transform);
+        const br = worldToScreen({ x: sBox.x + sBox.width, y: sBox.y + sBox.height }, transform);
+        elements.push(
+          `<polygon points="${polygonToSvgPoints(stair.polygon, transform)}" fill="none" stroke="#64748b" stroke-width="0.8" data-entity-type="stair" data-stair-part="envelope" data-stair-style="${escapeXml(staircaseStyleId)}" data-entity-id="${escapeXml(stair.id)}"/>`,
+          renderStyledStairVectorSvg(
+            Math.min(tl.x, br.x),
+            Math.min(tl.y, br.y),
+            Math.max(12, Math.abs(br.x - tl.x)),
+            Math.max(12, Math.abs(br.y - tl.y)),
+            staircaseStyleId,
+            stair.id,
+          ),
+        );
+        continue;
+      }
       const parts = canonicalStairSolids(stair, floor.floorHeight, floor.slabThicknessMm);
       for (const part of parts.filter(p => floor.floorUse !== 'ROOF' || p.top === 0)) {
         elements.push(`<polygon points="${polygonToSvgPoints(part.boundary, transform)}" fill="none" stroke="#64748b" stroke-width="0.8" data-entity-type="stair" data-stair-part="${part.kind}" data-entity-id="${escapeXml(stair.id)}"/>`);
@@ -1201,11 +1302,20 @@ function renderStairs(floor: Floor, transform: ViewTransform): string {
         }
       }
     }
-    return `<g class="layer-stairs" data-layer="stairs">${elements.join('')}</g>`;
+    return `<g class="layer-stairs" data-layer="stairs" data-stair-style="${escapeXml(staircaseStyleId)}">${elements.join('')}</g>`;
   }
 
-
   for (const stair of floor.stairs) {
+    if (staircaseStyleId !== 'dog_legged_rcc') {
+      const topLeft = worldToScreen({ x: stair.x, y: stair.y }, transform);
+      const w = scaleToScreen(stair.width, transform);
+      const h = scaleToScreen(stair.length, transform);
+      elements.push(
+        `<rect x="${topLeft.x.toFixed(1)}" y="${topLeft.y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#f8fafc" stroke="#64748b" stroke-width="0.8"/>`,
+        renderStyledStairVectorSvg(topLeft.x, topLeft.y, w, h, staircaseStyleId, stair.id),
+      );
+      continue;
+    }
     const solids = computeStairSolids(stair, 3000);
     const diagram = `${stair.type.toLowerCase().replace(/_/g, '-')}-${stair.direction.toLowerCase()}`;
     const topLeft = worldToScreen({ x: stair.x, y: stair.y }, transform);
@@ -1731,7 +1841,7 @@ export function renderFloor(
     // 4. Doors & 90° Swing Arcs + Windows + Stairs
     resolved.layers[RenderLayer.Openings] ? renderDoors(floor, transform) : '',
     resolved.layers[RenderLayer.Openings] ? renderWindows(floor, transform, building.metadata?.generationBrief?.includeWindowChajjas !== false) : '',
-    resolved.layers[RenderLayer.Stairs] ? renderStairs(floor, transform) : '',
+    resolved.layers[RenderLayer.Stairs] ? renderStairs(floor, transform, building.metadata?.staircaseStyleId ?? 'dog_legged_rcc') : '',
     // 4b. Phase 3 Engineering Discipline Overlays (MEP / Ceiling / Fire / Cantilevers)
     renderMepOverlays(floor, building, transform, resolved),
     // 5. Stepped Dimension Lines

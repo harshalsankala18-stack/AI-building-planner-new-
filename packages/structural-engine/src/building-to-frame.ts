@@ -1,10 +1,21 @@
-import type { Building, Floor, Point } from '@ai-floor-planner/core';
+import {
+  getBuildingArchetype,
+  type Building,
+  type BuildingArchetypeId,
+  type ColumnSectionType,
+  type Floor,
+  type FoundationSystemType,
+  type FramingSystemId,
+  type Point,
+  type StaircaseStyleId,
+} from '@ai-floor-planner/core';
+import { computeColumnSectionProperties } from './column-pm-engine.js';
 import type { FrameElement, FrameModel, FrameNode, Vector6 } from './ts-fea-solver.js';
 
 export type DesignCodeId = 'IS_456_2000' | 'IS_456_1893' | 'ACI_318' | 'EUROCODE_2';
 export type SeismicZone = 'II' | 'III' | 'IV' | 'V';
 export type SoilType = 'I' | 'II' | 'III';
-export type ConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35' | 'M40' | 'M45' | 'M50';
+export type ConcreteGrade = 'M20' | 'M25' | 'M30' | 'M35' | 'M40' | 'M45' | 'M50' | 'M55' | 'M60';
 export type SteelGrade = 'Fe415' | 'Fe500' | 'Fe550';
 
 export interface BuildingToFrameOptions {
@@ -12,6 +23,12 @@ export interface BuildingToFrameOptions {
   readonly seismicZone?: string;
   readonly concreteGrade?: string;
   readonly steelGrade?: string;
+  readonly columnType?: ColumnSectionType;
+  readonly framingSystem?: FramingSystemId;
+  readonly foundationPreference?: 'auto' | FoundationSystemType;
+  readonly waterTableDepthM?: number;
+  readonly staircaseStyleId?: StaircaseStyleId;
+  readonly archetypeId?: BuildingArchetypeId;
   readonly concreteDensityKnM3?: number;
   readonly steelDensityKgM3?: number;
   readonly masonryDensityKnM3?: number;
@@ -59,6 +76,7 @@ export interface FrameSlabPanelMeta {
 export interface FrameColumnMeta {
   readonly id: string;
   readonly tag: string;
+  readonly columnType: ColumnSectionType;
   readonly floorIndex: number;
   readonly floorName: string;
   readonly levelElevationMm: number;
@@ -140,6 +158,12 @@ export interface DerivedBuildingFrame {
   readonly soilType: SoilType;
   readonly concreteGrade: ConcreteGrade;
   readonly steelGrade: SteelGrade;
+  readonly columnType: ColumnSectionType;
+  readonly framingSystem: FramingSystemId;
+  readonly foundationPreference: 'auto' | FoundationSystemType;
+  readonly waterTableDepthM: number;
+  readonly staircaseStyleId: StaircaseStyleId;
+  readonly archetypeId: BuildingArchetypeId;
   readonly fckMpa: number;
   readonly fyMpa: number;
   readonly elasticModulusMpa: number;
@@ -207,7 +231,17 @@ export function normalizeSoilType(raw?: string): SoilType {
 
 export function normalizeConcreteGrade(raw?: string): ConcreteGrade {
   const s = (raw ?? '').toUpperCase().trim();
-  if (s === 'M20' || s === 'M25' || s === 'M30' || s === 'M35' || s === 'M40' || s === 'M45' || s === 'M50') {
+  if (
+    s === 'M20' ||
+    s === 'M25' ||
+    s === 'M30' ||
+    s === 'M35' ||
+    s === 'M40' ||
+    s === 'M45' ||
+    s === 'M50' ||
+    s === 'M55' ||
+    s === 'M60'
+  ) {
     return s;
   }
   return 'M30';
@@ -228,6 +262,8 @@ const CONCRETE_FCK: Record<ConcreteGrade, number> = {
   M40: 40,
   M45: 45,
   M50: 50,
+  M55: 55,
+  M60: 60,
 };
 const STEEL_FY: Record<SteelGrade, number> = { Fe415: 415, Fe500: 500, Fe550: 550 };
 const SEISMIC_ZONE_Z: Record<SeismicZone, number> = { II: 0.10, III: 0.16, IV: 0.24, V: 0.36 };
@@ -778,24 +814,38 @@ export function buildingToFrame(
   building: Building,
   options: BuildingToFrameOptions = {},
 ): DerivedBuildingFrame {
+  const metaPrefs = building.metadata?.structuralPreferences;
+  const archetypeId: BuildingArchetypeId = options.archetypeId ?? building.metadata?.archetypeId ?? 'residential_apartment';
+  const archetypeSpec = getBuildingArchetype(archetypeId);
+  const staircaseStyleId: StaircaseStyleId =
+    options.staircaseStyleId ?? building.metadata?.staircaseStyleId ?? archetypeSpec.defaultStaircaseStyle;
+  const columnType: ColumnSectionType =
+    options.columnType ?? metaPrefs?.columnType ?? archetypeSpec.defaultColumnType ?? 'rectangular_rcc';
+  const framingSystem: FramingSystemId =
+    options.framingSystem ?? metaPrefs?.framingSystem ?? archetypeSpec.recommendedFraming ?? 'smrf';
+  const foundationPreference: 'auto' | FoundationSystemType =
+    options.foundationPreference ?? metaPrefs?.foundationPreference ?? 'auto';
+  const waterTableDepthM = clampNum(options.waterTableDepthM ?? metaPrefs?.waterTableDepthM, 6.0, 0.5, 30.0);
+
   const designCode = normalizeDesignCode(options.designCode);
-  const seismicZone = normalizeSeismicZone(options.seismicZone);
-  const soilType = normalizeSoilType(options.soilType);
-  const concreteGrade = normalizeConcreteGrade(options.concreteGrade);
-  const steelGrade = normalizeSteelGrade(options.steelGrade);
+  const seismicZone = normalizeSeismicZone(options.seismicZone ?? metaPrefs?.seismicZone);
+  const soilType = normalizeSoilType(options.soilType ?? metaPrefs?.soilType);
+  const concreteGrade = normalizeConcreteGrade(options.concreteGrade ?? metaPrefs?.concreteGrade ?? archetypeSpec.defaultConcreteGrade);
+  const steelGrade = normalizeSteelGrade(options.steelGrade ?? metaPrefs?.steelGrade ?? archetypeSpec.defaultSteelGrade);
 
   const concreteDensityKnM3 = clampNum(options.concreteDensityKnM3, 25.0, 18.0, 28.0);
   const steelDensityKgM3 = clampNum(options.steelDensityKgM3, 7850, 7600, 8050);
   const masonryDensityKnM3 = clampNum(options.masonryDensityKnM3, 20.0, 8.0, 22.0);
-  const slabThicknessInputMm = clampNum(options.slabThicknessMm, 150, 120, 250);
-  const shearWallThicknessMm = clampNum(options.shearWallThicknessMm, 230, 200, 400);
+  const baseSlabByFraming = framingSystem === 'flat_slab_drop' ? 200 : framingSystem === 'pt_long_span' ? 180 : 150;
+  const slabThicknessInputMm = clampNum(options.slabThicknessMm, baseSlabByFraming, 120, 320);
+  const shearWallThicknessMm = clampNum(options.shearWallThicknessMm, 230, 200, 500);
   const clearCoverBeamMm = clampNum(options.clearCoverBeamMm, 30, 20, 60);
   const clearCoverColumnMm = clampNum(options.clearCoverColumnMm, 40, 25, 75);
   const clearCoverFootingMm = clampNum(options.clearCoverFootingMm, 50, 40, 100);
-  const liveLoadKnM2 = clampNum(options.liveLoadKnM2, 2.0, 1.5, 5.0);
+  const liveLoadKnM2 = clampNum(options.liveLoadKnM2, archetypeSpec.liveLoadKnM2 ?? 2.0, 1.5, 10.0);
   const floorFinishKnM2 = clampNum(options.floorFinishKnM2, 1.5, 0.5, 2.5);
-  const basicWindSpeedMs = clampNum(options.basicWindSpeedMs, 39, 33, 55);
-  const sbcKnM2 = clampNum(options.sbcKnM2, 200, 80, 500);
+  const basicWindSpeedMs = clampNum(options.basicWindSpeedMs ?? metaPrefs?.basicWindSpeedMs, 39, 33, 55);
+  const sbcKnM2 = clampNum(options.sbcKnM2 ?? metaPrefs?.sbcKnM2, 200, 80, 600);
   const currency: 'INR' | 'USD' = options.currency === 'USD' ? 'USD' : 'INR';
   const concreteRatePerM3 = clampNum(options.concreteRatePerM3, currency === 'USD' ? 85 : 6500, 50, 25000);
   const steelRatePerMt = clampNum(options.steelRatePerMt, currency === 'USD' ? 900 : 68000, 400, 200000);
@@ -957,19 +1007,20 @@ export function buildingToFrame(
           ? (isInteriorHeavy ? Math.max(600, baseDepth) : isLowerHalf ? Math.max(550, baseDepth) : Math.max(500, baseDepth))
           : (isInteriorHeavy ? Math.max(400, baseDepth) : Math.max(350, baseDepth));
       const override = upsized[colId];
-      const widthMm = override ? override.widthMm : defaultW;
-      const depthMm = override ? override.depthMm : defaultD;
+      const rawWidthMm = override ? override.widthMm : defaultW;
+      const rawDepthMm = override ? override.depthMm : defaultD;
+      const colSecProps = computeColumnSectionProperties(columnType, rawWidthMm, rawDepthMm, fckMpa);
+      const widthMm = colSecProps.effectiveWidthMm;
+      const depthMm = colSecProps.effectiveDepthMm;
 
       const startNodeId = nodeId(l - 1, c);
       const endNodeId = nodeId(l, c);
       const baseNodeId = nodeId(0, c);
       floorNodeIds.push(endNodeId);
 
-      // Lateral column stiffness 12EI / h^3 in kN/mm along X (depth) and Y (width)
-      const ix = (widthMm * Math.pow(depthMm, 3)) / 12;
-      const iy = (depthMm * Math.pow(widthMm, 3)) / 12;
-      colStiffnessesX.push(((12 * elasticModulusMpa * ix) / Math.pow(hMm, 3)) / 1000);
-      colStiffnessesY.push(((12 * elasticModulusMpa * iy) / Math.pow(hMm, 3)) / 1000);
+      // Lateral column stiffness 12EI / h^3 in kN/mm along X and Y using true section Ixx / Iyy & composite E
+      colStiffnessesX.push(((12 * colSecProps.ecEffectiveMpa * colSecProps.ixxMm4) / Math.pow(hMm, 3)) / 1000);
+      colStiffnessesY.push(((12 * colSecProps.ecEffectiveMpa * colSecProps.iyyMm4) / Math.pow(hMm, 3)) / 1000);
 
       elements.push({
         id: colId,
@@ -977,14 +1028,20 @@ export function buildingToFrame(
         end: endNodeId,
         widthMm,
         depthMm,
-        elasticModulusMpa,
+        elasticModulusMpa: Math.round(colSecProps.ecEffectiveMpa),
         poissonRatio: 0.2,
+        sectionType: columnType,
+        areaOverrideMm2: colSecProps.agMm2,
+        ixxOverrideMm4: colSecProps.ixxMm4,
+        iyyOverrideMm4: colSecProps.iyyMm4,
+        jOverrideMm4: colSecProps.jMm4,
       });
       totalElements++;
 
       columnMetas.push({
         id: colId,
         tag: `C${c + 1}`,
+        columnType,
         floorIndex: s,
         floorName: floor.name || `Level ${l}`,
         levelElevationMm: zMm,
@@ -1001,7 +1058,7 @@ export function buildingToFrame(
       });
 
       const trib = tribAreas[c]!;
-      const colSelfWeightKn = (widthMm / 1000) * (depthMm / 1000) * hM * concreteDensityKnM3;
+      const colSelfWeightKn = (colSecProps.agMm2 / 1_000_000) * hM * concreteDensityKnM3;
       const dlKn = trib * dlIntensityKpa + colSelfWeightKn;
       const llKn = trib * llIntensityKpa;
       addLoad(dlLoads, endNodeId, [0, 0, -dlKn * 1000, 0, 0, 0]);
@@ -1224,14 +1281,14 @@ export function buildingToFrame(
   const saOverG = computeIs1893SaOverG(fundamentalPeriodSec, soilType);
   const zoneFactorZ = SEISMIC_ZONE_Z[seismicZone];
   const importanceFactorI = clampNum(
-    options.importanceFactor,
-    sortedFloors.length >= 2 ? 1.2 : 1.0,
+    options.importanceFactor ?? metaPrefs?.importanceFactor,
+    archetypeSpec.defaultImportanceFactor ?? (sortedFloors.length >= 2 ? 1.2 : 1.0),
     1.0,
     1.5,
   );
   const responseReductionR = clampNum(
-    options.responseReductionFactor,
-    5.0,
+    options.responseReductionFactor ?? metaPrefs?.responseReductionFactor,
+    framingSystem === 'dual_shear_core' ? 5.0 : framingSystem === 'peb_portal_frame' ? 4.0 : 5.0,
     3.0,
     5.0,
   );
@@ -1409,6 +1466,12 @@ export function buildingToFrame(
     soilType,
     concreteGrade,
     steelGrade,
+    columnType,
+    framingSystem,
+    foundationPreference,
+    waterTableDepthM,
+    staircaseStyleId,
+    archetypeId,
     fckMpa,
     fyMpa,
     elasticModulusMpa,

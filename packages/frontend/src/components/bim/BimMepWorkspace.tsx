@@ -42,7 +42,7 @@ export interface BimMepWorkspaceProps {
   building: Building;
 }
 
-type BimSubView = '3d' | 'clashes' | 'schedules' | 'ids' | 'boq';
+type BimSubView = '3d' | 'clashes' | 'bwic' | 'schedules' | 'ids' | 'boq';
 type ScheduleTab = 'plumbing' | 'electrical' | 'hvac' | 'fire';
 
 const DISCIPLINE_ITEMS: ReadonlyArray<{
@@ -197,13 +197,21 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
     [building, currency, isCoordinated, projectId],
   );
 
-  // Initial Federated Build on mount or building revision change (preserves cached coordination unless building version advances)
-  const prevVersionRef = useRef<number | null>(null);
+  const structSyncSig = JSON.stringify({
+    prefs: building.metadata?.structuralPreferences ?? null,
+    stair: building.metadata?.staircaseStyleId ?? null,
+    arch: building.metadata?.archetypeId ?? null,
+    floors: building.floors.length,
+  });
+
+  // Initial Federated Build on mount or building/structural revision change (preserves cached coordination unless model mutates)
+  const prevVersionRef = useRef<string | null>(null);
   useEffect(() => {
-    const isNewRevision = prevVersionRef.current !== null && prevVersionRef.current !== building.version;
-    prevVersionRef.current = building.version;
+    const sig = `${building.version}:${structSyncSig}`;
+    const isNewRevision = prevVersionRef.current !== null && prevVersionRef.current !== sig;
+    prevVersionRef.current = sig;
     void runBuild({ rerouteClashes: isNewRevision ? false : undefined, targetCurrency: currency, forceRebuild: isNewRevision });
-  }, [building.id, building.version]);
+  }, [building.id, building.version, structSyncSig]);
 
   // F / Esc keyboard shortcuts for Fullscreen canvas
   useEffect(() => {
@@ -222,7 +230,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   }, [isFullscreen, subView]);
 
   const handleDownload = useCallback(
-    async (action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'report.pdf', fallbackName: string) => {
+    async (action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'cobie.csv' | 'report.pdf', fallbackName: string) => {
       setIsDownloading(action);
       setErrorMsg(null);
       try {
@@ -480,6 +488,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                 <span>
                   {model.ifcVerification.compilerEngine === 'ifcopenshell' ? 'IfcOpenShell IFC4' : 'IFC4 Parity'} ·{' '}
                   {model.ifcVerification.entityCount} entities
+                  {model.structuralSyncInfo ? ` · ${model.structuralSyncInfo.concreteGrade}/${model.structuralSyncInfo.columnType.split('_')[0]}` : ''}
                 </span>
               </div>
 
@@ -975,6 +984,56 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                 </div>
               )}
 
+              {subView === 'bwic' && (
+                <div data-testid="bim-bwic-schedule-panel" className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5] flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold text-[#181D23]">BWIC Structural Sleeve & Builders-Work Schedule</div>
+                      <div className="text-xs text-[#5C6672]">
+                        Coordinated beam & shear-wall penetrations checked against 1.5d support shear zones · {model.structuralSyncInfo?.columnType ?? 'rectangular_rcc'} / {model.structuralSyncInfo?.foundationType ?? 'isolated_pad'}
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 text-xs font-bold">
+                      {(model.bwicSleeves ?? []).length} Sleeves Scheduled
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                        <tr>
+                          <th className="py-2 px-3">Sleeve ID</th>
+                          <th className="py-2 px-3">Story</th>
+                          <th className="py-2 px-3">Host Member</th>
+                          <th className="py-2 px-3">Discipline</th>
+                          <th className="py-2 px-3">Opening</th>
+                          <th className="py-2 px-3">Support Dist</th>
+                          <th className="py-2 px-3">Status</th>
+                          <th className="py-2 px-3">Engineering Note</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1EFEA]">
+                        {(model.bwicSleeves ?? []).map((bw) => (
+                          <tr key={bw.sleeveId} className="hover:bg-[#FAF9F6]">
+                            <td className="py-2 px-3 font-mono font-bold">{bw.sleeveId}</td>
+                            <td className="py-2 px-3">{bw.storyName}</td>
+                            <td className="py-2 px-3 font-mono">{bw.hostMemberId} ({bw.hostMemberType})</td>
+                            <td className="py-2 px-3">{bw.discipline}</td>
+                            <td className="py-2 px-3 font-mono">{bw.openingMm}</td>
+                            <td className="py-2 px-3 font-mono">{bw.distanceFromSupportMm} mm (min {bw.minRequiredMm})</td>
+                            <td className="py-2 px-3">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${bw.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                {bw.status}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-[11px] text-[#475569]">{bw.note}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {subView === 'boq' && (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
@@ -1013,6 +1072,25 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                       </button>
                     </div>
                   </div>
+
+                  {/* 6D Embodied Carbon Summary */}
+                  {model.embodiedCarbon && (
+                    <div data-testid="bim-6d-carbon-card" className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-emerald-800">6D Embodied Carbon (A1-A3 Cradle-to-Gate)</div>
+                        <div className="text-lg font-extrabold text-emerald-950">
+                          {(model.embodiedCarbon.totalKgCo2e / 1000).toFixed(1)} tCO₂e · <span className="font-mono">{model.embodiedCarbon.kgCo2ePerSqM} kgCO₂e/m²</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {model.embodiedCarbon.breakdown.map((b) => (
+                          <span key={b.category} className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[10.5px] font-semibold text-emerald-900">
+                            {b.category}: {b.sharePct}%
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 6 Discipline Share Grid */}
                   <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
@@ -1092,11 +1170,12 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         {/* Sub-view switcher */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#E2DDD5] bg-white/95 backdrop-blur-md p-1 shadow-lg">
           {[
-            { id: '3d' as const, label: '3D Federated BIM', icon: Boxes },
-            { id: 'clashes' as const, label: `Clash Matrix (${model?.clashes.length ?? 0})`, icon: AlertTriangle },
-            { id: 'schedules' as const, label: 'MEP Schedules', icon: Droplets },
-            { id: 'ids' as const, label: 'IDS Compliance', icon: ClipboardCheck },
-            { id: 'boq' as const, label: '5D Cost BOQ', icon: Coins },
+            { id: '3d' as const, label: '3D Federated BIM', icon: Boxes, testId: 'bim-subview-3d' },
+            { id: 'clashes' as const, label: `Clash Matrix (${model?.clashes.length ?? 0})`, icon: AlertTriangle, testId: 'bim-subview-clashes' },
+            { id: 'bwic' as const, label: `BWIC Sleeves (${model?.bwicSleeves?.length ?? 0})`, icon: ShieldCheck, testId: 'bim-bwic-schedule-tab' },
+            { id: 'schedules' as const, label: 'MEP Schedules', icon: Droplets, testId: 'bim-subview-schedules' },
+            { id: 'ids' as const, label: 'IDS Compliance', icon: ClipboardCheck, testId: 'bim-subview-ids' },
+            { id: 'boq' as const, label: '5D Cost + 6D Carbon', icon: Coins, testId: 'bim-subview-boq' },
           ].map(item => {
             const Icon = item.icon;
             const active = subView === item.id;
@@ -1104,7 +1183,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
               <button
                 key={item.id}
                 type="button"
-                data-testid={`bim-subview-${item.id}`}
+                data-testid={item.testId}
                 onClick={() => setSubView(item.id)}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
                   active ? 'bg-slate-900 text-white shadow-xs' : 'text-[#475569] hover:text-[#181D23] hover:bg-[#F7F5F0]'
@@ -1165,6 +1244,17 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
           >
             <FileSpreadsheet className="h-3 w-3 text-emerald-700" />
             <span>5D CSV</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="bim-export-cobie-btn"
+            disabled={!!isDownloading}
+            onClick={() => void handleDownload('cobie.csv', `${building.name || 'building'}-cobie-2-4.csv`)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
+          >
+            <FileSpreadsheet className="h-3 w-3 text-cyan-700" />
+            <span>COBie</span>
           </button>
 
           <button

@@ -6,3 +6,4 @@ export * from './ids-auditor.js';
 export * from './boq-5d.js';
 export * from './canonical-to-ifc4.js';
 export * from './federated-bim-builder.js';
+export * from './bwic-cobie.js';

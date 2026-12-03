@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Building } from '@ai-floor-planner/core';
+import { getStaircaseStyle, type Building } from '@ai-floor-planner/core';
 import type { StructuralEvaluationResult } from '@ai-floor-planner/structural-engine';
 import { computeModelStats, openModel } from '@ifc-lite/sdk/headless';
 import type {
@@ -73,8 +73,9 @@ export function collectFederatedBimElements(
   const elements: BimElementMeta[] = [];
   const stories = buildStoryMap(building, structural);
 
-  // 1. Structural RCC Elements (Columns, Beams, Shear Walls, Slabs, Footings)
+  // 1. Structural RCC & Composite Elements (Columns, Beams, Shear Walls, Slabs, Footings, Bored Piles)
   for (const el of structural.structural3dModel.concreteElements) {
+    const isPile = el.memberType === 'FOOTING' && el.foundationKind === 'PILE';
     const ifcClass =
       el.memberType === 'COLUMN'
         ? 'IfcColumn'
@@ -84,7 +85,9 @@ export function collectFederatedBimElements(
             ? 'IfcWall'
             : el.memberType === 'SLAB'
               ? 'IfcSlab'
-              : 'IfcFooting';
+              : isPile
+                ? 'IfcPile'
+                : 'IfcFooting';
 
     const psetName =
       ifcClass === 'IfcColumn'
@@ -95,9 +98,12 @@ export function collectFederatedBimElements(
             ? 'Pset_WallCommon'
             : ifcClass === 'IfcSlab'
               ? 'Pset_SlabCommon'
-              : 'Pset_FootingCommon';
+              : ifcClass === 'IfcPile'
+                ? 'Pset_PileCommon'
+                : 'Pset_FootingCommon';
 
     const m = boxMetrics(el.minMm, el.maxMm);
+    const shapeProfile = isPile ? 'CIRCLE' : (el.columnShapeProfile ?? 'RECT');
     elements.push({
       id: el.id,
       globalId: deterministicGlobalId(`${building.id}:STRUCT:${el.id}`),
@@ -109,7 +115,10 @@ export function collectFederatedBimElements(
       minMm: el.minMm,
       maxMm: el.maxMm,
       ...m,
-      material: `${structural.concreteGrade} RCC (${structural.steelGrade})`,
+      material:
+        el.columnShapeProfile === 'CFST' || el.columnShapeProfile === 'SRC_I'
+          ? `${structural.concreteGrade} + Structural Steel (${structural.columnType})`
+          : `${structural.concreteGrade} RCC (${structural.steelGrade})`,
       psets: {
         [psetName]: {
           Reference: el.id,
@@ -117,6 +126,10 @@ export function collectFederatedBimElements(
           LoadBearing: true,
           Status: el.status,
           DcRatio: el.dcRatio,
+          ShapeProfile: shapeProfile,
+          ColumnSectionType: structural.columnType,
+          FramingSystem: structural.framingSystem,
+          FoundationSystem: structural.foundationSummary?.selectedType ?? 'isolated_pad',
           Summary: el.summary,
         },
         Qto_StructuralQuantities: {
@@ -225,6 +238,61 @@ export function collectFederatedBimElements(
             WidthMm: w,
             HeightMm: h,
             SillHeightMm: sill,
+          },
+        },
+      });
+    }
+
+    const stairStyle = getStaircaseStyle(building.metadata?.staircaseStyleId);
+    for (const stair of floor.stairs ?? []) {
+      const sw = Math.max(900, stair.width || 1500);
+      const sl = Math.max(1800, stair.length || 3600);
+      const sMin: BimPoint3D = [Math.round(stair.x), Math.round(stair.y), st.baseMm];
+      const sMax: BimPoint3D = [Math.round(stair.x + sw), Math.round(stair.y + sl), st.baseMm + st.heightMm];
+      const sm = boxMetrics(sMin, sMax);
+      elements.push({
+        id: `${stair.id}_flight`,
+        globalId: deterministicGlobalId(`${building.id}:STAIR:${fi}:${stair.id}`),
+        ifcClass: 'IfcStairFlight',
+        discipline: 'ARCH',
+        name: `${stairStyle.shortName} Flight (${floor.name})`,
+        storyIndex: fi,
+        storyName: st.storyName,
+        minMm: sMin,
+        maxMm: sMax,
+        ...sm,
+        material: stairStyle.isSteelStringer ? 'Structural Steel + Oak/Glass Treads' : `${structural.concreteGrade} RCC Stair Flight`,
+        psets: {
+          Pset_StairFlightCommon: {
+            Reference: stair.id,
+            PredefinedType: stairStyle.ifcStairType,
+            StaircaseStyle: stairStyle.id,
+            NumberOfRiser: stair.riserCount || Math.round(st.heightMm / stairStyle.defaultRiserMm),
+            TreadLengthMm: stair.treadDepth || stairStyle.defaultTreadMm,
+            RiserHeightMm: stair.riserHeight || stairStyle.defaultRiserMm,
+            WaistSlabMm: structural.staircaseDesign?.waistSlabMm ?? 180,
+          },
+        },
+      });
+      elements.push({
+        id: `${stair.id}_railing`,
+        globalId: deterministicGlobalId(`${building.id}:RAIL:${fi}:${stair.id}`),
+        ifcClass: 'IfcRailing',
+        discipline: 'ARCH',
+        name: `${stairStyle.shortName} Balustrade`,
+        storyIndex: fi,
+        storyName: st.storyName,
+        minMm: [sMin[0], sMin[1], st.baseMm + st.heightMm * 0.3],
+        maxMm: [sMin[0] + 60, sMax[1], st.baseMm + st.heightMm + 1000],
+        volumeM3: r3(0.06 * (sl / 1000) * 1.0),
+        areaM2: r3((sl / 1000) * 1.0),
+        lengthM: r3(sl / 1000),
+        material: 'Toughened Laminated Glass & Brushed SS Handrail',
+        psets: {
+          Pset_RailingCommon: {
+            Reference: `${stair.id}_railing`,
+            HeightMm: 1050,
+            IsExternal: false,
           },
         },
       });
@@ -484,7 +552,17 @@ export function serializeBimToIfc4Step(
     lines.push(`${pt3}=IFCCARTESIANPOINT((${cx.toFixed(1)},${cy.toFixed(1)},${cz.toFixed(1)}));`);
     lines.push(`${ax3}=IFCAXIS2PLACEMENT3D(${pt3},${idDirZ},${idDirX});`);
     lines.push(`${lp}=IFCLOCALPLACEMENT(${idBldgPlace},${ax3});`);
-    lines.push(`${rect}=IFCRECTANGLEPROFILEDEF(.AREA.,$,${p2dAxis},${dx.toFixed(1)},${dy.toFixed(1)});`);
+    const psetVals = Object.values(el.psets)[0];
+    const shapeProf = typeof psetVals?.ShapeProfile === 'string' ? psetVals.ShapeProfile : 'RECT';
+    if (el.ifcClass === 'IfcPile' || shapeProf === 'CIRCLE' || shapeProf === 'CFST') {
+      const rad = Math.max(25, Math.max(dx, dy) * 0.5);
+      lines.push(`${rect}=IFCCIRCLEPROFILEDEF(.AREA.,$,${p2dAxis},${rad.toFixed(1)});`);
+    } else if (shapeProf === 'L_SHAPE') {
+      const legT = Math.min(dx, dy, 250);
+      lines.push(`${rect}=IFCLSHAPEPROFILEDEF(.AREA.,$,${p2dAxis},${dy.toFixed(1)},${dx.toFixed(1)},${legT.toFixed(1)},$,$,$);`);
+    } else {
+      lines.push(`${rect}=IFCRECTANGLEPROFILEDEF(.AREA.,$,${p2dAxis},${dx.toFixed(1)},${dy.toFixed(1)});`);
+    }
     lines.push(`${ext}=IFCEXTRUDEDAREASOLID(${rect},${idAxis3D},${idDirZ},${dz.toFixed(1)});`);
     lines.push(`${rep}=IFCSHAPEREPRESENTATION(${idSubCtx},'Body','SweptSolid',(${ext}));`);
     lines.push(`${shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}));`);

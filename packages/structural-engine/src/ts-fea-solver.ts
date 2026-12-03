@@ -17,6 +17,11 @@ export interface FrameElement {
   readonly elasticModulusMpa: number;
   readonly poissonRatio: number;
   readonly localAxisAngleDeg?: number;
+  readonly sectionType?: string;
+  readonly areaOverrideMm2?: number;
+  readonly ixxOverrideMm4?: number;
+  readonly iyyOverrideMm4?: number;
+  readonly jOverrideMm4?: number;
 }
 
 export interface FrameModel {
@@ -84,11 +89,14 @@ function elementStiffness(element: FrameElement, from: Vector3, to: Vector3) {
   const longSide = Math.max(width, depth);
   const shortSide = Math.min(width, depth);
   const ratio = shortSide / longSide;
-  const torsionConstant = longSide * shortSide ** 3 * (1 / 3 - 0.21 * ratio * (1 - ratio ** 4 / 12));
-  couple(0, 6, young * width * depth / length);
+  const torsionConstant = element.jOverrideMm4 ?? longSide * shortSide ** 3 * (1 / 3 - 0.21 * ratio * (1 - ratio ** 4 / 12));
+  const areaMm2 = element.areaOverrideMm2 ?? width * depth;
+  const iyy = element.iyyOverrideMm4 ?? (depth * width ** 3) / 12;
+  const ixx = element.ixxOverrideMm4 ?? (width * depth ** 3) / 12;
+  couple(0, 6, young * areaMm2 / length);
   couple(3, 9, young / (2 * (1 + poisson)) * torsionConstant / length);
-  bend([1, 5, 7, 11], depth * width ** 3 / 12, 1);
-  bend([2, 4, 8, 10], width * depth ** 3 / 12, -1);
+  bend([1, 5, 7, 11], iyy, 1);
+  bend([2, 4, 8, 10], ixx, -1);
 
   // Rotate translational and rotational triplets with the same orthonormal basis.
   // Each global 3 × 3 block is Rᵀ times the corresponding local block times R.

@@ -49,9 +49,17 @@ export interface ColumnFailureSimulationState {
   summaryNote: string;
 }
 
+export interface PmCurvePointUi {
+  pKn: number;
+  mKnM: number;
+  strainState: string;
+}
+
 export interface InspectorColumnItem {
   id: string;
   tag: string;
+  columnType?: string;
+  shapeProfile?: string;
   floorIndex: number;
   floorName: string;
   widthMm: number;
@@ -63,6 +71,11 @@ export interface InspectorColumnItem {
   bars: string;
   ties: string;
   steelRatioPct: number;
+  steelCoreAreaMm2?: number;
+  puzKn?: number;
+  breslerAlphaN?: number;
+  pmCurve?: readonly PmCurvePointUi[];
+  demandPoint?: { pKn: number; mKnM: number };
   governingCase: string;
   status: string;
   pourability?: PourabilityInfo;
@@ -498,6 +511,54 @@ export function StructuralMemberInspector({
               </p>
               <p className="mt-1 text-[11px] text-[#334155] leading-relaxed">{pourability.note}</p>
             </div>
+
+            {col?.pmCurve && col.pmCurve.length > 1 && (() => {
+              const pts = col.pmCurve;
+              const dem = col.demandPoint ?? { pKn: col.puKn, mKnM: Math.hypot(col.muxKnM, col.muyKnM) };
+              const maxM = Math.max(25, ...pts.map(pt => pt.mKnM), dem.mKnM * 1.15);
+              const maxP = Math.max(200, ...pts.map(pt => pt.pKn), dem.pKn * 1.15);
+              const minP = Math.min(0, ...pts.map(pt => pt.pKn));
+              const pRange = Math.max(100, maxP - minP);
+              const w = 300;
+              const h = 158;
+              const padL = 36;
+              const padR = 14;
+              const padT = 14;
+              const padB = 22;
+              const toX = (m: number) => padL + ((m / maxM) * (w - padL - padR));
+              const toY = (p: number) => padT + (((maxP - p) / pRange) * (h - padT - padB));
+              const lineStr = pts.map(pt => `${toX(pt.mKnM).toFixed(1)},${toY(pt.pKn).toFixed(1)}`).join(' ');
+              const polyStr = `${toX(0).toFixed(1)},${toY(pts[0]!.pKn).toFixed(1)} ${lineStr} ${toX(0).toFixed(1)},${toY(pts[pts.length - 1]!.pKn).toFixed(1)}`;
+              const dx = toX(dem.mKnM);
+              const dy = toY(dem.pKn);
+              const safe = col.dcRatio <= 1.0;
+              return (
+                <div data-testid="structural-pm-interaction-chart" className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F5] p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="font-bold uppercase tracking-wider text-[#525866]">
+                      Live P-M Interaction Envelope (IS 456 Cl. 39.6)
+                    </span>
+                    <span className={`font-mono font-bold px-1.5 py-0.5 rounded ${safe ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                      {safe ? 'INSIDE SAFE ZONE' : 'EXCEEDS CAPACITY'}
+                    </span>
+                  </div>
+                  <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-36 bg-white rounded border border-[#E2DDD5]">
+                    <line x1={padL} y1={toY(0)} x2={w - padR} y2={toY(0)} stroke="#CBD5E1" strokeDasharray="3 2" />
+                    <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="#64748B" strokeWidth={1.2} />
+                    <polygon points={polyStr} fill="#10B981" fillOpacity={0.14} />
+                    <polyline points={lineStr} fill="none" stroke="#059669" strokeWidth={2.2} />
+                    <circle cx={dx} cy={dy} r={4.5} fill={safe ? '#B45309' : '#DC2626'} stroke="#FFFFFF" strokeWidth={1.5} />
+                    <text x={Math.min(w - 55, dx + 6)} y={Math.max(20, dy - 5)} fontSize={8.5} fontWeight={700} fill="#1E293B">
+                      Demand ({Math.round(dem.pKn)}kN, {Math.round(dem.mKnM)}kNm)
+                    </text>
+                    <text x={w / 2} y={h - 5} textAnchor="middle" fontSize={8.5} fill="#475569">
+                      Moment Mu (kN·m) · αn={col.breslerAlphaN ?? 1.2}
+                    </text>
+                    <text x={6} y={padT + 8} fontSize={8} fill="#475569">{Math.round(maxP)} kN</text>
+                  </svg>
+                </div>
+              );
+            })()}
 
             {element.memberType === 'COLUMN' && onSimulateColumnFailure && (
               <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 space-y-2">

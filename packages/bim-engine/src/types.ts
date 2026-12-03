@@ -342,6 +342,30 @@ export interface ImportedIfcModel {
   };
 }
 
+export interface BwicSleeveItem {
+  readonly sleeveId: string;
+  readonly storyName: string;
+  readonly hostMemberId: string;
+  readonly hostMemberType: 'BEAM' | 'SHEAR_WALL';
+  readonly discipline: Exclude<MepDiscipline, 'ARCH' | 'STRUCT'>;
+  readonly systemName: string;
+  readonly openingMm: string;
+  readonly distanceFromSupportMm: number;
+  readonly minRequiredMm: number;
+  readonly status: 'APPROVED' | 'REROUTE';
+  readonly note: string;
+}
+
+export interface EmbodiedCarbonSummary {
+  readonly totalKgCo2e: number;
+  readonly kgCo2ePerSqM: number;
+  readonly breakdown: readonly {
+    readonly category: string;
+    readonly kgCo2e: number;
+    readonly sharePct: number;
+  }[];
+}
+
 export interface BimBuildInput {
   readonly building: Building;
   readonly structuralInput?: Partial<BuildingToFrameOptions>;
@@ -358,6 +382,16 @@ export interface BimFederatedModel {
   readonly buildingName: string;
   readonly canonicalRevisionHash: string;
   readonly generatedAt: string;
+  readonly structuralSyncInfo: {
+    readonly columnType: string;
+    readonly framingSystem: string;
+    readonly foundationType: string;
+    readonly concreteGrade: string;
+    readonly steelGrade: string;
+    readonly staircaseStyleId: string;
+    readonly archetypeId: string;
+    readonly floorCount: number;
+  };
   readonly boundsMm: {
     readonly minX: number;
     readonly maxX: number;
@@ -374,6 +408,9 @@ export interface BimFederatedModel {
   readonly elements: readonly BimElementMeta[];
   readonly mep: MepSystem3DModel;
   readonly clashes: readonly BimClashItem[];
+  readonly bwicSleeves: readonly BwicSleeveItem[];
+  readonly embodiedCarbon: EmbodiedCarbonSummary;
+  readonly cobieCsv: string;
   readonly rerouteSummary: BimAutoRerouteResult;
   readonly idsAudit: BimScorecard;
   readonly boq5d: Boq5dSummary;

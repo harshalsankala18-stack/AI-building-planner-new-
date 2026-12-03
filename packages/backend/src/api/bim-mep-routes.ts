@@ -70,7 +70,7 @@ export function createBimMepRoutes() {
     repository: ProjectRepository,
     _storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|export\.ifc|clashes\.bcfzip|boq-5d\.csv|report\.pdf)$/.exec(
+    const match = /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|export\.ifc|clashes\.bcfzip|boq-5d\.csv|cobie\.csv|report\.pdf)$/.exec(
       url.pathname,
     );
     if (!match) return false;
@@ -97,6 +97,7 @@ export function createBimMepRoutes() {
       building?: Building;
       currency?: BimCurrencyCode;
       rerouteClashes?: boolean;
+      forceRebuild?: boolean;
       useIfcOpenShell?: boolean;
       structuralInput?: Partial<BuildingToFrameOptions>;
       fileName?: string;
@@ -226,6 +227,19 @@ export function createBimMepRoutes() {
         ...cors,
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${slug}-5d-boq.csv"`,
+        'Content-Length': bytes.length,
+        'Cache-Control': 'no-store',
+      });
+      response.end(bytes);
+      return true;
+    }
+
+    if (action === 'cobie.csv') {
+      const bytes = Buffer.from(activeModel.cobieCsv, 'utf8');
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${slug}-cobie-2-4.csv"`,
         'Content-Length': bytes.length,
         'Cache-Control': 'no-store',
       });

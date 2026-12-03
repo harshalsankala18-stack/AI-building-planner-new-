@@ -3,9 +3,13 @@ import { clipPlateSegment, occupiedFloorPlate, plateRings, plateContains, isOpen
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  getBuildingArchetype,
   getIndianBuildingStyleById,
+  getStaircaseStyle,
   WallType,
   type Building,
+  type ExteriorInstructionSpec,
+  type ExteriorWallTextureStyle,
   type Floor,
   type IndianBuildingStyleSpec,
   type Point,
@@ -66,12 +70,16 @@ export interface ExteriorBuildingStats {
   readonly drawCalls: number;
   readonly lollipopTreeMeshes: 0;
   readonly styleAppliedId?: string;
+  readonly archetypeAppliedId?: string;
+  readonly staircaseAppliedId?: string;
+  readonly columnShapeRendered?: string;
   readonly siteMetrics?: SiteAmenities3DMetrics;
 }
 
 export interface ExteriorBuildingOverrides {
   readonly paintOverrides?: Record<string, string>;
   readonly pushPullOffsets?: Record<string, number>;
+  readonly exteriorEditSpec?: ExteriorInstructionSpec;
 }
 
 export interface BuiltExteriorBuilding {
@@ -167,13 +175,52 @@ export function buildExteriorBuildingGroup(
   overrideConfig?: Partial<ExteriorFacadeConfig>,
   overrides?: ExteriorBuildingOverrides,
 ): BuiltExteriorBuilding {
+  const editSpec: ExteriorInstructionSpec | undefined =
+    overrides?.exteriorEditSpec ?? building.metadata?.exteriorEditSpec;
+  const archetypeSpec = getBuildingArchetype(building.metadata?.archetypeId);
+  const staircaseSpec = getStaircaseStyle(building.metadata?.staircaseStyleId);
+  const structColType = building.metadata?.structuralPreferences?.columnType ?? archetypeSpec.defaultColumnType;
+
+  const mapFacadeToWallTex = (m?: string): ExteriorWallTextureStyle | undefined => {
+    if (!m) return undefined;
+    if (m === 'travertine' || m === 'limestone_ashlar') return 'limestone_ashlar';
+    if (m === 'exposed_brick' || m === 'terracotta_cladding') return 'exposed_brick';
+    if (m === 'board_concrete') return 'arch_concrete';
+    if (m === 'smooth_plaster') return 'smooth_stucco';
+    if (m === 'unitized_glass_curtain') return 'arch_concrete';
+    return undefined;
+  };
+  const editGlassTintMap: Record<string, string> = {
+    solar_blue: '#6EA3C4',
+    clear_low_e: '#A8D0E6',
+    smoke_grey: '#64748B',
+    bronze_tint: '#8D7257',
+    emerald_low_e: '#5A9A84',
+  };
+
   const config = createDefaultExteriorFacadeConfig({
     ...(building.metadata?.exteriorFacadeConfig ?? {}),
     ...(overrideConfig ?? {}),
+    ...(editSpec
+      ? {
+          wallTextureStyle: mapFacadeToWallTex(editSpec.facadeMaterial) ?? overrideConfig?.wallTextureStyle,
+          primaryWallColor: editSpec.primaryColor,
+          accentBandColor: editSpec.accentColor,
+          mullionColor: editSpec.frameColor,
+          glassTint: editGlassTintMap[editSpec.glassTint] ?? editSpec.glassTint,
+          showFacadeLouvers: editSpec.finStyle !== 'none',
+          lightingPreset: editSpec.lightingPreset,
+        }
+      : {}),
   });
   const activeStyle: IndianBuildingStyleSpec | undefined = getIndianBuildingStyleById(
     config.buildingStyleId ?? building.metadata?.buildingStyleId,
   );
+  const useCircularColumns =
+    editSpec?.podiumColumnShape === 'circular_colonnade' ||
+    editSpec?.podiumColumnShape === 'fluted_classical' ||
+    structColType === 'circular_spiral_rcc' ||
+    structColType === 'composite_cfst';
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -584,6 +631,35 @@ export function buildExteriorBuildingGroup(
           enclosure.rotateX(-Math.PI / 2);
           addBox(tagGroups.roof, enclosure, primaryWallMat, [0,currentBaseYM+slabThickM,0], undefined,true,true);
         }
+
+        // Stage Z3: Archetype & ExteriorInstructionSpec Roof Crown (Helipad / Infinity Pool Pergola / Pitched PEB)
+        const activeCrown = editSpec?.roofCrownStyle ?? (
+          archetypeSpec.id === 'hospital_healthcare'
+            ? 'helipad_crown'
+            : archetypeSpec.id === 'luxury_hotel'
+              ? 'infinity_pool_deck'
+              : archetypeSpec.id === 'industrial_peb_warehouse'
+                ? 'pitched_peb'
+                : archetypeSpec.id === 'shopping_mall_atrium'
+                  ? 'curved_canopy'
+                  : 'slatted_pergola'
+        );
+        const topRing = rings[0] ?? [];
+        if (topRing.length >= 3 && supported(cx, cy)) {
+          if (activeCrown === 'helipad_crown') {
+            addBox(tagGroups.roof, new THREE.CylinderGeometry(3.4, 3.6, 0.22, 16), slabMat, [0, currentBaseYM + slabThickM + 0.14, 0], undefined, true, false);
+            addBox(tagGroups.roof, new THREE.CylinderGeometry(2.6, 2.6, 0.04, 24), stiltWarmLightMat, [0, currentBaseYM + slabThickM + 0.27, 0], undefined, false, false);
+          } else if (activeCrown === 'infinity_pool_deck') {
+            addBox(tagGroups.roof, new THREE.BoxGeometry(Math.min(7.5, footprintWidthM * 0.42), 0.35, Math.min(4.2, footprintDepthM * 0.26)), slabMat, [0, currentBaseYM + slabThickM + 0.18, 0], undefined, true, false);
+            addBox(tagGroups.roof, new THREE.BoxGeometry(Math.min(6.8, footprintWidthM * 0.36), 0.08, Math.min(3.4, footprintDepthM * 0.2)), glassMat, [0, currentBaseYM + slabThickM + 0.38, 0], undefined, false, false);
+          } else if (activeCrown === 'pitched_peb' || activeCrown === 'curved_canopy') {
+            const beamCount = 4;
+            for (let bi = 0; bi < beamCount; bi++) {
+              const bxOff = -footprintWidthM * 0.28 + (footprintWidthM * 0.56 * bi) / Math.max(1, beamCount - 1);
+              addBox(tagGroups.roof, new THREE.BoxGeometry(0.18, 0.95, Math.min(8, footprintDepthM * 0.46)), mullionMat, [bxOff, currentBaseYM + slabThickM + 0.72, 0], undefined, true, false);
+            }
+          }
+        }
       }
       currentBaseYM += slabThickM + 1.15;
       continue;
@@ -609,9 +685,12 @@ export function buildExteriorBuildingGroup(
         const pushExtra = overrides?.pushPullOffsets?.[elemId] ?? 0;
         const pierW = Math.max(0.38, c.w + 0.08 + pushExtra);
         const pierD = Math.max(0.38, c.d + 0.08 + pushExtra);
+        const colGeo = useCircularColumns
+          ? new THREE.CylinderGeometry(Math.max(pierW, pierD) * 0.5, Math.max(pierW, pierD) * 0.5, floorHM, editSpec?.podiumColumnShape === 'fluted_classical' ? 12 : 20)
+          : new THREE.BoxGeometry(pierW, floorHM, pierD);
         const m = addBox(
           tagGroups.stilt,
-          new THREE.BoxGeometry(pierW, floorHM, pierD),
+          colGeo,
           resolveMatForElement(elemId, primaryWallMat),
           [colX, currentBaseYM + floorHM / 2, colZ],
           undefined,
@@ -621,18 +700,24 @@ export function buildExteriorBuildingGroup(
         m.userData.facadeElementId = elemId;
         m.userData.elementKind = 'column';
         // Architectural stone plinth collar, capital necking & warm colonnade uplight strip
+        const collarGeo = useCircularColumns
+          ? new THREE.CylinderGeometry(Math.max(pierW, pierD) * 0.56, Math.max(pierW, pierD) * 0.58, 0.34, 20)
+          : new THREE.BoxGeometry(pierW + 0.12, 0.34, pierD + 0.12);
         addBox(
           tagGroups.stilt,
-          new THREE.BoxGeometry(pierW + 0.12, 0.34, pierD + 0.12),
+          collarGeo,
           plinthMat,
           [colX, currentBaseYM + 0.17, colZ],
           undefined,
           true,
           false,
         );
+        const capGeo = useCircularColumns
+          ? new THREE.CylinderGeometry(Math.max(pierW, pierD) * 0.56, Math.max(pierW, pierD) * 0.52, 0.22, 20)
+          : new THREE.BoxGeometry(pierW + 0.10, 0.22, pierD + 0.10);
         addBox(
           tagGroups.stilt,
-          new THREE.BoxGeometry(pierW + 0.10, 0.22, pierD + 0.10),
+          capGeo,
           slabMat,
           [colX, currentBaseYM + floorHM - slabThickM - 0.11, colZ],
           undefined,
@@ -690,7 +775,9 @@ export function buildExteriorBuildingGroup(
       structuralPillarCount++;
       const colMesh = addBox(
         root,
-        new THREE.BoxGeometry(c.w + 0.036 + pushExtra, clearWallH, c.d + 0.036 + pushExtra),
+        useCircularColumns
+          ? new THREE.CylinderGeometry(Math.max(c.w, c.d) * 0.5 + 0.02 + pushExtra * 0.5, Math.max(c.w, c.d) * 0.5 + 0.02 + pushExtra * 0.5, clearWallH, 16)
+          : new THREE.BoxGeometry(c.w + 0.036 + pushExtra, clearWallH, c.d + 0.036 + pushExtra),
         resolveMatForElement(colId, slabMat),
         [colX, currentBaseYM + slabThickM + clearWallH / 2, colZ],
         undefined,
@@ -999,11 +1086,18 @@ export function buildExteriorBuildingGroup(
       if (wallLenMm > cursorMm + 40) buildSolidSegment(cursorMm, wallLenMm, 0, clearWallH);
     }
 
-    if (config.showFacadeLouvers && (activeStyle?.louverStyle !== 'none' || isHShapeFloor)) {
+    const effectiveFinStyle = editSpec?.finStyle ?? (archetypeSpec.id === 'commercial_it_park' ? 'vertical_bronze_fins' : archetypeSpec.id === 'institutional_campus' ? 'jaali_screens' : undefined);
+    const floorResIdx = residentialFloors.indexOf(floor);
+    const isRefugeOrSkyGarden =
+      floor.rooms.some((r) => r.tags?.includes('refuge-floor')) ||
+      ((editSpec?.skyGardenEveryNFloors ?? 0) > 0 && floorResIdx > 0 && floorResIdx % (editSpec!.skyGardenEveryNFloors || 999) === 0);
+
+    if (config.showFacadeLouvers && (activeStyle?.louverStyle !== 'none' || isHShapeFloor || (effectiveFinStyle && effectiveFinStyle !== 'none') || isRefugeOrSkyGarden)) {
       let louverBays = 0;
+      const finCap = effectiveFinStyle && effectiveFinStyle !== 'none' ? 8 : 4;
       for (const w of extWalls) {
-        if (louverBays >= 4) break;
-        if (floor.windows.some((win) => win.wallId === w.id)) continue;
+        if (louverBays >= finCap) break;
+        if (!isRefugeOrSkyGarden && floor.windows.some((win) => win.wallId === w.id)) continue;
         const ldx = w.endPoint.x - w.startPoint.x;
         const ldy = w.endPoint.y - w.startPoint.y;
         const wLen = Math.hypot(ldx, ldy);
@@ -1017,15 +1111,28 @@ export function buildExteriorBuildingGroup(
         // Skip walls facing directly into courtyard recesses so louver fins stay flush within solid bays
         if (openCourtyards.some((c) => mx >= c.x - 100 && mx <= c.x + c.width + 100 && mz >= c.y - 100 && mz <= c.y + c.height + 100)) continue;
         louverBays++;
-        const screenW = Math.min(1.6, wLen / 1000 - 0.3);
+        const screenW = Math.min(2.2, wLen / 1000 - 0.3);
         const fins = Math.max(4, Math.floor(screenW / 0.24));
         const [bx, bz] = toM({ x: mx, y: mz });
-        for (let k = 0; k < fins; k++) {
-          const offset = -screenW / 2 + (screenW * k) / Math.max(1, fins - 1);
+        const finMat = effectiveFinStyle === 'vertical_bronze_fins' ? mullionMat : soffitWoodMat;
+        if (isRefugeOrSkyGarden) {
           addBox(
             tagGroups.louvers,
-            new THREE.BoxGeometry(0.045, clearWallH - 0.08, 0.11),
-            soffitWoodMat,
+            new THREE.BoxGeometry(screenW + 0.12, 0.34, 0.16),
+            accentMat,
+            [bx + lnx * 0.08, currentBaseYM + slabThickM + 0.2, bz + lny * 0.08],
+            [0, ang, 0],
+            true,
+            false,
+          );
+        }
+        for (let k = 0; k < fins; k++) {
+          const offset = -screenW / 2 + (screenW * k) / Math.max(1, fins - 1);
+          const waveDepth = effectiveFinStyle === 'parametric_wave_fins' ? 0.12 + 0.08 * Math.sin(k * 0.9 + floorResIdx * 0.5) : 0.12;
+          addBox(
+            tagGroups.louvers,
+            new THREE.BoxGeometry(0.045, clearWallH - 0.08, waveDepth),
+            finMat,
             [bx + lux * offset + lnx * 0.06, currentBaseYM + slabThickM + clearWallH / 2, bz + luy * offset + lny * 0.06],
             [0, ang, 0],
             true,
@@ -1276,6 +1383,9 @@ export function buildExteriorBuildingGroup(
       drawCalls: totalDrawCalls,
       lollipopTreeMeshes: 0,
       styleAppliedId: activeStyle?.id,
+      archetypeAppliedId: archetypeSpec.id,
+      staircaseAppliedId: staircaseSpec.id,
+      columnShapeRendered: useCircularColumns ? 'circular' : 'rectangular',
       siteMetrics: builtSite.metrics,
     },
     tagGroups,

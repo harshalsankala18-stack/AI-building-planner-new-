@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { Building } from '@ai-floor-planner/core';
+import {
+  STAIRCASE_STYLES,
+  type Building,
+  type BuildingArchetypeId,
+  type ColumnSectionType,
+  type FoundationSystemType,
+  type FramingSystemId,
+  type StaircaseStyleId,
+} from '@ai-floor-planner/core';
 import {
   EngineeringAiAdvisorDrawer,
   type EngineeringAdvisorRecommendation,
 } from '../shared-3d/EngineeringAiAdvisorDrawer';
+import { FloorOptimizerControl } from '../shared-3d/FloorOptimizerControl';
 import { MemberDiagramPanel } from './MemberDiagramPanel';
 import {
   Structural3DRebarViewer,
@@ -173,6 +182,59 @@ type SolveResult = {
   soilType?: string;
   concreteGrade?: string;
   steelGrade?: string;
+  columnType?: ColumnSectionType;
+  framingSystem?: FramingSystemId;
+  staircaseStyleId?: StaircaseStyleId;
+  archetypeId?: BuildingArchetypeId;
+  ductileAudit?: {
+    strongColumnWeakBeamPassPct: number;
+    jointsChecked: number;
+    passedJointCount: number;
+    confiningZoneLoMm: number;
+    hoopSpacingMm: number;
+    status: CheckStatus;
+    notes: string[];
+  };
+  softStoreyAudit?: {
+    stiltStiffnessRatio: number;
+    isSoftStorey: boolean;
+    magnificationApplied: number;
+    status: CheckStatus;
+    summary: string;
+  };
+  stabilityAudit?: {
+    pDeltaThetaMax: number;
+    pDeltaStatus: CheckStatus;
+    governingLateralCase: 'SEISMIC' | 'WIND';
+    maxTorsionRatio: number;
+    maxDriftRatio: number;
+    driftLimit: number;
+  };
+  foundationSummary?: {
+    selectedType: FoundationSystemType;
+    sbcKnM2: number;
+    waterTableDepthM: number;
+    maxBearingPressureKpa: number;
+    maxPunchingShearDc: number;
+    estimatedSettlementMm: number;
+    totalPileCount: number;
+    pileLengthM: number;
+    status: CheckStatus;
+    rationale: string;
+  };
+  staircaseDesign?: {
+    staircaseStyleId: StaircaseStyleId;
+    styleName: string;
+    ifcStairType: string;
+    effectiveSpanM: number;
+    waistSlabMm: number;
+    mainSteel: string;
+    distSteel: string;
+    stringerSpec: string;
+    factoredMomentKnMPerM: number;
+    shearDc: number;
+    status: CheckStatus;
+  };
   elasticModulusMpa?: number;
   concreteDensityKnM3?: number;
   steelDensityKgM3?: number;
@@ -246,8 +308,24 @@ export function StructuralAnalysisWorkspace({
   // Engineering Controls
   const [designCode, setDesignCode] = useState('IS_456_2000');
   const [solverBackend, setSolverBackend] = useState('auto');
-  const [concreteGrade, setConcreteGrade] = useState('M30');
-  const [steelGrade, setSteelGrade] = useState('Fe500');
+  const [columnType, setColumnType] = useState<ColumnSectionType>(
+    building?.metadata?.structuralPreferences?.columnType ?? 'rectangular_rcc',
+  );
+  const [framingSystem, setFramingSystem] = useState<FramingSystemId>(
+    building?.metadata?.structuralPreferences?.framingSystem ?? 'smrf',
+  );
+  const [foundationPreference, setFoundationPreference] = useState<'auto' | FoundationSystemType>(
+    building?.metadata?.structuralPreferences?.foundationPreference ?? 'auto',
+  );
+  const [waterTableDepthM, setWaterTableDepthM] = useState(
+    building?.metadata?.structuralPreferences?.waterTableDepthM ?? 6.0,
+  );
+  const [concreteGrade, setConcreteGrade] = useState(
+    building?.metadata?.structuralPreferences?.concreteGrade ?? 'M30',
+  );
+  const [steelGrade, setSteelGrade] = useState(
+    building?.metadata?.structuralPreferences?.steelGrade ?? 'Fe500',
+  );
   const [concreteDensityKnM3, setConcreteDensityKnM3] = useState(25.0);
   const [steelDensityKgM3, setSteelDensityKgM3] = useState(7850);
   const [masonryDensityKnM3, setMasonryDensityKnM3] = useState(20.0);
@@ -369,6 +447,12 @@ export function StructuralAnalysisWorkspace({
       soilType,
       concreteGrade,
       steelGrade,
+      columnType,
+      framingSystem,
+      foundationPreference,
+      waterTableDepthM,
+      archetypeId: building?.metadata?.archetypeId,
+      staircaseStyleId: building?.metadata?.staircaseStyleId,
       concreteDensityKnM3,
       steelDensityKgM3,
       masonryDensityKnM3,
@@ -392,6 +476,7 @@ export function StructuralAnalysisWorkspace({
     }),
     [
       designCode, seismicZone, soilType, concreteGrade, steelGrade,
+      columnType, framingSystem, foundationPreference, waterTableDepthM,
       concreteDensityKnM3, steelDensityKgM3, masonryDensityKnM3,
       slabThicknessMm, shearWallThicknessMm, clearCoverBeamMm, clearCoverColumnMm,
       clearCoverFootingMm, liveLoadKnM2, floorFinishKnM2, importanceFactor,
@@ -833,6 +918,59 @@ export function StructuralAnalysisWorkspace({
           <span className="hidden sm:inline-flex items-center rounded-full border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur-md">
             {result?.backend === 'pynite' ? 'PyNiteFEA 3.2.1' : '3D FEA'} · {result?.concreteGrade ?? concreteGrade}/{result?.steelGrade ?? steelGrade} · Zone {result?.seismicZone ?? seismicZone}
           </span>
+
+          {/* Direct 6-Column Type Quick Selector */}
+          <select
+            data-testid="structural-column-type-selector"
+            aria-label="Column section type"
+            value={columnType}
+            onChange={(e) => {
+              const nextCol = e.target.value as ColumnSectionType;
+              setColumnType(nextCol);
+              if (building && onBuildingUpdate) {
+                const updated: Building = {
+                  ...building,
+                  version: (building.version ?? 1) + 1,
+                  metadata: {
+                    ...building.metadata,
+                    structuralPreferences: {
+                      ...building.metadata?.structuralPreferences,
+                      columnType: nextCol,
+                    },
+                  },
+                };
+                skipVersionRef.current = updated.version;
+                onBuildingUpdate(updated);
+              }
+              void runAnalysis(false, { columnType: nextCol });
+            }}
+            className="rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-amber-300 shadow-lg backdrop-blur-md focus:outline-none focus:border-amber-400"
+          >
+            <option value="rectangular_rcc">Col: Rectangular RCC</option>
+            <option value="square_rcc">Col: Square RCC</option>
+            <option value="circular_spiral_rcc">Col: Circular Spiral</option>
+            <option value="l_t_flush_rcc">Col: Wall-Flush L/T</option>
+            <option value="composite_src">Col: Composite SRC</option>
+            <option value="composite_cfst">Col: Composite CFST</option>
+          </select>
+
+          {result?.columns?.length ? (
+            <button
+              type="button"
+              data-testid="structural-inspect-column-btn"
+              onClick={() => {
+                const topCol = [...(result.columns ?? [])].sort((a, b) => b.dcRatio - a.dcRatio)[0];
+                const hit =
+                  (topCol && result.structural3dModel?.concreteElements.find(el => el.id === topCol.id)) ||
+                  result.structural3dModel?.concreteElements.find(el => el.memberType === 'COLUMN');
+                if (hit) setSelectedElement(hit);
+              }}
+              className="rounded-full border border-sky-500/50 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-slate-800 shadow-lg backdrop-blur-md"
+              title="Inspect governing column & interactive P-M interaction diagram"
+            >
+              P-M Chart
+            </button>
+          ) : null}
         </div>
 
         {/* Compact KPI Pill */}
@@ -951,6 +1089,34 @@ export function StructuralAnalysisWorkspace({
           </div>
 
           <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+            <FloorOptimizerControl
+              projectId={effectiveProjectId}
+              building={building}
+              currentFloorCount={Math.max(1, (building?.floors.filter(f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'BASEMENT' && f.floorUse !== 'ROOF').length ?? 4))}
+              columnType={columnType}
+              onOptimized={(res) => {
+                if (onBuildingUpdate && res.updatedBuilding) {
+                  skipVersionRef.current = res.updatedBuilding.version;
+                  onBuildingUpdate(res.updatedBuilding);
+                  const prefs = res.updatedBuilding.metadata?.structuralPreferences;
+                  if (prefs?.columnType) setColumnType(prefs.columnType);
+                  if (prefs?.framingSystem) setFramingSystem(prefs.framingSystem);
+                  if (prefs?.foundationPreference) setFoundationPreference(prefs.foundationPreference);
+                  if (prefs?.concreteGrade) setConcreteGrade(prefs.concreteGrade);
+                  if (prefs?.steelGrade) setSteelGrade(prefs.steelGrade);
+                  setOptimizeNote(res.summary);
+                  void runAnalysis(false, {
+                    columnType: prefs?.columnType ?? columnType,
+                    framingSystem: prefs?.framingSystem ?? framingSystem,
+                    foundationPreference: prefs?.foundationPreference ?? foundationPreference,
+                    concreteGrade: prefs?.concreteGrade ?? concreteGrade,
+                    steelGrade: prefs?.steelGrade ?? steelGrade,
+                    building: res.updatedBuilding,
+                  });
+                }
+              }}
+            />
+
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                 Design Code
@@ -968,6 +1134,42 @@ export function StructuralAnalysisWorkspace({
                   <option value="builtin-fea">Built-in 3D FEA</option>
                 </select>
               </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                Framing System
+                <select
+                  data-testid="structural-framing-selector"
+                  value={framingSystem}
+                  onChange={e => setFramingSystem(e.target.value as FramingSystemId)}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="smrf">SMRF Ductile Frame</option>
+                  <option value="dual_shear_core">Dual SMRF + Shear Core</option>
+                  <option value="flat_slab_drop">Flat Slab + Drop Panels</option>
+                  <option value="pt_long_span">Post-Tensioned (PT) Slab</option>
+                  <option value="peb_portal_frame">PEB Steel Portal Frame</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                Foundation System
+                <select
+                  data-testid="structural-foundation-selector"
+                  value={foundationPreference}
+                  onChange={e => {
+                    const nextF = e.target.value as 'auto' | FoundationSystemType;
+                    setFoundationPreference(nextF);
+                    void runAnalysis(false, { foundationPreference: nextF });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="auto">Auto (SBC-Driven)</option>
+                  <option value="isolated_pad">Isolated Pad Footings</option>
+                  <option value="combined_strap">Combined / Strap Footings</option>
+                  <option value="mat_raft">Mat / Raft Foundation</option>
+                  <option value="bored_pile_cap">Bored Piles + Pile-Cap</option>
+                </select>
+              </label>
             </div>
 
             <div className="pt-2 border-t border-[#EAE4DB]">
@@ -978,7 +1180,7 @@ export function StructuralAnalysisWorkspace({
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                   Concrete
                   <select value={concreteGrade} onChange={e => setConcreteGrade(e.target.value)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]">
-                    {['M20', 'M25', 'M30', 'M35', 'M40', 'M45', 'M50'].map(g => (
+                    {['M20', 'M25', 'M30', 'M35', 'M40', 'M45', 'M50', 'M55', 'M60'].map(g => (
                       <option key={g} value={g}>{g}</option>
                     ))}
                   </select>
@@ -1088,7 +1290,12 @@ export function StructuralAnalysisWorkspace({
 
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                   Soil SBC (kN/m²)
-                  <input data-testid="input-soil-sbc" type="number" step="10" min={80} max={500} value={sbcKnM2} onChange={e => setSbcKnM2(Number(e.target.value) || 200)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]" />
+                  <input data-testid="input-soil-sbc" type="number" step="10" min={80} max={600} value={sbcKnM2} onChange={e => setSbcKnM2(Number(e.target.value) || 200)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]" />
+                </label>
+
+                <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                  Water Table (m)
+                  <input type="number" step="0.5" min={0.5} max={30} value={waterTableDepthM} onChange={e => setWaterTableDepthM(Number(e.target.value) || 6)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]" />
                 </label>
               </div>
             </div>
@@ -1237,7 +1444,7 @@ export function StructuralAnalysisWorkspace({
       )}
 
       {/* RIGHT SLIDE-OVER DEEP X-RAY MEMBER INSPECTOR */}
-      {selectedElement && result && (
+      {selectedElement && result && (subView === '3d-rebar' || subView === 'heatmap') && (
         <div className="pointer-events-none absolute top-14 right-20 bottom-20 z-30 flex justify-end">
           <StructuralMemberInspector
             element={selectedElement}
@@ -1462,6 +1669,64 @@ export function StructuralAnalysisWorkspace({
 
             {subView === 'shear-footings' && (
               <div className="space-y-4">
+                {(result.ductileAudit || result.foundationSummary || result.staircaseDesign) && (
+                  <div data-testid="structural-pe-audits-grid" className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {result.ductileAudit && (
+                      <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F4] p-3 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#181D23]">IS 13920 Ductile Detailing</span>
+                          <ArgonBadge variant={statusBadgeVariant(result.ductileAudit.status)}>{result.ductileAudit.status}</ArgonBadge>
+                        </div>
+                        <p className="font-mono text-[#525866]">SCWB ≥ 1.4: <strong>{result.ductileAudit.strongColumnWeakBeamPassPct}%</strong> ({result.ductileAudit.passedJointCount}/{result.ductileAudit.jointsChecked})</p>
+                        <p className="font-mono text-[#525866]">Hinge lo={result.ductileAudit.confiningZoneLoMm}mm · Hoops @{result.ductileAudit.hoopSpacingMm}mm c/c</p>
+                        {result.softStoreyAudit && <p className="text-[10.5px] text-amber-800">{result.softStoreyAudit.summary}</p>}
+                      </div>
+                    )}
+                    {result.foundationSummary && (
+                      <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F4] p-3 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#181D23]">Geotech & Foundation</span>
+                          <ArgonBadge variant={statusBadgeVariant(result.foundationSummary.status)}>{result.foundationSummary.selectedType.replace(/_/g, ' ')}</ArgonBadge>
+                        </div>
+                        <p className="font-mono text-[#525866]">Settlement: <strong>{result.foundationSummary.estimatedSettlementMm} mm</strong> · Punch D/C: <strong>{result.foundationSummary.maxPunchingShearDc}</strong></p>
+                        <p className="font-mono text-[#525866]">{result.foundationSummary.totalPileCount > 0 ? `Bored Piles: ${result.foundationSummary.totalPileCount} × ${result.foundationSummary.pileLengthM}m` : `Bearing Max: ${result.foundationSummary.maxBearingPressureKpa} kPa / ${result.foundationSummary.sbcKnM2} SBC`}</p>
+                      </div>
+                    )}
+                    {result.staircaseDesign && (
+                      <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F4] p-3 text-[11px] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#181D23]">Staircase Engineering</span>
+                          <select
+                            data-testid="structural-staircase-selector"
+                            value={building?.metadata?.staircaseStyleId ?? result.staircaseDesign.staircaseStyleId}
+                            onChange={(e) => {
+                              const nextStyle = e.target.value as StaircaseStyleId;
+                              if (building && onBuildingUpdate) {
+                                onBuildingUpdate({
+                                  ...building,
+                                  metadata: {
+                                    ...building.metadata,
+                                    staircaseStyleId: nextStyle,
+                                  },
+                                });
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded border border-[#D4CFC7] bg-white text-[10px] font-semibold text-[#181D23]"
+                          >
+                            {STAIRCASE_STYLES.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.shortName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <p className="font-mono text-[#525866]">{result.staircaseDesign.stringerSpec} · Mu={result.staircaseDesign.factoredMomentKnMPerM} kN·m/m</p>
+                        <p className="font-mono text-[#525866]">{result.staircaseDesign.mainSteel}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="rounded-lg border border-[#EAE4DB] overflow-x-auto">
                   <table data-testid="shear-wall-schedule-table" className="w-full text-left text-[11px] border-collapse">
                     <thead className="bg-[#FAF8F4] border-b border-[#EAE4DB]">

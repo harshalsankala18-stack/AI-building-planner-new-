@@ -314,6 +314,10 @@ export {
   runAiPhotorealRender,
   runAiStructuralAdvisor,
   runAiBimAdvisor,
+  runAiEditExteriorInstructions,
+  deterministicParseExteriorInstruction,
+  normalizeExteriorInstructionSpec,
+  DEFAULT_EXTERIOR_INSTRUCTION_SPEC,
   type AiInteriorRoomInput,
   type AiInteriorDesignRequest,
   type AiInteriorDesignResult,
@@ -325,6 +329,8 @@ export {
   type AiStructuralAdvisorResult,
   type AiBimAdvisorRequest,
   type AiBimAdvisorResult,
+  type AiEditExteriorInstructionsRequest,
+  type AiEditExteriorInstructionsResult,
   type PhotorealMoodId,
 } from './orchestration/stage-x-advisors';
 export {

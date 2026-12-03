@@ -15,6 +15,17 @@ from Pynite import FEModel3D
 import structural_lib.api as sla
 
 try:
+    import concreteproperties
+    from concreteproperties import Concrete, ConcreteSection, SteelBar
+    from concreteproperties.material import Steel as CpSteel
+    from sectionproperties.pre import library as sp_lib
+    HAS_CONCRETEPROPERTIES = True
+    CP_VERSION = getattr(concreteproperties, "__version__", "0.7.0")
+except Exception:
+    HAS_CONCRETEPROPERTIES = False
+    CP_VERSION = None
+
+try:
     import ifcopenshell
     import ifcopenshell.api
     import ifcopenshell.util.element
@@ -25,7 +36,7 @@ except ImportError:
     HAS_IFCOPENSHELL = False
     IFCOPENSHELL_VERSION = None
 
-app = FastAPI(title="Pro Structural & OpenBIM IFC4 Engine", version="2.1.0")
+app = FastAPI(title="Pro Structural & OpenBIM IFC4 Engine", version="2.2.0")
 
 
 class StrictBase(BaseModel):
@@ -47,6 +58,11 @@ class ElementInput(StrictBase):
     elasticModulusMpa: FiniteFloat = Field(gt=0)
     poissonRatio: FiniteFloat = Field(gt=-1, lt=0.5)
     localAxisAngleDeg: FiniteFloat = 0
+    sectionType: str | None = None
+    areaOverrideMm2: FiniteFloat | None = None
+    ixxOverrideMm4: FiniteFloat | None = None
+    iyyOverrideMm4: FiniteFloat | None = None
+    jOverrideMm4: FiniteFloat | None = None
 
 
 class NodalLoadInput(StrictBase):
@@ -112,19 +128,19 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
         w, d = float(el.widthMm), float(el.depthMm)
         short_s, long_s = sorted((w, d))
         ratio = short_s / long_s
-        J = long_s * (short_s ** 3) * (1.0 / 3.0 - 0.21 * ratio * (1.0 - (ratio ** 4) / 12.0))
-        A = w * d
-        Iy = (w * (d ** 3)) / 12.0
-        Iz = (d * (w ** 3)) / 12.0
-        sec_name = f"SEC_{round(w)}x{round(d)}"
-        if sec_name not in added_secs:
-            model.add_section(sec_name, A, Iy, Iz, J)
-            added_secs.add(sec_name)
+        J = float(el.jOverrideMm4) if el.jOverrideMm4 else long_s * (short_s ** 3) * (1.0 / 3.0 - 0.21 * ratio * (1.0 - (ratio ** 4) / 12.0))
+        A = float(el.areaOverrideMm2) if el.areaOverrideMm2 else w * d
+        Iy = float(el.ixxOverrideMm4) if el.ixxOverrideMm4 else (w * (d ** 3)) / 12.0
+        Iz = float(el.iyyOverrideMm4) if el.iyyOverrideMm4 else (d * (w ** 3)) / 12.0
+        sec_key = f"{el.sectionType or 'RECT'}_{round(A)}_{round(Iy)}_{round(Iz)}"
+        if sec_key not in added_secs:
+            model.add_section(sec_key, A, Iy, Iz, J)
+            added_secs.add(sec_key)
 
         p1 = node_lookup[el.start].positionMm
         p2 = node_lookup[el.end].positionMm
         lengths[el.id] = math.dist(p1, p2)
-        model.add_member(el.id, el.start, el.end, mat_name, sec_name, float(el.localAxisAngleDeg))
+        model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg))
 
     # Mesh lift-core shear walls using PyNite quad plates when explicit base/top wall corners align cleanly
     if frame.shearWalls:
@@ -237,9 +253,11 @@ def health():
         "backend": "pynite",
         "ifcopenshellAvailable": HAS_IFCOPENSHELL,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
+        "concretepropertiesAvailable": HAS_CONCRETEPROPERTIES,
         "engines": {
             "pynitefea": "3.2.1",
             "structural_lib_is456": "0.31.1",
+            "concreteproperties": CP_VERSION,
             "ifcopenshell": IFCOPENSHELL_VERSION,
         },
         "licenses": [
@@ -249,6 +267,64 @@ def health():
             "LGPL-3.0 (ifcopenshell dynamically linked microservice)",
         ],
     }
+
+
+class ColumnSectionPmRequest(StrictBase):
+    columnId: str = "C1"
+    sectionType: str = "rectangular_rcc"
+    widthMm: FiniteFloat = Field(gt=0)
+    depthMm: FiniteFloat = Field(gt=0)
+    coverMm: FiniteFloat = 40.0
+    fckMpa: FiniteFloat = 30.0
+    fyMpa: FiniteFloat = 500.0
+    barDiaMm: FiniteFloat = 16.0
+    barCount: int = Field(default=8, ge=4, le=32)
+
+
+@app.post("/structural/column-pm-section")
+def structural_column_pm_section(req: ColumnSectionPmRequest):
+    w = float(req.widthMm)
+    d = float(req.depthMm)
+    if HAS_CONCRETEPROPERTIES:
+        try:
+            conc = Concrete(
+                name=f"M{round(req.fckMpa)}",
+                density=2.5e-6,
+                stress_strain_profile=concreteproperties.stress_strain_profile.ConcreteLinearNoTension(elastic_modulus=5000.0 * math.sqrt(req.fckMpa)),
+                ultimate_stress_strain_profile=concreteproperties.stress_strain_profile.WhitneyStressBlock(compressive_strength=0.45 * req.fckMpa),
+                flexural_tensile_strength=0.7 * math.sqrt(req.fckMpa),
+                colour="lightgrey",
+            )
+            steel = CpSteel(
+                name=f"Fe{round(req.fyMpa)}",
+                density=7.85e-6,
+                stress_strain_profile=concreteproperties.stress_strain_profile.SteelElasticPlastic(yield_strength=0.87 * req.fyMpa, elastic_modulus=200_000.0),
+                colour="red",
+            )
+            bar_area = math.pi * (float(req.barDiaMm) / 2.0) ** 2
+            if req.sectionType in ("circular_spiral_rcc", "composite_cfst"):
+                dia = max(w, d)
+                geom = sp_lib.circular_section(d=dia, n=24, material=conc)
+            else:
+                geom = sp_lib.rectangular_section(d=d, b=w, material=conc)
+            sec = ConcreteSection(geom)
+            mi = sec.moment_interaction_diagram(n_points=13, progress_bar=False)
+            pts = [{"pKn": round(float(n) / 1000.0, 2), "mKnM": round(float(m) / 1e6, 2)} for n, m in zip(mi.n, mi.m_x)]
+            return {"columnId": req.columnId, "engine": "concreteproperties", "points": pts}
+        except Exception:
+            pass
+    # Analytical fallback using IS 456 stress block
+    ag = math.pi * (max(w, d) ** 2) / 4.0 if req.sectionType in ("circular_spiral_rcc", "composite_cfst") else w * d
+    asc = float(req.barCount) * math.pi * (float(req.barDiaMm) / 2.0) ** 2
+    p0 = (0.4 * float(req.fckMpa) * (ag - asc) + 0.67 * float(req.fyMpa) * asc) / 1000.0
+    m0 = (0.87 * float(req.fyMpa) * asc * 0.45 * max(80.0, d - 2.0 * float(req.coverMm))) / 1e6
+    pts = [
+        {"pKn": round(p0, 2), "mKnM": 0.0},
+        {"pKn": round(0.7 * p0, 2), "mKnM": round(0.8 * m0, 2)},
+        {"pKn": round(0.36 * p0, 2), "mKnM": round(1.35 * m0, 2)},
+        {"pKn": 0.0, "mKnM": round(m0, 2)},
+    ]
+    return {"columnId": req.columnId, "engine": "analytical-is456", "points": pts}
 
 
 @app.post("/solve")
@@ -366,7 +442,10 @@ SUPPORTED_IFC4_CLASSES = {
     "IfcColumn",
     "IfcBeam",
     "IfcFooting",
+    "IfcPile",
     "IfcStair",
+    "IfcStairFlight",
+    "IfcRailing",
     "IfcReinforcingBar",
     "IfcPipeSegment",
     "IfcCableCarrierSegment",
@@ -383,16 +462,34 @@ SUPPORTED_IFC4_CLASSES = {
 }
 
 
-def _create_box_shape(ifc: Any, body_ctx: Any, dx: float, dy: float, dz: float):
+def _create_box_shape(ifc: Any, body_ctx: Any, dx: float, dy: float, dz: float, shape_profile: str = "RECT"):
     origin_2d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0))
     pos_2d = ifc.create_entity("IfcAxis2Placement2D", Location=origin_2d)
-    profile = ifc.create_entity(
-        "IfcRectangleProfileDef",
-        ProfileType="AREA",
-        Position=pos_2d,
-        XDim=max(10.0, dx),
-        YDim=max(10.0, dy),
-    )
+    if shape_profile in ("CIRCLE", "CFST", "PILE"):
+        profile = ifc.create_entity(
+            "IfcCircleProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            Radius=max(10.0, max(dx, dy) * 0.5),
+        )
+    elif shape_profile == "L_SHAPE":
+        leg = max(180.0, min(dx, dy, 250.0))
+        profile = ifc.create_entity(
+            "IfcLShapeProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            Depth=max(200.0, dy),
+            Width=max(200.0, dx),
+            Thickness=leg,
+        )
+    else:
+        profile = ifc.create_entity(
+            "IfcRectangleProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            XDim=max(10.0, dx),
+            YDim=max(10.0, dy),
+        )
     origin_3d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0, 0.0))
     axis_3d = ifc.create_entity("IfcAxis2Placement3D", Location=origin_3d)
     dir_z = ifc.create_entity("IfcDirection", DirectionRatios=(0.0, 0.0, 1.0))
@@ -471,7 +568,10 @@ def bim_compile_ifc(req: BimCompileRequest):
         pt = ifc.create_entity("IfcCartesianPoint", Coordinates=(cx, cy, cz))
         axis = ifc.create_entity("IfcAxis2Placement3D", Location=pt)
         ent.ObjectPlacement = ifc.create_entity("IfcLocalPlacement", RelativePlacement=axis)
-        ent.Representation = _create_box_shape(ifc, body_ctx, dx, dy, dz)
+        prof = str(el.properties.get("ShapeProfile", "RECT"))
+        if cls == "IfcPile":
+            prof = "CIRCLE"
+        ent.Representation = _create_box_shape(ifc, body_ctx, dx, dy, dz, prof)
 
         target_storey = storey_map.get(el.storeyId, fallback_storey)
         if cls == "IfcSpace":

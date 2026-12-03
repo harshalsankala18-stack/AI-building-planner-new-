@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { EngineeringOverlay } from '@ai-floor-planner/core';
+import { STAIRCASE_STYLES, type EngineeringOverlay, type StaircaseStyleId } from '@ai-floor-planner/core';
 import {
   GeometryValidator,
   evaluateArchitecturalComplianceScore,
@@ -180,6 +180,34 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
                   Edit Plan
                 </button>
               )}
+
+              <label className="flex items-center gap-1.5 rounded bg-slate-800/90 border border-slate-700 px-2 py-1 text-[11px] text-slate-200 shrink-0">
+                <span className="text-slate-400 font-semibold">Stair:</span>
+                <select
+                  data-testid="cad-staircase-style-select"
+                  value={editor.building.metadata?.staircaseStyleId ?? 'dog_legged_rcc'}
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as StaircaseStyleId;
+                    editor.applyRefinement(
+                      {
+                        ...editor.building,
+                        metadata: {
+                          ...editor.building.metadata,
+                          staircaseStyleId: nextStyle,
+                        },
+                      },
+                      `Switched staircase style to ${nextStyle}`,
+                    );
+                  }}
+                  className="bg-transparent text-amber-300 font-semibold outline-none cursor-pointer"
+                >
+                  {STAIRCASE_STYLES.map((st) => (
+                    <option key={st.id} value={st.id} className="bg-slate-900 text-slate-100">
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             {/* Right: Telemetry, Compliance Score, Export */}

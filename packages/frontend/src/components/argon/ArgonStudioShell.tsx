@@ -23,7 +23,7 @@ import { SettingsModal, type StudioSettings } from '../common/SettingsModal';
 import { JobActivityDrawer, activityLogger } from '../common/JobActivityDrawer';
 import { evaluateArchitecturalComplianceScore } from '@ai-floor-planner/planning-engine';
 import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
-import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
+import { getBuildingArchetype, type ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
 import {
   type executeAuditedPlanningPipeline,
   type PipelineStageProgressEvent,
@@ -293,14 +293,32 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                 ? report.violations.map(v => `${v.rank}. ${v.severity}: ${v.description}`)
                 : [],
             );
+            const archSpec = getBuildingArchetype(data.archetypeId);
+            const enrichedBuilding = {
+              ...event.data.result.building,
+              metadata: {
+                ...event.data.result.building.metadata,
+                archetypeId: data.archetypeId ?? archSpec.id,
+                staircaseStyleId: data.staircaseStyleId ?? archSpec.defaultStaircaseStyle,
+                exteriorEditSpec: archSpec.exteriorPreset,
+                structuralPreferences: {
+                  columnType: archSpec.defaultColumnType,
+                  framingSystem: archSpec.recommendedFraming,
+                  concreteGrade: archSpec.defaultConcreteGrade,
+                  steelGrade: archSpec.defaultSteelGrade,
+                  importanceFactor: archSpec.defaultImportanceFactor,
+                  ...(data.structuralPreferences ?? {}),
+                },
+              },
+            };
             buildingFrom3dRef.current = null;
-            const createdProjectId = event.data.result.building.projectId;
-            const outcome = editor.setBuilding(event.data.result.building, data.projectName, {}, 'residential');
+            const createdProjectId = enrichedBuilding.projectId;
+            const outcome = editor.setBuilding(enrichedBuilding, data.projectName, {}, 'residential');
             projectStorage.setActiveProjectId(createdProjectId);
             if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
               window.history.replaceState(null, '', `/projects/${encodeURIComponent(createdProjectId)}`);
             }
-            const firstResidential = event.data.result.building.floors.find(floor => floor.apartmentUnits?.length);
+            const firstResidential = enrichedBuilding.floors.find(floor => floor.apartmentUnits?.length);
             if (firstResidential) editor.switchFloor(firstResidential.id);
             setIsGenerating(false);
             setWorkspaceMode('studio');
@@ -312,13 +330,13 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               method: 'PUT',
               credentials: 'include',
               headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
-              body: JSON.stringify({ building: event.data.result.building }),
+              body: JSON.stringify({ building: enrichedBuilding }),
             }).catch(err => console.warn('Failed to sync canonical building to backend:', err));
 
             activityLogger.add({
               type: 'save',
               title: `Generated "${data.projectName}"`,
-              detail: `${event.data.result.building.floors.length} floors synthesized with full geometry`,
+              detail: `${enrichedBuilding.floors.length} floors (${archSpec.name}) synthesized with full geometry`,
               status: 'completed',
             });
 

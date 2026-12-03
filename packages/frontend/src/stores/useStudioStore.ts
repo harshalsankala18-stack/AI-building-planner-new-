@@ -3,7 +3,9 @@ import {
   DEFAULT_PARKING_CONFIG,
   DEFAULT_SOCIETY_AMENITIES,
   type AuthorityType,
+  type BuildingArchetypeId,
   type BuildingShape,
+  type BuildingStructuralPreferences,
   type CongestionZone,
   type CornerWindowStyle,
   type CustomReraAreaConfig,
@@ -12,6 +14,7 @@ import {
   type ParkingEngineeringConfig,
   type ReraAreaMode,
   type SocietyAmenitiesConfig,
+  type StaircaseStyleId,
 } from '@ai-floor-planner/core';
 import type { PipelineStageProgressEvent } from '@ai-floor-planner/planning-engine';
 import {
@@ -57,6 +60,9 @@ export interface WizardState {
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
   buildingStyleId?: IndianBuildingStyleId;
+  archetypeId?: BuildingArchetypeId;
+  staircaseStyleId?: StaircaseStyleId;
+  structuralPreferences?: BuildingStructuralPreferences;
   developmentType?: DevelopmentType;
   societyAmenities?: SocietyAmenitiesConfig;
   parkingConfig?: ParkingEngineeringConfig;
@@ -117,6 +123,9 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   cornerWindowStyle: 'none',
   cornerWindowRoomPriority: 'bedrooms_first',
   buildingStyleId: undefined,
+  archetypeId: 'residential_apartment',
+  staircaseStyleId: 'dog_legged_rcc',
+  structuralPreferences: undefined,
   developmentType: 'standalone',
   societyAmenities: { ...DEFAULT_SOCIETY_AMENITIES },
   parkingConfig: { ...DEFAULT_PARKING_CONFIG },
@@ -470,6 +479,9 @@ export const studioStoreActions = {
       cornerWindowStyle: wizard.cornerWindowStyle ?? 'none',
       cornerWindowRoomPriority: wizard.cornerWindowRoomPriority ?? 'bedrooms_first',
       buildingStyleId: wizard.buildingStyleId,
+      archetypeId: wizard.archetypeId ?? 'residential_apartment',
+      staircaseStyleId: wizard.staircaseStyleId ?? 'dog_legged_rcc',
+      structuralPreferences: wizard.structuralPreferences,
       parkingConfig: wizard.parkingConfig,
       siteConfig: wizard.buildingStyleId || wizard.developmentType === 'gated_society' || (wizard.parkingConfig && wizard.parkingConfig.systemType !== DEFAULT_PARKING_CONFIG.systemType) || (wizard.parkingConfig?.basementLevels ?? 0) > 0
         ? {

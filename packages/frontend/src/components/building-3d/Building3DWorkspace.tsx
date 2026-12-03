@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { AiPhotorealModal, type PhotorealMoodId } from '../shared-3d/AiPhotorealModal';
 import { D5RenderStudioModal } from '../shared-3d/D5RenderStudioModal';
+import { FloorOptimizerControl } from '../shared-3d/FloorOptimizerControl';
 import { authService } from '../../services/auth-service';
 import {
   ARCHITECTURAL_PAINT_SWATCHES,
@@ -38,11 +39,15 @@ import {
   PAINT_BUCKET_SWATCHES,
 } from './ExteriorFacadeTextures';
 import {
+  BUILDING_ARCHETYPES,
+  getBuildingArchetype,
   getIndianBuildingStyleById,
   INDIAN_BUILDING_STYLES,
   indianStyleToFacadeConfig,
   type Building,
+  type BuildingArchetypeId,
   type ExteriorFacadeConfig,
+  type ExteriorInstructionSpec,
   type ExteriorLightingPreset,
   type ExteriorPaletteId,
   type ExteriorRenderMode,
@@ -73,7 +78,7 @@ export interface Building3DWorkspaceProps {
 type CameraPresetId = 'hero' | 'top' | 'front' | 'rear' | 'left' | 'right' | 'street';
 type ProjectionMode = 'perspective' | 'parallel';
 type SectionAxis = 'off' | 'z' | 'x' | 'y';
-type ActivePopover = 'none' | 'section' | 'shadows' | 'layers' | 'rera';
+type ActivePopover = 'none' | 'section' | 'shadows' | 'layers' | 'rera' | 'floors';
 
 interface CinematicShot {
   readonly id: number;
@@ -240,11 +245,27 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   const splineCacheRef = useRef<{ radiusM: number; heightM: number; curves: THREE.CatmullRomCurve3[] } | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
-  // Stage X: AI Style Facade (Gemini 4) & AI Photoreal Render (Nano Banana 2.1)
+  // Stage X + Z3: Prompt-Driven Exterior Editor (Gemini 4 Hydrogen) & AI Photoreal Render (Nano Banana 2.1)
   const [aiFacadeOpen, setAiFacadeOpen] = useState(false);
-  const [aiFacadePrompt, setAiFacadePrompt] = useState('Convert into a South Mumbai limestone & bronze luxury tower with teak balcony louvers and warm dusk lighting');
+  const [aiFacadePrompt, setAiFacadePrompt] = useState(
+    'Clad podium in warm travertine stone, add circular colonnade piers, vertical bronze fins, and sky gardens every 4 floors',
+  );
   const [isApplyingAiFacade, setIsApplyingAiFacade] = useState(false);
-  const [aiFacadeNotes, setAiFacadeNotes] = useState<{ text: string; error?: string } | null>(null);
+  const [aiFacadeNotes, setAiFacadeNotes] = useState<{
+    text: string;
+    changes?: readonly string[];
+    model?: string;
+    error?: string;
+  } | null>(null);
+  const [exteriorEditSpec, setExteriorEditSpec] = useState<ExteriorInstructionSpec | undefined>(
+    () => building.metadata?.exteriorEditSpec,
+  );
+  const [exteriorUndoStack, setExteriorUndoStack] = useState<
+    Array<{ instruction: string; summary: string; prevSpec?: ExteriorInstructionSpec; nextSpec: ExteriorInstructionSpec }>
+  >([]);
+  const [exteriorRedoStack, setExteriorRedoStack] = useState<
+    Array<{ instruction: string; summary: string; prevSpec?: ExteriorInstructionSpec; nextSpec: ExteriorInstructionSpec }>
+  >([]);
 
   const [aiPhotorealOpen, setAiPhotorealOpen] = useState(false);
   const [aiPhotorealBeforeUrl, setAiPhotorealBeforeUrl] = useState<string | null>(null);
@@ -509,6 +530,8 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           drawCalls: bStats?.drawCalls ?? renderer.info.render.calls,
           structuralPillarCount: bStats?.structuralPillarCount ?? 0,
           poolRoadOverlapCount: bStats?.siteMetrics?.poolRoadOverlapCount ?? 0,
+          archetypeAppliedId: bStats?.archetypeAppliedId,
+          columnShapeRendered: bStats?.columnShapeRendered,
         };
         frameCount = 0;
         lastTime = now;
@@ -588,6 +611,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     const built = buildExteriorBuildingGroup(building, configRef.current, {
       paintOverrides,
       pushPullOffsets,
+      exteriorEditSpec,
     });
     scene.add(built.group);
     builtRef.current = built;
@@ -621,6 +645,8 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       floorCount: built.bounds.floorCount,
       heightM: built.bounds.heightM,
       renderMode: configRef.current.renderMode,
+      archetypeAppliedId: built.stats.archetypeAppliedId,
+      columnShapeRendered: built.stats.columnShapeRendered,
     };
     (window as unknown as { __STAGE_V2_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_V2_BUILDING_METRICS__ = initialMetrics;
     (window as unknown as { __STAGE_W1_BUILDING_METRICS__?: Record<string, unknown> }).__STAGE_W1_BUILDING_METRICS__ = initialMetrics;
@@ -629,8 +655,18 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       drawCalls: built.stats.drawCalls,
       structuralPillarCount: built.stats.structuralPillarCount,
       poolRoadOverlapCount: built.stats.siteMetrics?.poolRoadOverlapCount ?? 0,
+      archetypeAppliedId: built.stats.archetypeAppliedId,
+      columnShapeRendered: built.stats.columnShapeRendered,
     };
-  }, [building, config.wallTextureStyle, config.showChajjas, config.buildingStyleId, paintOverrides, pushPullOffsets]);
+  }, [
+    building,
+    config.wallTextureStyle,
+    config.showChajjas,
+    config.buildingStyleId,
+    paintOverrides,
+    pushPullOffsets,
+    exteriorEditSpec,
+  ]);
 
   // Fast <20ms Live Material / Style / Layer Swapper (no geometry rebuild!)
   useEffect(() => {
@@ -1128,6 +1164,51 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     setTimeout(() => setSaveToast(null), 2600);
   };
 
+  const applyExteriorSpecToConfig = (spec: ExteriorInstructionSpec, summaryText?: string, changes?: readonly string[], modelUsed?: string) => {
+    const mapTex = (m?: string): ExteriorWallTextureStyle => {
+      if (m === 'travertine' || m === 'limestone_ashlar') return 'limestone_ashlar';
+      if (m === 'exposed_brick' || m === 'terracotta_cladding') return 'exposed_brick';
+      if (m === 'board_concrete' || m === 'unitized_glass_curtain') return 'arch_concrete';
+      return 'smooth_stucco';
+    };
+    const glassMap: Record<string, string> = {
+      solar_blue: '#6EA3C4',
+      clear_low_e: '#A8D0E6',
+      smoke_grey: '#64748B',
+      bronze_tint: '#8D7257',
+      emerald_low_e: '#5A9A84',
+    };
+    setExteriorEditSpec(spec);
+    const nextCfg: ExteriorFacadeConfig = {
+      ...config,
+      wallTextureStyle: mapTex(spec.facadeMaterial),
+      primaryWallColor: spec.primaryColor,
+      accentBandColor: spec.accentColor,
+      mullionColor: spec.frameColor,
+      glassTint: glassMap[spec.glassTint] ?? config.glassTint,
+      showFacadeLouvers: spec.finStyle !== 'none',
+      lightingPreset: spec.lightingPreset || config.lightingPreset,
+    };
+    setConfig(nextCfg);
+    const solar = presetToSolarParams(nextCfg.lightingPreset);
+    setSunMonth(solar.month);
+    setSunHour(solar.hour);
+    if (summaryText) {
+      setAiFacadeNotes({ text: summaryText, changes, model: modelUsed });
+    }
+    if (onBuildingUpdate) {
+      onBuildingUpdate({
+        ...building,
+        metadata: {
+          ...(building.metadata ?? {}),
+          exteriorEditSpec: spec,
+          exteriorFacadeConfig: nextCfg,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  };
+
   const handleApplyAiFacade = async (promptOverride?: string) => {
     const prompt = (promptOverride ?? aiFacadePrompt).trim();
     if (!prompt || isApplyingAiFacade) return;
@@ -1136,56 +1217,56 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     setAiFacadeNotes(null);
     try {
       const pid = building.projectId || building.id || 'default-building';
-      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/ai/design-exterior`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/ai/edit-exterior-instructions`, {
         method: 'POST',
         credentials: 'include',
         headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          prompt,
-          floorsCount: building.floors.length,
-          currentStyleId: config.buildingStyleId ?? building.metadata?.buildingStyleId,
+          instruction: prompt,
+          currentExteriorSpec: exteriorEditSpec ?? building.metadata?.exteriorEditSpec,
+          buildingArchetype: building.metadata?.archetypeId ?? 'residential_apartment',
+          floorCount: building.floors.length,
+          columnType: building.metadata?.structuralPreferences?.columnType ?? 'rectangular_rcc',
+          history: exteriorUndoStack.slice(-5).map((h) => ({ instruction: h.instruction, summary: h.summary })),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as any;
-      if (!res.ok) throw new Error(data?.error?.message || `AI Style Facade failed (${res.status})`);
-      const glassMap: Record<string, string> = {
-        solar_blue: '#6EA3C4',
-        clear_low_e: '#A8D0E6',
-        smoke_grey: '#64748B',
-        bronze_tint: '#8D7257',
-      };
-      const nextCfg: ExteriorFacadeConfig = {
-        ...config,
-        buildingStyleId: data.cityStyleId || config.buildingStyleId,
-        wallTextureStyle: data.facadeMaterial || config.wallTextureStyle,
-        primaryWallColor: data.primaryColor || config.primaryWallColor,
-        accentBandColor: data.accentColor || config.accentBandColor,
-        mullionColor: data.frameColor || config.mullionColor,
-        glassTint: glassMap[data.glassTint] ?? config.glassTint,
-        showFacadeLouvers: data.louverStyle ? data.louverStyle !== 'none' : config.showFacadeLouvers,
-        lightingPreset: data.lightingPreset || config.lightingPreset,
-      };
-      setConfig(nextCfg);
-      const solar = presetToSolarParams(nextCfg.lightingPreset);
-      setSunMonth(solar.month);
-      setSunHour(solar.hour);
-      setAiFacadeNotes({ text: data.architecturalNotes || `Applied ${data.cityStyleId} facade scheme.` });
-      if (onBuildingUpdate) {
-        onBuildingUpdate({
-          ...building,
-          metadata: {
-            ...(building.metadata ?? {}),
-            buildingStyleId: nextCfg.buildingStyleId,
-            exteriorFacadeConfig: nextCfg,
-          },
-          updatedAt: new Date().toISOString(),
-        });
-      }
+      if (!res.ok) throw new Error(data?.error?.message || `Exterior AI edit failed (${res.status})`);
+      const nextSpec: ExteriorInstructionSpec = data.nextSpec;
+      const summary = data.patch?.appliedSummary || 'Applied exterior instruction patch.';
+      const changes: readonly string[] = Array.isArray(data.patch?.changeList) ? data.patch.changeList : [];
+      setExteriorUndoStack((prev) => [
+        ...prev.slice(-11),
+        { instruction: prompt, summary, prevSpec: exteriorEditSpec, nextSpec },
+      ]);
+      setExteriorRedoStack([]);
+      applyExteriorSpecToConfig(nextSpec, summary, changes, data.model || data.patch?.modelUsed);
     } catch (err) {
       setAiFacadeNotes({ text: '', error: err instanceof Error ? err.message : String(err) });
     } finally {
       setIsApplyingAiFacade(false);
     }
+  };
+
+  const handleUndoExteriorEdit = () => {
+    const last = exteriorUndoStack[exteriorUndoStack.length - 1];
+    if (!last) return;
+    setExteriorUndoStack((prev) => prev.slice(0, -1));
+    setExteriorRedoStack((prev) => [...prev, last]);
+    if (last.prevSpec) {
+      applyExteriorSpecToConfig(last.prevSpec, `Reverted "${last.instruction.slice(0, 48)}"`);
+    } else {
+      setExteriorEditSpec(undefined);
+      setAiFacadeNotes({ text: `Reverted "${last.instruction.slice(0, 48)}" to baseline exterior.` });
+    }
+  };
+
+  const handleRedoExteriorEdit = () => {
+    const nextItem = exteriorRedoStack[exteriorRedoStack.length - 1];
+    if (!nextItem) return;
+    setExteriorRedoStack((prev) => prev.slice(0, -1));
+    setExteriorUndoStack((prev) => [...prev, nextItem]);
+    applyExteriorSpecToConfig(nextItem.nextSpec, nextItem.summary);
   };
 
   const runExteriorAiPhotoreal = async (mood: PhotorealMoodId, existingBeforeUrl?: string | null) => {
@@ -1293,25 +1374,36 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 type="button"
                 data-testid="building-ai-style-btn"
                 onClick={() => setAiFacadeOpen(o => !o)}
-                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold shadow-md backdrop-blur-md transition ${
+                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold shadow-md backdrop-blur-md transition whitespace-nowrap ${
                   aiFacadeOpen
                     ? 'bg-indigo-500 text-white border-indigo-400'
                     : 'bg-gradient-to-r from-indigo-600/90 to-sky-600/90 hover:from-indigo-500 hover:to-sky-500 text-white border-indigo-400/50'
                 }`}
-                title="AI Exterior Facade Architect (Gemini 4 Hydrogen)"
+                title="Prompt-Driven 3D Exterior Editor (Gemini 4 Hydrogen)"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>AI Style Facade</span>
+                <span>Edit Exterior (AI)</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="building-floors-popover-toggle"
+                onClick={() => setActivePopover(p => (p === 'floors' ? 'none' : 'floors'))}
+                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold shadow-md backdrop-blur-md transition whitespace-nowrap ${
+                  activePopover === 'floors'
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : 'bg-slate-900/85 text-slate-100 border-slate-700/80 hover:bg-slate-800'
+                }`}
+                title="Optimize Tower Height (1-40 Floors) & Building Archetype"
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span>{bounds.floorCount}F · {bounds.heightM}m</span>
               </button>
 
               <div
                 data-testid="building-telemetry-pill"
-                className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/85 border border-slate-700/80 text-[11px] font-mono text-slate-200 shadow-md backdrop-blur-md"
+                className="hidden 2xl:flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900/85 border border-slate-700/80 text-[11px] font-mono text-slate-200 shadow-md backdrop-blur-md"
               >
-                <span>{bounds.floorCount}F</span>
-                <span className="text-slate-600">·</span>
-                <span>{bounds.heightM}m</span>
-                <span className="text-slate-600">·</span>
                 <span className="text-emerald-300 font-semibold">
                   RERA {Math.round(reraStatement.totalReraCarpetSqft).toLocaleString()} sq ft
                 </span>
@@ -1570,6 +1662,54 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
+              </div>
+
+              {/* Stage Z3: Building Archetype & 1-40 Floor Height Optimizer */}
+              <div className="space-y-2 pb-2.5 border-b border-slate-800">
+                <div className="text-[11px] font-semibold text-slate-400">Building Archetype (8 Types)</div>
+                <select
+                  data-testid="building-archetype-select"
+                  value={building.metadata?.archetypeId ?? 'residential_apartment'}
+                  onChange={(e) => {
+                    const archId = e.target.value as BuildingArchetypeId;
+                    const archSpec = getBuildingArchetype(archId);
+                    setExteriorEditSpec(archSpec.exteriorPreset);
+                    onBuildingUpdate?.({
+                      ...building,
+                      metadata: {
+                        ...(building.metadata ?? {}),
+                        archetypeId: archId,
+                        exteriorEditSpec: archSpec.exteriorPreset,
+                        structuralPreferences: {
+                          columnType: archSpec.defaultColumnType,
+                          framingSystem: archSpec.recommendedFraming,
+                          ...(building.metadata?.structuralPreferences ?? {}),
+                        },
+                      },
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-100 font-semibold"
+                >
+                  {BUILDING_ARCHETYPES.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.shortName} · {a.name}
+                    </option>
+                  ))}
+                </select>
+                <FloorOptimizerControl
+                  projectId={building.projectId || building.id || 'proj-demo'}
+                  building={building}
+                  currentFloorCount={building.floors.filter((f) => f.level >= 1).length || building.floors.length}
+                  archetypeId={building.metadata?.archetypeId}
+                  staircaseStyleId={building.metadata?.staircaseStyleId}
+                  columnType={building.metadata?.structuralPreferences?.columnType}
+                  compact
+                  onOptimized={(res) => {
+                    onBuildingUpdate?.(res.updatedBuilding);
+                    setSaveToast(res.summary);
+                  }}
+                />
               </div>
 
               {/* Stage W1: 24 Indian Metro Building Styles Live Switcher */}
@@ -2249,48 +2389,161 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Stage X AI Style Facade Popover */}
-      {aiFacadeOpen && !cinematicOpen && (
+      {/* Stage Z3: Floors & Archetype Optimizer Popover */}
+      {activePopover === 'floors' && !cinematicOpen && (
         <div
-          data-testid="building-ai-facade-panel"
-          className="absolute top-14 left-2.5 z-40 w-[min(420px,calc(100vw-20px))] rounded-xl bg-slate-900/95 border border-indigo-400/40 p-3 text-slate-100 shadow-2xl backdrop-blur-md space-y-2.5"
+          data-testid="building-floors-popover"
+          className="absolute top-14 left-2.5 z-40 w-[min(360px,calc(100vw-20px))] rounded-xl bg-slate-900/95 border border-amber-400/40 p-3 text-slate-100 shadow-2xl backdrop-blur-md space-y-2.5"
         >
           <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+              Floor Height &amp; Archetype Optimizer (1–40F)
+            </span>
+            <button type="button" onClick={() => setActivePopover('none')} className="p-0.5 text-slate-400 hover:text-white">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <select
+            data-testid="building-popover-archetype-select"
+            value={building.metadata?.archetypeId ?? 'residential_apartment'}
+            onChange={(e) => {
+              const archId = e.target.value as BuildingArchetypeId;
+              const archSpec = getBuildingArchetype(archId);
+              setExteriorEditSpec(archSpec.exteriorPreset);
+              onBuildingUpdate?.({
+                ...building,
+                metadata: {
+                  ...(building.metadata ?? {}),
+                  archetypeId: archId,
+                  exteriorEditSpec: archSpec.exteriorPreset,
+                  structuralPreferences: {
+                    columnType: archSpec.defaultColumnType,
+                    framingSystem: archSpec.recommendedFraming,
+                    ...(building.metadata?.structuralPreferences ?? {}),
+                  },
+                },
+                updatedAt: new Date().toISOString(),
+              });
+            }}
+            className="w-full px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-100 font-semibold"
+          >
+            {BUILDING_ARCHETYPES.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.shortName} · {a.name} ({a.liveLoadKnM2} kN/m²)
+              </option>
+            ))}
+          </select>
+          <FloorOptimizerControl
+            projectId={building.projectId || building.id || 'proj-demo'}
+            building={building}
+            currentFloorCount={building.floors.filter((f) => f.level >= 1).length || building.floors.length}
+            archetypeId={building.metadata?.archetypeId}
+            staircaseStyleId={building.metadata?.staircaseStyleId}
+            columnType={building.metadata?.structuralPreferences?.columnType}
+            compact
+            onOptimized={(res) => {
+              onBuildingUpdate?.(res.updatedBuilding);
+              setSaveToast(res.summary);
+            }}
+          />
+        </div>
+      )}
+
+      {/* Stage X + Z3 Prompt-Driven 3D Exterior Instruction Editor */}
+      {aiFacadeOpen && !cinematicOpen && (
+        <div
+          data-testid="building-exterior-instruction-panel"
+          className="absolute top-14 left-2.5 z-40 w-[min(440px,calc(100vw-20px))] rounded-xl bg-slate-900/95 border border-indigo-400/40 p-3 text-slate-100 shadow-2xl backdrop-blur-md space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-white">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>AI Facade Architect</span>
+              <span>Edit Exterior (AI Instructions)</span>
               <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 text-[9px] font-mono">
                 gemini-4-hydrogen
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setAiFacadeOpen(false)}
-              className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="building-exterior-undo-btn"
+                disabled={exteriorUndoStack.length === 0}
+                onClick={handleUndoExteriorEdit}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 disabled:opacity-40 cursor-pointer"
+                title="Undo last AI exterior edit"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                data-testid="building-exterior-redo-btn"
+                disabled={exteriorRedoStack.length === 0}
+                onClick={handleRedoExteriorEdit}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 disabled:opacity-40 cursor-pointer"
+                title="Redo exterior edit"
+              >
+                Redo
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiFacadeOpen(false)}
+                className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
+
           <textarea
             rows={2}
-            data-testid="building-ai-facade-input"
+            data-testid="building-exterior-instruction-input"
             value={aiFacadePrompt}
             onChange={(e) => setAiFacadePrompt(e.target.value)}
+            placeholder="e.g., Clad facade in warm travertine + vertical bronze fins + circular podium colonnade + sky gardens every 4 floors"
             className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-indigo-400"
           />
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                void handleApplyAiFacade(
-                  'Bengaluru tropical brutalist exposed stone & cantilevered planted teak balcony tower at golden hour',
-                )
-              }
-              disabled={isApplyingAiFacade}
-              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 cursor-pointer"
-            >
-              Bengaluru Tropical Stone
-            </button>
+
+          {/* 4 Instant Architectural Prompt Chips */}
+          <div className="grid grid-cols-2 gap-1">
+            {[
+              { label: 'Travertine + Bronze Fins', prompt: 'Clad facade in warm travertine stone with full-height vertical bronze fins and charcoal frames' },
+              { label: 'Circular Podium Piers', prompt: 'Convert ground podium columns to grand circular stone colonnade piers with dusk uplighting' },
+              { label: 'Sky Gardens Every 4F', prompt: 'Add double-height planted sky gardens every 4 floors with cantilevered timber balconies' },
+              { label: 'Glass Curtain + Infinity Roof', prompt: 'Upgrade envelope to unitized solar-blue glass curtain wall with rooftop infinity pool crown' },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => void handleApplyAiFacade(chip.prompt)}
+                disabled={isApplyingAiFacade}
+                className="px-2 py-1 rounded border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700 text-left text-[10px] text-slate-200 truncate cursor-pointer"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="building-exterior-save-btn"
+                onClick={() => void handleSaveFacadeStyle()}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-semibold text-slate-100 cursor-pointer"
+              >
+                <Save className="w-3 h-3" />
+                <span>Save Exterior</span>
+              </button>
+              <button
+                type="button"
+                data-testid="building-exterior-photoreal-btn"
+                onClick={() => handleOpenExteriorAiPhotoreal()}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-[10px] font-semibold text-white cursor-pointer"
+              >
+                <Camera className="w-3 h-3" />
+                <span>Render Photoreal AI</span>
+              </button>
+            </div>
             <button
               type="button"
               data-testid="building-ai-facade-apply-btn"
@@ -2299,19 +2552,32 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold cursor-pointer disabled:opacity-50"
             >
               {isApplyingAiFacade ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-              <span>Style Live 3D</span>
+              <span>Apply to 3D</span>
             </button>
           </div>
+
           {aiFacadeNotes && (
             <div
               data-testid="building-ai-facade-notes"
-              className={`p-2 rounded-lg border text-[11px] ${
+              className={`p-2 rounded-lg border text-[11px] space-y-1 ${
                 aiFacadeNotes.error
                   ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
                   : 'bg-emerald-950/50 border-emerald-400/40 text-emerald-100'
               }`}
             >
-              {aiFacadeNotes.error || aiFacadeNotes.text}
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span>{aiFacadeNotes.error || aiFacadeNotes.text}</span>
+                {aiFacadeNotes.model && (
+                  <span className="text-[9px] font-mono opacity-80">{aiFacadeNotes.model}</span>
+                )}
+              </div>
+              {aiFacadeNotes.changes && aiFacadeNotes.changes.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-emerald-200/90">
+                  {aiFacadeNotes.changes.map((c, idx) => (
+                    <li key={idx}>{c}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>

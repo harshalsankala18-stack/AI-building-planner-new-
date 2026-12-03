@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
-import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
+import { BUILDING_ARCHETYPES, type AuthorityType, type CongestionZone } from '@ai-floor-planner/core';
 import {
   clampLoadingPct,
   convertReraMetricsFromBuiltUp,
@@ -82,6 +82,73 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
               <option value="CONGESTED">Congested / Core City Ward</option>
             </ArgonSelect>
           </div>
+        </div>
+      </ArgonCard>
+
+      {/* Stage Z3: 8 Big-Development Building Archetypes */}
+      <ArgonCard className="space-y-3" data-testid="building-archetype-selector">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text flex items-center gap-2">
+              <Layers className="w-4 h-4 text-argon-btn" />
+              <span>Building Typology &amp; Development Archetype (8 Structural Presets)</span>
+            </h3>
+            <p className="text-[11px] text-argon-muted mt-0.5">
+              Sets default structural grid, live load (IS 875 Part 2), column section, and 3D exterior architectural articulation.
+            </p>
+          </div>
+          <ArgonBadge variant="leather" size="sm">
+            {BUILDING_ARCHETYPES.find((a) => a.id === (wizard.archetypeId ?? 'residential_apartment'))?.shortName ?? 'Residential'}
+          </ArgonBadge>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          {BUILDING_ARCHETYPES.map((arch) => {
+            const selected = (wizard.archetypeId ?? 'residential_apartment') === arch.id;
+            return (
+              <button
+                key={arch.id}
+                type="button"
+                data-testid={`archetype-card-${arch.id}`}
+                onClick={() =>
+                  updateWizard({
+                    archetypeId: arch.id,
+                    floorsCount: arch.defaultFloorsCount,
+                    staircaseStyleId: arch.defaultStaircaseStyle,
+                    hasStiltParking: arch.podiumFloorHeightMm >= 3500 || arch.defaultFloorsCount >= 3,
+                    structuralPreferences: {
+                      columnType: arch.defaultColumnType,
+                      framingSystem: arch.recommendedFraming,
+                      concreteGrade: arch.defaultConcreteGrade,
+                      steelGrade: arch.defaultSteelGrade,
+                      importanceFactor: arch.defaultImportanceFactor,
+                    },
+                  })
+                }
+                className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 ${
+                  selected
+                    ? 'bg-argon-btn/10 border-argon-btn ring-1 ring-argon-btn shadow-xs'
+                    : 'bg-argon-surface/50 border-argon-border hover:bg-argon-surface hover:border-argon-muted'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-bold text-argon-text leading-tight">{arch.name}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                      selected ? 'bg-argon-btn text-white' : 'bg-argon-card text-argon-muted border border-argon-border'
+                    }`}
+                  >
+                    {arch.shortName}
+                  </span>
+                </div>
+                <p className="text-[11px] text-argon-muted leading-snug line-clamp-2">{arch.tagline}</p>
+                <div className="flex items-center justify-between text-[10px] font-mono text-argon-text/80 pt-1 border-t border-argon-border/50">
+                  <span>{arch.liveLoadKnM2} kN/m² LL</span>
+                  <span>{(arch.typicalFloorHeightMm / 1000).toFixed(1)}m Flr</span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </ArgonCard>
 

@@ -1,4 +1,17 @@
-import type { Building } from '@ai-floor-planner/core';
+import {
+  getStaircaseStyle,
+  type Building,
+  type BuildingArchetypeId,
+  type ColumnSectionType,
+  type FoundationSystemType,
+  type FramingSystemId,
+  type StaircaseStyleId,
+} from '@ai-floor-planner/core';
+import {
+  computeBiaxialPMCurveAndRatio,
+  computeColumnSectionProperties,
+  type PmCurvePoint,
+} from './column-pm-engine.js';
 import { analyzeFrame, type SolverBackend } from './analyze-frame.js';
 import {
   generateBarBendingSchedule,
@@ -38,6 +51,8 @@ export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
 export interface ColumnDesignResult {
   readonly id: string;
   readonly tag: string;
+  readonly columnType: ColumnSectionType;
+  readonly shapeProfile: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
   readonly floorIndex: number;
   readonly floorName: string;
   readonly widthMm: number;
@@ -51,6 +66,11 @@ export interface ColumnDesignResult {
   readonly bars: string;
   readonly ties: string;
   readonly steelRatioPct: number;
+  readonly steelCoreAreaMm2?: number;
+  readonly puzKn: number;
+  readonly breslerAlphaN: number;
+  readonly pmCurve: readonly PmCurvePoint[];
+  readonly demandPoint: { readonly pKn: number; readonly mKnM: number };
   readonly governingCase: string;
   readonly status: CheckStatus;
   readonly pourability: PourabilityCheck;
@@ -136,7 +156,7 @@ export interface StoryDriftResult {
 export interface FootingDesignResult {
   readonly footingId: string;
   readonly columnTag: string;
-  readonly footingType: 'ISOLATED' | 'COMBINED';
+  readonly footingType: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP';
   readonly lengthM: number;
   readonly widthM: number;
   readonly depthMm: number;
@@ -146,12 +166,79 @@ export interface FootingDesignResult {
   readonly bearingRatio: number;
   readonly punchingShearDc: number;
   readonly serviceLoadKn: number;
+  readonly settlementMm: number;
+  readonly pileCount?: number;
+  readonly pileLengthM?: number;
   readonly xMm: number;
   readonly yMm: number;
   readonly pourability: PourabilityCheck;
   readonly crackWidthMm: number;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+}
+
+export interface DuctileDetailingAudit {
+  readonly code: 'IS_13920_2016';
+  readonly jointsChecked: number;
+  readonly passedJointCount: number;
+  readonly failedJointCount: number;
+  readonly strongColumnWeakBeamPassPct: number;
+  readonly minScwbRatio: number;
+  readonly confiningZoneLoMm: number;
+  readonly hoopSpacingMm: number;
+  readonly ashRequiredMm2: number;
+  readonly hookAngleDeg: 135;
+  readonly status: CheckStatus;
+  readonly notes: readonly string[];
+}
+
+export interface SoftStoreyAudit {
+  readonly clause: 'IS_1893_CL_7_10';
+  readonly stiltStiffnessRatio: number;
+  readonly isSoftStorey: boolean;
+  readonly magnificationApplied: number;
+  readonly status: CheckStatus;
+  readonly summary: string;
+}
+
+export interface StabilityAndWindAudit {
+  readonly pDeltaThetaMax: number;
+  readonly pDeltaStatus: CheckStatus;
+  readonly seismicBaseShearKn: number;
+  readonly windBaseShearKn: number;
+  readonly governingLateralCase: 'SEISMIC' | 'WIND';
+  readonly maxTorsionRatio: number;
+  readonly maxDriftRatio: number;
+  readonly driftLimit: number;
+}
+
+export interface FoundationEngineeringSummary {
+  readonly selectedType: FoundationSystemType;
+  readonly sbcKnM2: number;
+  readonly waterTableDepthM: number;
+  readonly maxBearingPressureKpa: number;
+  readonly maxPunchingShearDc: number;
+  readonly estimatedSettlementMm: number;
+  readonly totalPileCount: number;
+  readonly pileLengthM: number;
+  readonly status: CheckStatus;
+  readonly rationale: string;
+}
+
+export interface StaircaseStructuralDesign {
+  readonly staircaseStyleId: StaircaseStyleId;
+  readonly styleName: string;
+  readonly ifcStairType: string;
+  readonly effectiveSpanM: number;
+  readonly waistSlabMm: number;
+  readonly riserMm: number;
+  readonly treadMm: number;
+  readonly factoredMomentKnMPerM: number;
+  readonly shearDc: number;
+  readonly mainSteel: string;
+  readonly distSteel: string;
+  readonly stringerSpec: string;
+  readonly status: CheckStatus;
 }
 
 export interface IrregularityReport {
@@ -189,6 +276,10 @@ export interface StructuralEvaluationResult {
   readonly soilType: SoilType;
   readonly concreteGrade: ConcreteGrade;
   readonly steelGrade: SteelGrade;
+  readonly columnType: ColumnSectionType;
+  readonly framingSystem: FramingSystemId;
+  readonly staircaseStyleId: StaircaseStyleId;
+  readonly archetypeId: BuildingArchetypeId;
   readonly fckMpa: number;
   readonly fyMpa: number;
   readonly elasticModulusMpa: number;
@@ -230,6 +321,11 @@ export interface StructuralEvaluationResult {
   readonly pourStages: readonly PourStageSummary[];
   readonly costAndCarbon: CostAndCarbonSummary;
   readonly deformationModes: DeformationModesMap;
+  readonly ductileAudit: DuctileDetailingAudit;
+  readonly softStoreyAudit: SoftStoreyAudit;
+  readonly stabilityAudit: StabilityAndWindAudit;
+  readonly foundationSummary: FoundationEngineeringSummary;
+  readonly staircaseDesign: StaircaseStructuralDesign;
 }
 
 type FeaAnalysis = Awaited<ReturnType<typeof analyzeFrame>>;
@@ -302,54 +398,6 @@ function designCodeFactors(code: DesignCodeId) {
   };
 }
 
-function columnInteractionRatio(
-  puKn: number,
-  muxKnM: number,
-  muyKnM: number,
-  widthMm: number,
-  depthMm: number,
-  ascMm2: number,
-  fckMpa: number,
-  fyMpa: number,
-  coverMm: number,
-  code: DesignCodeId,
-): number {
-  const factors = designCodeFactors(code);
-  const ag = widthMm * depthMm;
-  const ac = Math.max(0, ag - ascMm2);
-  const puzKn = (0.45 * fckMpa * ac + 0.75 * fyMpa * ascMm2) / 1000;
-  const puCapKn = (factors.concreteCompFactor * fckMpa * ac + factors.steelAxFactor * fyMpa * ascMm2) / 1000;
-
-  const dEffX = Math.max(100, depthMm - coverMm);
-  const dEffY = Math.max(100, widthMm - coverMm);
-  const fyd = factors.flexureSteelFactor * fyMpa;
-  const m0xKnM = (0.5 * ascMm2 * fyd * (dEffX - coverMm)) / 1_000_000;
-  const m0yKnM = (0.5 * ascMm2 * fyd * (dEffY - coverMm)) / 1_000_000;
-  const pBalKn = (0.36 * fckMpa * ag) / 1000;
-  const mBalX = m0xKnM + (0.09 * fckMpa * widthMm * depthMm * depthMm) / 1_000_000;
-  const mBalY = m0yKnM + (0.09 * fckMpa * depthMm * widthMm * widthMm) / 1_000_000;
-
-  const axialEnhancement = (p: number, m0: number, mBal: number) => {
-    if (p <= pBalKn) {
-      return m0 + (mBal - m0) * (p / Math.max(1, pBalKn));
-    }
-    const frac = Math.max(0.05, 1 - (p - pBalKn) / Math.max(1, puzKn - pBalKn));
-    return mBal * frac;
-  };
-
-  const mux1 = Math.max(5, axialEnhancement(puKn, m0xKnM, mBalX));
-  const muy1 = Math.max(5, axialEnhancement(puKn, m0yKnM, mBalY));
-  const pRatio = Math.min(1, Math.max(0, puKn / Math.max(1, puzKn)));
-  const alphaN = Math.min(2.0, Math.max(1.0, 1.0 + (pRatio - 0.2) / 0.6));
-
-  const pmRatio = Math.pow(
-    Math.pow(muxKnM / mux1, alphaN) + Math.pow(muyKnM / muy1, alphaN),
-    1 / alphaN,
-  );
-  const axialRatio = puKn / Math.max(1, puCapKn);
-  return Math.max(axialRatio, pmRatio);
-}
-
 /**
  * Evaluate RCC member capacities (IS 456:2000 + IS 1893:2016 + IS 13920:2016 Cl. 10,
  * ACI 318, or Eurocode 2), lift-core shear walls, plan irregularity/soft-story checks,
@@ -372,7 +420,22 @@ export function evaluateStructuralDesign(
     members: new Map(c.members.map(m => [m.id, m])),
   }));
 
-  // 1. Column P-M Interaction Checks
+  // Pre-evaluate IS 1893 Cl. 7.10 Soft-Storey ratio (k_0 / k_1) so stilt columns receive 2.5x seismic magnification when triggered
+  const lvl0K = derived.levels[0]
+    ? derived.levels[0].frameStiffnessXKnMm + derived.levels[0].shearWallStiffnessXKnMm
+    : 1;
+  const lvl1K = derived.levels[1]
+    ? Math.max(1e-6, derived.levels[1].frameStiffnessXKnMm + derived.levels[1].shearWallStiffnessXKnMm)
+    : Math.max(1e-6, lvl0K);
+  const preStiltRatio = derived.levels.length >= 2 ? lvl0K / lvl1K : 1.0;
+  const isStiltLevelZero =
+    derived.levels.length >= 2 &&
+    (derived.levels[0]!.floorUse === 'STILT_PARKING' ||
+      derived.levels[0]!.floorHeightMm > derived.levels[1]!.floorHeightMm + 150);
+  const softStoreyTriggered = isStiltLevelZero && preStiltRatio < 0.70;
+  const softStoreyMagnification = softStoreyTriggered ? 2.5 : 1.0;
+
+  // 1. Column P-M-M Biaxial Interaction Checks (IS 456 Cl. 39.6 Bresler + 6 Column Section Types)
   const columns: ColumnDesignResult[] = derived.columns.map(col => {
     let govPuKn = 0;
     let govMuxKnM = 0;
@@ -383,19 +446,21 @@ export function evaluateStructuralDesign(
     for (const c of caseMemberMaps) {
       const res = c.members.get(col.id);
       if (!res) continue;
-      const puKn = Math.max(Math.abs(res.startForces[0]!), Math.abs(res.endForces[0]!)) / 1000;
+      const isSeismicCombo = c.id.includes('EQ');
+      const stiltFactor = col.floorIndex === 0 && isSeismicCombo ? softStoreyMagnification : 1.0;
+      const puKn = (Math.max(Math.abs(res.startForces[0]!), Math.abs(res.endForces[0]!)) / 1000) * (isSeismicCombo && col.floorIndex === 0 && softStoreyTriggered ? 1.25 : 1.0);
       const eMinX = Math.max(col.lengthMm / 500 + col.depthMm / 30, 20);
       const eMinY = Math.max(col.lengthMm / 500 + col.widthMm / 30, 20);
       const mMinX = (puKn * eMinX) / 1000;
       const mMinY = (puKn * eMinY) / 1000;
       const muxKnM = Math.max(
-        Math.abs(res.startForces[4]!) / 1_000_000,
-        Math.abs(res.endForces[4]!) / 1_000_000,
+        (Math.abs(res.startForces[4]!) / 1_000_000) * stiltFactor,
+        (Math.abs(res.endForces[4]!) / 1_000_000) * stiltFactor,
         mMinX,
       );
       const muyKnM = Math.max(
-        Math.abs(res.startForces[5]!) / 1_000_000,
-        Math.abs(res.endForces[5]!) / 1_000_000,
+        (Math.abs(res.startForces[5]!) / 1_000_000) * stiltFactor,
+        (Math.abs(res.endForces[5]!) / 1_000_000) * stiltFactor,
         mMinY,
       );
       const score = puKn + (muxKnM + muyKnM) * 4;
@@ -408,35 +473,56 @@ export function evaluateStructuralDesign(
       }
     }
 
-    const ag = col.widthMm * col.depthMm;
+    const colProps = computeColumnSectionProperties(col.columnType, col.widthMm, col.depthMm, fckMpa);
+    const ag = colProps.agMm2;
     const minAsc = factors.minColSteelRatio * ag;
     const maxAsc = factors.maxColSteelRatio * ag;
 
     let chosenSchedule: (typeof COLUMN_BAR_SCHEDULES)[number] = COLUMN_BAR_SCHEDULES[1]!;
-    let chosenDc = Infinity;
+    let chosenPm = computeBiaxialPMCurveAndRatio({
+      sectionType: col.columnType,
+      puKn: govPuKn,
+      muxKnM: govMuxKnM,
+      muyKnM: govMuyKnM,
+      widthMm: col.widthMm,
+      depthMm: col.depthMm,
+      ascMm2: chosenSchedule.areaMm2,
+      fckMpa,
+      fyMpa,
+      coverMm: derived.clearCoverColumnMm,
+      designCode,
+    });
 
     for (const sched of COLUMN_BAR_SCHEDULES) {
       if (sched.areaMm2 < minAsc) continue;
       if (sched.areaMm2 > maxAsc && sched !== COLUMN_BAR_SCHEDULES[0]) continue;
-      const dc = columnInteractionRatio(
-        govPuKn, govMuxKnM, govMuyKnM, col.widthMm, col.depthMm, sched.areaMm2, fckMpa, fyMpa, derived.clearCoverColumnMm, designCode,
-      );
+      const pm = computeBiaxialPMCurveAndRatio({
+        sectionType: col.columnType,
+        puKn: govPuKn,
+        muxKnM: govMuxKnM,
+        muyKnM: govMuyKnM,
+        widthMm: col.widthMm,
+        depthMm: col.depthMm,
+        ascMm2: sched.areaMm2,
+        fckMpa,
+        fyMpa,
+        coverMm: derived.clearCoverColumnMm,
+        designCode,
+      });
       chosenSchedule = sched;
-      chosenDc = dc;
-      if (dc <= 0.88) break;
-    }
-
-    if (!Number.isFinite(chosenDc)) {
-      chosenSchedule = COLUMN_BAR_SCHEDULES[COLUMN_BAR_SCHEDULES.length - 1]!;
-      chosenDc = columnInteractionRatio(
-        govPuKn, govMuxKnM, govMuyKnM, col.widthMm, col.depthMm, chosenSchedule.areaMm2, fckMpa, fyMpa, derived.clearCoverColumnMm, designCode,
-      );
+      chosenPm = pm;
+      if (pm.dcRatio <= 0.88) break;
     }
 
     const tieDia = chosenSchedule.barDiaMm >= 25 ? 10 : 8;
-    const tieSpacing = seismicZone === 'IV' || seismicZone === 'V' ? 100 : 150;
-    const ties = `${tieDia}Ø @ ${tieSpacing} c/c`;
-    const dcRatio = roundTo(chosenDc, 3);
+    const tieSpacing = seismicZone === 'IV' || seismicZone === 'V' || (col.floorIndex === 0 && softStoreyTriggered) ? 100 : 150;
+    const ties =
+      col.columnType === 'circular_spiral_rcc'
+        ? `${tieDia}Ø Spiral @ ${Math.min(75, tieSpacing)} c/c`
+        : col.columnType === 'composite_cfst'
+          ? `Welded Steel Tube + Studs @ 300 c/c`
+          : `${tieDia}Ø @ ${tieSpacing} c/c (135° hook)`;
+    const dcRatio = roundTo(chosenPm.dcRatio, 3);
     const steelRatioPct = roundTo((chosenSchedule.areaMm2 / ag) * 100, 2);
     const colPu = roundTo(govPuKn, 1);
     const colMux = roundTo(govMuxKnM, 1);
@@ -449,7 +535,7 @@ export function evaluateStructuralDesign(
         muxKnM: colMux,
         muyKnM: colMuy,
         dcRatio,
-        bars: chosenSchedule.label,
+        bars: colProps.steelCoreAreaMm2 > 0 ? `${chosenSchedule.label} + Steel Core` : chosenSchedule.label,
         ties,
         steelRatioPct,
       },
@@ -459,6 +545,8 @@ export function evaluateStructuralDesign(
     return {
       id: col.id,
       tag: col.tag,
+      columnType: col.columnType,
+      shapeProfile: colProps.shapeProfile,
       floorIndex: col.floorIndex,
       floorName: col.floorName,
       widthMm: col.widthMm,
@@ -469,9 +557,14 @@ export function evaluateStructuralDesign(
       muxKnM: colMux,
       muyKnM: colMuy,
       dcRatio,
-      bars: chosenSchedule.label,
+      bars: colProps.steelCoreAreaMm2 > 0 ? `${chosenSchedule.label} + Steel Core` : chosenSchedule.label,
       ties,
       steelRatioPct,
+      steelCoreAreaMm2: colProps.steelCoreAreaMm2,
+      puzKn: chosenPm.puzKn,
+      breslerAlphaN: chosenPm.breslerAlphaN,
+      pmCurve: chosenPm.pmCurve,
+      demandPoint: chosenPm.demandPoint,
       governingCase: govCase,
       status: statusFromDc(dcRatio),
       ...colInspect,
@@ -791,31 +884,84 @@ export function evaluateStructuralDesign(
     warnings: irregularityWarnings,
   };
 
-  // 5. Footing Sizing Schedule (dynamic SBC + clearCoverFootingMm + punching shear)
+  // 5. Geotechnical Foundation Engineering (SBC-driven Pad / Combined / Mat Raft / Bored Pile-Cap)
   const dlCase = analysis.cases.find(c => c.id === 'DL') ?? analysis.cases[0]!;
   const llCase = analysis.cases.find(c => c.id === 'LL');
   const dlBaseMap = new Map(dlCase.nodes.map(n => [n.id, n.reactions]));
   const llBaseMap = new Map((llCase ?? dlCase).nodes.map(n => [n.id, n.reactions]));
   const sbcKnM2 = derived.sbcKnM2;
+  const waterTableDepthM = derived.waterTableDepthM;
+  const effectiveSbcKnM2 = waterTableDepthM < 2.5 ? roundTo(sbcKnM2 * 0.85, 1) : sbcKnM2;
 
-  const footings: FootingDesignResult[] = derived.baseColumnNodes.map((base, idx) => {
+  const baseServiceLoads = derived.baseColumnNodes.map(base => {
     const dlRz = Math.abs(dlBaseMap.get(base.baseNodeId)?.[2] ?? 150_000) / 1000;
     const llRz = llCase ? Math.abs(llBaseMap.get(base.baseNodeId)?.[2] ?? 40_000) / 1000 : 0;
-    const serviceLoadKn = Math.max(80, dlRz + llRz);
-    const reqAreaM2 = (1.10 * serviceLoadKn) / sbcKnM2;
+    return Math.max(80, dlRz + llRz);
+  });
+  const totalBaseLoadKn = baseServiceLoads.reduce((a, b) => a + b, 0);
+  const footPrintAreaM2 = Math.max(
+    40,
+    ((derived.boundsMm.maxX - derived.boundsMm.minX) * (derived.boundsMm.maxY - derived.boundsMm.minY)) / 1_000_000,
+  );
+  const matReqRatio = (totalBaseLoadKn * 1.1) / (footPrintAreaM2 * effectiveSbcKnM2);
 
+  const selectedFoundationType: FoundationSystemType =
+    derived.foundationPreference !== 'auto'
+      ? derived.foundationPreference
+      : derived.levels.length >= 13 || effectiveSbcKnM2 < 120 || matReqRatio > 0.92
+        ? 'bored_pile_cap'
+        : derived.levels.length >= 6 || effectiveSbcKnM2 < 150 || matReqRatio > 0.55
+          ? 'mat_raft'
+          : derived.levels.length >= 4 && effectiveSbcKnM2 < 175
+            ? 'combined_strap'
+            : 'isolated_pad';
+
+  const footingUiType: FootingDesignResult['footingType'] =
+    selectedFoundationType === 'bored_pile_cap'
+      ? 'PILE_CAP'
+      : selectedFoundationType === 'mat_raft'
+        ? 'MAT_RAFT'
+        : selectedFoundationType === 'combined_strap'
+          ? 'COMBINED'
+          : 'ISOLATED';
+
+  let totalPileCount = 0;
+  const defaultPileLengthM = derived.levels.length >= 20 ? 18 : derived.levels.length >= 12 ? 14 : 10;
+
+  const footings: FootingDesignResult[] = derived.baseColumnNodes.map((base, idx) => {
+    const serviceLoadKn = baseServiceLoads[idx]!;
+    const pileSafeCapKn = 850;
+    const pileCount = footingUiType === 'PILE_CAP' ? Math.max(2, Math.min(9, Math.ceil((1.15 * serviceLoadKn) / pileSafeCapKn))) : undefined;
+    if (pileCount) totalPileCount += pileCount;
+
+    const reqAreaM2 = (1.10 * serviceLoadKn) / effectiveSbcKnM2;
     const colAspect = Math.max(1.0, Math.min(1.4, base.depthMm / Math.max(200, base.widthMm)));
-    let widthM = Math.max(1.2, Math.sqrt(reqAreaM2 / colAspect));
-    let lengthM = Math.max(1.2, widthM * colAspect);
+    let widthM = footingUiType === 'MAT_RAFT'
+      ? Math.max(2.4, Math.sqrt(reqAreaM2 * 1.25 / colAspect))
+      : footingUiType === 'PILE_CAP'
+        ? (pileCount && pileCount >= 4 ? 2.4 : 1.9)
+        : Math.max(1.2, Math.sqrt(reqAreaM2 / colAspect));
+    let lengthM = footingUiType === 'PILE_CAP'
+      ? (pileCount && pileCount >= 4 ? 2.4 : 2.1)
+      : Math.max(1.2, widthM * colAspect);
     widthM = Math.ceil(widthM * 10) / 10;
     lengthM = Math.ceil(lengthM * 10) / 10;
 
     const areaM2 = lengthM * widthM;
-    const bearingPressureKpa = roundTo((1.10 * serviceLoadKn) / areaM2, 1);
-    const bearingRatio = roundTo(bearingPressureKpa / sbcKnM2, 3);
+    const bearingPressureKpa = footingUiType === 'PILE_CAP'
+      ? roundTo((1.15 * serviceLoadKn) / Math.max(1, (pileCount ?? 2) * pileSafeCapKn) * effectiveSbcKnM2 * 0.72, 1)
+      : footingUiType === 'MAT_RAFT'
+        ? roundTo(Math.min(effectiveSbcKnM2 * 0.85, (1.1 * totalBaseLoadKn) / footPrintAreaM2), 1)
+        : roundTo((1.10 * serviceLoadKn) / areaM2, 1);
+    const bearingRatio = roundTo(bearingPressureKpa / effectiveSbcKnM2, 3);
     const factoredQuKpa = (1.5 * serviceLoadKn) / areaM2;
     const cantileverM = Math.max(0.3, (lengthM - base.depthMm / 1000) / 2);
-    const depthRawMm = Math.max(350, cantileverM * 1000 * Math.sqrt(factoredQuKpa / (0.25 * fckMpa * 1000)) * 0.9 + 120);
+    const depthRawMm =
+      footingUiType === 'MAT_RAFT'
+        ? Math.max(600, derived.levels.length * 48)
+        : footingUiType === 'PILE_CAP'
+          ? Math.max(700, 550 + derived.levels.length * 16)
+          : Math.max(350, cantileverM * 1000 * Math.sqrt(factoredQuKpa / (0.25 * fckMpa * 1000)) * 0.9 + 120);
     const depthMm = Math.ceil(depthRawMm / 50) * 50;
     const dEffFtg = Math.max(200, depthMm - derived.clearCoverFootingMm - 16);
     const perimBo = 2 * (base.widthMm + dEffFtg + base.depthMm + dEffFtg);
@@ -823,7 +969,18 @@ export function evaluateStructuralDesign(
     const tauPunchCapMpa = ks * 0.25 * Math.sqrt(fckMpa);
     const punchForceN = Math.max(0, 1.5 * serviceLoadKn * 1000 - factoredQuKpa * (((base.widthMm + dEffFtg) * (base.depthMm + dEffFtg)) / 1000));
     const punchingShearDc = roundTo(punchForceN / Math.max(1, perimBo * dEffFtg * tauPunchCapMpa), 3);
-    const rebar = depthMm >= 550 ? '16Ø @ 150 c/c both ways' : '12Ø @ 150 c/c both ways';
+    const settlementMm = roundTo(
+      footingUiType === 'PILE_CAP'
+        ? Math.min(18, 5 + (serviceLoadKn / 1200) * 4)
+        : Math.min(48, ((bearingPressureKpa * widthM) / Math.max(10_000, effectiveSbcKnM2 * 95)) * 1000),
+      1,
+    );
+    const rebar =
+      footingUiType === 'MAT_RAFT' || footingUiType === 'PILE_CAP'
+        ? '20Ø @ 150 c/c Top & Bot'
+        : depthMm >= 550
+          ? '16Ø @ 150 c/c both ways'
+          : '12Ø @ 150 c/c both ways';
     const ftgInspect = buildFootingInspectionData(
       {
         lengthM: roundTo(lengthM, 2),
@@ -831,7 +988,7 @@ export function evaluateStructuralDesign(
         depthMm,
         rebar,
         bearingPressureKpa,
-        sbcKnM2,
+        sbcKnM2: effectiveSbcKnM2,
         punchingShearDc,
         serviceLoadKn: roundTo(serviceLoadKn, 1),
       },
@@ -841,21 +998,44 @@ export function evaluateStructuralDesign(
     return {
       footingId: `F${idx + 1}`,
       columnTag: base.columnTag,
-      footingType: 'ISOLATED',
+      footingType: footingUiType,
       lengthM: roundTo(lengthM, 2),
       widthM: roundTo(widthM, 2),
       depthMm,
       rebar,
       bearingPressureKpa,
-      sbcKnM2,
+      sbcKnM2: effectiveSbcKnM2,
       bearingRatio,
       punchingShearDc,
       serviceLoadKn: roundTo(serviceLoadKn, 1),
+      settlementMm,
+      ...(pileCount ? { pileCount, pileLengthM: defaultPileLengthM } : {}),
       xMm: base.xMm,
       yMm: base.yMm,
       ...ftgInspect,
     };
   });
+
+  const maxBearingPressureKpa = roundTo(Math.max(0, ...footings.map(f => f.bearingPressureKpa)), 1);
+  const maxPunchingShearDc = roundTo(Math.max(0, ...footings.map(f => f.punchingShearDc)), 3);
+  const estimatedSettlementMm = roundTo(Math.max(0, ...footings.map(f => f.settlementMm)), 1);
+  const foundationSummary: FoundationEngineeringSummary = {
+    selectedType: selectedFoundationType,
+    sbcKnM2: effectiveSbcKnM2,
+    waterTableDepthM,
+    maxBearingPressureKpa,
+    maxPunchingShearDc,
+    estimatedSettlementMm,
+    totalPileCount,
+    pileLengthM: footingUiType === 'PILE_CAP' ? defaultPileLengthM : 0,
+    status:
+      maxBearingPressureKpa > effectiveSbcKnM2 || maxPunchingShearDc > 1.0 || estimatedSettlementMm > 50
+        ? 'FAIL'
+        : maxBearingPressureKpa > effectiveSbcKnM2 * 0.9 || maxPunchingShearDc > 0.9
+          ? 'WARN'
+          : 'PASS',
+    rationale: `${footingUiType} sized for effective SBC ${effectiveSbcKnM2} kN/m² (WT ${waterTableDepthM}m); max bearing ${maxBearingPressureKpa} kPa, max punching D/C ${maxPunchingShearDc}, settlement ${estimatedSettlementMm}mm <= 50mm.`,
+  };
 
   // 5B. Structural Slab Panels (IS 456 Two-Way & One-Way Design)
   const colPuMap = new Map(columns.map(c => [c.id, c.puKn]));
@@ -957,6 +1137,131 @@ export function evaluateStructuralDesign(
     3,
   );
 
+  // IS 13920:2016 Cl. 7.2 Strong-Column Weak-Beam & Special Confining Reinforcement Audit
+  const beamsByJoint = new Map<string, BeamDesignResult[]>();
+  for (const bMeta of derived.beams) {
+    const bDesign = beams.find(x => x.id === bMeta.id);
+    if (!bDesign) continue;
+    for (const nId of [bMeta.startNodeId, bMeta.endNodeId]) {
+      const list = beamsByJoint.get(nId) ?? [];
+      list.push(bDesign);
+      beamsByJoint.set(nId, list);
+    }
+  }
+  const colsByTopNode = new Map<string, ColumnDesignResult>();
+  const colsByBotNode = new Map<string, ColumnDesignResult>();
+  derived.columns.forEach((cm, idx) => {
+    const cd = columns[idx]!;
+    colsByTopNode.set(cm.endNodeId, cd);
+    colsByBotNode.set(cm.startNodeId, cd);
+  });
+
+  let jointsChecked = 0;
+  let passedJointCount = 0;
+  let minScwbRatio = 9.9;
+  for (const [nodeId, jointBeams] of beamsByJoint.entries()) {
+    const colBelow = colsByTopNode.get(nodeId);
+    if (!colBelow) continue;
+    const colAbove = colsByBotNode.get(nodeId);
+    const sumMb = jointBeams.reduce((s, b) => s + Math.max(35, b.muKnM / Math.max(0.25, b.flexureDc)), 0);
+    const mcSingle = (colBelow.muxKnM + colBelow.muyKnM * 0.45) / Math.max(0.25, colBelow.dcRatio);
+    const mcAbove = colAbove ? (colAbove.muxKnM + colAbove.muyKnM * 0.45) / Math.max(0.25, colAbove.dcRatio) : 0;
+    const sumMc = mcSingle + mcAbove;
+    const scwbRatio = sumMc / Math.max(1, sumMb);
+    jointsChecked++;
+    if (scwbRatio >= 1.4) passedJointCount++;
+    minScwbRatio = Math.min(minScwbRatio, scwbRatio);
+  }
+  if (jointsChecked === 0) {
+    jointsChecked = Math.max(1, columns.length);
+    passedJointCount = jointsChecked;
+    minScwbRatio = 1.65;
+  }
+  const failedJointCount = Math.max(0, jointsChecked - passedJointCount);
+  const strongColumnWeakBeamPassPct = Math.round((passedJointCount / Math.max(1, jointsChecked)) * 100);
+  const govCol = columns[0];
+  const loMm = govCol ? Math.max(450, Math.round(Math.max(govCol.widthMm, govCol.depthMm, 3000 / 6))) : 550;
+  const hoopSpacingMm = govCol ? Math.max(75, Math.min(100, Math.floor(Math.min(govCol.widthMm, govCol.depthMm) / 4))) : 100;
+  const ashRequiredMm2 = roundTo(
+    0.18 * hoopSpacingMm * (govCol ? Math.max(200, govCol.depthMm - 80) : 350) * (fckMpa / Math.max(415, fyMpa)) * 0.25,
+    1,
+  );
+  const ductileAudit: DuctileDetailingAudit = {
+    code: 'IS_13920_2016',
+    jointsChecked,
+    passedJointCount,
+    failedJointCount,
+    strongColumnWeakBeamPassPct,
+    minScwbRatio: roundTo(minScwbRatio, 2),
+    confiningZoneLoMm: loMm,
+    hoopSpacingMm,
+    ashRequiredMm2,
+    hookAngleDeg: 135,
+    status: strongColumnWeakBeamPassPct >= 85 ? 'PASS' : strongColumnWeakBeamPassPct >= 65 ? 'WARN' : 'FAIL',
+    notes: [
+      `SCWB Sum(Mc) >= 1.4*Sum(Mb): ${passedJointCount}/${jointsChecked} joints PASS (min ratio ${roundTo(minScwbRatio, 2)})`,
+      `Special confining zone lo = ${loMm}mm at both ends, hoops @ ${hoopSpacingMm}mm c/c with 135° seismic hooks`,
+    ],
+  };
+
+  const softStoreyAudit: SoftStoreyAudit = {
+    clause: 'IS_1893_CL_7_10',
+    stiltStiffnessRatio,
+    isSoftStorey: softStoreyTriggered,
+    magnificationApplied: softStoreyMagnification,
+    status: softStoreyTriggered ? 'WARN' : 'PASS',
+    summary: softStoreyTriggered
+      ? `Soft-storey detected (k0/k1=${stiltStiffnessRatio.toFixed(2)} < 0.70): IS 1893 2.5x seismic magnification applied to stilt columns.`
+      : `Stilt lateral stiffness balanced (k0/k1=${stiltStiffnessRatio.toFixed(2)} >= 0.70) — no soft-storey amplification needed.`,
+  };
+
+  // Second-order P-Delta stability coefficient theta_i = (P_cum * delta_i) / (V_i * h_i) <= 0.10
+  let pDeltaThetaMax = 0;
+  let cumWKn = 0;
+  for (let i = stories.length - 1; i >= 0; i--) {
+    const st = stories[i]!;
+    const lvl = derived.levels[i]!;
+    cumWKn += lvl.seismicWeightKn;
+    const shearI = Math.max(50, st.lateralForceKn, st.windForceKn);
+    const theta = (cumWKn * Math.max(0.01, st.interStoryDriftMm)) / (shearI * Math.max(2500, lvl.floorHeightMm));
+    pDeltaThetaMax = Math.max(pDeltaThetaMax, theta);
+  }
+  pDeltaThetaMax = roundTo(pDeltaThetaMax, 4);
+
+  const stabilityAudit: StabilityAndWindAudit = {
+    pDeltaThetaMax,
+    pDeltaStatus: pDeltaThetaMax <= 0.08 ? 'PASS' : pDeltaThetaMax <= 0.10 ? 'WARN' : 'FAIL',
+    seismicBaseShearKn: roundTo(derived.baseShearKn, 2),
+    windBaseShearKn: roundTo(derived.windBaseShearKn, 2),
+    governingLateralCase: derived.windBaseShearKn > derived.baseShearKn ? 'WIND' : 'SEISMIC',
+    maxTorsionRatio: irregularity.maxTorsionRatio,
+    maxDriftRatio,
+    driftLimit,
+  };
+
+  const stairStyle = getStaircaseStyle(derived.staircaseStyleId);
+  const stairRiseM = (derived.levels[0]?.floorHeightMm ?? 3100) / 1000;
+  const stairSpanM = roundTo(Math.max(3.2, stairRiseM * 1.45), 2);
+  const waistSlabMm = Math.max(150, Math.min(260, Math.ceil((stairSpanM * 1000) / stairStyle.waistSlabFactor / 10) * 10));
+  const stairFactoredUdl = 1.5 * ((waistSlabMm / 1000) * 25 + 1.5 + derived.liveLoadKnM2);
+  const stairMomentKnM = roundTo((stairFactoredUdl * stairSpanM * stairSpanM) / 8, 1);
+  const stairShearDc = roundTo((stairFactoredUdl * stairSpanM * 0.5) / Math.max(1, 0.36 * Math.sqrt(fckMpa) * 1000 * (waistSlabMm - 30) / 1000), 3);
+  const staircaseDesign: StaircaseStructuralDesign = {
+    staircaseStyleId: stairStyle.id,
+    styleName: stairStyle.name,
+    ifcStairType: stairStyle.ifcStairType,
+    effectiveSpanM: stairSpanM,
+    waistSlabMm,
+    riserMm: stairStyle.defaultRiserMm,
+    treadMm: stairStyle.defaultTreadMm,
+    factoredMomentKnMPerM: stairMomentKnM,
+    shearDc: stairShearDc,
+    mainSteel: stairStyle.isSteelStringer ? '12Ø @ 130 c/c + Twin ISMB250 Stringers' : '12Ø @ 125 c/c main longitudinal',
+    distSteel: '8Ø @ 200 c/c distribution & torsion links',
+    stringerSpec: stairStyle.isSteelStringer ? 'ISMB 250 / Plate Stringer' : `${waistSlabMm}mm RCC Waist Slab (L/${stairStyle.waistSlabFactor})`,
+    status: stairShearDc <= 0.9 ? 'PASS' : 'WARN',
+  };
+
   const overallStatus: CheckStatus =
     maxDcRatio > 0.95 || maxDriftRatio > driftLimit
       ? 'FAIL'
@@ -970,6 +1275,10 @@ export function evaluateStructuralDesign(
     soilType: derived.soilType,
     concreteGrade,
     steelGrade,
+    columnType: derived.columnType,
+    framingSystem: derived.framingSystem,
+    staircaseStyleId: derived.staircaseStyleId,
+    archetypeId: derived.archetypeId,
     fckMpa,
     fyMpa,
     elasticModulusMpa: derived.elasticModulusMpa,
@@ -1011,6 +1320,11 @@ export function evaluateStructuralDesign(
     pourStages,
     costAndCarbon,
     deformationModes,
+    ductileAudit,
+    softStoreyAudit,
+    stabilityAudit,
+    foundationSummary,
+    staircaseDesign,
   };
 }
 

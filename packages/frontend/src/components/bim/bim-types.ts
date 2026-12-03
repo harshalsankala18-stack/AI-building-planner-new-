@@ -134,6 +134,30 @@ export interface Boq5dSummary {
   readonly csvContent: string;
 }
 
+export interface BwicSleeveItemUi {
+  readonly sleeveId: string;
+  readonly storyName: string;
+  readonly hostMemberId: string;
+  readonly hostMemberType: 'BEAM' | 'SHEAR_WALL';
+  readonly discipline: Exclude<BimDiscipline, 'ARCH' | 'STRUCT'>;
+  readonly systemName: string;
+  readonly openingMm: string;
+  readonly distanceFromSupportMm: number;
+  readonly minRequiredMm: number;
+  readonly status: 'APPROVED' | 'REROUTE';
+  readonly note: string;
+}
+
+export interface EmbodiedCarbonSummaryUi {
+  readonly totalKgCo2e: number;
+  readonly kgCo2ePerSqM: number;
+  readonly breakdown: readonly {
+    readonly category: string;
+    readonly kgCo2e: number;
+    readonly sharePct: number;
+  }[];
+}
+
 export interface BimApiResponse {
   readonly schemaVersion: string;
   readonly projectId: string;
@@ -141,6 +165,16 @@ export interface BimApiResponse {
   readonly buildingName: string;
   readonly canonicalRevisionHash: string;
   readonly generatedAt: string;
+  readonly structuralSyncInfo?: {
+    readonly columnType: string;
+    readonly framingSystem: string;
+    readonly foundationType: string;
+    readonly concreteGrade: string;
+    readonly steelGrade: string;
+    readonly staircaseStyleId: string;
+    readonly archetypeId: string;
+    readonly floorCount: number;
+  };
   readonly boundsMm: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly maxZ: number };
   readonly storeys: readonly { readonly storyIndex: number; readonly storyName: string; readonly elevationMm: number; readonly heightMm: number }[];
   readonly elements: readonly BimElementMeta[];
@@ -227,6 +261,8 @@ export interface BimApiResponse {
     };
   };
   readonly clashes: readonly BimClashItem[];
+  readonly bwicSleeves?: readonly BwicSleeveItemUi[];
+  readonly embodiedCarbon?: EmbodiedCarbonSummaryUi;
   readonly rerouteSummary: BimAutoRerouteResult;
   readonly idsAudit: BimScorecard;
   readonly boq5d: Boq5dSummary;

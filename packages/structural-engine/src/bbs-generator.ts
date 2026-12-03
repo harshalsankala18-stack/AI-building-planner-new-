@@ -55,6 +55,8 @@ export interface Structural3DConcreteElement {
   readonly dcRatio: number;
   readonly status: 'PASS' | 'WARN' | 'FAIL';
   readonly summary: string;
+  readonly columnShapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
+  readonly foundationKind?: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP' | 'PILE';
 }
 
 export interface Structural3DRebarElement {
@@ -91,6 +93,8 @@ export interface BbsMemberDesignInput {
   readonly columns: readonly {
     readonly id: string;
     readonly tag: string;
+    readonly columnType?: string;
+    readonly shapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
     readonly floorIndex: number;
     readonly floorName: string;
     readonly widthMm: number;
@@ -105,6 +109,8 @@ export interface BbsMemberDesignInput {
   readonly beams: readonly {
     readonly id: string;
     readonly tag: string;
+    readonly columnType?: string;
+    readonly shapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
     readonly floorIndex: number;
     readonly floorName: string;
     readonly widthMm: number;
@@ -136,6 +142,7 @@ export interface BbsMemberDesignInput {
   readonly footings: readonly {
     readonly footingId: string;
     readonly columnTag: string;
+    readonly footingType?: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP';
     readonly lengthM: number;
     readonly widthM: number;
     readonly depthMm: number;
@@ -143,6 +150,8 @@ export interface BbsMemberDesignInput {
     readonly xMm: number;
     readonly yMm: number;
     readonly bearingRatio?: number;
+    readonly pileCount?: number;
+    readonly pileLengthM?: number;
   }[];
   readonly slabs?: readonly {
     readonly id: string;
@@ -546,8 +555,32 @@ export function generateStructural3DModel(
       maxMm: [ftg.xMm + hw, ftg.yMm + hl, frameBaseZ],
       dcRatio: round2(bearingDc),
       status,
-      summary: `${ftg.footingId} (${ftg.columnTag}) ${ftg.lengthM}x${ftg.widthM}m t=${ftg.depthMm}mm`,
+      foundationKind: ftg.footingType ?? 'ISOLATED',
+      summary: `${ftg.footingId} (${ftg.columnTag} · ${ftg.footingType ?? 'ISOLATED'}) ${ftg.lengthM}x${ftg.widthM}m t=${ftg.depthMm}mm`,
     });
+
+    if (ftg.footingType === 'PILE_CAP') {
+      const pCount = Math.max(2, ftg.pileCount ?? 4);
+      const pLenMm = Math.min(9000, Math.max(4500, Math.round((ftg.pileLengthM ?? 12) * 500)));
+      const pOffsets: ReadonlyArray<readonly [number, number]> =
+        pCount >= 4
+          ? [[-hw * 0.52, -hl * 0.52], [hw * 0.52, -hl * 0.52], [hw * 0.52, hl * 0.52], [-hw * 0.52, hl * 0.52]]
+          : [[-hw * 0.45, 0], [hw * 0.45, 0]];
+      pOffsets.forEach(([ox, oy], pi) => {
+        concreteElements.push({
+          id: `${ftg.footingId}_PILE_${pi + 1}`,
+          memberType: 'FOOTING',
+          storyIndex: -1,
+          storyName: 'Foundation',
+          minMm: [ftg.xMm + ox - 250, ftg.yMm + oy - 250, frameBaseZ - ftg.depthMm - pLenMm],
+          maxMm: [ftg.xMm + ox + 250, ftg.yMm + oy + 250, frameBaseZ - ftg.depthMm],
+          dcRatio: round2(bearingDc),
+          status,
+          foundationKind: 'PILE',
+          summary: `${ftg.footingId} Bored Pile Ø500mm L=${ftg.pileLengthM ?? 12}m`,
+        });
+      });
+    }
 
     const cF = derived.clearCoverFootingMm;
     const zMat = frameBaseZ - ftg.depthMm + cF;
@@ -598,7 +631,8 @@ export function generateStructural3DModel(
       maxMm: [col.xMm + hw, col.yMm + hd, zTop],
       dcRatio: col.dcRatio,
       status: col.status,
-      summary: `${col.id} (${col.widthMm}x${col.depthMm}mm) ${col.bars} D/C=${col.dcRatio}`,
+      columnShapeProfile: col.shapeProfile ?? 'RECT',
+      summary: `${col.id} (${col.shapeProfile ?? 'RECT'} ${col.widthMm}x${col.depthMm}mm) ${col.bars} D/C=${col.dcRatio}`,
     });
 
     if (colRebarRendered < maxRebarCapMembers) {

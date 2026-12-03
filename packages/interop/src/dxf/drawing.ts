@@ -4,6 +4,7 @@ import type { Point } from '@ai-floor-planner/core';
 const styles = {
   'A-WALL-EXT': [7, 50],
   'A-WALL-INT': [8, 25],
+  'A-STRS': [30, 25],
   'A-DOOR': [30, 25],
   'A-GLAZ': [4, 25],
   'A-FURN': [9, 18],
@@ -105,7 +106,17 @@ export class FloorDrawing {
     }
   }
   private add(layer: DrawingLayer, entity: cad.Entity) {
-    entity.layer = this.layers.get(layer)!;
+    let target = this.layers.get(layer);
+    if (!target) {
+      target = new cad.Layer(layer);
+      const [color, weight] = styles[layer];
+      target.color = new cad.Color(color);
+      target.lineWeight = weight;
+      target.isOn = true;
+      this.doc.layers!.add(target);
+      this.layers.set(layer, target);
+    }
+    entity.layer = target;
     this.doc.entities!.add(entity);
   }
   line(layer: DrawingLayer, a: Point, b: Point) {

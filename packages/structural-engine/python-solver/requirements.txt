@@ -4,4 +4,6 @@ numpy>=1.26,<3
 scipy>=1.11,<2
 PyNiteFEA==3.2.1
 structural-lib-is456==0.31.1
+concreteproperties>=0.7.0,<1
+sectionproperties>=3.10.0,<4
 ifcopenshell>=0.8.0,<1

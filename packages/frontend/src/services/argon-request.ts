@@ -66,5 +66,7 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
       : {}),
     cornerWindowStyle: data.cornerWindowStyle ?? 'none',
     cornerWindowRoomPriority: data.cornerWindowRoomPriority ?? 'bedrooms_first',
+    ...(data.archetypeId ? { archetypeId: data.archetypeId } : {}),
+    ...(data.staircaseStyleId ? { staircaseStyleId: data.staircaseStyleId } : {}),
   };
 }

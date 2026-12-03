@@ -141,11 +141,14 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
       meta: { type: 'ELEMENT'; data: BimElementMeta } | { type: 'IMPORT'; title: string; sub: string; badge: string },
       wireframe = false,
       emissiveHex = 0x000000,
+      cylindrical = false,
     ) => {
       const dx = Math.max(0.03, (maxMm[0] - minMm[0]) / 1000);
       const dy = Math.max(0.03, (maxMm[2] - minMm[2]) / 1000);
       const dz = Math.max(0.03, (maxMm[1] - minMm[1]) / 1000);
-      const geo = new THREE.BoxGeometry(dx, dy, dz);
+      const geo = cylindrical
+        ? new THREE.CylinderGeometry(Math.max(dx, dz) * 0.5, Math.max(dx, dz) * 0.5, dy, 18)
+        : new THREE.BoxGeometry(dx, dy, dz);
       const mat = new THREE.MeshStandardMaterial({
         color: colorHex,
         emissive: emissiveHex,
@@ -216,7 +219,10 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
               ? 0.14
               : 0.48;
         const color = el.ifcClass === 'IfcWindow' ? 0x93c5fd : el.ifcClass === 'IfcDoor' ? 0xb45309 : DISC_COLORS[el.discipline];
-        addBoxMesh(el.minMm, el.maxMm, color, opacity, { type: 'ELEMENT', data: el }, false, isSel ? 0xf59e0b : 0x000000);
+        const firstPset = Object.values(el.psets)[0];
+        const shapeProf = typeof firstPset?.ShapeProfile === 'string' ? firstPset.ShapeProfile : 'RECT';
+        const isCyl = el.ifcClass === 'IfcPile' || shapeProf === 'CIRCLE' || shapeProf === 'CFST';
+        addBoxMesh(el.minMm, el.maxMm, color, opacity, { type: 'ELEMENT', data: el }, false, isSel ? 0xf59e0b : 0x000000, isCyl);
       }
 
       // 2. True 3D Cylindrical MEP Pipes, Cable Trays, Ducts & Sleeves

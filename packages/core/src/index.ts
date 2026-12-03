@@ -28,5 +28,7 @@ export * from './models/opening-migration';
 export * from './models/architectural-semantics';
 export * from './catalog/stage-t-catalog';
 export * from './indian-building-styles';
+export * from './building-archetypes';
+export * from './staircase-styles';
 
 export * from './models/parking-bays';

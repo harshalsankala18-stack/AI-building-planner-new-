@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   GeminiProvider,
+  deterministicParseExteriorInstruction,
   extractHttpStatus,
   runAiBimAdvisor,
+  runAiEditExteriorInstructions,
   runAiExteriorDesigner,
   runAiInteriorDesigner,
   runAiPhotorealRender,
@@ -11,7 +13,7 @@ import {
 } from '@ai-floor-planner/ai-orchestration';
 import { resolveServiceConfig, type ServiceConfig } from '../env.js';
 import { sessionForRequest } from './auth-routes.js';
-import { getProjectBuilding, getStoredProjectBuilding } from './pascal-scene-routes.js';
+import { getProjectBuilding, getStoredProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 
 type SendJson = (response: ServerResponse, status: number, payload: unknown) => void;
 
@@ -128,7 +130,7 @@ export async function handleStageXAiRoutes(
   }
 
   const aiMatch = pathname.match(
-    /^\/api(?:\/v1)?\/projects\/([^/]+)\/ai\/(floorplan-to-3d-photo|design-interior|design-exterior|photoreal-render|structural-advisor|bim-advisor)$/,
+    /^\/api(?:\/v1)?\/projects\/([^/]+)\/ai\/(floorplan-to-3d-photo|design-interior|design-exterior|edit-exterior-instructions|photoreal-render|structural-advisor|bim-advisor)$/,
   );
   if (!aiMatch) return false;
 
@@ -148,17 +150,63 @@ export async function handleStageXAiRoutes(
   if (!body) return true;
 
   const { provider } = resolveActiveGeminiProvider(deps);
-  if (!provider) {
-    sendJson(response, 503, {
-      error: {
-        code: 'AI_KEY_REQUIRED',
-        message: 'AI Key Required — Check .env (GEMINI_API_KEY is not configured).',
-      },
-    });
-    return true;
-  }
 
   try {
+    if (action === 'edit-exterior-instructions') {
+      const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+      if (!instruction) {
+        sendJson(response, 400, { error: { code: 'MISSING_INSTRUCTION', message: 'Provide a natural-language exterior edit instruction.' } });
+        return true;
+      }
+      const building = getStoredProjectBuilding(projectId);
+      const currentSpec =
+        body.currentExteriorSpec && typeof body.currentExteriorSpec === 'object'
+          ? body.currentExteriorSpec
+          : (building?.metadata?.exteriorEditSpec as any);
+
+      const result = provider
+        ? await runAiEditExteriorInstructions(provider, {
+            instruction,
+            currentExteriorSpec: currentSpec,
+            buildingArchetype:
+              typeof body.buildingArchetype === 'string'
+                ? body.buildingArchetype
+                : building?.metadata?.archetypeId,
+            floorCount:
+              typeof body.floorCount === 'number'
+                ? body.floorCount
+                : building?.floors?.length,
+            columnType:
+              typeof body.columnType === 'string'
+                ? body.columnType
+                : building?.metadata?.structuralPreferences?.columnType,
+            history: Array.isArray(body.history) ? body.history : undefined,
+          })
+        : deterministicParseExteriorInstruction(instruction, currentSpec);
+
+      if (building) {
+        registerProjectBuilding(projectId, {
+          ...building,
+          metadata: {
+            ...building.metadata,
+            exteriorEditSpec: result.nextSpec,
+          },
+        });
+      }
+
+      sendJson(response, 200, { status: 'ok', projectId, ...result });
+      return true;
+    }
+
+    if (!provider) {
+      sendJson(response, 503, {
+        error: {
+          code: 'AI_KEY_REQUIRED',
+          message: 'AI Key Required — Check .env (GEMINI_API_KEY is not configured).',
+        },
+      });
+      return true;
+    }
     if (action === 'floorplan-to-3d-photo') {
       const {floorId, renderScope, unitId, croppedPlanPngBase64, anglePreset, backdrop, interiorStyle} = body;
       const single = renderScope === 'single_flat';

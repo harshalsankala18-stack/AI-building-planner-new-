@@ -303,22 +303,37 @@ export function canonicalToDxf(building: Building, floorId: string) {
     floor.canonicalStaircases ??
     building.canonicalStaircases?.filter((s) => s.floorId === floorId) ??
     [];
+  const stairStyle = building.metadata?.staircaseStyleId ?? 'dog_legged_rcc';
+  const stairLayer: DrawingLayer =
+    stairStyle !== 'dog_legged_rcc' ? 'A-STRS' : 'A-WALL-INT';
   for (const stair of stairs) {
-    d.poly('A-WALL-INT', stair.polygon.points);
+    d.poly(stairLayer, stair.polygon.points);
     for (const solid of canonicalStairSolids(
       stair,
       floor.floorHeight,
       floor.slabThicknessMm,
     )) {
       if (floor.floorUse !== 'ROOF' || solid.top === 0)
-        d.poly('A-WALL-INT', solid.boundary.points);
+        d.poly(stairLayer, solid.boundary.points);
+    }
+    if (stairStyle === 'spiral_steel' || stairStyle === 'curved_helical') {
+      const xs = stair.polygon.points.map((p) => p.x);
+      const ys = stair.polygon.points.map((p) => p.y);
+      const scx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const scy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const sr = Math.max(350, Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 0.42);
+      const steps = 12;
+      for (let i = 0; i < steps; i++) {
+        const a = (Math.PI * 2 * i) / steps;
+        d.line(stairLayer, point(scx, scy), point(scx + Math.cos(a) * sr, scy + Math.sin(a) * sr));
+      }
     }
   }
   if (!stairs.length)
     for (const stair of floor.stairs) {
-      d.poly('A-WALL-INT', stair.boundary.points);
+      d.poly(stairLayer, stair.boundary.points);
       for (const solid of computeStairSolids(stair).solids)
-        d.poly('A-WALL-INT', solid.boundary.points);
+        d.poly(stairLayer, solid.boundary.points);
     }
   for (const item of floor.furniture ??
     building.furniture?.filter((i) => i.floorId === floorId) ??

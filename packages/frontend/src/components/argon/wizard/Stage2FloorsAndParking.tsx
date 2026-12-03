@@ -3,6 +3,7 @@ import { Building2, Car, Check, ShieldAlert, Sparkles, Trees, Waves } from 'luci
 import {
   DEFAULT_PARKING_CONFIG,
   DEFAULT_SOCIETY_AMENITIES,
+  STAIRCASE_STYLES,
   type ParkingEngineeringConfig,
   type ParkingSystemType,
   type SocietyAmenitiesConfig,
@@ -49,7 +50,8 @@ export const Stage2FloorsAndParking: React.FC = () => {
     estimatedBuildingHeightM,
   } = useStudioStore();
 
-  const floorOptions = [1, 2, 3, 4, 5, 6, 7, 8];
+  const floorOptions = [2, 4, 6, 8, 12, 16, 24, 35];
+  const clampFloors = (val: number) => Math.max(1, Math.min(40, Math.round(Number(val) || 1)));
   const developmentType = wizard.developmentType ?? 'standalone';
   const amenities: SocietyAmenitiesConfig = {
     ...DEFAULT_SOCIETY_AMENITIES,
@@ -114,7 +116,7 @@ export const Stage2FloorsAndParking: React.FC = () => {
           </div>
 
           <p className="text-xs text-argon-muted leading-relaxed">
-            Select the number of identical typical upper floor plates stacked above ground level.
+            Configure 1 to 40 upper floors. Heights above 24 m automatically insert NBC Fire Refuge Floors every 7th story.
           </p>
 
           <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 pt-1">
@@ -122,16 +124,40 @@ export const Stage2FloorsAndParking: React.FC = () => {
               <button
                 key={num}
                 type="button"
+                data-testid={`wizard-floor-preset-${num}`}
                 onClick={() => updateWizard({ floorsCount: num })}
-                className={`py-3 rounded-xl font-mono text-sm font-bold border transition-all ${
+                className={`py-2.5 rounded-xl font-mono text-xs font-bold border transition-all ${
                   wizard.floorsCount === num
                     ? 'bg-argon-btn text-argon-card border-argon-btn shadow-sm ring-2 ring-argon-btn/20 scale-[1.02]'
                     : 'bg-argon-surface/50 text-argon-text border-argon-border hover:bg-argon-surface hover:border-argon-muted active:scale-98'
                 }`}
               >
-                {num}
+                {num}F
               </button>
             ))}
+          </div>
+
+          <div className="flex items-center gap-3 pt-1">
+            <label className="text-xs font-semibold text-argon-text whitespace-nowrap">
+              Exact Floors (1–40):
+            </label>
+            <input
+              type="range"
+              min={1}
+              max={40}
+              value={wizard.floorsCount}
+              onChange={(e) => updateWizard({ floorsCount: clampFloors(Number(e.target.value)) })}
+              className="flex-1 accent-amber-500"
+            />
+            <input
+              type="number"
+              min={1}
+              max={40}
+              data-testid="wizard-floor-count-input"
+              value={wizard.floorsCount}
+              onChange={(e) => updateWizard({ floorsCount: clampFloors(Number(e.target.value)) })}
+              className="w-16 px-2 py-1 rounded-lg border border-argon-border bg-argon-surface text-xs font-mono font-bold text-argon-text text-center"
+            />
           </div>
 
           {/* Height Metric Callout */}
@@ -143,9 +169,17 @@ export const Stage2FloorsAndParking: React.FC = () => {
             <div className="flex items-center justify-between font-mono border-t border-argon-border/60 pt-2">
               <span className="text-argon-text font-semibold">Total Building Height:</span>
               <span className="text-argon-btn font-bold text-sm">
-                {estimatedBuildingHeightM} m
+                {actualBuildingHeightM} m
               </span>
             </div>
+            {actualBuildingHeightM > 24 && (
+              <div className="flex items-start gap-1.5 text-[11px] text-amber-500 font-semibold pt-1">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Tall Tower (&gt;24m): Dual Shear Core / Composite Frame + NBC Fire Refuge Floors every 7th story + Piling/Mat Foundation active.
+                </span>
+              </div>
+            )}
             {isHighRise ? (
               <div className="flex items-start gap-1.5 text-[11px] text-argon-warn font-medium pt-1">
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -255,6 +289,51 @@ export const Stage2FloorsAndParking: React.FC = () => {
           </div>
         </ArgonCard>
       </div>
+
+      {/* Stage Z3: 7 Staircase Architectural Styles */}
+      <ArgonCard className="space-y-3" data-testid="staircase-style-selector">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-argon-border/70">
+          <div>
+            <h3 className="text-sm font-bold text-argon-text">
+              Architectural Staircase Geometry &amp; Waist-Slab System (7 Styles)
+            </h3>
+            <p className="text-[11px] text-argon-muted">
+              Synced across 2D Plan SVG, DXF (A-STRS), 3D Interior flights &amp; balustrades, 3D Building glazed shaft, Structural Engineering, and IFC4 IfcStairFlight.
+            </p>
+          </div>
+          <ArgonBadge variant="leather" size="sm">
+            {STAIRCASE_STYLES.find((s) => s.id === (wizard.staircaseStyleId ?? 'dog_legged_rcc'))?.shortName ?? 'Dog-Legged'}
+          </ArgonBadge>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {STAIRCASE_STYLES.map((st) => {
+            const active = (wizard.staircaseStyleId ?? 'dog_legged_rcc') === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                data-testid={`stair-style-${st.id}`}
+                onClick={() => updateWizard({ staircaseStyleId: st.id })}
+                className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between gap-1 ${
+                  active
+                    ? 'border-argon-btn bg-argon-btn/10 ring-1 ring-argon-btn shadow-xs'
+                    : 'border-argon-border bg-argon-surface/40 hover:bg-argon-surface/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-argon-text leading-tight">{st.name}</span>
+                  {active && <Check className="w-3 h-3 text-argon-btn shrink-0" />}
+                </div>
+                <p className="text-[10px] text-argon-muted line-clamp-2">{st.tagline}</p>
+                <span className="text-[10px] font-mono text-argon-btn font-semibold">
+                  {st.defaultRiserMm}R / {st.defaultTreadMm}T
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </ArgonCard>
 
       {/* Facade Projections: Window Chajjas & Multi-Floor Staggered Balconies */}
       <ArgonCard className="space-y-3">

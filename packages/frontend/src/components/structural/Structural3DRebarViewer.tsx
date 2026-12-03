@@ -23,6 +23,8 @@ export interface Structural3DConcreteElement {
   dcRatio: number;
   status: 'PASS' | 'WARN' | 'FAIL';
   summary: string;
+  columnShapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
+  foundationKind?: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP' | 'PILE';
 }
 
 export interface Structural3DRebarElement {
@@ -296,7 +298,13 @@ export const Structural3DRebarViewer = forwardRef<
       const my = (el.minMm[1] + el.maxMm[1]) / 2000 - cy;
       const mz = (el.minMm[2] + el.maxMm[2]) / 2000;
 
-      const geo = new THREE.BoxGeometry(dx, dz, dy);
+      const isCylindrical =
+        (el.memberType === 'COLUMN' &&
+          (el.columnShapeProfile === 'CIRCLE' || el.columnShapeProfile === 'CFST')) ||
+        el.foundationKind === 'PILE';
+      const geo = isCylindrical
+        ? new THREE.CylinderGeometry(Math.max(dx, dy) / 2, Math.max(dx, dy) / 2, dz, 16)
+        : new THREE.BoxGeometry(dx, dz, dy);
       disposables.push(geo);
 
       const isSlab = el.memberType === 'SLAB';
@@ -304,11 +312,14 @@ export const Structural3DRebarViewer = forwardRef<
       const isSelected = selectedMemberId === el.id;
       const isRemovedCol = removedId === el.id;
       const effDc = simDcMap[el.id] ?? el.dcRatio;
+      const isSteelComposite = el.columnShapeProfile === 'SRC_I' || el.columnShapeProfile === 'CFST';
 
       let color =
         viewMode === 'utilization' || Boolean(columnFailureSim)
           ? utilizationColorHex(effDc)
-          : concreteBaseColor(el.memberType);
+          : isSteelComposite
+            ? 0x475569
+            : concreteBaseColor(el.memberType);
 
       let opacity = isXray ? (isSlab ? 0.08 : 0.16) : isSlab ? 0.36 : 0.92;
       let transparent = isXray || isSlab;
@@ -338,8 +349,8 @@ export const Structural3DRebarViewer = forwardRef<
         transparent,
         opacity,
         depthWrite: !transparent,
-        roughness: 0.62,
-        metalness: 0.06,
+        roughness: isSteelComposite ? 0.35 : 0.62,
+        metalness: isSteelComposite ? 0.58 : 0.06,
         emissive: isSelected ? new THREE.Color(0xb45309) : isRemovedCol ? new THREE.Color(0x991b1b) : new THREE.Color(0x000000),
         emissiveIntensity: isSelected ? 0.45 : isRemovedCol ? 0.55 : 0,
         side: isSlab ? THREE.DoubleSide : THREE.FrontSide,
