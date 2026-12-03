@@ -1,3 +1,4 @@
+import {createArrivalFilm,type FilmMode} from './BuildingCinematicDirector';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -216,6 +217,10 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   const [measureDistanceM, setMeasureDistanceM] = useState<number | null>(null);
 
   // Cinematic Drone Mode State
+  const [filmMode,setFilmMode]=useState<FilmMode>('normal_architectural');
+  const filmRef=useRef<ReturnType<typeof createArrivalFilm>|null>(null);
+  const timelineRef=useRef<HTMLInputElement>(null);
+  const [controlsIdle,setControlsIdle]=useState(false);
   const [cinematicOpen, setCinematicOpen] = useState(false);
   const [cinematicPlaying, setCinematicPlaying] = useState(true);
   const [cinematicShotIdx, setCinematicShotIdx] = useState(0);
@@ -434,14 +439,14 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       prevTick = now;
 
       const cam = activeCamRef.current ?? perspCam;
-      if (cinematicStateRef.current.open && cinematicStateRef.current.playing) {
+      if (cinematicStateRef.current.open) {
         const b = boundsRef.current;
         const shotIdx = cinematicStateRef.current.shotIdx;
         const shot = CINEMATIC_SHOTS[shotIdx] ?? CINEMATIC_SHOTS[0]!;
         const r = Math.max(12, b.radiusM);
         const h = Math.max(12, b.heightM);
-        cinematicStateRef.current.progress =
-          (cinematicStateRef.current.progress + dtSec * 0.095 * cinematicStateRef.current.speed) % 1;
+        if (cinematicStateRef.current.playing) cinematicStateRef.current.progress =
+          (cinematicStateRef.current.progress + dtSec / (filmRef.current ? (filmRef.current.duration) : 16) * cinematicStateRef.current.speed) % 1;
         if (
           !splineCacheRef.current ||
           splineCacheRef.current.radiusM !== r ||
@@ -455,9 +460,14 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
             ),
           };
         }
-        const curve = splineCacheRef.current.curves[shotIdx] ?? splineCacheRef.current.curves[0]!;
-        const pos = curve.getPointAt(cinematicStateRef.current.progress);
-        const look = shot.lookAt(h);
+        const progress=cinematicStateRef.current.progress;
+        if(timelineRef.current)timelineRef.current.value=String(progress);
+        const arrival=filmRef.current?.update(progress);
+        const segment=Math.min(CINEMATIC_SHOTS.length-1,Math.floor(progress*CINEMATIC_SHOTS.length));
+        if(!arrival && segment!==shotIdx)setCinematicShotIdx(segment);
+        const curve = splineCacheRef.current.curves[segment] ?? splineCacheRef.current.curves[0]!;
+        const pos = arrival?.pos ?? curve.getPointAt(progress*CINEMATIC_SHOTS.length%1);
+        const look = arrival?.look ?? shot.lookAt(h);
         perspCam.position.lerp(pos, 0.14);
         controls.target.lerp(look, 0.14);
         activeCamRef.current = perspCam;
@@ -485,6 +495,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           ...(bStats ?? {}),
           ...(bStats?.siteMetrics ?? {}),
           buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
+          film: filmRef.current?.state() ?? null,
           measuredFps: measured,
           fps: measured,
           floorCount: boundsRef.current.floorCount,
@@ -589,10 +600,13 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     if (!heroInitializedRef.current && perspCamRef.current && controlsRef.current) {
       heroInitializedRef.current = true;
       const dist = Math.max(24, built.bounds.radiusM * 2.55, built.bounds.heightM * 1.85);
+      const opening = built.group.userData.courtyardDirection;
+      const xSign = opening && opening.x < -1 ? -1 : 1;
+      const zSign = opening && opening.z < -1 ? -1 : 1;
       perspCamRef.current.position.set(
-        dist * 0.74,
-        Math.max(built.bounds.heightM * 0.92, dist * 0.46),
-        dist * 0.78,
+        xSign * dist * .69,
+        Math.max(built.bounds.heightM * .92, dist * (opening ? .68 : .46)),
+        zSign * dist * .78,
       );
       controlsRef.current.target.set(0, Math.max(3.5, built.bounds.heightM * 0.46), 0);
       controlsRef.current.update();
@@ -881,7 +895,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   // Keyboard shortcuts: T (Measure), P (Push/Pull), B (Paint Bucket), Shift+Z (Zoom Extents), Esc (Clear)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key !== 'Escape' && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) return;
       if (e.key === 'Escape') {
         if (cinematicOpen) {
           setCinematicOpen(false);
@@ -922,6 +936,23 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [cinematicOpen, measureActive, measurePoints.length, applyCameraPreset]);
 
+  useEffect(()=>{
+    const built=builtRef.current,scene=sceneRef.current;
+    if(!cinematicOpen || !scene || !built)return;
+    const parked=built.group.getObjectByName('parkingVehiclesGroup');
+    const visible=parked?.visible;
+    if(parked)parked.visible=false;
+    const film=filmMode==='normal_architectural'?null:createArrivalFilm(scene,built,filmMode);
+    filmRef.current=film;
+    return ()=>{film?.dispose();filmRef.current=null;if(parked)parked.visible=visible ?? true;};
+  },[cinematicOpen,filmMode,building,config.wallTextureStyle,config.showChajjas,config.buildingStyleId,paintOverrides,pushPullOffsets]);
+  useEffect(()=>{
+    if(!cinematicOpen)return;
+    let timer:ReturnType<typeof setTimeout>;
+    const wake=()=>{setControlsIdle(false);clearTimeout(timer);timer=setTimeout(()=>setControlsIdle(true),3200);};
+    wake();window.addEventListener('pointermove',wake);window.addEventListener('keydown',wake);
+    return ()=>{clearTimeout(timer);window.removeEventListener('pointermove',wake);window.removeEventListener('keydown',wake);};
+  },[cinematicOpen]);
   // Apply shot-specific lighting in Cinematic Mode when shot includes morning/golden/dusk
   useEffect(() => {
     if (!cinematicOpen) return;
@@ -933,6 +964,10 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       setSunHour(solar.hour);
     }
   }, [cinematicOpen, cinematicShotIdx]);
+
+  useEffect(()=>{
+    if(!cinematicOpen && mediaRecorderRef.current?.state==='recording')mediaRecorderRef.current.stop();
+  },[cinematicOpen]);
 
   const startCinematicMode = () => {
     setDrawerOpen(false);
@@ -968,6 +1003,8 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       if (ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.onstop = () => {
+      stream.getTracks().forEach(track=>track.stop());
+      setRecordingWebm(false);
       const blob = new Blob(chunks, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2108,7 +2145,10 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           </div>
 
           {/* Minimal Floating Bottom Cinematic Control Pill */}
-          <div className="pointer-events-auto absolute bottom-10 left-1/2 -translate-x-1/2 max-w-[calc(100vw-24px)] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/90 border border-slate-700/80 text-[11px] text-slate-100 shadow-2xl backdrop-blur-md">
+          <div style={{opacity:controlsIdle?0:1,transition:'opacity .35s'}} className="pointer-events-auto absolute bottom-10 left-1/2 -translate-x-1/2 max-w-[calc(100vw-24px)] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/90 border border-slate-700/80 text-[11px] text-slate-100 shadow-2xl backdrop-blur-md">
+            {([['car_arrival','Car Arrival','car'],['family_arrival','Family Arrival','family'],['normal_architectural','Architectural','normal']] as const).map(([mode,label,id])=>
+              <button key={mode} aria-pressed={filmMode===mode} data-testid={'cinematic-mode-'+id} className={filmMode===mode?'text-amber-300 font-bold px-2':'px-2'} onClick={()=>{cinematicStateRef.current.progress=0;setFilmMode(mode);setCinematicPlaying(true);}}>{label}</button>)}
+            <input ref={timelineRef} type="range" min="0" max=".9999" step=".001" aria-label="Film timeline" defaultValue="0" onInput={e=>{cinematicStateRef.current.progress=Number(e.currentTarget.value);}}/>
             <button
               type="button"
               data-testid="cinematic-play-toggle"
@@ -2126,7 +2166,8 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                   type="button"
                   data-testid={`cinematic-shot-${s.id}`}
                   onClick={() => {
-                    cinematicStateRef.current.progress = 0;
+                    setFilmMode('normal_architectural');
+                    cinematicStateRef.current.progress = s.id/CINEMATIC_SHOTS.length;
                     setCinematicShotIdx(s.id);
                     setCinematicPlaying(true);
                   }}

@@ -22,6 +22,7 @@ export interface StudioContextBarProps {
   // 2D Plan props
   activeDiscipline?: string;
   onSelectDiscipline?: (discipline: string) => void;
+  onOpenAiFloorPlan?: () => void;
   onOpenEditPlan?: () => void;
   onRegeneratePlan?: () => void;
   generationSeed?: number;
@@ -86,6 +87,7 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   // 2D Plan
   activeDiscipline = 'ARCHITECTURAL',
   onSelectDiscipline,
+  onOpenAiFloorPlan,
   onOpenEditPlan,
   onRegeneratePlan,
   generationSeed = 1,
@@ -202,13 +204,16 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
 
       {/* ── TAB-SPECIFIC CONTROLS (RIGHT ZONE) ── */}
       <div className="flex items-center gap-2 shrink-0">
+        {(activeTab === '2d-plan' || activeTab === '3d-studio') && onOpenAiFloorPlan &&
+          <button data-testid="2d-ai-3d-floorplan-btn" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900" onClick={onOpenAiFloorPlan}>✨ AI 3D Floor Plan</button>}
         {/* 1. 2D Plan Controls */}
         {activeTab === '2d-plan' && (
           <>
             {/* Discipline Selector */}
             <div className="flex items-center gap-1">
-              <span className="text-[10px] font-mono text-[#5C6672] uppercase hidden lg:inline">Discipline:</span>
+              <span className="text-[10px] font-mono text-[#5C6672] uppercase hidden 2xl:inline">Discipline:</span>
               <select
+                style={{maxWidth:148}}
                 data-testid="discipline-selector"
                 value={activeDiscipline}
                 onChange={(e) => onSelectDiscipline?.(e.target.value)}

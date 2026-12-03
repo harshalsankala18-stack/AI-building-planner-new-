@@ -2422,9 +2422,11 @@ const uShapeCourtyard: FamilyBuilder = ctx => {
   if (flatsPerFloor >= 4 && env.h >= 17_500) {
     const coreBandW = requiredCoreBandWidth({ compact, corridorSides: 'LOW' });
     const coreReqLen = requiredCoreBandLength({ compact, stairCount, corridorSides: 'LOW', liftCount: liftCountOverride });
-    const hTop = snap10(Math.max(FLAT_BOUNDS.minRunMm + 200, Math.min(env.h * 0.42, env.h - coreReqLen - corrW)));
+    const hTop = snap10(Math.max(FLAT_BOUNDS.minRunMm + 200, Math.min((env.h - corrW) / 2, env.h - coreReqLen - corrW)));
     const hBot = env.h - hTop - corrW;
-    const nwW = snap10(env.w * 0.36);
+    // Preserve an open court while reserving at least 88% of the envelope for the wings.
+    const targetCourt = Math.min(env.w * .28, env.w * env.h * .12 / hTop);
+    const nwW = Math.ceil((env.w - targetCourt) / 20) * 10;
     const courtW = env.w - 2 * nwW;
     const swW = snap10((env.w - coreBandW) / 2);
     const seW = env.w - coreBandW - swW;

@@ -87,7 +87,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
   apartmentResult: _apartmentResult,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [showFurniture, setShowFurniture] = useState<boolean>(true);
 
   const fallbackFloor: Floor = useMemo(() => createFloor({
@@ -299,7 +299,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
       viewportSize.height - 90,
       60,
     );
-    const next = { ...rawNext, offsetY: rawNext.offsetY + 45 };
+    const next = cameraByFloorRef.current.has(editor.activeFloor.id) ? rawNext : { ...rawNext, offsetY: rawNext.offsetY + 45 };
     transformRef.current = next;
     rememberFloorCamera(cameraByFloorRef.current, editor.activeFloor.id, next);
     setTransform(next);
@@ -309,7 +309,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
 
   useEffect(() => {
     transformRef.current = transform;
-    rememberFloorCamera(cameraByFloorRef.current, previousFloorIdRef.current, transform);
+
   }, [transform]);
 
   // Ensure MEP/Electrical/Fire/Structural overlays exist even on pre-Stage-H persisted buildings

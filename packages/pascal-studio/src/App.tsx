@@ -312,6 +312,7 @@ export const App: React.FC = () => {
       (preferredLevelId && sourceNodes[preferredLevelId] ? preferredLevelId : null) ??
       (defaultResidentialLevel?.id ?? null);
 
+    studioStageStore.setDisplayedLevels(mode, resolvedLevelId);
     let totalItems = 0;
     for (const n of Object.values(sourceNodes)) {
       if ((n as any)?.type === 'item') totalItems++;
@@ -529,6 +530,11 @@ export const App: React.FC = () => {
               if (published || !mounted) return;
               published = true;
               window.removeEventListener('pascal-studio-warmed', publishOnceWarmed);
+              // The editor restores its own view during hydration. Apply the latest host
+              // selection after that restoration, including any clicks made during load.
+              const viewer = useViewer.getState();
+              if (activeLevelIdRef.current) viewer.setSelection({ levelId: activeLevelIdRef.current });
+              viewer.setLevelMode(currentLevelModeRef.current);
               publishSyncStatus(fullSceneNodesRef.current);
             };
             if ((window as any).__PASCAL_WARMED__) {
@@ -564,6 +570,7 @@ export const App: React.FC = () => {
               if (
                 activeLevelIdRef.current === levelId &&
                 currentLevelModeRef.current === nextMode &&
+                useViewer.getState().selection?.levelId === levelId &&
                 Object.keys(useScene.getState().nodes).length > 0
               ) {
                 break;

@@ -1,3 +1,5 @@
+import { basementRampEntry, canonicalParkingBays, roofAmenityPads } from '@ai-floor-planner/core';
+import { clipPlateSegment, occupiedFloorPlate, plateRings, plateContains, isOpenVoid } from '@ai-floor-planner/projection-3d';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
@@ -54,6 +56,7 @@ export const DEFAULT_EXTERIOR_LAYERS: ExteriorLayerVisibility = {
 };
 
 export interface ExteriorBuildingStats {
+  readonly inspectCourtyards: () => {probes:number; blocked:number};
   readonly carvedBalconyCount: number;
   readonly recessedWindowCount: number;
   readonly cornerWindowCount: number;
@@ -82,31 +85,7 @@ export interface BuiltExteriorBuilding {
 }
 
 function getFloorBoundaryPoints(floor: Floor): Point[] {
-  if (floor.boundary?.points && floor.boundary.points.length >= 3) {
-    return [...floor.boundary.points];
-  }
-  const built = floor.rooms.filter(
-    r => r.architecturalRole !== 'OPEN_TO_SKY_VOID' && !r.tags?.includes('recess:perimeter'),
-  );
-  const src = built.length > 0 ? built : floor.rooms;
-  if (src.length === 0) {
-    return [
-      { x: 0, y: 0 },
-      { x: 18000, y: 0 },
-      { x: 18000, y: 14000 },
-      { x: 0, y: 14000 },
-    ];
-  }
-  const minX = Math.min(...src.map(r => r.x));
-  const maxX = Math.max(...src.map(r => r.x + r.width));
-  const minY = Math.min(...src.map(r => r.y));
-  const maxY = Math.max(...src.map(r => r.y + r.height));
-  return [
-    { x: minX, y: minY },
-    { x: maxX, y: minY },
-    { x: maxX, y: maxY },
-    { x: minX, y: maxY },
-  ];
+  return floor.boundary.points.length >= 3 ? [...floor.boundary.points] : floor.rooms.flatMap(r => [...r.boundary.points]);
 }
 
 function computeBuildingCenterMm(building: Building) {
@@ -312,7 +291,6 @@ export function buildExteriorBuildingGroup(
 
   const plinthMat = trackMat(new THREE.MeshStandardMaterial({ color: '#535C68', roughness: 0.84, metalness: 0.06 }));
   const planterFoliageMat = trackMat(new THREE.MeshStandardMaterial({ color: '#456B45', roughness: 0.88 }));
-  const solarMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1E3A5F', roughness: 0.22, metalness: 0.55 }));
 
   const edgeLineMat = trackMat(
     new THREE.LineBasicMaterial({ color: '#1E293B', transparent: true, opacity: 0.88 }),
@@ -401,8 +379,25 @@ export function buildExteriorBuildingGroup(
   const orderedFloors = [...stiltFloors, ...residentialFloors, ...roofFloors];
 
   // Raised Granite Site Plinth under built footprint
-  const basePlinthPts = getFloorBoundaryPoints(orderedFloors[0] ?? residentialFloors[0] ?? building.floors[0]!);
-  const plinthGeo = new THREE.ExtrudeGeometry(makeShapeFromPoints(basePlinthPts, cx, cy, 1.015), {
+  const plates = new Map(residentialFloors.map(f => [f.id, occupiedFloorPlate(f)]));
+  function plateFor(f: Floor) {
+    const supporting = f.floorUse === 'ROOF' ? residentialFloors[residentialFloors.length - 1] : residentialFloors[0];
+    let plate = plates.get(f.id);
+    if (!plate) {
+      plate = occupiedFloorPlate(f, supporting && plates.get(supporting.id));
+      plates.set(f.id, plate);
+    }
+    return plate;
+  }
+  function slabShapes(f: Floor) {
+    return plateFor(f).map(polygon => {
+      const [outer, ...holes] = plateRings([polygon]);
+      const shape = makeShapeFromPoints(outer!, cx, cy);
+      holes.forEach(hole => shape.holes.push(makeShapeFromPoints(hole, cx, cy)));
+      return shape;
+    });
+  }
+  const plinthGeo = new THREE.ExtrudeGeometry(orderedFloors[0] ? slabShapes(orderedFloors[0]) : [], {
     depth: 0.25,
     bevelEnabled: false,
     curveSegments: 16,
@@ -445,7 +440,10 @@ export function buildExteriorBuildingGroup(
     const slabThickM = 0.22;
     const isStilt = floor.floorUse === 'STILT_PARKING';
     const isRoof = floor.floorUse === 'ROOF';
-    const boundaryPts = getFloorBoundaryPoints(floor);
+    const plate = plateFor(floor);
+    const rings = plateRings(plate);
+    const boundaryPts = rings[0] ?? [];
+    const supported = (x: number, z: number) => plateContains(plate, x, z);
 
     const shortLabel = isStilt
       ? 'STILT'
@@ -460,49 +458,23 @@ export function buildExteriorBuildingGroup(
     });
 
     // 1. Extruded True-Polygon Floor Slab (carving out ALL courtyard / OTS / perimeter recesses!)
-    const slabShape = makeShapeFromPoints(boundaryPts, cx, cy, 1.004);
-    const voidRooms = floor.rooms.filter(
-      r => r.architecturalRole === 'OPEN_TO_SKY_VOID' || r.tags?.includes('recess:perimeter') || r.type === 'ots',
-    );
-    for (const vr of voidRooms) {
-      const holePts = vr.boundary?.points?.length
-        ? vr.boundary.points
-        : [
-            { x: vr.x, y: vr.y },
-            { x: vr.x + vr.width, y: vr.y },
-            { x: vr.x + vr.width, y: vr.y + vr.height },
-            { x: vr.x, y: vr.y + vr.height },
-          ];
-      if (holePts.length >= 3) slabShape.holes.push(makeShapeFromPoints(holePts, cx, cy, 0.99));
-    }
-
-    const slabGeo = new THREE.ExtrudeGeometry(slabShape, { depth: slabThickM, bevelEnabled: false, curveSegments: 16 });
+    const shapes = slabShapes(floor);
+    const slabGeo = new THREE.ExtrudeGeometry(shapes, { depth: slabThickM, bevelEnabled: false });
     slabGeo.rotateX(-Math.PI / 2);
     const slabTargetGroup = isRoof ? tagGroups.roof : isStilt ? tagGroups.stilt : root;
     addBox(slabTargetGroup, slabGeo, slabMat, [0, currentBaseYM, 0], undefined, true, true);
     if (!isRoof) {
       // Architectural projecting floor cornice overhang band around each residential/stilt slab
-      const corniceShape = makeShapeFromPoints(boundaryPts, cx, cy, 1.012);
-      for (const vr of voidRooms) {
-        const holePts = vr.boundary?.points?.length
-          ? vr.boundary.points
-          : [
-              { x: vr.x, y: vr.y },
-              { x: vr.x + vr.width, y: vr.y },
-              { x: vr.x + vr.width, y: vr.y + vr.height },
-              { x: vr.x, y: vr.y + vr.height },
-            ];
-        if (holePts.length >= 3) corniceShape.holes.push(makeShapeFromPoints(holePts, cx, cy, 0.99));
-      }
-      const corniceGeo = new THREE.ExtrudeGeometry(corniceShape, { depth: 0.065, bevelEnabled: false, curveSegments: 16 });
+      const corniceGeo = new THREE.ExtrudeGeometry(shapes, { depth: 0.065, bevelEnabled: false });
       corniceGeo.rotateX(-Math.PI / 2);
       addBox(slabTargetGroup, corniceGeo, slabMat, [0, currentBaseYM + slabThickM - 0.055, 0], undefined, true, false);
     }
 
     // SketchUp Datum Floor Line around exact building perimeter
-    const datumPts3D = boundaryPts.map(p => {
+    for (const contour of rings) {
+    const datumPts3D = contour.map(p => {
       const [px, pz] = toM(p);
-      return new THREE.Vector3(px * 1.006, currentBaseYM + 0.02, pz * 1.006);
+      return new THREE.Vector3(px, currentBaseYM + 0.02, pz);
     });
     if (datumPts3D.length >= 3) {
       datumPts3D.push(datumPts3D[0]!.clone());
@@ -511,9 +483,10 @@ export function buildExteriorBuildingGroup(
       tagGroups.floorLines.add(datumLine);
     }
 
+    }
     if (isRoof) {
       const parapetHM = 1.05;
-      for (let i = 0; i < boundaryPts.length; i++) {
+      for (const boundaryPts of rings) for (let i = 0; i < boundaryPts.length; i++) {
         const p1 = toM(boundaryPts[i]!);
         const p2 = toM(boundaryPts[(i + 1) % boundaryPts.length]!);
         const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
@@ -541,44 +514,12 @@ export function buildExteriorBuildingGroup(
       }
 
       if (config.showTerraceFeatures) {
-        const refFloor = residentialFloors[residentialFloors.length - 1] ?? floor;
-        const coreRoom = refFloor.rooms.find(r => r.type === 'staircase' || /stair|lift|elevator|lobby/i.test(r.name));
-        const coreX = coreRoom ? (coreRoom.x + coreRoom.width / 2 - cx) / 1000 : 0;
-        const coreZ = coreRoom ? (coreRoom.y + coreRoom.height / 2 - cy) / 1000 : -1.0;
-
-        // Clean Stair Headroom & LMR Glazed Pent Pavilion (no solid black cubes!)
-        addBox(tagGroups.roof, new THREE.BoxGeometry(3.4, 2.65, 4.0), primaryWallMat, [coreX, currentBaseYM + slabThickM + 1.325, coreZ], undefined, true, true);
-        addBox(tagGroups.roof, new THREE.BoxGeometry(3.6, 0.14, 4.2), slabMat, [coreX, currentBaseYM + slabThickM + 2.72, coreZ], undefined, true, true);
-        addBox(tagGroups.roof, new THREE.BoxGeometry(2.4, 3.0, 2.4), parapetMat, [coreX + 2.6, currentBaseYM + slabThickM + 1.5, coreZ], undefined, true, true);
-        addBox(tagGroups.roof, new THREE.BoxGeometry(2.6, 0.12, 2.6), slabMat, [coreX + 2.6, currentBaseYM + slabThickM + 3.06, coreZ], undefined, true, true);
-        // Louvered OHT enclosure in crisp architectural plaster + trim louvers
-        addBox(tagGroups.roof, new THREE.BoxGeometry(2.6, 1.45, 2.0), parapetMat, [coreX, currentBaseYM + slabThickM + 2.79 + 0.725, coreZ], undefined, true, true);
-        addBox(tagGroups.roof, new THREE.BoxGeometry(2.74, 0.12, 2.14), slabMat, [coreX, currentBaseYM + slabThickM + 2.79 + 1.5, coreZ], undefined, true, true);
-        // Pergola Trellis + supporting posts + Solar PV array
-        for (const pxOff of [-1.45, 1.45]) {
-          for (const pzOff of [-1.55, 1.55]) {
-            addBox(tagGroups.roof, new THREE.BoxGeometry(0.12, 2.55, 0.12), accentMat, [coreX - 3.6 + pxOff, currentBaseYM + slabThickM + 1.275, coreZ + pzOff], undefined, true, false);
-          }
-        }
-        addBox(tagGroups.roof, new THREE.BoxGeometry(3.05, 0.14, 0.14), accentMat, [coreX - 3.6, currentBaseYM + slabThickM + 2.55, coreZ - 1.55], undefined, true, false);
-        addBox(tagGroups.roof, new THREE.BoxGeometry(3.05, 0.14, 0.14), accentMat, [coreX - 3.6, currentBaseYM + slabThickM + 2.55, coreZ + 1.55], undefined, true, false);
-        for (let b = -2; b <= 2; b++) {
-          addBox(tagGroups.roof, new THREE.BoxGeometry(0.1, 0.18, 3.3), accentMat, [coreX - 3.6 + b * 0.65, currentBaseYM + slabThickM + 2.55, coreZ], undefined, true, false);
-        }
-        for (let col = 0; col < 3; col++) {
-          addBox(tagGroups.roof, new THREE.BoxGeometry(1.6, 0.05, 1.0), solarMat, [coreX - 4.4 + col * 1.85, currentBaseYM + slabThickM + 0.65, coreZ + 2.8], [0.3, 0, 0], true, false);
-        }
-
-        // Style-specific Regional Architectural Roofline Crown
-        if (activeStyle?.roofStyle === 'art_deco_crown' || activeStyle?.roofStyle === 'classical_cornice') {
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.45, 0.35, footprintDepthM + 0.45), slabMat, [0, currentBaseYM + slabThickM + 1.25, 0], undefined, true, true);
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.55, 0.9, 1.8), accentMat, [0, currentBaseYM + slabThickM + 1.75, footprintDepthM / 2 - 0.85], undefined, true, true);
-        } else if (activeStyle?.roofStyle === 'pitched_eave') {
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.9, 0.14, 1.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 1.25, footprintDepthM / 2 + 0.15], [0.24, 0, 0], true, true);
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM + 0.9, 0.14, 1.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 1.25, -footprintDepthM / 2 - 0.15], [-0.24, 0, 0], true, true);
-        } else if (activeStyle?.roofStyle === 'pergola_garden' || activeStyle?.roofStyle === 'club_deck') {
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.72, 0.12, 2.2), soffitWoodMat, [0, currentBaseYM + slabThickM + 2.65, footprintDepthM / 2 - 1.4], undefined, true, true);
-          addBox(tagGroups.roof, new THREE.BoxGeometry(footprintWidthM * 0.65, 0.12, 2.0), planterFoliageMat, [0, currentBaseYM + slabThickM + 0.08, footprintDepthM / 2 - 1.4], undefined, false, false);
+        for (const room of floor.rooms.filter(r => r.architecturalRole === 'STAIR_MUMTY' || /lift machine|overhead water/i.test(r.name))) {
+          if (!room.boundary.points.every(p => supported(p.x, p.y))) continue;
+          const shape = makeShapeFromPoints(room.boundary.points, cx, cy);
+          const enclosure = new THREE.ExtrudeGeometry(shape, { depth: 2.65, bevelEnabled: false });
+          enclosure.rotateX(-Math.PI / 2);
+          addBox(tagGroups.roof, enclosure, primaryWallMat, [0,currentBaseYM+slabThickM,0], undefined,true,true);
         }
       }
       currentBaseYM += slabThickM + 1.15;
@@ -598,6 +539,7 @@ export function buildExteriorBuildingGroup(
           ];
       for (let cIdx = 0; cIdx < colPts.length; cIdx++) {
         const c = colPts[cIdx]!;
+        if (!supported(c.x, c.y)) continue;
         const [colX, colZ] = toM(c);
         structuralPillarCount++;
         const elemId = `${floor.id}__stilt_col_${cIdx}`;
@@ -614,12 +556,12 @@ export function buildExteriorBuildingGroup(
         m.userData.facadeElementId = elemId;
         m.userData.elementKind = 'column';
       }
-      // Grand Glazed Stilt Entrance Lobby + Warm Entry Ceiling Downlight Strip + Steel Canopy
-      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.8, floorHM - 0.15, 4.0), glassMat, [0, currentBaseYM + floorHM / 2, 0], undefined, false, true);
-      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.3, 0.04, 3.6), interiorGlowMat, [0, currentBaseYM + floorHM - 0.22, 0], undefined, false, false);
-      addBox(tagGroups.stilt, new THREE.BoxGeometry(5.4, 0.14, 2.2), mullionMat, [0, currentBaseYM + floorHM - 0.25, footprintDepthM / 2 - 0.1], undefined, true, true);
-      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.2, 0.04, 0.24), interiorGlowMat, [0, currentBaseYM + floorHM - 0.34, footprintDepthM / 2 + 0.45], undefined, false, false);
-      addBox(tagGroups.stilt, new THREE.BoxGeometry(4.9, 0.05, 1.8), balconyGlassMat, [0, currentBaseYM + floorHM - 0.15, footprintDepthM / 2 - 0.1], undefined, false, false);
+      const lobby = floor.rooms.find(r => /lobby|foyer/i.test(r.name));
+      if (lobby && supported(lobby.x + lobby.width/2, lobby.y + lobby.height/2)) {
+        const entrance = new THREE.ExtrudeGeometry(makeShapeFromPoints(lobby.boundary.points, cx, cy), {depth: floorHM - slabThickM, bevelEnabled:false});
+        entrance.rotateX(-Math.PI/2);
+        addBox(tagGroups.stilt, entrance, glassMat, [0,currentBaseYM+slabThickM,0], undefined,false,true);
+      }
       currentBaseYM += floorHM;
       continue;
     }
@@ -641,6 +583,7 @@ export function buildExteriorBuildingGroup(
         ];
     for (let cIdx = 0; cIdx < resCols.length; cIdx++) {
       const c = resCols[cIdx]!;
+      if (!supported(c.x,c.y)) continue;
       const [colX, colZ] = toM(c);
       const colId = `${floor.id}__col_${cIdx}`;
       const pushExtra = overrides?.pushPullOffsets?.[colId] ?? 0;
@@ -657,7 +600,8 @@ export function buildExteriorBuildingGroup(
       colMesh.userData.facadeElementId = colId;
       colMesh.userData.elementKind = 'column';
     }
-    for (const b of floor.beams ?? []) {
+    for (const beam of floor.beams ?? []) for (const segment of clipPlateSegment(plate,beam.startPoint,beam.endPoint)) {
+      const b = {...beam,...segment};
       const bLenM = Math.hypot(b.endPoint.x - b.startPoint.x, b.endPoint.y - b.startPoint.y) / 1000;
       if (bLenM < 0.4) continue;
       const bAng = Math.atan2(-(b.endPoint.y - b.startPoint.y), b.endPoint.x - b.startPoint.x);
@@ -675,8 +619,11 @@ export function buildExteriorBuildingGroup(
       );
     }
 
-    const extWalls = floor.walls.filter(w => w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
-    const intWalls = floor.walls.filter(w => !extWalls.includes(w) && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET');
+    const physical = floor.walls.filter(w => w.boundaryRole !== 'OPEN_BOUNDARY' &&
+      (!w.roomIds.length || w.roomIds.some(id => { const r = roomById.get(id); return r && !isOpenVoid(r); })))
+      .flatMap(w=>clipPlateSegment(plate,w.startPoint,w.endPoint).map(segment=>({...w,...segment})));
+    const extWalls = physical.filter(w => w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
+    const intWalls = physical.filter(w => !extWalls.includes(w) && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET');
 
     // Interior Partitions for SketchUp Section Cut & X-Ray visibility
     for (const iw of intWalls) {
@@ -694,22 +641,24 @@ export function buildExteriorBuildingGroup(
     const balconyIdsProcessed = new Set<string>();
 
     // Render REAL Open Architectural Balconies (deck + soffit + glass balustrade + planter + recessed sliding doors)
-    for (const bal of floor.rooms.filter(r => isOutdoorRoomType(String(r.type).toLowerCase()))) {
+    for (const bal of floor.rooms.filter(r => !isOpenVoid(r) && isOutdoorRoomType(String(r.type).toLowerCase()))) {
       carvedBalconyCount++;
       balconyIdsProcessed.add(bal.id);
       const bxM = (bal.x + bal.width / 2 - cx) / 1000;
       const bzM = (bal.y + bal.height / 2 - cy) / 1000;
       const bwM = Math.max(1.1, bal.width / 1000);
-      const bdM = Math.max(1.0, bal.height / 1000);
-
-      // Finished Balcony Deck + Warm Teak Soffit Ceiling above
-      addBox(tagGroups.balconies, new THREE.BoxGeometry(bwM, 0.06, bdM), slabMat, [bxM, currentBaseYM + slabThickM - 0.02, bzM], undefined, false, true);
-      addBox(tagGroups.balconies, new THREE.BoxGeometry(bwM - 0.08, 0.04, bdM - 0.08), soffitWoodMat, [bxM, currentBaseYM + floorHM - 0.03, bzM], undefined, false, false);
+      const outline = makeShapeFromPoints(bal.boundary.points,cx,cy);
+      for (const [depth,y,material] of [[.06,currentBaseYM+slabThickM-.05,slabMat],
+        [.04,currentBaseYM+floorHM-.05,soffitWoodMat]] as const) {
+        const deck=new THREE.ExtrudeGeometry(outline,{depth,bevelEnabled:false});
+        deck.rotateX(-Math.PI/2);
+        addBox(tagGroups.balconies,deck,material,[0,y,0],undefined,false,true);
+      }
 
       // Frameless Tinted Glass Balustrades (1.05m high) ONLY on exposed exterior sides of balcony!
       const railMidY = currentBaseYM + slabThickM + 0.525;
       const railTopY = currentBaseYM + slabThickM + 1.06;
-      const balExtWalls = floor.walls.filter(w => w.roomIds.includes(bal.id) && (w.roomIds.length === 1 || w.wallUse === 'BALCONY' || w.wallUse === 'EXTERNAL'));
+      const balExtWalls = physical.filter(w => w.roomIds.includes(bal.id) && (w.roomIds.length === 1 || w.wallUse === 'BALCONY' || w.wallUse === 'EXTERNAL'));
       for (const bw of balExtWalls) {
         const isInteriorDoorHost = bw.roomIds.some(rid => rid !== bal.id && !isOutdoorRoomType(String(roomById.get(rid)?.type ?? '')));
         const wLenM = Math.hypot(bw.endPoint.x - bw.startPoint.x, bw.endPoint.y - bw.startPoint.y) / 1000;
@@ -890,34 +839,10 @@ export function buildExteriorBuildingGroup(
       if (wallLenMm > cursorMm + 40) buildSolidSegment(cursorMm, wallLenMm, 0, clearWallH);
     }
 
-    // Style-specific Regional Architectural Louvers, Screens & Balcony Detailing per Floor
-    if (activeStyle) {
-      const styleMidY = currentBaseYM + slabThickM + clearWallH / 2;
-      if (config.showFacadeLouvers && activeStyle.louverStyle !== 'none') {
-        const spanW = Math.max(6, footprintWidthM * 0.78);
-        const count = activeStyle.louverStyle === 'cnc_jaali' || activeStyle.louverStyle === 'terracotta_screen' ? 7 : 5;
-        const finMat = activeStyle.louverStyle === 'vertical_teak' || activeStyle.louverStyle === 'terracotta_screen'
-          ? soffitWoodMat
-          : activeStyle.louverStyle === 'stone_pilasters'
-            ? slabMat
-            : accentMat;
-        for (let lf = 0; lf < count; lf++) {
-          const lx = -spanW / 2 + (spanW * lf) / Math.max(1, count - 1);
-          const finW = activeStyle.louverStyle === 'stone_pilasters' ? 0.34 : 0.08;
-          const finD = activeStyle.louverStyle === 'cnc_jaali' ? 0.42 : 0.24;
-          addBox(tagGroups.louvers, new THREE.BoxGeometry(finW, clearWallH, finD), finMat, [lx, styleMidY, footprintDepthM / 2 + 0.14], undefined, true, false);
-        }
-      }
-
-      if (activeStyle.balconyStyle === 'rotated_trays' || activeStyle.balconyStyle === 'staggered_planted' || activeStyle.balconyStyle === 'sky_deck') {
-        const shiftX = (floorIdx % 2 === 0 ? -1 : 1) * (footprintWidthM * 0.18);
-        const trayW = activeStyle.balconyStyle === 'sky_deck' ? footprintWidthM * 0.48 : footprintWidthM * 0.28;
-        const trayD = activeStyle.balconyStyle === 'sky_deck' ? 1.35 : 0.95;
-        addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW, 0.14, trayD), slabMat, [shiftX, currentBaseYM + slabThickM, footprintDepthM / 2 + trayD / 2], undefined, true, true);
-        addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW, 0.92, 0.05), balconyGlassMat, [shiftX, currentBaseYM + slabThickM + 0.48, footprintDepthM / 2 + trayD - 0.04], undefined, false, false);
-        if (activeStyle.balconyStyle === 'staggered_planted') {
-          addBox(tagGroups.balconies, new THREE.BoxGeometry(trayW * 0.72, 0.28, 0.32), planterFoliageMat, [shiftX, currentBaseYM + slabThickM + 0.18, footprintDepthM / 2 + trayD - 0.2], undefined, false, false);
-        }
+    if (activeStyle && activeStyle.louverStyle !== 'none' && config.showFacadeLouvers) {
+      for (const w of extWalls.filter(w => !floor.windows.some(win => win.wallId === w.id))) {
+        const [x,z] = toM(w.startPoint);
+        addBox(tagGroups.louvers, new THREE.BoxGeometry(0.1,clearWallH,0.15), accentMat, [x,currentBaseYM+slabThickM+clearWallH/2,z], undefined,true,false);
       }
     }
 
@@ -925,8 +850,8 @@ export function buildExteriorBuildingGroup(
   }
 
   if (orderedFloors.length > 0 && roofFloors.length === 0) {
-    const topPts = getFloorBoundaryPoints(orderedFloors[orderedFloors.length - 1]!);
-    const capGeo = new THREE.ExtrudeGeometry(makeShapeFromPoints(topPts, cx, cy, 1.006), { depth: 0.22, bevelEnabled: false, curveSegments: 16 });
+    const topShapes = slabShapes(orderedFloors[orderedFloors.length - 1]!);
+    const capGeo = new THREE.ExtrudeGeometry(topShapes, { depth: 0.22, bevelEnabled: false, curveSegments: 16 });
     capGeo.rotateX(-Math.PI / 2);
     addBox(tagGroups.roof, capGeo, slabMat, [0, currentBaseYM, 0], undefined, true, true);
     currentBaseYM += 0.22;
@@ -1076,20 +1001,37 @@ export function buildExteriorBuildingGroup(
   // so animated GLSL caustics ShaderMaterial stays unmerged and ticks cleanly every frame.
   const siteConfig = building.metadata?.siteConfig;
   const basementHeightM = Math.max(2.9, (basementFloors[0]?.floorHeight ?? 3300) / 1000);
+  const entry = basementRampEntry(building);
   const builtSite = buildSiteAmenitiesAndParking({
+    rampEntry: entry && {...entry,x:entry.x-cx/1000,z:entry.z-cy/1000},
+    roofPads: roofAmenityPads(building).map(p=>({...p,x:p.x-cx/1000,z:p.z-cy/1000})),
+    parkingBays: canonicalParkingBays(building).map(bay => ({...bay,x:bay.x-cx/1000,z:bay.z-cy/1000})),
     centerX: 0,
     centerZ: 0,
     footprintWidthM,
     footprintDepthM,
     plotWidthM: Math.max(footprintWidthM + 6, (building.site?.plotWidth ?? 0) / 1000),
     plotDepthM: Math.max(footprintDepthM + 6, (building.site?.plotDepth ?? 0) / 1000),
-    buildingHeightM: totalHeightM,
+    buildingHeightM: (floorLevels.find(f=>roofFloors.some(roof=>roof.id===f.id))?.baseYM ?? totalHeightM)+.22,
     basementHeightM,
     developmentType: siteConfig?.developmentType ?? 'standalone',
     societyAmenities: siteConfig?.societyAmenities,
     parkingConfig: siteConfig?.parkingConfig,
   });
   tagGroups.site.add(builtSite.group);
+
+  const typical = residentialFloors[0];
+  const living = typical?.rooms.filter(room => room.type === 'living')
+    .sort((a,b) => b.y+b.height-a.y-a.height)[0];
+  const story = floorLevels.find(level => level.id === typical?.id);
+  if (living && story) root.userData.filmLivingRoom = {
+    x:(living.x+living.width/2-cx)/1000,z:(living.y+living.height/2-cy)/1000,
+    y:story.baseYM+.23,width:living.width/1000,depth:living.height/1000,
+  };
+  const recess = typical?.rooms.find(room => room.tags.includes('recess:perimeter'));
+  if (recess) root.userData.courtyardDirection = {
+    x:(recess.x+recess.width/2-cx)/footprintWidthM,z:(recess.y+recess.height/2-cy)/footprintDepthM,
+  };
 
   // Initial sync
   applyVisualStyleAndColors(config, DEFAULT_EXTERIOR_LAYERS);
@@ -1114,6 +1056,27 @@ export function buildExteriorBuildingGroup(
       floorLevels,
     },
     stats: {
+      inspectCourtyards: () => {
+        const meshes: THREE.Object3D[]=[];
+        root.updateMatrixWorld(true);
+        root.traverse(obj=>{
+          if(!(obj instanceof THREE.Mesh))return;
+          for(let p:THREE.Object3D|null=obj;p;p=p.parent)if(p===tagGroups.site || p===sectionCapGroup)return;
+          meshes.push(obj);
+        });
+        const ray=new THREE.Raycaster();
+        const typical=residentialFloors[0];
+        let probes=0,blocked=0;
+        for(const voidRoom of typical?.rooms.filter(r=>isOpenVoid(r) && r.tags.includes('recess:perimeter')) ?? []){
+          for(const u of [.15,.5,.85])for(const v of [.15,.5,.85]){
+            const point={x:voidRoom.x+u*voidRoom.width,y:voidRoom.y+v*voidRoom.height};
+            if(!pointInPoly2D(point.x,point.y,voidRoom.boundary.points))continue;
+            const [x,z]=toM(point);ray.set(new THREE.Vector3(x,totalHeightM+3,z),new THREE.Vector3(0,-1,0));ray.far=totalHeightM+2.98;
+            probes++;if(ray.intersectObjects(meshes,false).length)blocked++;
+          }
+        }
+        return {probes,blocked};
+      },
       carvedBalconyCount,
       recessedWindowCount,
       cornerWindowCount,

@@ -1,3 +1,4 @@
+import { basementRampEntry, canonicalParkingBays, roofAmenityPads } from '@ai-floor-planner/core';
 import {
   type Building,
   type Point,
@@ -1816,6 +1817,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       metadata: {
         floorId: floor.id,
         level: floor.level,
+        floorUse: floor.floorUse,
         units: floorUnitsSummary,
       },
     });
@@ -1866,6 +1868,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
       floorElevationSeparationMm: FLOOR_ELEVATION_SEPARATION_MM,
       ...(building.metadata?.interiorTheme ? { interiorTheme: building.metadata.interiorTheme } : {}),
       ...(building.metadata?.buildingStyleId ? { buildingStyleId: building.metadata.buildingStyleId } : {}),
+      rampEntry: basementRampEntry(building),
+      parkingBays: canonicalParkingBays(building),
+      roofPads: roofAmenityPads(building),
+      roofElevationM: (building.floors.find(f=>f.floorUse==='ROOF')?.elevationMm ?? 0)/1000,
       ...(building.metadata?.siteConfig ? { siteConfig: building.metadata.siteConfig } : {}),
       ...(building.metadata?.exteriorFacadeConfig ? { exteriorFacadeConfig: building.metadata.exteriorFacadeConfig } : {}),
       plotWidthM: safeNum(building.site?.plotWidth, (maxX - minX) * 1000) / 1000,

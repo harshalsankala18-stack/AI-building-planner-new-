@@ -212,6 +212,9 @@ export function createBackendServer(deps: ServerDeps): Server {
     void route(request, response, deps, structuralRoute, bimMepRoute, walkthroughBakeRoute);
   });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
+  // Geometry generation can occupy the event loop for several seconds. Let clients
+  // reuse their idle health/API connections after that generation completes.
+  server.keepAliveTimeout = 60_000;
   return server;
 }
 

@@ -2303,7 +2303,9 @@ export function sliceFlatRooms(params: {
         const maxBath2W = Math.min(2400, snap10(bath2H * 1.60));
         const minBath2ForArea = Math.ceil(2_550_000 / Math.max(1350, bath2H) / 10) * 10;
         const rawDuct2W = snap10(Math.min(950, Math.max(650, extRemW - Math.min(maxBath2W, Math.max(1400, minBath2ForArea)))));
-        const bath2W = snap10(Math.min(maxBath2W, Math.max(1380, minBath2ForArea, extRemW - rawDuct2W)));
+        const targetBath2W = snap10(Math.min(maxBath2W, Math.max(1380, minBath2ForArea, extRemW - rawDuct2W)));
+        // Below the duct minimum, keep the strip inside the second bathroom.
+        const bath2W = extRemW - targetBath2W < 650 ? extRemW : targetBath2W;
         const remAfterBath2 = extRemW - bath2W;
         const duct2W = remAfterBath2 >= 1850 ? snap10(Math.min(950, Math.max(700, remAfterBath2 * 0.45))) : remAfterBath2;
         const lowerStoreW = remAfterBath2 - duct2W;

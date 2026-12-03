@@ -1284,6 +1284,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
   const { scene, camera, gl, controls, size } = useThree();
   const nodes = useScene((s) => s.nodes) as Record<string, any>;
   const lightingPreset = useStudioStageStore((s) => s.lightingPreset);
+  const displayedLevels = useStudioStageStore(s => s.displayedLevels);
   const showSiteContext = useStudioStageStore((s) => s.showSiteContext);
   const customizationVersion = useStudioStageStore((s) => s.customizationVersion);
   const pendingRenderRequest = useStudioStageStore((s) => s.pendingRenderRequest);
@@ -2880,13 +2881,16 @@ export const ArchitecturalEnvironment: React.FC = () => {
     const plotW = Number(bldgMeta.plotWidthM ?? bounds.bldgWidth + 8);
     const plotD = Number(bldgMeta.plotDepthM ?? bounds.bldgDepth + 8);
     return buildSiteAmenitiesAndParking({
+      rampEntry: bldgMeta.rampEntry,
+      parkingBays: bldgMeta.parkingBays ?? [],
+      roofPads: bldgMeta.roofPads ?? [],
       centerX: bounds.centerX,
       centerZ: bounds.centerZ,
       footprintWidthM: Math.max(8, bounds.bldgWidth),
       footprintDepthM: Math.max(8, bounds.bldgDepth),
       plotWidthM: Math.max(bounds.bldgWidth + 6, plotW),
       plotDepthM: Math.max(bounds.bldgDepth + 6, plotD),
-      buildingHeightM: Math.max(6, bldgHeightM),
+      buildingHeightM: Number(bldgMeta.roofElevationM || bldgHeightM),
       basementHeightM: 3.3,
       developmentType: siteCfg?.developmentType ?? 'gated_society',
       societyAmenities: siteCfg?.societyAmenities,
@@ -2913,6 +2917,28 @@ export const ArchitecturalEnvironment: React.FC = () => {
       if (siteBuiltRef.current === builtSiteContext) siteBuiltRef.current = null;
     };
   }, [builtSiteContext, nodes]);
+
+  React.useLayoutEffect(() => {
+    if (!builtSiteContext) return;
+    // The embedded editor uses its own stacked editing view. Site geometry follows
+    // the floor set actually loaded by the host and culled in App.
+    const {levelId:selectedLevelId,mode:levelMode} = displayedLevels;
+    const level = selectedLevelId ? nodes[selectedLevelId] as any : undefined;
+    const all = levelMode !== 'solo' && levelMode !== 'exploded';
+    builtSiteContext.rooftopAmenitiesGroup.visible = all || (levelMode === 'solo' &&
+      (level?.metadata?.floorUse === 'ROOF' || /terrace|roof/i.test(level?.name ?? '')));
+    builtSiteContext.parkingVehiclesGroup.visible = all || (levelMode === 'solo' &&
+      builtSiteContext.parkingVehiclesGroup.children.some(child => child.name === level?.metadata?.floorId));
+    for (const child of builtSiteContext.parkingVehiclesGroup.children) child.visible = all || child.name === level?.metadata?.floorId;
+    (window as any).__Z1_INTERIOR__ = {
+      floorId:level?.metadata?.floorId,mode:levelMode,
+      rooftopPoolVisibleOnLowerFloor:builtSiteContext.rooftopAmenitiesGroup.visible,
+      rooftopMeshes:builtSiteContext.rooftopAmenitiesGroup.children.length,
+      visibleParkingLevels:builtSiteContext.parkingVehiclesGroup.children
+        .filter(child=>builtSiteContext.parkingVehiclesGroup.visible && child.visible).map(child=>child.name),
+      ...builtSiteContext.metrics,
+    };
+  }, [builtSiteContext, nodes, displayedLevels]);
 
   // Clear projected room badges immediately when hidden or walkthrough enters
   useEffect(() => {

@@ -470,6 +470,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         }
 
         case 'SCENE_LOADED': {
+          if (activeFloorIdRef.current && levelModeRef.current === 'solo') {
+            postToStudio({
+              type: 'SELECT_LEVEL',
+              levelId: `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              isolate: true,
+            });
+          }
           setStatusMessage('Synced');
           break;
         }
@@ -1714,6 +1721,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         <button
           type="button"
           data-testid="3d-toggle-site-context"
+          aria-pressed={showSiteContext}
           onClick={() => {
             const next = !showSiteContext;
             setShowSiteContext(next);

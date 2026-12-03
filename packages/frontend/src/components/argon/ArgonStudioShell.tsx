@@ -1,3 +1,4 @@
+import { Ai3DFloorPlanModal } from '../plan-2d/Ai3DFloorPlanModal';
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor-store';
@@ -46,6 +47,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [aiFloorPlanOpen,setAiFloorPlanOpen] = useState(false);
   const [isReraModalOpen, setIsReraModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -464,6 +466,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           canRegenerate={Boolean(lastBrief.current)}
           showInspector={showInspector}
           onToggleInspector={() => setShowInspector((prev) => !prev)}
+          onOpenAiFloorPlan={()=>setAiFloorPlanOpen(true)}
           onOpenReraStatement={() => setIsReraModalOpen(true)}
 
           // 2D Sheet
@@ -750,6 +753,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       </main>
 
       {/* ── INTERACTIVE MODALS & DRAWERS ── */}
+      {aiFloorPlanOpen && <Ai3DFloorPlanModal key={editor.projectId+editor.activeFloor.id} building={editor.building} floor={editor.activeFloor} projectId={editor.projectId} onClose={()=>setAiFloorPlanOpen(false)}/>}
       {isReraModalOpen && (
         <div className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-3xl">

@@ -11,7 +11,7 @@ import {
 } from '@ai-floor-planner/ai-orchestration';
 import { resolveServiceConfig, type ServiceConfig } from '../env.js';
 import { sessionForRequest } from './auth-routes.js';
-import { getProjectBuilding } from './pascal-scene-routes.js';
+import { getProjectBuilding, getStoredProjectBuilding } from './pascal-scene-routes.js';
 
 type SendJson = (response: ServerResponse, status: number, payload: unknown) => void;
 
@@ -128,7 +128,7 @@ export async function handleStageXAiRoutes(
   }
 
   const aiMatch = pathname.match(
-    /^\/api(?:\/v1)?\/projects\/([^/]+)\/ai\/(design-interior|design-exterior|photoreal-render|structural-advisor|bim-advisor)$/,
+    /^\/api(?:\/v1)?\/projects\/([^/]+)\/ai\/(floorplan-to-3d-photo|design-interior|design-exterior|photoreal-render|structural-advisor|bim-advisor)$/,
   );
   if (!aiMatch) return false;
 
@@ -159,6 +159,51 @@ export async function handleStageXAiRoutes(
   }
 
   try {
+    if (action === 'floorplan-to-3d-photo') {
+      const {floorId, renderScope, unitId, croppedPlanPngBase64, anglePreset, backdrop, interiorStyle} = body;
+      const single = renderScope === 'single_flat';
+      if (!/^[a-zA-Z0-9_-]+$/.test(projectId) || typeof floorId !== 'string' ||
+          (!single && renderScope !== 'whole_floor') || (single ? typeof unitId !== 'string' : unitId != null) ||
+          !['isometric_45_front','isometric_45_rear','top_down_dollhouse'].includes(anglePreset) ||
+          !['dark_obsidian','bright_white'].includes(backdrop) ||
+          !['warm_editorial_glow','warm_indian_luxury','japandi_oak','modern_italian_marble'].includes(interiorStyle)) {
+        sendJson(response,400,{error:{code:'INVALID_PRESET',message:'Select a valid floor, scope and rendering preset.'}});
+        return true;
+      }
+      const png = typeof croppedPlanPngBase64 === 'string' && croppedPlanPngBase64.length <= 16000000 &&
+        /^[A-Za-z0-9+/]+=*$/.test(croppedPlanPngBase64) ? Buffer.from(croppedPlanPngBase64,'base64') : null;
+      if (!png || png.length < 45 || png.subarray(0,8).toString('hex') !== '89504e470d0a1a0a' ||
+          png.toString('ascii',12,16) !== 'IHDR' || png.readUInt32BE(16) !== (single ? 1400 : 1600) ||
+          png.readUInt32BE(20) !== 1200 || png.toString('ascii',png.length-8,png.length-4) !== 'IEND') {
+        sendJson(response,400,{error:{code:'INVALID_PLAN_IMAGE',message:'Supply the PNG preview for this scope.'}});
+        return true;
+      }
+      const floor = getStoredProjectBuilding(projectId)?.floors.find(f => f.id === floorId);
+      const rooms = floor?.rooms.filter(r => !single || r.unitId === unitId);
+      if (!floor || !rooms?.length) {
+        sendJson(response,404,{error:{code:'FLOOR_OR_UNIT_MISSING',message:'The selected floor or apartment is unavailable.'}});
+        return true;
+      }
+      const roomPlan = rooms.map(r => ({room:r.name,unit:r.unitId ?? 'common',openVoid:r.architecturalRole==='OPEN_TO_SKY_VOID',widthMm:r.width,depthMm:r.height,polygonMm:r.boundary.points}));
+      const unitLabel = single ? 'Flat '+(Math.max(1,floor.level)*100+Number(unitId.match(/\d+$/)?.[0] ?? 1)) : null;
+      const direction = anglePreset === 'top_down_dollhouse' ? 'orthographic top down' :
+        anglePreset === 'isometric_45_rear' ? '45 degree elevated three-quarter rear' : '45 degree elevated three-quarter front';
+      const prompt = [
+        'Produce one luxurious architectural dollhouse photograph of '+(single ? 'only the isolated apartment' : 'the complete floor including all flats and central core')+'.',
+        'Treat the attached drawing as a measured plan. Preserve every room polygon, courtyard, opening, balcony, stair, lift and adjacency. Never fill a courtyard.',
+        direction+' view, centered with breathing room on every edge. Soft grounded contact shadows.',
+        backdrop === 'dark_obsidian' ? 'Matte dark obsidian gradient studio floor #14171E to #0A0C10.' : 'Bright white daylight studio backdrop.',
+        'Interior style '+interiorStyle+'. Thick matte white stepped cutaway walls, taller at rear and low at front. Glazed windows and dark grey drapes.',
+        'Warm amber bedside lighting and headboard washes, slim brass lamps, oak floors, cream bath and kitchen stone, layered terracotta rugs, upholstered sofas, oak media console and gallery artwork. Furnished dining, open kitchen, dressed beds, potted palms and timber decks.',
+        'Omit all text, labels, arrows, dimensions, badges and watermarks. Room schedule and polygon coordinates in millimetres follow as data.',
+        JSON.stringify(roomPlan),
+      ].join('\n');
+      const {imageBase64,mimeType,latencyMs} = await provider.generateImage({imageModel:'gemini-nano-banana-2.1',
+        images:[{mimeType:'image/png',data:croppedPlanPngBase64}],prompt,timeoutMs:150000});
+      sendJson(response,200,{imageBase64,mimeType,latencyMs,renderScope,unitId:single ? unitId : null,unitLabel,anglePreset,backdrop,interiorStyle,floorName:floor.name});
+      return true;
+    }
+
     if (action === 'design-interior') {
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt) {

@@ -31,6 +31,7 @@ interface StudioStageState {
   lightingPreset: LightingPresetName;
   customizationVersion: number;
   aoEnabled: boolean;
+  displayedLevels: { mode: 'solo' | 'stacked' | 'exploded'; levelId: string | null };
   showSiteContext: boolean;
   hoveredNodeId: string | null;
   selectedNodeId: string | null;
@@ -53,6 +54,7 @@ let state: StudioStageState = {
   lightingPreset: 'midday',
   customizationVersion: 0,
   aoEnabled: true,
+  displayedLevels: { mode: 'solo', levelId: null },
   showSiteContext: false,
   hoveredNodeId: null,
   selectedNodeId: null,
@@ -96,6 +98,11 @@ export const studioStageStore = {
   setAoEnabled: (aoEnabled: boolean): void => {
     if (state.aoEnabled === aoEnabled) return;
     state = { ...state, aoEnabled };
+    emit();
+  },
+  setDisplayedLevels: (mode: StudioStageState['displayedLevels']['mode'], levelId: string | null): void => {
+    if (state.displayedLevels.mode === mode && state.displayedLevels.levelId === levelId) return;
+    state = { ...state, displayedLevels: { mode, levelId } };
     emit();
   },
   setShowSiteContext: (showSiteContext: boolean): void => {

@@ -338,6 +338,35 @@ function renderRooms(
     }
   }
 
+  // Reserve the swing envelope on the same wall interval used to draw the leaf.
+  const doorClearances = (labelsOnly ? floor.doors : []).flatMap(door => {
+    if (door.type !== DoorType.Single && door.type !== DoorType.Double) return [];
+    const wall = floor.walls.find(w => w.id === door.wallId);
+    if (!wall) return [];
+    const frame = wallFrame(wall);
+    const interval = openingInterval(wall, door.position, door.width);
+    if (!frame || !interval) return [];
+    const radius = door.type === DoorType.Double ? door.width / 2 : door.width;
+    const sign = door.swingDirection === SwingDirection.Outward ? -1 : 1;
+    const leaves = door.type === DoorType.Double ? [1,-1] : [1];
+    return leaves.flatMap(direction => {
+      const hinge = direction === 1 ? interval[0] : interval[1];
+      const at = (along: number, normal: number) => ({
+        x: wall.startPoint.x + frame.ux * along - frame.uy * normal,
+        y: wall.startPoint.y + frame.uy * along + frame.ux * normal,
+      });
+      const points = [at(hinge, 0)];
+      for (let i = 0; i <= 16; i++) {
+        const angle = i * Math.PI / 32;
+        points.push(at(hinge + direction * radius * Math.sin(angle), sign * radius * Math.cos(angle)));
+      }
+      return points.slice(1).map((end,i) => {
+        const start = points[i]!;
+        return {x:Math.min(start.x,end.x)-25,y:Math.min(start.y,end.y)-25,
+          w:Math.abs(start.x-end.x)+50,h:Math.abs(start.y-end.y)+50};
+      });
+    });
+  });
   for (const room of floor.rooms) {
     if (room.tags?.includes('recess:perimeter')) {
       const points = polygonToSvgPoints(room.boundary, transform);
@@ -478,40 +507,6 @@ function renderRooms(
     if (labelsOnly && (showLabels || showAreas) && !suppressedPassageIds.has(room.id)) {
       const annotation = roomAnnotation(room);
       const isBalconyOrUtility = room.type === RoomType.Balcony || room.type === RoomType.Utility;
-      let labelCenter = isBalconyOrUtility
-        ? { x: room.x + room.width / 2, y: room.y + room.height / 2 }
-        : { x: annotation.center.x, y: annotation.center.y };
-      const roomFurn = (floor.furniture ?? []).filter(
-        f => f.roomId === room.id && (f.kind === 'ceiling_fan' || ['bed', 'king_bed', 'queen_bed', 'single_bed', 'sectional_sofa', 'l_sofa', 'sofa', 'dining_table', 'table'].includes(f.type)),
-      );
-      if (!isBalconyOrUtility && roomFurn.length > 0 && room.width >= 2600 && room.height >= 2600) {
-        const labelHalfW = Math.min(room.width * 0.35, 950);
-        const labelHalfH = annotation.height * 2.5;
-        const overlapsFurn = (pt: Point) =>
-          roomFurn.some(f => {
-            const isOrth = f.rotationDeg === 90 || f.rotationDeg === 270;
-            const fw = isOrth ? f.depthMm : f.widthMm;
-            const fd = isOrth ? f.widthMm : f.depthMm;
-            return (
-              pt.x + labelHalfW > f.xMm + 80 &&
-              pt.x - labelHalfW < f.xMm + fw - 80 &&
-              pt.y + labelHalfH > f.yMm + 80 &&
-              pt.y - labelHalfH < f.yMm + fd - 80
-            );
-          });
-        if (overlapsFurn(labelCenter)) {
-          const candidates: Point[] = [
-            { x: room.x + room.width * 0.50, y: room.y + room.height * 0.72 },
-            { x: room.x + room.width * 0.50, y: room.y + room.height * 0.28 },
-            { x: room.x + room.width * 0.68, y: room.y + room.height * 0.50 },
-            { x: room.x + room.width * 0.32, y: room.y + room.height * 0.50 },
-            { x: room.x + room.width * 0.66, y: room.y + room.height * 0.68 },
-            { x: room.x + room.width * 0.34, y: room.y + room.height * 0.68 },
-          ];
-          const clearCand = candidates.find(c => !overlapsFurn(c));
-          if (clearCand) labelCenter = clearCand;
-        }
-      }
       const cleanRawName = room.name.replace(/^Flat\s+0?\d+\s+/i, '').trim().toUpperCase();
       const conciseName =
         primaryPassageIds.has(room.id)
@@ -522,7 +517,7 @@ function renderRooms(
                 .replace(/^BEDROOM\s+0?(\d+)\s+BALCONY$/i, 'BALCONY $1')
                 .replace(/^KITCHEN\s+UTILITY\s+BALCONY$/i, 'UTILITY BALCONY')
             : cleanRawName;
-      const displayName =
+      let displayName =
         room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID'
           ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? conciseName : 'O.T.S.')
           : room.type === RoomType.ServiceShaft
@@ -531,6 +526,12 @@ function renderRooms(
       const dimText = `${mmToFeetInches(room.width)} × ${mmToFeetInches(room.height)}`;
       const roomScreenW = scaleToScreen(room.width, transform);
       const roomScreenH = scaleToScreen(room.height, transform);
+      if (Math.min(roomScreenW,roomScreenH)<34) {
+        if(room.type===RoomType.Utility) displayName='UTIL.';
+        if(room.type===RoomType.Balcony) displayName='BALC.';
+        if(room.type===RoomType.Bathroom || /common.toilet/i.test(room.type)) displayName='TOILET';
+        if(/wardrobe/i.test(displayName)) displayName='W.I.R.';
+      }
       const isNarrowVerticalBalcony =
         isBalconyOrUtility && room.height > room.width * 1.15 && roomScreenW < 70 && roomScreenH >= 32;
       if ((roomScreenW >= 24 && roomScreenH >= 16) || isNarrowVerticalBalcony) {
@@ -538,23 +539,50 @@ function renderRooms(
         const availableDepth = Math.max(10, (isNarrowVerticalBalcony ? roomScreenW : roomScreenH) - 4);
         const baseFontSize = Math.max(5.2, Math.min(8.6, scaleToScreen(annotation.height, transform)));
         const maxFontBySpan = availableSpan / Math.max(4, displayName.length * 0.58);
-        const fontSize = Math.max(4.4, Math.min(baseFontSize, maxFontBySpan, availableDepth * 0.55));
-        const dimFontSize = Math.max(4.2, fontSize - 1.1);
+        let fontSize = Math.max(4.4, Math.min(baseFontSize, maxFontBySpan, availableDepth * 0.55));
+        let dimFontSize = Math.max(4.2, fontSize - 1.1);
         const maxDimFontBySpan = availableSpan / Math.max(4, dimText.length * 0.55);
         const fitsTwoLines = availableDepth >= fontSize + dimFontSize + 3.5 && maxDimFontBySpan >= 4.2;
         const showDimLine = isNarrowVerticalBalcony
           ? roomScreenH >= 44 && roomScreenW >= 16 && fitsTwoLines
           : roomScreenW >= 42 && roomScreenH >= 24 && fitsTwoLines;
+        // Fit the two lines as one block; both must clear the room boundary and the furniture.
+        const obstacles=(floor.furniture ?? []).filter(f=>f.roomId===room.id).map(f=>{
+          const sideways=f.rotationDeg%180!==0;
+          return {x:f.xMm,y:f.yMm,w:sideways?f.depthMm:f.widthMm,h:sideways?f.widthMm:f.depthMm};
+        });
+        obstacles.push(...doorClearances.filter(d =>
+          d.x < room.x+room.width && d.x+d.w > room.x &&
+          d.y < room.y+room.height && d.y+d.h > room.y));
+        const center=annotation.center;
+        const candidates=[center];
+        for(let row=1;row<12;row++) for(let col=1;col<12;col++)
+          candidates.push({x:room.x+room.width*col/12,y:room.y+room.height*row/12});
+        candidates.sort((a,b)=>Math.hypot(a.x-center.x,a.y-center.y)-Math.hypot(b.x-center.x,b.y-center.y));
+        const span=Math.max(displayName.length*fontSize*.69,showDimLine?dimText.length*dimFontSize*.62:0)/2+1;
+        const depth=(showDimLine?fontSize+dimFontSize+2:fontSize*1.25)/2+1;
+        let labelCenter=center, fit=1, found=false;
+        for (const factor of [1,.9,.8,.7,.6,.5,.4]) {
+          const dx=(isNarrowVerticalBalcony?depth:span)*factor/transform.scale;
+          const dy=(isNarrowVerticalBalcony?span:depth)*factor/transform.scale;
+          for (const c of candidates) {
+            if (obstacles.some(o=>c.x+dx>o.x && c.x-dx<o.x+o.w && c.y+dy>o.y && c.y-dy<o.y+o.h)) continue;
+            if (![-dx,dx].every(x=>[-dy,dy].every(y=>pointInPolygon({x:c.x+x,y:c.y+y},room.boundary)))) continue;
+            labelCenter=c;fit=factor;found=true;break;
+          }
+          if(found)break;
+        }
         const sc = worldToScreen(labelCenter, transform);
+        fontSize*=fit;dimFontSize*=fit;
         const rotAttr = isNarrowVerticalBalcony ? ` transform="rotate(-90 ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';
         if (showLabels) {
           elements.push(
-            `<text${rotAttr} x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
+            `<text${rotAttr} x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-fixed-annotation="true" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
           );
         }
         if (showDimLine) {
           elements.push(
-            `<text${rotAttr} data-room-dimension="${escapeXml(room.id)}" x="${sc.x.toFixed(1)}" y="${(showLabels ? sc.y + fontSize * 0.72 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${dimFontSize.toFixed(1)}" font-weight="500" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="2.1" stroke-opacity="0.9" stroke-linejoin="round">${escapeXml(dimText)}</text>`,
+            `<text${rotAttr} data-fixed-annotation="true" data-room-dimension="${escapeXml(room.id)}" x="${sc.x.toFixed(1)}" y="${(showLabels ? sc.y + fontSize * 0.72 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${dimFontSize.toFixed(1)}" font-weight="500" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="2.1" stroke-opacity="0.9" stroke-linejoin="round">${escapeXml(dimText)}</text>`,
           );
         }
       }
