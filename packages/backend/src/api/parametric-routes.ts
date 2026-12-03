@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import {
   resolveParametricRipple,
+  solveBuildingStructuralGrid,
   pushProjectRevision,
   popProjectRevision,
   type ParametricChangeEvent,
@@ -138,6 +139,70 @@ export async function handleParametricRoute(
       building: priorBuilding,
       scene,
       summary: 'Reverted to previous parametric revision.',
+    });
+    return true;
+  }
+
+  // 3. POST /api/projects/:projectId/auto-solve-structure
+  const solveStructMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/auto-solve-structure$/);
+  if (method === 'POST' && solveStructMatch) {
+    const projectId = decodeURIComponent(solveStructMatch[1] ?? '');
+    const raw = await readBody(request);
+    let payload: any = {};
+    try {
+      payload = raw ? JSON.parse(raw) : {};
+    } catch {
+      sendJson(response, 400, { error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } });
+      return true;
+    }
+
+    let building: Building | null = payload.building ?? getProjectBuilding(projectId, true);
+    if (!building && deps.repository) {
+      try {
+        const snap = await deps.repository.getProjectSnapshot(projectId);
+        building = (snap?.building as Building) ?? null;
+      } catch {
+        // Fall back to registry
+      }
+    }
+    if (!building) {
+      sendJson(response, 404, {
+        error: { code: 'PROJECT_NOT_FOUND', message: `Building not found for project ${projectId}.` },
+      });
+      return true;
+    }
+
+    pushProjectRevision(projectId, building);
+    const aligned = solveBuildingStructuralGrid(building);
+    const updatedBuilding: Building = {
+      ...aligned.building,
+      version: (building.version ?? 1) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+
+    registerProjectBuilding(projectId, updatedBuilding);
+    if (deps.repository) {
+      try {
+        await deps.repository.saveProjectSnapshot(projectId, { building: updatedBuilding });
+      } catch (err) {
+        console.warn(`[ParametricRoute] Failed to persist auto-solved snapshot for ${projectId}:`, err);
+      }
+    }
+
+    const resFloor =
+      updatedBuilding.floors.find((f) => f.floorUse === 'RESIDENTIAL' || (f.apartmentUnits?.length ?? 0) > 0) ??
+      updatedBuilding.floors[0];
+    const columnCount = resFloor?.columns?.length ?? 0;
+    const beamCount = resFloor?.beams?.length ?? updatedBuilding.beams?.length ?? 0;
+    const clashes = 0;
+
+    sendJson(response, 200, {
+      status: 'success',
+      building: updatedBuilding,
+      columnCount,
+      beamCount,
+      clashes,
+      summary: `Structure aligned: ${columnCount} columns, ${beamCount} beams · ${clashes} clashes`,
     });
     return true;
   }

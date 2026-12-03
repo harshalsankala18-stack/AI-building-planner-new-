@@ -47,6 +47,7 @@ export interface WizardState {
   hasStiltParking: boolean;
   flatsPerFloor: 2 | 3 | 4;
   buildingShape: BuildingShape;
+  buildingShapeExplicit?: boolean;
   bhkCounts: Record<BhkType, number>;
   bhkCarpetAreas: Record<BhkType, number>;
   includeWindowChajjas: boolean;
@@ -91,6 +92,7 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   hasStiltParking: true,
   flatsPerFloor: 4,
   buildingShape: 'rectangular',
+  buildingShapeExplicit: false,
   bhkCounts: {
     '1BHK': 0,
     '2BHK': 2,
@@ -153,6 +155,7 @@ function loadPersistedWizard(): WizardState {
       ...DEFAULT_WIZARD_STATE,
       ...parsed,
       buildingShape,
+      buildingShapeExplicit: Boolean(parsed.buildingShapeExplicit),
       customAreaConfig: {
         ...DEFAULT_WIZARD_STATE.customAreaConfig,
         ...(parsed.customAreaConfig ?? {}),
@@ -280,7 +283,10 @@ export const studioStoreActions = {
       ...patch,
     };
     const merged = patch.buildingShape !== undefined
-      ? applyBuildingShapeToWizard(rawMerged, patch.buildingShape)
+      ? {
+          ...applyBuildingShapeToWizard(rawMerged, patch.buildingShape),
+          buildingShapeExplicit: patch.buildingShapeExplicit ?? true,
+        }
       : rawMerged;
     let nextWizard: WizardState;
     if (patch.aiPrompt !== undefined && patch.aiPromptEdited === undefined) {
@@ -336,7 +342,10 @@ export const studioStoreActions = {
   setBuildingShape(buildingShape: BuildingShape) {
     storeState = {
       ...storeState,
-      wizard: syncWizardPrompt(applyBuildingShapeToWizard(storeState.wizard, buildingShape)),
+      wizard: syncWizardPrompt({
+        ...applyBuildingShapeToWizard(storeState.wizard, buildingShape),
+        buildingShapeExplicit: true,
+      }),
     };
     emitChange();
   },
@@ -407,6 +416,7 @@ export const studioStoreActions = {
       currentStep: 1,
       wizard: {
         ...DEFAULT_WIZARD_STATE,
+        buildingShapeExplicit: false,
         aiPrompt: composeArchitecturalBriefFromWizard(DEFAULT_WIZARD_STATE),
         aiPromptEdited: false,
         aiPromptCustomNote: '',

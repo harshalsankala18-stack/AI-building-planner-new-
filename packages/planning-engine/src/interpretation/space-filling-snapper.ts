@@ -2199,9 +2199,11 @@ export function sliceFlatRooms(params: {
 
       // Subdivide middle wet/service band horizontally left-to-right (from Inner Living edge -> Exterior Wall)
       // so every bathroom has minDim >= 1350mm, maxDim <= 3000mm, aspectRatio <= 1.65 (no horizontal tunnels!).
-      const horzCorridorH = Math.min(1200, Math.max(1150, bathBlockH - 1350));
+      const horzCorridorH = bedZoneW < 6400
+        ? Math.min(1100, Math.max(1050, bathBlockH - 1400))
+        : Math.min(1200, Math.max(1150, bathBlockH - 1350));
       const commonBathH = bathBlockH - horzCorridorH;
-      const vertPassW = 1200;
+      const vertPassW = bedZoneW < 6400 ? 1050 : 1200;
       const minExtBathW = Math.ceil(2_550_000 / Math.max(1350, Math.min(bath1H, bath2H)) / 10) * 10;
       const maxVertPassOffset = bedZoneW - vertPassW - Math.min(2400, Math.max(1750, minExtBathW));
       const minCommonForArea = Math.ceil(2_550_000 / Math.max(1350, commonBathH) / 10) * 10;
@@ -2242,9 +2244,16 @@ export function sliceFlatRooms(params: {
       rooms.push(privatePassage);
 
       const maxCommonBathW = Math.min(2450, snap10(commonBathH * 1.60));
-      const minDuct1W = midInnerW >= 2050 ? 650 : 0;
-      const commonBathTargetW = Math.min(maxCommonBathW, Math.max(1380, minCommonForArea));
-      const commonBathW = Math.max(1380, Math.min(maxCommonBathW, Math.max(commonBathTargetW, midInnerW - minDuct1W)));
+      const minDuct1W =
+        midInnerW >= Math.max(2050, minCommonForArea + 650)
+          ? 650
+          : midInnerW >= minCommonForArea + 600
+            ? 600
+            : 0;
+      const minBathClampW = minDuct1W === 600 ? Math.min(1380, minCommonForArea) : 1380;
+      const commonBathTargetW = Math.min(maxCommonBathW, Math.max(minBathClampW, minCommonForArea));
+      const commonBathCapW = minDuct1W > 0 ? Math.max(minBathClampW, midInnerW - minDuct1W) : maxCommonBathW;
+      const commonBathW = Math.max(minBathClampW, Math.min(maxCommonBathW, commonBathCapW, commonBathTargetW));
       const remCommonW = midInnerW - commonBathW;
       const duct1W = remCommonW >= 1650 ? snap10(Math.min(950, Math.max(700, remCommonW * 0.45))) : remCommonW;
       const linen1W = remCommonW - duct1W;
@@ -2257,7 +2266,7 @@ export function sliceFlatRooms(params: {
       };
       rooms.push(commonBath);
 
-      if (duct1W >= 650) {
+      if (duct1W >= 600) {
         rooms.push({
           id: `${flatId}__bath_duct`,
           name: `${flatLabel} Plumbing DUCT`,
@@ -3117,8 +3126,16 @@ export function sliceFlatRooms(params: {
         rooms.push(passage, bedPassage, privatePassage);
 
         const maxCommonW4 = Math.min(2450, snap10(commonBathH * 1.65));
-        const minDuct4 = midInnerW >= 2050 ? 650 : 0;
-        const commonBathW4 = Math.max(1380, Math.min(maxCommonW4, midInnerW - minDuct4));
+        const minCommonForArea4 = Math.ceil(2_550_000 / Math.max(1350, commonBathH) / 10) * 10;
+        const minDuct4 =
+          midInnerW >= Math.max(2050, minCommonForArea4 + 650)
+            ? 650
+            : midInnerW >= minCommonForArea4 + 600
+              ? 600
+              : 0;
+        const minClamp4 = minDuct4 === 600 ? Math.min(1380, minCommonForArea4) : 1380;
+        const commonBathCapW4 = minDuct4 > 0 ? Math.max(minClamp4, midInnerW - minDuct4) : maxCommonW4;
+        const commonBathW4 = Math.max(minClamp4, Math.min(maxCommonW4, commonBathCapW4, Math.max(minClamp4, minCommonForArea4)));
         const remCommonW4 = midInnerW - commonBathW4;
         const duct1W4 = remCommonW4 >= 1650 ? snap10(Math.min(950, Math.max(700, remCommonW4 * 0.45))) : remCommonW4;
         const linenW4 = remCommonW4 - duct1W4;
@@ -3131,7 +3148,7 @@ export function sliceFlatRooms(params: {
           rect: { x: bandX(passW, commonBathW4), y: midY + horzCorridorH, width: commonBathW4, height: commonBathH },
         };
         rooms.push(commonBath);
-        if (duct1W4 >= 650) {
+        if (duct1W4 >= 600) {
           rooms.push({
             id: `${flatId}__bath_duct`,
             name: `${flatLabel} Plumbing DUCT`,

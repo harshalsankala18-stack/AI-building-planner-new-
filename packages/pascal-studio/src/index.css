@@ -78,3 +78,15 @@ div[style*="left: 52px"]:not([data-testid]) {
   display: none !important;
   pointer-events: none !important;
 }
+
+/* Stage Z2: Hide developer open-wall-end ("Not joined") floating debug badges & pins from production 3D Interior */
+[data-open-wall-end],
+[data-open-wall-ends-layer],
+div:has(> [data-open-wall-end]),
+[aria-label="Not joined"],
+[aria-label="Wall end not joined"] {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

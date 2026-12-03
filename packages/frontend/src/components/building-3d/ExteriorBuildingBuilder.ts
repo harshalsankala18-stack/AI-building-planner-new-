@@ -20,6 +20,8 @@ import {
   createConcreteSlabTexture,
   createDefaultExteriorFacadeConfig,
   createFacadeWallBumpTexture,
+  createFacadeWallPbrTextures,
+  createIlluminatedInteriorTexture,
   createTimberLouverTexture,
   type ExteriorFacadeConfig,
 } from './ExteriorFacadeTextures';
@@ -194,16 +196,35 @@ export function buildExteriorBuildingGroup(
   };
 
   const hasDoc = typeof document !== 'undefined';
-  const wallBump = hasDoc ? trackTex(createFacadeWallBumpTexture(config.wallTextureStyle ?? 'limestone_ashlar', 3.5)) : null;
+  const wallPbr = hasDoc ? createFacadeWallPbrTextures(config.wallTextureStyle ?? 'limestone_ashlar', 3.5) : null;
+  if (wallPbr) {
+    trackTex(wallPbr.map);
+    trackTex(wallPbr.normalMap);
+    trackTex(wallPbr.roughnessMap);
+    trackTex(wallPbr.bumpMap);
+  }
+  const wallBump = wallPbr?.bumpMap ?? (hasDoc ? trackTex(createFacadeWallBumpTexture(config.wallTextureStyle ?? 'limestone_ashlar', 3.5)) : null);
   const slabTex = hasDoc ? trackTex(createConcreteSlabTexture(config.slabTrimColor)) : null;
   const louverTex = hasDoc ? trackTex(createTimberLouverTexture(config.accentBandColor)) : null;
+  const interiorTexs = hasDoc
+    ? ([0, 1, 2] as const).map((v) => trackTex(createIlluminatedInteriorTexture(v)))
+    : [];
 
   const primaryWallMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: config.primaryWallColor,
-      roughness: 0.78,
+      roughness: 0.74,
       metalness: 0.04,
-      ...(wallBump ? { bumpMap: wallBump, bumpScale: 0.024 } : {}),
+      ...(wallPbr
+        ? {
+            map: wallPbr.map,
+            normalMap: wallPbr.normalMap,
+            normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: wallPbr.roughnessMap,
+          }
+        : wallBump
+          ? { bumpMap: wallBump, bumpScale: 0.024 }
+          : {}),
     }),
   );
   transparentShellMats.push(primaryWallMat);
@@ -216,8 +237,8 @@ export function buildExteriorBuildingGroup(
     new THREE.MeshStandardMaterial({
       color: config.accentBandColor,
       ...(louverTex ? { map: louverTex } : {}),
-      roughness: 0.58,
-      metalness: 0.1,
+      roughness: 0.54,
+      metalness: 0.12,
     }),
   );
   transparentShellMats.push(accentMat);
@@ -226,7 +247,8 @@ export function buildExteriorBuildingGroup(
     new THREE.MeshStandardMaterial({
       color: config.slabTrimColor,
       ...(slabTex ? { map: slabTex } : {}),
-      roughness: 0.76,
+      ...(wallPbr ? { normalMap: wallPbr.normalMap, normalScale: new THREE.Vector2(0.22, 0.22) } : {}),
+      roughness: 0.72,
       metalness: 0.06,
     }),
   );
@@ -234,63 +256,104 @@ export function buildExteriorBuildingGroup(
 
   const soffitWoodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#9F6A43',
+      color: '#C48A54',
       ...(louverTex ? { map: louverTex } : {}),
-      roughness: 0.65,
-      metalness: 0.04,
+      emissive: '#3D220D',
+      emissiveIntensity: 0.14,
+      roughness: 0.56,
+      metalness: 0.05,
     }),
   );
 
   const parapetMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: config.roofParapetColor,
-      roughness: 0.82,
+      roughness: 0.78,
       metalness: 0.04,
-      ...(wallBump ? { bumpMap: wallBump, bumpScale: 0.012 } : {}),
+      ...(wallPbr
+        ? {
+            map: wallPbr.map,
+            normalMap: wallPbr.normalMap,
+            normalScale: new THREE.Vector2(0.45, 0.45),
+          }
+        : wallBump
+          ? { bumpMap: wallBump, bumpScale: 0.012 }
+          : {}),
     }),
   );
   transparentShellMats.push(parapetMat);
 
   const mullionMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: config.mullionColor, roughness: 0.32, metalness: 0.68 }),
+    new THREE.MeshStandardMaterial({ color: config.mullionColor, roughness: 0.28, metalness: 0.74 }),
   );
 
   const glassMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: config.glassTint,
-      roughness: 0.08,
-      metalness: 0.62,
-      envMapIntensity: 1.4,
+      roughness: 0.06,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      reflectivity: 0.96,
+      envMapIntensity: 1.85,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.44,
+      depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
 
   const balconyGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: config.glassTint,
-      roughness: 0.1,
-      metalness: 0.48,
-      envMapIntensity: 1.25,
+      roughness: 0.07,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      reflectivity: 0.92,
+      envMapIntensity: 1.5,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.34,
+      depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
 
-  const interiorGlowMat = trackMat(
+  const interiorEmissiveForPreset = (preset: ExteriorFacadeConfig['lightingPreset']) =>
+    preset === 'dusk' ? 2.35 : preset === 'golden' ? 1.4 : 0.45;
+
+  const interiorBayMats = ([0, 1, 2] as const).map((idx) =>
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        ...(interiorTexs[idx] ? { map: interiorTexs[idx], emissiveMap: interiorTexs[idx] } : {}),
+        emissive: '#FFB963',
+        emissiveIntensity: interiorEmissiveForPreset(config.lightingPreset),
+        roughness: 0.75,
+        side: THREE.DoubleSide,
+      }),
+    ),
+  );
+
+  const stiltWarmLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#EAE2D2',
-      emissive: '#FFC97A',
-      emissiveIntensity: config.lightingPreset === 'dusk' ? 1.85 : config.lightingPreset === 'golden' ? 0.68 : 0.14,
-      roughness: 0.85,
-      side: THREE.DoubleSide,
+      color: '#FFF2CE',
+      emissive: '#FFC978',
+      emissiveIntensity: config.lightingPreset === 'dusk' ? 2.1 : 1.1,
+      roughness: 0.4,
     }),
   );
 
-  const plinthMat = trackMat(new THREE.MeshStandardMaterial({ color: '#535C68', roughness: 0.84, metalness: 0.06 }));
-  const planterFoliageMat = trackMat(new THREE.MeshStandardMaterial({ color: '#456B45', roughness: 0.88 }));
+  const plinthMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#525B66',
+      ...(wallPbr ? { normalMap: wallPbr.normalMap, normalScale: new THREE.Vector2(0.35, 0.35) } : {}),
+      roughness: 0.80,
+      metalness: 0.08,
+    }),
+  );
+  const planterFoliageMat = trackMat(new THREE.MeshStandardMaterial({ color: '#3F693C', roughness: 0.84 }));
+  const planterHighlightMat = trackMat(new THREE.MeshStandardMaterial({ color: '#588549', roughness: 0.80 }));
 
   const edgeLineMat = trackMat(
     new THREE.LineBasicMaterial({ color: '#1E293B', transparent: true, opacity: 0.88 }),
@@ -544,9 +607,11 @@ export function buildExteriorBuildingGroup(
         structuralPillarCount++;
         const elemId = `${floor.id}__stilt_col_${cIdx}`;
         const pushExtra = overrides?.pushPullOffsets?.[elemId] ?? 0;
+        const pierW = Math.max(0.38, c.w + 0.08 + pushExtra);
+        const pierD = Math.max(0.38, c.d + 0.08 + pushExtra);
         const m = addBox(
           tagGroups.stilt,
-          new THREE.BoxGeometry(Math.max(0.32, c.w + pushExtra), floorHM, Math.max(0.32, c.d + pushExtra)),
+          new THREE.BoxGeometry(pierW, floorHM, pierD),
           resolveMatForElement(elemId, primaryWallMat),
           [colX, currentBaseYM + floorHM / 2, colZ],
           undefined,
@@ -555,12 +620,47 @@ export function buildExteriorBuildingGroup(
         );
         m.userData.facadeElementId = elemId;
         m.userData.elementKind = 'column';
+        // Architectural stone plinth collar, capital necking & warm colonnade uplight strip
+        addBox(
+          tagGroups.stilt,
+          new THREE.BoxGeometry(pierW + 0.12, 0.34, pierD + 0.12),
+          plinthMat,
+          [colX, currentBaseYM + 0.17, colZ],
+          undefined,
+          true,
+          false,
+        );
+        addBox(
+          tagGroups.stilt,
+          new THREE.BoxGeometry(pierW + 0.10, 0.22, pierD + 0.10),
+          slabMat,
+          [colX, currentBaseYM + floorHM - slabThickM - 0.11, colZ],
+          undefined,
+          false,
+          false,
+        );
+        addBox(
+          tagGroups.stilt,
+          new THREE.BoxGeometry(pierW + 0.04, 0.06, pierD + 0.04),
+          stiltWarmLightMat,
+          [colX, currentBaseYM + 0.36, colZ],
+          undefined,
+          false,
+          false,
+        );
       }
       const lobby = floor.rooms.find(r => /lobby|foyer/i.test(r.name));
       if (lobby && supported(lobby.x + lobby.width/2, lobby.y + lobby.height/2)) {
-        const entrance = new THREE.ExtrudeGeometry(makeShapeFromPoints(lobby.boundary.points, cx, cy), {depth: floorHM - slabThickM, bevelEnabled:false});
-        entrance.rotateX(-Math.PI/2);
-        addBox(tagGroups.stilt, entrance, glassMat, [0,currentBaseYM+slabThickM,0], undefined,false,true);
+        const lShape = makeShapeFromPoints(lobby.boundary.points, cx, cy);
+        const entrance = new THREE.ExtrudeGeometry(lShape, { depth: floorHM - slabThickM, bevelEnabled: false });
+        entrance.rotateX(-Math.PI / 2);
+        addBox(tagGroups.stilt, entrance, glassMat, [0, currentBaseYM + slabThickM, 0], undefined, false, true);
+        const innerGlow = new THREE.ExtrudeGeometry(makeShapeFromPoints(lobby.boundary.points, cx, cy, 0.86), {
+          depth: Math.max(1.8, floorHM - slabThickM - 0.35),
+          bevelEnabled: false,
+        });
+        innerGlow.rotateX(-Math.PI / 2);
+        addBox(tagGroups.stilt, innerGlow, interiorBayMats[0]!, [0, currentBaseYM + slabThickM + 0.1, 0], undefined, false, false);
       }
       currentBaseYM += floorHM;
       continue;
@@ -679,23 +779,47 @@ export function buildExteriorBuildingGroup(
           continue;
         }
 
-        // Exterior balcony glass railing + slim aluminum top rail + stainless spigots
+        // Exterior balcony frameless glass railing + metallic top rail + stone planter + organic foliage tufts
         addBox(tagGroups.balconies, new THREE.BoxGeometry(wLenM, 1.03, 0.03), balconyGlassMat, [mx, railMidY, mz], [0, angY, 0], false, false);
         addBox(tagGroups.balconies, new THREE.BoxGeometry(wLenM + 0.04, 0.045, 0.055), mullionMat, [mx, railTopY, mz], [0, angY, 0], true, true);
-        addBox(tagGroups.balconies, new THREE.BoxGeometry(wLenM * 0.45, 0.24, 0.22), plinthMat, [mx, currentBaseYM + slabThickM + 0.12, mz], [0, angY, 0], true, true);
-        addBox(tagGroups.balconies, new THREE.BoxGeometry(wLenM * 0.41, 0.14, 0.16), planterFoliageMat, [mx, currentBaseYM + slabThickM + 0.28, mz], [0, angY, 0], false, false);
+        addBox(tagGroups.balconies, new THREE.BoxGeometry(wLenM * 0.48, 0.24, 0.22), plinthMat, [mx, currentBaseYM + slabThickM + 0.12, mz], [0, angY, 0], true, true);
+        const bux = Math.cos(angY);
+        const buz = -Math.sin(angY);
+        const shrubSpread = Math.max(0.28, wLenM * 0.16);
+        for (const [idxShrub, offset] of [-shrubSpread, 0, shrubSpread].entries()) {
+          addBox(
+            tagGroups.balconies,
+            new THREE.IcosahedronGeometry(idxShrub === 1 ? 0.18 : 0.145, 1),
+            idxShrub % 2 === 0 ? planterFoliageMat : planterHighlightMat,
+            [mx + bux * offset, currentBaseYM + slabThickM + 0.30, mz + buz * offset],
+            undefined,
+            false,
+            false,
+          );
+        }
       }
 
       if (config.showFacadeLouvers && bal.type === 'utility') {
-        const finCount = Math.max(3, Math.floor(bwM / 0.32));
+        const finCount = Math.max(3, Math.floor(bwM / 0.38));
+        addBox(tagGroups.louvers, new THREE.BoxGeometry(bwM * 0.88, 0.04, 0.10), mullionMat, [bxM, currentBaseYM + slabThickM + clearWallH - 0.02, bzM], undefined, true, false);
+        addBox(tagGroups.louvers, new THREE.BoxGeometry(bwM * 0.88, 0.04, 0.10), mullionMat, [bxM, currentBaseYM + slabThickM + 0.02, bzM], undefined, false, false);
         for (let k = 0; k < finCount; k++) {
-          const lx = bxM - bwM * 0.42 + (bwM * 0.84 * k) / Math.max(1, finCount - 1);
-          addBox(tagGroups.louvers, new THREE.BoxGeometry(0.045, clearWallH, 0.18), accentMat, [lx, currentBaseYM + slabThickM + clearWallH / 2, bzM], undefined, true, true);
+          const lx = bxM - bwM * 0.41 + (bwM * 0.82 * k) / Math.max(1, finCount - 1);
+          addBox(tagGroups.louvers, new THREE.BoxGeometry(0.032, clearWallH - 0.04, 0.095), soffitWoodMat, [lx, currentBaseYM + slabThickM + clearWallH / 2, bzM], undefined, true, true);
         }
       }
     }
 
-    // Solid Exterior Wall Segments + 180mm Recessed Window Cavities + Corner Windows
+    // Solid Exterior Wall Segments + Recessed Window Reveals + Warm Interior Bays + Glazed Core Bridge
+    let windowBayIdx = 0;
+    const isHShapeFloor =
+      floor.buildingShape === 'h_shape' ||
+      building.metadata?.generationBrief?.buildingShape === 'h_shape' ||
+      building.metadata?.generationBrief?.buildingMassingShape === 'H_SHAPE_WING';
+    const openCourtyards = floor.rooms.filter(
+      (r) => isOpenVoid(r) && r.tags.includes('recess:perimeter'),
+    );
+
     for (const wall of extWalls) {
       // Skip outer walls of open balconies/utility/voids — NEVER wall balconies flush!
       const touchesBalconyOnly =
@@ -715,6 +839,55 @@ export function buildExteriorBuildingGroup(
 
       const wallWins = floor.windows.filter(w => w.wallId === wall.id);
       const wallDoors = floor.doors.filter(d => d.wallId === wall.id && d.placement === 'exterior');
+
+      // Check if this wall forms the glazed central bridge across H-Shape open courtyards
+      const touchesCoreOnly =
+        wall.roomIds.length > 0 &&
+        wall.roomIds.every((rid) => {
+          const r = roomById.get(rid);
+          const t = String(r?.type ?? '').toLowerCase();
+          return !r || isOpenVoid(r) || t === 'corridor' || t === 'staircase' || t === 'elevator' || t === 'foyer' || t === 'lobby';
+        });
+      const wallMidMmX = (wall.startPoint.x + wall.endPoint.x) / 2;
+      const wallMidMmY = (wall.startPoint.y + wall.endPoint.y) / 2;
+      const bordersCourtyard = openCourtyards.some(
+        (c) =>
+          wallMidMmX >= c.x - 600 &&
+          wallMidMmX <= c.x + c.width + 600 &&
+          wallMidMmY >= c.y - 600 &&
+          wallMidMmY <= c.y + c.height + 600,
+      );
+      if (
+        isHShapeFloor &&
+        wallDoors.length === 0 &&
+        wallLenMm >= 1800 &&
+        ((touchesCoreOnly && bordersCourtyard) || (wallWins.length === 0 && (touchesCoreOnly || bordersCourtyard)))
+      ) {
+        const mx = (wallMidMmX - cx) / 1000;
+        const mz = (wallMidMmY - cy) / 1000;
+        const wLenM = wallLenMm / 1000;
+        const bayW = Math.max(1.2, wLenM - 0.14);
+        const bayH = Math.max(2.1, clearWallH - 0.10);
+        const wy = currentBaseYM + slabThickM + clearWallH / 2;
+        addBox(tagGroups.windows, new THREE.BoxGeometry(bayW - 0.06, bayH - 0.06, 0.02), interiorBayMats[1]!, [mx - nx * 0.11, wy, mz - ny * 0.11], [0, angleY, 0], false, false);
+        addBox(tagGroups.windows, new THREE.BoxGeometry(bayW, bayH, 0.04), glassMat, [mx - nx * 0.04, wy, mz - ny * 0.04], [0, angleY, 0], false, false);
+        // Horizontal & vertical dark bronze curtain-wall grid mullions
+        const vCols = Math.max(2, Math.floor(bayW / 1.15));
+        for (let k = 0; k <= vCols; k++) {
+          const offset = -bayW / 2 + (bayW * k) / vCols;
+          addBox(tagGroups.windows, new THREE.BoxGeometry(0.05, bayH, 0.09), mullionMat, [mx - nx * 0.04 + ux * offset, wy, mz - ny * 0.04 + uy * offset], [0, angleY, 0], true, false);
+        }
+        for (const hFrac of [0.02, 0.5, 0.98]) {
+          addBox(tagGroups.windows, new THREE.BoxGeometry(bayW, 0.055, 0.09), mullionMat, [mx - nx * 0.04, currentBaseYM + slabThickM + bayH * hFrac, mz - ny * 0.04], [0, angleY, 0], true, false);
+        }
+        // Subtle architectural X-bracing fins inside glass bridge (matching Reference A)
+        const braceDiag = Math.hypot(bayW * 0.45, bayH * 0.45);
+        const braceAng = Math.atan2(bayH, bayW);
+        for (const sign of [-1, 1]) {
+          addBox(tagGroups.windows, new THREE.BoxGeometry(braceDiag, 0.032, 0.05), mullionMat, [mx - nx * 0.065, wy, mz - ny * 0.065], [0, angleY, sign * braceAng], false, false);
+        }
+        continue;
+      }
 
       type OpeningSpan = { startMm: number; endMm: number; sillM: number; lintelM: number; kind: 'window' | 'corner_window' | 'door'; win?: CanonicalWindow };
       const spans: OpeningSpan[] = [];
@@ -804,33 +977,20 @@ export function buildExteriorBuildingGroup(
             addBox(tagGroups.windows, new THREE.BoxGeometry(0.06, winHM, 0.06), mullionMat, [cpx + ox, wy, cpz + oz], undefined, true, true);
           }
         } else {
-          // Real 220mm deep architectural window reveal + anodized mullion frame + sloped sill + slim hood
+          // Real 220mm deep architectural window reveal + illuminated interior bay + anodized bronze mullions + stone sill
           recessedWindowCount++;
+          const bayMat = interiorBayMats[(floorIdx + windowBayIdx++) % interiorBayMats.length]!;
           const recessX = wx - nx * 0.11;
           const recessZ = wz - ny * 0.11;
-          addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.05, winHM - 0.05, 0.03), glassMat, [recessX, wy, recessZ], [0, angleY, 0], false, false);
-          addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.1, winHM - 0.1, 0.015), interiorGlowMat, [wx - nx * 0.13, wy, wz - ny * 0.13], [0, angleY, 0], false, false);
-          // Flanking interior sheer drape silhouettes visible behind window glazing
-          if (spanM >= 0.95) {
-            for (const cSide of [-1, 1]) {
-              addBox(
-                tagGroups.windows,
-                new THREE.BoxGeometry(Math.min(0.26, spanM * 0.18), winHM - 0.12, 0.018),
-                slabMat,
-                [wx - nx * 0.105 + ux * cSide * (spanM * 0.36), wy, wz - ny * 0.105 + uy * cSide * (spanM * 0.36)],
-                [0, angleY, 0],
-                false,
-                false,
-              );
-            }
-          }
-          // Frame rails + center mullion + crisp stone sill lip
+          addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.04, winHM - 0.04, 0.03), glassMat, [recessX, wy, recessZ], [0, angleY, 0], false, false);
+          addBox(tagGroups.windows, new THREE.BoxGeometry(spanM - 0.08, winHM - 0.08, 0.015), bayMat, [wx - nx * 0.16, wy, wz - ny * 0.16], [0, angleY, 0], false, false);
+          // Frame rails + center vertical & horizontal transoms + crisp stone sill lip
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM, 0.05, 0.09), mullionMat, [recessX, currentBaseYM + slabThickM + sp.lintelM - 0.025, recessZ], [0, angleY, 0], true, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM, 0.05, 0.09), mullionMat, [recessX, currentBaseYM + slabThickM + sp.sillM + 0.025, recessZ], [0, angleY, 0], true, false);
+          addBox(tagGroups.windows, new THREE.BoxGeometry(spanM, 0.035, 0.08), mullionMat, [recessX, wy + winHM * 0.18, recessZ], [0, angleY, 0], false, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(0.042, winHM, 0.08), mullionMat, [recessX, wy, recessZ], [0, angleY, 0], false, false);
           addBox(tagGroups.windows, new THREE.BoxGeometry(spanM + 0.05, 0.042, wallThickM + 0.04), slabMat, [wx + nx * 0.01, currentBaseYM + slabThickM + sp.sillM - 0.015, wz + ny * 0.01], [0, angleY, 0], true, true);
           if (config.showChajjas && sp.kind !== 'door') {
-            // Sleek architectural eyebrow bevel (0.16m crisp fin — zero bulky cartoon grey blocks!)
             addBox(tagGroups.windows, new THREE.BoxGeometry(spanM + 0.08, 0.045, 0.18), accentMat, [wx + nx * (wallThickM / 2 + 0.07), currentBaseYM + slabThickM + sp.lintelM + 0.03, wz + ny * (wallThickM / 2 + 0.07)], [0, angleY, 0], true, true);
           }
         }
@@ -839,10 +999,39 @@ export function buildExteriorBuildingGroup(
       if (wallLenMm > cursorMm + 40) buildSolidSegment(cursorMm, wallLenMm, 0, clearWallH);
     }
 
-    if (activeStyle && activeStyle.louverStyle !== 'none' && config.showFacadeLouvers) {
-      for (const w of extWalls.filter(w => !floor.windows.some(win => win.wallId === w.id))) {
-        const [x,z] = toM(w.startPoint);
-        addBox(tagGroups.louvers, new THREE.BoxGeometry(0.1,clearWallH,0.15), accentMat, [x,currentBaseYM+slabThickM+clearWallH/2,z], undefined,true,false);
+    if (config.showFacadeLouvers && (activeStyle?.louverStyle !== 'none' || isHShapeFloor)) {
+      let louverBays = 0;
+      for (const w of extWalls) {
+        if (louverBays >= 4) break;
+        if (floor.windows.some((win) => win.wallId === w.id)) continue;
+        const ldx = w.endPoint.x - w.startPoint.x;
+        const ldy = w.endPoint.y - w.startPoint.y;
+        const wLen = Math.hypot(ldx, ldy);
+        if (wLen < 1200) continue;
+        const lux = ldx / wLen;
+        const luy = ldy / wLen;
+        const ang = Math.atan2(-luy, lux);
+        const { nx: lnx, ny: lny } = computeFloorOutsideNormal(w, floor, boundaryPts);
+        const mx = (w.startPoint.x + w.endPoint.x) / 2;
+        const mz = (w.startPoint.y + w.endPoint.y) / 2;
+        // Skip walls facing directly into courtyard recesses so louver fins stay flush within solid bays
+        if (openCourtyards.some((c) => mx >= c.x - 100 && mx <= c.x + c.width + 100 && mz >= c.y - 100 && mz <= c.y + c.height + 100)) continue;
+        louverBays++;
+        const screenW = Math.min(1.6, wLen / 1000 - 0.3);
+        const fins = Math.max(4, Math.floor(screenW / 0.24));
+        const [bx, bz] = toM({ x: mx, y: mz });
+        for (let k = 0; k < fins; k++) {
+          const offset = -screenW / 2 + (screenW * k) / Math.max(1, fins - 1);
+          addBox(
+            tagGroups.louvers,
+            new THREE.BoxGeometry(0.045, clearWallH - 0.08, 0.11),
+            soffitWoodMat,
+            [bx + lux * offset + lnx * 0.06, currentBaseYM + slabThickM + clearWallH / 2, bz + luy * offset + lny * 0.06],
+            [0, ang, 0],
+            true,
+            false,
+          );
+        }
       }
     }
 
@@ -890,8 +1079,11 @@ export function buildExteriorBuildingGroup(
     glassMat.color.set(isHiddenLine ? '#E2E8F0' : cfg.glassTint);
     balconyGlassMat.color.set(isHiddenLine ? '#E2E8F0' : cfg.glassTint);
 
-    interiorGlowMat.emissiveIntensity =
-      cfg.lightingPreset === 'dusk' ? 1.85 : cfg.lightingPreset === 'golden' ? 0.68 : 0.14;
+    const bayIntensity = isHiddenLine ? 0 : interiorEmissiveForPreset(cfg.lightingPreset);
+    for (const bayMat of interiorBayMats) {
+      bayMat.emissiveIntensity = bayIntensity;
+    }
+    stiltWarmLightMat.emissiveIntensity = isHiddenLine ? 0 : cfg.lightingPreset === 'dusk' ? 2.1 : 1.1;
 
     const shellOpacity = isXRay ? 0.34 : 1.0;
     for (const m of transparentShellMats) {

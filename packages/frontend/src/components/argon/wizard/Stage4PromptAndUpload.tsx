@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Sparkles, Upload, FileText, X, Check, Lightbulb } from 'lucide-react';
 import { useStudioStore } from '../../../stores/useStudioStore';
 import { ARCHITECTURAL_CLAUSES, composeArchitecturalBrief } from '../../../services/architectural-brief';
-import { ArgonCard, ArgonButton } from '../ui';
+import { ArgonBadge, ArgonCard, ArgonButton } from '../ui';
+import { BUILDING_SHAPE_OPTIONS } from './BuildingShapeSelector';
 
 export const Stage4PromptAndUpload: React.FC = () => {
   const { wizard, updateWizard, applyEnhancedBrief, syncPromptFromSteps } = useStudioStore();
@@ -50,6 +51,7 @@ export const Stage4PromptAndUpload: React.FC = () => {
       const nextClauses = selected.filter((c) => c !== clause);
       updateWizard({
         buildingShape: nextShape,
+        buildingShapeExplicit: true,
         selectedClauses: nextClauses,
       });
       return;
@@ -107,8 +109,27 @@ export const Stage4PromptAndUpload: React.FC = () => {
     setUploadError('');
   };
 
+  const selectedShapeMeta = BUILDING_SHAPE_OPTIONS.find((opt) => opt.shape === wizard.buildingShape)
+    ?? BUILDING_SHAPE_OPTIONS[0]!;
+
   return (
     <div className="space-y-6 animate-fadeIn">
+      {/* Authoritative Intake Summary Strip */}
+      <ArgonCard variant="surface" className="p-3.5 sm:px-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-argon-text" data-testid="step4-shape-summary">
+          <ArgonBadge variant="leather" size="sm">
+            Shape: {selectedShapeMeta.label}
+          </ArgonBadge>
+          <span className="text-argon-muted">·</span>
+          <span>Plot: {wizard.plotWidthM} × {wizard.plotDepthM} m</span>
+          <span className="text-argon-muted">·</span>
+          <span>{wizard.floorsCount} Floors ({wizard.flatsPerFloor} flats/floor)</span>
+        </div>
+        <span className="text-[11px] text-argon-muted font-medium">
+          {selectedShapeMeta.subtitle}
+        </span>
+      </ArgonCard>
+
       {/* AI Architectural Guidance Prompt */}
       <ArgonCard className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-argon-border/70">

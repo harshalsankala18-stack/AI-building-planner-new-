@@ -87,8 +87,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [splitLeftMode, setSplitLeftMode] = useState<'engineering' | 'archlang'>('engineering');
   const [splitRatio, setSplitRatio] = useState<number>(50); // percentage
 
-  // Stage B2 Parametric Ripple Auto-Solve state
+  // Stage B2 Parametric Ripple Auto-Solve state & CAD sync nonce
   const [autoSolveStructure, setAutoSolveStructure] = useState(true);
+  const [isAutoSolvingStructure, setIsAutoSolvingStructure] = useState(false);
+  const [cadSyncNonce, setCadSyncNonce] = useState(0);
+  const lastFlushedBuildingRef = useRef<unknown>(editor.building);
 
   // Planning worker & generation states
   const workerRef = useRef<Worker | null>(null);
@@ -366,19 +369,80 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     setIsGenerating(false);
   };
 
+  const flushCanonicalToBackend = async (buildingToSave = editor.building) => {
+    const targetPid = buildingToSave?.projectId || editor.projectId;
+    if (!targetPid || lastFlushedBuildingRef.current === buildingToSave) return;
+    lastFlushedBuildingRef.current = buildingToSave;
+    try {
+      await fetch(`/api/projects/${encodeURIComponent(targetPid)}/canonical`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ building: buildingToSave }),
+      });
+    } catch (err) {
+      console.warn('Canonical flush to backend failed:', err);
+    }
+  };
+
+  const handleAutoSolveStructure = async () => {
+    if (isAutoSolvingStructure) return;
+    const pId = editor.building?.projectId || editor.projectId || 'proj-1';
+    setIsAutoSolvingStructure(true);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(pId)}/auto-solve-structure`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ building: editor.building }),
+      });
+      if (!res.ok) {
+        throw new Error(`Auto-Solve failed (HTTP ${res.status})`);
+      }
+      const data = await res.json() as {
+        building?: typeof editor.building;
+        summary?: string;
+        columnCount?: number;
+        beamCount?: number;
+        clashes?: number;
+      };
+      if (data.building) {
+        buildingFrom3dRef.current = null;
+        lastFlushedBuildingRef.current = data.building;
+        editor.setBuilding(data.building, editor.projectName);
+        setAutoSolveStructure(true);
+        setActiveDiscipline('STRUCTURAL');
+        setSync3dCount((c) => c + 1);
+        setCadSyncNonce((n) => n + 1);
+        showToast(
+          data.summary ||
+            `Structure aligned: ${data.columnCount ?? 0} columns, ${data.beamCount ?? 0} beams · ${data.clashes ?? 0} clashes`,
+        );
+      }
+    } catch (err) {
+      console.warn('Auto-Solve Structure failed:', err);
+      showToast(err instanceof Error ? err.message : 'Auto-Solve Structure failed.');
+    } finally {
+      setIsAutoSolvingStructure(false);
+    }
+  };
+
   const handleParametricUndo = async () => {
     try {
-      const pId = editor.building?.id || 'proj-1';
+      const pId = editor.building?.projectId || editor.projectId || 'proj-1';
       const res = await fetch(`/api/projects/${encodeURIComponent(pId)}/parametric-undo`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
       });
       if (res.ok) {
         const data = await res.json() as any;
         if (data.building) {
+          lastFlushedBuildingRef.current = data.building;
           editor.setBuilding(data.building);
           showToast('Undone: reverted to previous structural revision.');
           setSync3dCount(c => c + 1);
+          setCadSyncNonce((n) => n + 1);
         }
       } else {
         showToast('No more undo steps available.');
@@ -408,7 +472,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     <div className="argon-shell flex flex-col h-screen w-screen bg-[#F7F5F0] text-[#181D23] overflow-hidden font-sans relative">
       {/* Toast Alert */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-[100] rounded-lg border border-[#B45309]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#181D23] shadow-xl animate-fadeIn flex items-center gap-2">
+        <div
+          data-testid="studio-toast"
+          role="status"
+          className="fixed bottom-6 right-6 z-[100] rounded-lg border border-[#B45309]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#181D23] shadow-xl animate-fadeIn flex items-center gap-2"
+        >
           <Sparkles className="h-4 w-4 text-[#B45309]" />
           <span>{toastMessage}</span>
         </div>
@@ -432,7 +500,14 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         showTabs={workspaceMode === 'studio'}
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if (tab === 'cad-editor') setHasActivatedCad(true);
+          if (tab === 'cad-editor') {
+            setHasActivatedCad(true);
+            if (lastFlushedBuildingRef.current !== editor.building) {
+              void flushCanonicalToBackend(editor.building).then(() => {
+                setCadSyncNonce((n) => n + 1);
+              });
+            }
+          }
           setWorkspaceMode('studio');
           setActiveTab(tab);
         }}
@@ -492,7 +567,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
 
           // Stage B2 Parametric Ripple
           autoSolveStructure={autoSolveStructure}
-          onToggleAutoSolveStructure={() => setAutoSolveStructure((prev) => !prev)}
+          isAutoSolvingStructure={isAutoSolvingStructure}
+          onToggleAutoSolveStructure={() => void handleAutoSolveStructure()}
           onUndoParametric={handleParametricUndo}
           canUndoParametric={true}
         />
@@ -551,6 +627,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               }
               floorId={cadTargetFloorId ?? editor.activeFloor.id}
               canonicalVersion={editor.building.version}
+              syncNonce={cadSyncNonce}
               onSwitchFloor={(fid) => {
                 if (fid === 'STRUCTURAL_DETAILING') {
                   setCadTargetFloorId(fid);

@@ -468,6 +468,8 @@ async function route(
               url.pathname.includes('/ai/') ||
               url.pathname.includes('/walkthrough') ||
               url.pathname.includes('/structural') ||
+              url.pathname.includes('/auto-solve-structure') ||
+              url.pathname.includes('/parametric') ||
               url.pathname.includes('/export') ||
               url.pathname.includes('/archlang'))
             ? 20 * 1024 * 1024

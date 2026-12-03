@@ -1,5 +1,5 @@
-import React from 'react';
-import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle } from 'lucide-react';
+import React, { useState } from 'react';
+import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import type { AuthorityType, CongestionZone } from '@ai-floor-planner/core';
 import {
   clampLoadingPct,
@@ -30,6 +30,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
     buildableFootprintSqFt,
     groundCoveragePct,
   } = useStudioStore();
+  const [showRegionalStyles, setShowRegionalStyles] = useState(false);
 
   const orientations: Array<'North' | 'East' | 'South' | 'West'> = [
     'North',
@@ -184,11 +185,45 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
         </ArgonCard>
       </div>
 
-      {/* Indian Metro Architectural Style Gallery */}
-      <BuildingStyleGallery />
-
-      {/* Building Shape & Massing Selector */}
+      {/* Building Shape & Massing Selector (Authoritative Primary Shape) */}
       <BuildingShapeSelector />
+
+      {/* Optional Indian Metro Architectural Style Gallery (Collapsed by Default) */}
+      <ArgonCard className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="w-4 h-4 text-argon-btn shrink-0" />
+            <div>
+              <div className="text-sm font-bold text-argon-text">
+                Customize Regional Architectural Style (Optional — 24 Indian Metro Typologies)
+              </div>
+              <p className="text-[11px] text-argon-muted">
+                Choose Mumbai, Pune, Delhi NCR, or Bengaluru facade treatments &amp; massing details without overriding your selected Building Shape.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showRegionalStyles}
+            data-testid="toggle-regional-style-gallery"
+            onClick={() => setShowRegionalStyles((prev) => !prev)}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${
+              showRegionalStyles
+                ? 'bg-argon-btn text-white border-argon-btn shadow-2xs'
+                : 'bg-argon-surface text-argon-text border-argon-border hover:bg-argon-surface/80'
+            }`}
+          >
+            <span>{showRegionalStyles ? 'Hide Style Gallery' : 'Customize Regional Architectural Style'}</span>
+            {showRegionalStyles ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+        {showRegionalStyles && (
+          <div className="pt-2 border-t border-argon-border/60">
+            <BuildingStyleGallery />
+          </div>
+        )}
+      </ArgonCard>
 
       {/* Statutory Boundary Setbacks */}
       <ArgonCard className="space-y-4">

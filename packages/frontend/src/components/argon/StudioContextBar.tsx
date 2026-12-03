@@ -64,6 +64,7 @@ export interface StudioContextBarProps {
 
   // Stage B2 Parametric Ripple props
   autoSolveStructure?: boolean;
+  isAutoSolvingStructure?: boolean;
   onToggleAutoSolveStructure?: () => void;
   onUndoParametric?: () => void;
   canUndoParametric?: boolean;
@@ -129,6 +130,7 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
 
   // Stage B2 Parametric Ripple
   autoSolveStructure = true,
+  isAutoSolvingStructure = false,
   onToggleAutoSolveStructure,
   onUndoParametric,
   canUndoParametric = true,
@@ -516,16 +518,17 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
             <button
               type="button"
               data-testid="toggle-auto-solve-structure-btn"
+              disabled={isAutoSolvingStructure}
               onClick={onToggleAutoSolveStructure}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition ${
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition disabled:opacity-60 ${
                 autoSolveStructure
                   ? 'border-emerald-500 bg-emerald-50 text-emerald-800 font-bold shadow-2xs'
                   : 'border-[#E2DDD5] bg-[#F7F5F0] text-[#5C6672] hover:text-[#181D23]'
               }`}
-              title="Parametric Ripple: Automatically re-align structural columns, re-project openings, and re-fit interiors when resizing rooms"
+              title="Run deterministic column & beam alignment on current plan (Ctrl+Z to undo)"
             >
-              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Auto-Solve Structure</span>
+              <Sparkles className={`h-3.5 w-3.5 text-emerald-600 ${isAutoSolvingStructure ? 'animate-spin' : ''}`} />
+              <span>{isAutoSolvingStructure ? 'Aligning...' : 'Auto-Solve Structure'}</span>
             </button>
 
             {onUndoParametric && (

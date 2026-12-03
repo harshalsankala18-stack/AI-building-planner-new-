@@ -2352,8 +2352,8 @@ const hShapeWing: FamilyBuilder = ctx => {
   const coreReqLen = requiredCoreBandLength({ compact, stairCount, corridorSides, liftCount: liftCountOverride });
   const maxByAccess = Math.floor(env.h / maxFlatsOnSide) - 1600;
   const maxByCore = Math.floor((env.h - coreReqLen) / 2);
-  const recessH = snap10(Math.min(Math.max(3000, env.h * 0.17), maxByAccess, maxByCore));
-  if (recessH < 2400) {
+  const recessH = snap10(Math.min(Math.max(3000, env.h * 0.19), maxByAccess, maxByCore));
+  if (recessH < 2000) {
     return [{ variantId, label, rationale: '', reasons: [`plot depth ${Math.round(env.h)} mm cannot spare H-shape courts beside a ${coreReqLen} mm core`] }];
   }
 

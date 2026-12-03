@@ -22,6 +22,7 @@ const CITY_TABS: ReadonlyArray<{ readonly id: CityFilter; readonly label: string
 export const BuildingStyleGallery: React.FC = () => {
   const { wizard, updateWizard } = useStudioStore();
   const [cityFilter, setCityFilter] = useState<CityFilter>('all');
+  const [fallbackIds, setFallbackIds] = useState<Record<string, boolean>>({});
 
   const selectedId = wizard.buildingStyleId;
   const visibleStyles = useMemo(
@@ -29,20 +30,23 @@ export const BuildingStyleGallery: React.FC = () => {
     [cityFilter],
   );
 
-  const thumbnails = useMemo(() => {
+  const fallbackThumbnails = useMemo(() => {
     const map = new Map<IndianBuildingStyleId, string>();
     for (const style of visibleStyles) {
-      map.set(style.id, renderBuildingStyleThumbnail(style.id));
+      if (fallbackIds[style.id]) {
+        map.set(style.id, renderBuildingStyleThumbnail(style.id));
+      }
     }
     return map;
-  }, [visibleStyles]);
+  }, [visibleStyles, fallbackIds]);
 
   const handleSelectStyle = (styleId: IndianBuildingStyleId) => {
     const spec = INDIAN_BUILDING_STYLES.find((s) => s.id === styleId);
     if (!spec) return;
+    const canSuggestShape = !wizard.buildingShapeExplicit && wizard.buildingShape === 'rectangular';
     updateWizard({
       buildingStyleId: spec.id,
-      buildingShape: spec.recommendedMassingShape,
+      ...(canSuggestShape ? { buildingShape: spec.recommendedMassingShape, buildingShapeExplicit: false } : {}),
       cornerWindowStyle: spec.cornerWindowDefault,
       staggeredBalconies: Boolean(spec.planningBiases.staggeredBalconies),
       ...(spec.planningBiases.singleUnitBuilderFloor ? { flatsPerFloor: 2 as const } : {}),
@@ -60,7 +64,7 @@ export const BuildingStyleGallery: React.FC = () => {
             <span>Indian Metro Architectural Style Gallery (24 Curated Typologies)</span>
           </h3>
           <p className="text-[11px] text-argon-muted">
-            Select a regional residential aesthetic — auto-configures massing shape, balcony detailing, roofline crown &amp; facade materials.
+            Optional regional aesthetic — configures facade materials, balcony detailing &amp; roofline crown without overriding your chosen building shape.
           </p>
         </div>
         {activeStyle ? (
@@ -102,7 +106,10 @@ export const BuildingStyleGallery: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
         {visibleStyles.map((style) => {
           const isSelected = style.id === selectedId;
-          const thumbSrc = thumbnails.get(style.id);
+          const useFallback = Boolean(fallbackIds[style.id]);
+          const thumbSrc = useFallback
+            ? (fallbackThumbnails.get(style.id) ?? renderBuildingStyleThumbnail(style.id))
+            : `/assets/building-styles/${style.id}.webp`;
           return (
             <button
               key={style.id}
@@ -120,9 +127,14 @@ export const BuildingStyleGallery: React.FC = () => {
                 {thumbSrc ? (
                   <img
                     src={thumbSrc}
-                    alt={`${style.name} 3D architectural style preview`}
+                    alt={`${style.name} photorealistic architectural style preview`}
                     className="w-full h-full object-cover"
                     loading="lazy"
+                    onError={() => {
+                      if (!fallbackIds[style.id]) {
+                        setFallbackIds((prev) => ({ ...prev, [style.id]: true }));
+                      }
+                    }}
                   />
                 ) : (
                   <div

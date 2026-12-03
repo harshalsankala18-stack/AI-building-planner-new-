@@ -196,24 +196,12 @@ function drawAnnotations(d: FloorDrawing, floor: Floor, northDeg: number) {
   arrow(d, layer, north, tip);
   d.text(layer, 'N', point(tip.x, tip.y - 180), 210);
   for (const room of floor.rooms) {
+    const isVoid = room.openToSky || room.type === 'service_shaft' || room.tags?.includes('recess:perimeter') || room.architecturalRole === 'OPEN_TO_SKY_VOID';
     const center = point(room.x + room.width / 2, room.y + room.height / 2);
-    d.text('A-AREA-IDEN', room.name, point(center.x, center.y - 110));
-    d.text(
-      'A-AREA-IDEN',
-      dimension(room.width) + ' x ' + dimension(room.height),
-      point(center.x, center.y + 100),
-      115,
-    );
-    d.text(
-      'A-AREA-IDEN',
-      (room.width / 1000).toFixed(2) +
-        ' x ' +
-        (room.height / 1000).toFixed(2) +
-        ' m',
-      point(center.x, center.y + 250),
-      100,
-    );
-    if (room.openToSky || room.type === 'service_shaft') {
+    const minDim = Math.min(room.width, room.height);
+    const nameH = Math.max(75, Math.min(140, Math.round(minDim * 0.075)));
+    const dimH = Math.max(60, Math.round(nameH * 0.78));
+    if (isVoid) {
       d.line(
         layer,
         point(room.x, room.y),
@@ -224,7 +212,36 @@ function drawAnnotations(d: FloorDrawing, floor: Floor, northDeg: number) {
         point(room.x, room.y + room.height),
         point(room.x + room.width, room.y),
       );
+      d.text(
+        layer,
+        room.tags?.includes('recess:perimeter') ? 'OPEN COURTYARD' : (room.name || 'OTS'),
+        point(center.x, center.y - 60),
+        nameH,
+      );
+      d.text(
+        layer,
+        dimension(room.width) + ' x ' + dimension(room.height),
+        point(center.x, center.y + Math.round(nameH * 1.15)),
+        dimH,
+      );
+      continue;
     }
+    d.text('A-AREA-IDEN', room.name, point(center.x, center.y - Math.round(nameH * 0.9)), nameH);
+    d.text(
+      'A-AREA-IDEN',
+      dimension(room.width) + ' x ' + dimension(room.height),
+      point(center.x, center.y + Math.round(dimH * 0.75)),
+      dimH,
+    );
+    d.text(
+      'A-AREA-IDEN',
+      (room.width / 1000).toFixed(2) +
+        ' x ' +
+        (room.height / 1000).toFixed(2) +
+        ' m',
+      point(center.x, center.y + Math.round(dimH * 2.05)),
+      Math.max(55, Math.round(dimH * 0.86)),
+    );
   }
   for (const [i, unit] of (floor.apartmentUnits ?? []).entries()) {
     const living = floor.rooms.find(

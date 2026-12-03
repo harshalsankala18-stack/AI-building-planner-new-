@@ -162,4 +162,22 @@ describe('Stage Y Social Spine: 7 Shapes x 2BHK / 3BHK / Mixed Adjacency, Zero R
       }
     });
   }
+
+  it('h_shape preserves H_SHAPE_WING and >= 2 open courtyards even on compact 40x32m target-carpet envelope', async () => {
+    const cfg: MultiSheetApartmentConfig = {
+      ...makeConfig('h_shape', ['2BHK', '2BHK', '3BHK', '3BHK'], 1),
+      plotWidthMm: 40000,
+      plotDepthMm: 32000,
+      targetAreaSqFt: 4200,
+      areaTargetScope: 'FLOOR_TOTAL_CARPET',
+      centerBuildingInEnvelope: true,
+      aiPrompt: 'Massing & Shape: H-Shape twin residential wings joined by central bridge core. Provide private bedroom balconies for all bedrooms.',
+    };
+    const solved = solveMultiSheetApartmentProject(cfg);
+    const fl = solved.building.floors.find((f) => f.floorUse === 'RESIDENTIAL' && f.rooms.length > 0)!;
+    expect(solved.building.metadata.generationBrief?.buildingMassingShape).toBe('H_SHAPE_WING');
+    expect(fl.buildingShape).toBe('h_shape');
+    const courts = fl.rooms.filter((r) => r.tags?.includes('recess:perimeter'));
+    expect(courts.length).toBeGreaterThanOrEqual(2);
+  });
 });

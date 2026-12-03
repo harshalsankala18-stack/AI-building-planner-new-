@@ -24,6 +24,15 @@ it("authenticates the selected floor and saves only a matching same-frame snapsh
       new Response(JSON.stringify(doc)),
   );
   vi.stubGlobal("fetch", fetchMock);
+  if (typeof globalThis.localStorage === "undefined") {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => { store.clear(); },
+    });
+  }
   localStorage.setItem(
     "argon_auth_session",
     JSON.stringify({ token: "session-for-test", user: { id: "user" } }),

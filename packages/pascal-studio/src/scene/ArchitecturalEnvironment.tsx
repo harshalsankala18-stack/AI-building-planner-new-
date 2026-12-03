@@ -1355,6 +1355,36 @@ export const ArchitecturalEnvironment: React.FC = () => {
     gl.toneMappingExposure = ultraGiActive ? cfg.exposure * 1.04 : cfg.exposure;
     (window as any).__STAGE_S_LIGHTING__ = lightingPreset;
 
+    // Stage Z2: Hide developer open-wall-end 3D overlay markers ("Not joined") in production
+    scene.traverse((obj) => {
+      if (
+        obj instanceof THREE.Mesh &&
+        (obj.renderOrder === 1005 || obj.renderOrder === 1006 || obj.renderOrder === 1007)
+      ) {
+        obj.visible = false;
+      }
+    });
+    (window as any).__STAGE_Z2_INTERIOR_CLEAN__ = () => {
+      const openEndEls = Array.from(document.querySelectorAll('[data-open-wall-end], [aria-label="Not joined"], [aria-label="Wall end not joined"]'));
+      const visibleDom = openEndEls.filter((el) => {
+        const s = getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0.01;
+      }).length;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let notJoinedTextCount = 0;
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        if (!/not joined/i.test(node.textContent || '')) continue;
+        const p = node.parentElement;
+        if (!p) continue;
+        const s = getComputedStyle(p);
+        if (s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0.01) {
+          notJoinedTextCount++;
+        }
+      }
+      return { visibleOpenEndEls: visibleDom, visibleNotJoinedBadges: notJoinedTextCount };
+    };
+
     const nowBadge = performance.now();
     if (showRoomLabels && !walkthroughProActive && nowBadge - lastBadgeEmitRef.current >= 160) {
       lastBadgeEmitRef.current = nowBadge;

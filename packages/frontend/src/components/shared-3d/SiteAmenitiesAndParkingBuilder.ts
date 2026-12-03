@@ -284,10 +284,27 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     }),
   );
 
-  const carColors = ['#E11D48', '#F8FAFC', '#334155', '#2563EB', '#D97706', '#0F766E'].map((hex) =>
-    trackMat(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.28, metalness: 0.62 })),
+  const carColors = ['#D4CEC4', '#475569', '#E5E7EB', '#2D3748', '#8B7968', '#64748B'].map((hex) =>
+    trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: hex,
+        roughness: 0.22,
+        metalness: 0.72,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+      }),
+    ),
   );
-  const carGlassMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.12, metalness: 0.85 }));
+  const carGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#111827',
+      roughness: 0.08,
+      metalness: 0.9,
+      clearcoat: 1.0,
+      reflectivity: 0.95,
+    }),
+  );
+  const rimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.28, metalness: 0.85 }));
   const tireMat = trackMat(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.9 }));
 
   let stackedCarsCount = 0;
@@ -322,16 +339,19 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
       const effRot: [number, number, number] = r ? [r[0], r[1] + rotY, r[2]] : [0, rotY, 0];
       addMesh(parent, geo, mat, [wx, yBase + ly, wz], effRot, true);
     };
-    addLocal(new THREE.BoxGeometry(1.78, 0.56, 4.15), paint, 0, 0.46, 0);
-    addLocal(new THREE.BoxGeometry(1.52, 0.46, 2.05), carGlassMat, 0, 0.94, -0.15);
-    addLocal(new THREE.BoxGeometry(1.54, 0.08, 1.9), paint, 0, 1.18, -0.15);
+    addLocal(new THREE.BoxGeometry(1.78, 0.42, 4.15), paint, 0, 0.39, 0);
+    addLocal(new THREE.BoxGeometry(1.74, 0.16, 1.45), paint, 0, 0.64, 1.24, [0.06, 0, 0]);
+    addLocal(new THREE.BoxGeometry(1.52, 0.44, 2.02), carGlassMat, 0, 0.88, -0.15);
+    addLocal(new THREE.BoxGeometry(1.52, 0.07, 1.72), paint, 0, 1.12, -0.18);
+    addLocal(new THREE.BoxGeometry(1.36, 0.12, 0.06), rimMat, 0, 0.34, 2.06);
     for (const [wx, wz] of [
       [-0.82, 1.3],
       [0.82, 1.3],
       [-0.82, -1.3],
       [0.82, -1.3],
     ] as const) {
-      addLocal(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 10), tireMat, wx, 0.28, wz, [0, 0, Math.PI / 2]);
+      addLocal(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 12), tireMat, wx, 0.28, wz, [0, 0, Math.PI / 2]);
+      addLocal(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 10), rimMat, wx, 0.28, wz, [0, 0, Math.PI / 2]);
     }
     // Check the rendered vehicle envelope in the same space as the validated bay.
     const fits = input.parkingBays.some(bay => {
@@ -372,9 +392,11 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
       { off: [0.1 * scale, 3.25 * scale, -0.25 * scale], rx: 0.82 * scale, ry: 0.52 * scale, rz: 0.8 * scale, m: frondMatB },
     ];
     for (const c of clusters) {
+      const foliageGeo = new THREE.DodecahedronGeometry(c.rx * 0.72, 1);
+      foliageGeo.scale(1.08, c.ry / Math.max(0.4, c.rx) * 1.12, c.rz / Math.max(0.4, c.rx));
       addMesh(
         siteGroup,
-        new THREE.BoxGeometry(c.rx * 1.4, c.ry * 1.35, c.rz * 1.4),
+        foliageGeo,
         c.m,
         [x + c.off[0], c.off[1], z + c.off[2]],
         [0.15, c.off[0] * 0.4, -0.1],

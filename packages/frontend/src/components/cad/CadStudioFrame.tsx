@@ -11,6 +11,7 @@ interface Props {
   floors: readonly { id: string; name: string }[];
   floorId: string;
   canonicalVersion: number;
+  syncNonce?: number;
   onSwitchFloor: (id: string) => void;
 }
 
@@ -54,12 +55,14 @@ export function CadStudioFrame({
   floors,
   floorId,
   canonicalVersion,
+  syncNonce = 0,
   onSwitchFloor,
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const editGeneration = useRef(0);
   const pending = useRef<Snapshot | null>(null);
   const loading = useRef<OpenFloor | null>(null);
+  const lastVersionRef = useRef<{ projectId: string; canonicalVersion: number; syncNonce: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [opened, setOpened] = useState<OpenFloor | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -166,7 +169,13 @@ export function CadStudioFrame({
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    const fresh = freshOnce.current;
+    const prevMeta = lastVersionRef.current;
+    const canonicalChanged =
+      prevMeta !== null &&
+      prevMeta.projectId === projectId &&
+      (prevMeta.canonicalVersion !== canonicalVersion || prevMeta.syncNonce !== syncNonce);
+    lastVersionRef.current = { projectId, canonicalVersion, syncNonce };
+    const fresh = freshOnce.current || canonicalChanged;
     freshOnce.current = false;
     loading.current = null;
     setOpened(null);
@@ -211,6 +220,7 @@ export function CadStudioFrame({
     floorName,
     url,
     canonicalVersion,
+    syncNonce,
     ready,
     reload,
     post,

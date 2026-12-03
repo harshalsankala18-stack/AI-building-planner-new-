@@ -17,7 +17,7 @@ export function createArrivalFilm(
   const root = new THREE.Group();
   root.name = mode;
   scene.add(root);
-  const materials = new Map<string, THREE.MeshStandardMaterial>();
+  const materials = new Map<string, THREE.Material>();
   function mesh(
     parent: THREE.Object3D,
     geo: THREE.BufferGeometry,
@@ -27,23 +27,40 @@ export function createArrivalFilm(
     z: number,
     metalness = 0,
     glow = false,
+    roughnessOverride?: number,
+    clearcoat = 0,
+    opacity = 1,
   ) {
-    const key = [color, metalness, glow].join('/');
+    const key = [color, metalness, glow, roughnessOverride ?? '', clearcoat, opacity].join('/');
     let mat = materials.get(key);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: metalness ? 0.28 : 0.65,
-        metalness,
-        emissive: glow ? color : 0,
-        emissiveIntensity: glow ? 2 : 0,
-      });
+      if (clearcoat > 0 || opacity < 1) {
+        mat = new THREE.MeshPhysicalMaterial({
+          color,
+          roughness: roughnessOverride ?? (metalness ? 0.22 : 0.45),
+          metalness,
+          clearcoat,
+          clearcoatRoughness: 0.08,
+          reflectivity: 0.92,
+          transparent: opacity < 1,
+          opacity,
+        });
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          color,
+          roughness: roughnessOverride ?? (metalness ? 0.28 : 0.65),
+          metalness,
+          emissive: glow ? color : 0,
+          emissiveIntensity: glow ? 2.4 : 0,
+        });
+      }
       materials.set(key, mat);
     }
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     parent.add(m);
-    m.castShadow = true;
+    m.castShadow = opacity === 1;
+    m.receiveShadow = true;
     return m;
   }
   const box = (w: number, h: number, d: number) =>
@@ -54,14 +71,28 @@ export function createArrivalFilm(
   const porch = built.bounds.depthM / 2 + 1.5;
   const parking = built.group.getObjectByName('unified-site-amenities-parking')
     ?.userData.arrivalBay;
-  mesh(root, box(8, 0.09, 30), '#484b50', 0, -0.04, gate + 15);
+  // Wet architectural stone paver driveway & manicured stone curbs + shrubs + warm bollards
+  mesh(root, box(8.2, 0.09, 30), '#41454B', 0, -0.04, gate + 15, 0.06, false, 0.42);
   for (let i = 0; i < 6; i++) {
-    mesh(root, box(0.12, 0.02, 1.8), '#e3d7ac', 0, 0.018, gate + 2 + i * 5);
-    mesh(root, box(0.9, 0.18, 3.4), '#698147', -4, 0.09, gate + 2 + i * 5);
-    const x = 4.3,
+    mesh(root, box(0.12, 0.02, 1.8), '#DFD3B0', 0, 0.018, gate + 2 + i * 5);
+    mesh(root, box(0.95, 0.22, 3.6), '#CFC5B4', -4.2, 0.11, gate + 2 + i * 5, 0, false, 0.85);
+    for (const sOff of [-1.05, 0, 1.05]) {
+      mesh(
+        root,
+        new THREE.DodecahedronGeometry(0.42 + (Math.abs(sOff) < 0.1 ? 0.1 : 0), 1),
+        sOff === 0 ? '#4B7141' : '#3C5E36',
+        -4.2,
+        0.44,
+        gate + 2 + i * 5 + sOff,
+        0,
+        false,
+        0.88,
+      );
+    }
+    const x = 4.35,
       z = gate + 3 + i * 5;
-    mesh(root, box(0.1, 3.4, 0.1), '#535961', x, 1.7, z);
-    mesh(root, box(0.58, 0.12, 0.25), '#fff0b3', x - 0.22, 3.38, z, 0, true);
+    mesh(root, box(0.11, 1.15, 0.11), '#282D34', x, 0.58, z, 0.72, false, 0.35);
+    mesh(root, box(0.24, 0.12, 0.24), '#FFE5A3', x, 1.18, z, 0, true);
   }
   const car = new THREE.Group();
   root.add(car);
@@ -70,6 +101,8 @@ export function createArrivalFilm(
     width: number,
     color: string,
     metal: number,
+    clearcoat = 0,
+    opacity = 1,
   ) {
     const shape = new THREE.Shape(
       outline.map(([z, y]) => new THREE.Vector2(-z, y)),
@@ -77,49 +110,55 @@ export function createArrivalFilm(
     const g = new THREE.ExtrudeGeometry(shape, {
       depth: width,
       bevelEnabled: true,
-      bevelSegments: 3,
-      bevelThickness: 0.045,
-      bevelSize: 0.045,
+      bevelSegments: 4,
+      bevelThickness: 0.06,
+      bevelSize: 0.05,
     });
     g.translate(0, 0, -width / 2);
     g.rotateY(Math.PI / 2);
-    return mesh(car, g, color, 0, 0, 0, metal);
+    return mesh(car, g, color, 0, 0, 0, metal, false, 0.18, clearcoat, opacity);
   }
   bodyShell(
     [
-      [-2.1, 0.36],
-      [-2.12, 0.6],
-      [-1.88, 0.79],
-      [-1.04, 0.83],
-      [0.82, 0.83],
-      [1.8, 0.7],
-      [2.12, 0.59],
-      [2.1, 0.36],
+      [-2.12, 0.34],
+      [-2.16, 0.58],
+      [-1.94, 0.79],
+      [-1.08, 0.85],
+      [0.86, 0.84],
+      [1.86, 0.71],
+      [2.16, 0.56],
+      [2.12, 0.34],
     ],
-    1.78,
-    '#39516c',
-    0.82,
+    1.80,
+    '#C8BFAF',
+    0.78,
+    1.0,
   );
+  // Tinted panoramic cabin greenhouse
   bodyShell(
     [
-      [-1.35, 0.81],
-      [-0.85, 1.26],
-      [-0.48, 1.34],
-      [0.42, 1.32],
-      [1.14, 0.81],
+      [-1.36, 0.81],
+      [-0.86, 1.27],
+      [-0.46, 1.35],
+      [0.44, 1.33],
+      [1.16, 0.81],
     ],
-    1.47,
-    '#263849',
-    0.55,
+    1.46,
+    '#20303E',
+    0.18,
+    1.0,
+    0.86,
   );
-  mesh(car, box(1.48, 0.055, 0.91), '#3f546a', 0, 1.36, -0.04, 0.77);
+  // Metallic roof & chrome beltline / grille accents
+  mesh(car, box(1.48, 0.055, 0.94), '#D2C9BA', 0, 1.36, -0.04, 0.82, false, 0.16, 1.0);
+  mesh(car, box(1.18, 0.22, 0.06), '#1C2026', 0, 0.54, 2.17, 0.75, false, 0.28);
   for (const x of [-0.765, 0.765]) {
-    mesh(car, box(0.04, 0.49, 0.064), '#293945', x, 1.07, -0.03, 0.6);
-    mesh(car, box(0.21, 0.12, 0.24), '#39516c', x * 1.18, 0.94, 0.74, 0.7);
-    mesh(car, box(0.04, 0.045, 0.19), '#c2bdae', x * 1.21, 0.73, -0.24, 0.9);
+    mesh(car, box(0.045, 0.49, 0.068), '#1D2228', x, 1.07, -0.03, 0.7);
+    mesh(car, box(0.20, 0.11, 0.23), '#C8BFAF', x * 1.18, 0.94, 0.74, 0.78, false, 0.18, 1.0);
+    mesh(car, box(0.04, 0.04, 0.20), '#E6E2D8', x * 1.21, 0.73, -0.24, 0.95);
   }
   const wheels: THREE.Group[] = [];
-  for (const x of [-0.9, 0.9])
+  for (const x of [-0.91, 0.91])
     for (const z of [-1.38, 1.38]) {
       const pivot = new THREE.Group();
       pivot.position.set(x, 0.33, z);
@@ -127,60 +166,85 @@ export function createArrivalFilm(
       wheels.push(pivot);
       mesh(
         pivot,
-        new THREE.CylinderGeometry(0.32, 0.32, 0.2, 16),
-        '#242527',
+        new THREE.CylinderGeometry(0.32, 0.32, 0.21, 20),
+        '#1D1F22',
         0,
         0,
         0,
+        0.05,
+        false,
+        0.84,
       ).rotation.z = Math.PI / 2;
-      mesh(pivot, box(0.215, 0.46, 0.065), '#9a9fa1', 0, 0, 0, 0.7);
+      mesh(
+        pivot,
+        new THREE.CylinderGeometry(0.21, 0.21, 0.22, 16),
+        '#CFD4DA',
+        0,
+        0,
+        0,
+        0.88,
+        false,
+        0.22,
+      ).rotation.z = Math.PI / 2;
     }
   for (const x of [-0.67, 0.67]) {
-    mesh(car, box(0.37, 0.095, 0.05), '#fff2ca', x, 0.61, 2.1, 0, true);
-    mesh(car, box(0.4, 0.09, 0.04), '#c22f21', x, 0.63, -2.11, 0, true);
+    mesh(car, box(0.39, 0.085, 0.05), '#FFF4D2', x, 0.61, 2.15, 0, true);
+    mesh(car, box(0.44, 0.075, 0.04), '#E03424', x, 0.64, -2.14, 0, true);
   }
   const family = mode === 'family_arrival';
   const people = new THREE.Group();
   root.add(people);
   const legs: THREE.Group[] = [];
-  if (family)
+  if (family) {
+    const outfits = ['#8C6E54', '#C99B4E', '#3A4A5A'] as const;
     for (let i = 0; i < 3; i++) {
       const p = new THREE.Group();
-      p.position.set((i - 1) * 0.67, 0, (i % 2) * 0.25);
-      p.scale.setScalar(i === 1 ? 0.65 : 1);
+      p.position.set((i - 1) * 0.68, 0, (i % 2) * 0.25);
+      p.scale.setScalar(i === 1 ? 0.68 : 1);
       people.add(p);
-      mesh(p, new THREE.SphereGeometry(0.16, 12, 10), '#b87f62', 0, 1.58, 0);
+      mesh(p, new THREE.SphereGeometry(0.135, 16, 12), '#BA8265', 0, 1.59, 0, 0, false, 0.68);
+      mesh(p, new THREE.SphereGeometry(0.142, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), '#241E1C', 0, 1.61, -0.015, 0, false, 0.72);
       mesh(
         p,
-        new THREE.CapsuleGeometry(0.19, 0.4, 4, 10),
-        ['#b69b77', '#deae60', '#778b90'][i]!,
+        new THREE.CylinderGeometry(0.16, 0.21, 0.54, 14),
+        outfits[i]!,
         0,
-        1.05,
+        1.14,
         0,
+        0.04,
+        false,
+        0.78,
       );
       for (const side of [-1, 1]) {
         const hip = new THREE.Group();
-        hip.position.set(side * 0.11, 0.81, 0);
+        hip.position.set(side * 0.10, 0.84, 0);
         p.add(hip);
         legs.push(hip);
         mesh(
           hip,
-          new THREE.CapsuleGeometry(0.08, 0.58, 4, 8),
-          '#344250',
+          new THREE.CylinderGeometry(0.068, 0.055, 0.66, 10),
+          '#2D3846',
           0,
-          -0.35,
+          -0.36,
           0,
+          0,
+          false,
+          0.82,
         );
         mesh(
           p,
-          new THREE.CapsuleGeometry(0.062, 0.42, 4, 8),
-          '#bd896c',
-          side * 0.245,
-          1.05,
+          new THREE.CylinderGeometry(0.052, 0.042, 0.48, 10),
+          outfits[i]!,
+          side * 0.23,
+          1.12,
           0,
+          0,
+          false,
+          0.78,
         );
       }
     }
+  }
   const end =
     family || !parking
       ? v(1, 0, porch + 2)
