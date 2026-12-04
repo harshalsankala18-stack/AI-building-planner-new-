@@ -101,7 +101,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationError, setGenerationError] = useState('');
   const [, setSaveWarning] = useState('');
-  const [, setGenerationFindings] = useState<readonly string[]>([]);
+  const [generationFindings, setGenerationFindings] = useState<readonly string[]>([]);
   const [pipelineProgress, setPipelineProgress] = useState<PipelineStageProgressEvent | null>(null);
 
   useEffect(() => () => workerRef.current?.terminate(), []);
@@ -276,7 +276,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       worker.onmessage = (event: MessageEvent<{
         type: 'progress' | 'complete' | 'error';
         progress?: PipelineStageProgressEvent;
-        result?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>;
+        result?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>> & { warnings?: string[] };
         message?: string;
       }>) => {
         if (workerRef.current !== worker) return;
@@ -289,11 +289,12 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         if (event.data.type === 'complete' && event.data.result) {
           try {
             const report = event.data.result.building.metadata?.generationReport;
-            setGenerationFindings(
-              Array.isArray(report?.violations)
+            setGenerationFindings([
+              ...(event.data.result.warnings ?? []).map(w => `Advisory: ${w}`),
+              ...(Array.isArray(report?.violations)
                 ? report.violations.map(v => `${v.rank}. ${v.severity}: ${v.description}`)
-                : [],
-            );
+                : []),
+            ]);
             const archSpec = getBuildingArchetype(data.archetypeId);
             const enrichedBuilding = {
               ...event.data.result.building,
@@ -634,6 +635,15 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               {' · Passage '}{(editor.activeFloor.openingAudit.passageAreaRatio * 100).toFixed(1)}%
               {' · Corner doors '}{editor.activeFloor.openingAudit.cornerBackedDoorsPct.toFixed(0)}%
             </output>}
+            {generationFindings.length > 0 && <details data-testid="plan-generation-warnings"
+              className="absolute bottom-24 left-3 z-20 max-w-md rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+              <summary className="cursor-pointer select-none">
+                {generationFindings.length} design advisor{generationFindings.length === 1 ? 'y' : 'ies'} · professional review required
+              </summary>
+              <ul className="mt-1 max-h-40 list-disc overflow-y-auto pl-4">
+                {generationFindings.map((finding, i) => <li key={i}>{finding}</li>)}
+              </ul>
+            </details>}
           </>
         )}
 

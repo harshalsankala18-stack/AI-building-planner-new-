@@ -117,8 +117,8 @@ export function createConnectingDoor(
       ? Math.min(width, Math.max(700, maxOpenPassageHoriz))
       : sharedXLen >= width + 200 ? width :
         width >= 1050 && sharedXLen >= 1200 ? 1000 :
-        width >= 1050 && sharedXLen >= 1000 ? 900 :
-        width >= 900 && sharedXLen >= 1000 ? 800 :
+        !options?.isFlatEntrance && width >= 1050 && sharedXLen >= 1000 ? 900 :
+        !options?.isFlatEntrance && width >= 900 && sharedXLen >= 1000 ? 800 :
         width < 900 && width >= 750 && sharedXLen >= width + 100 ? width :
         width < 900 && width >= 750 && sharedXLen >= 900 ? 700 :
         width;
@@ -128,7 +128,9 @@ export function createConnectingDoor(
   const targetBathId = isRoomBBath ? roomB.id : isRoomABath ? roomA.id : undefined;
 
   const cornerNib = options?.isFlatEntrance ? 100 : 150;
-  const reqMargin = options?.isFlatEntrance ? 100 : 200;
+  // Flat entrances keep a 100 mm wall nib on both jambs, so the shared wall
+  // must exceed the 1000 mm minimum leaf by 200 mm.
+  const reqMargin = 200;
   const horizReqMargin =
     options?.doorType === 'open_passage'
       ? 200
@@ -178,8 +180,8 @@ export function createConnectingDoor(
       ? Math.min(width, Math.max(700, maxOpenPassageVert))
       : sharedYLen >= width + 200 ? width :
         width >= 1050 && sharedYLen >= 1200 ? 1000 :
-        width >= 1050 && sharedYLen >= 1000 ? 900 :
-        width >= 900 && sharedYLen >= 1000 ? 800 :
+        !options?.isFlatEntrance && width >= 1050 && sharedYLen >= 1000 ? 900 :
+        !options?.isFlatEntrance && width >= 900 && sharedYLen >= 1000 ? 800 :
         width < 900 && width >= 750 && sharedYLen >= width + 100 ? width :
         width < 900 && width >= 750 && sharedYLen >= 900 ? 700 :
         width;
@@ -1151,7 +1153,7 @@ export function sliceFlatRooms(params: {
     const kitchW = useFullWidthBalconyBand ? livingZoneW - fullBandUtilW : livingZoneW - balcW;
     const utilBandH = useFullWidthBalconyBand
       ? 0
-      : (box.h >= 9750 ? Math.min(1650, Math.max(params.adaptRoomWidths ? 1430 : 1250, Math.ceil(3_050_000 / Math.max(1900, kitchW) / 10) * 10)) : 0);
+      : (box.h >= 9750 ? Math.min(1650, Math.max(1430, Math.ceil(3_050_000 / Math.max(1900, kitchW) / 10) * 10)) : 0);
     const fullBandBalcH = useFullWidthBalconyBand
       ? Math.max(1450, Math.ceil(3_650_000 / Math.max(1450, livingZoneW) / 10) * 10)
       : 0;

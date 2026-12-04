@@ -57,6 +57,7 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       validationReport?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['validationReport'];
       regulatoryStatus?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['regulatoryStatus'];
       udcprReport?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['udcprReport'];
+      warnings?: unknown;
     };
     if (!payload || !payload.building || !Array.isArray(payload.building.floors)) {
       return null;
@@ -73,6 +74,9 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       validationReport: payload.validationReport,
       regulatoryStatus: payload.regulatoryStatus,
       udcprReport: payload.udcprReport,
+      warnings: Array.isArray(payload.warnings)
+        ? payload.warnings.filter((w): w is string => typeof w === 'string')
+        : [],
     };
   } catch (error) {
     if (error instanceof PlanRejected) throw error;
@@ -99,8 +103,10 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig>) => {
     const quality=scoreArchitecturalPlan(enrichedBuilding);
     const compliance=evaluateArchitecturalComplianceScore(enrichedBuilding,{config:event.data});
     const audit=auditWingPlan(enrichedBuilding,quality.totalScore,compliance.redConflictCount);
-    if(audit.violations.length)throw new PlanRejected(audit.violations.join(' '));
-    self.postMessage({ type: 'complete', result: { ...result, building: {...enrichedBuilding,qualityScore:quality,
+    // Only unbuildable plans are rejected; proportion advisories travel as warnings.
+    if(audit.blocking.length)throw new PlanRejected(audit.blocking.join(' '));
+    const warnings=[...preflight.advisories,...audit.warnings];
+    self.postMessage({ type: 'complete', result: { ...result, warnings, building: {...enrichedBuilding,qualityScore:quality,
       metadata:{...enrichedBuilding.metadata,spaceStrategy:{aiGuided:false,repairPasses:0,audit,strategySummary:'Offline deterministic plan.'}}} } });
   } catch (error) {
     if (error instanceof PlanRejected) {

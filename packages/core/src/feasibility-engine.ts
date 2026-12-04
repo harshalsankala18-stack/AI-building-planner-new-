@@ -52,6 +52,13 @@ const minimumSpanM: Record<BuildingShape, [number, number]> = {
   c_shape_courtyard: [26, 24],
   curved_arc: [22, 18],
 };
+// Smallest envelope a shape can still be planned on with compact flats
+// (two 2BHK wings of about 7.5 m depth around one core). Between this and
+// minimumSpanM the plot is feasible with an advisory; below it the wings
+// physically do not fit.
+const compactSpanM: Partial<Record<BuildingShape, [number, number]>> = {
+  l_shape: [16, 14],
+};
 const minimumCarpet: Record<ApartmentBhkType, number> = {
   "1BHK": 42,
   "2BHK": 65,
@@ -264,8 +271,17 @@ function inspect(request: FeasibilityRequest) {
     explicitCarpet !== undefined && explicitCarpet < required / 1.18;
   const inradius = (box.w + box.h - Math.hypot(box.w, box.h)) / 2000;
   const triangleFits = shape !== "triangle_wedge" || inradius > 9.5;
-  const spanOk =
+  const fullSpanOk =
     box.w >= requiredWidthM * 1000 && box.h >= requiredDepthM * 1000;
+  const compact = compactSpanM[shape];
+  const compactSpanOk =
+    !fullSpanOk &&
+    !!compact &&
+    flatsPerFloor <= 2 &&
+    types.every((t) => parseInt(t) <= 2) &&
+    box.w >= compact[0] * 1000 &&
+    box.h >= compact[1] * 1000;
+  const spanOk = fullSpanOk || compactSpanOk;
   const mathBreakdown = {
     requiredWidthM,
     requiredDepthM,
@@ -307,6 +323,18 @@ function inspect(request: FeasibilityRequest) {
   if (shape === "y_shape_triwing" && ![3, 6].includes(flatsPerFloor))
     advisories.push(
       "Three or six flats give each Y wing an equal number of homes.",
+    );
+  if (compactSpanOk)
+    advisories.push(
+      "The net envelope (" +
+        pair(box.w / 1000) +
+        " × " +
+        pair(box.h / 1000) +
+        " m) is below the recommended " +
+        requiredWidthM +
+        " × " +
+        requiredDepthM +
+        " m for this shape. Compact flats are planned; expect tighter rooms.",
     );
   if (available > 2.4 * required)
     advisories.push(

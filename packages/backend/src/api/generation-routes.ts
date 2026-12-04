@@ -65,9 +65,9 @@ function parseGenerationRequest(body: unknown): {
 
   const rawShape =
     typeof body.buildingShape === 'string' && body.buildingShape.trim().length > 0
-      ? body.buildingShape.trim()
+      ? body.buildingShape.trim().toLowerCase()
       : typeof rawConfig.buildingShape === 'string' && rawConfig.buildingShape.trim().length > 0
-        ? rawConfig.buildingShape.trim()
+        ? rawConfig.buildingShape.trim().toLowerCase()
         : undefined;
   const rawMassing =
     typeof body.buildingMassingShape === 'string' && body.buildingMassingShape.trim().length > 0
@@ -228,8 +228,11 @@ export async function handleProjectGeneration(
       synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
       qualityScore = scoreArchitecturalPlan(synthesizedBase);
       audit = auditWingPlan(synthesizedBase, qualityScore.totalScore, complianceReport.redConflictCount);
-      if (audit.violations.length) return {status:422,json:{error:{code:'PLAN_QUALITY_ERROR',message:audit.violations.join(' '),audit,conflicts:complianceReport.violations.filter(v=>v.hardReject),repairPasses}}};
+      // Only plans that are not buildable as drawn are rejected; proportion
+      // and quality advisories are returned with the plan as warnings.
+      if (audit.blocking.length) return {status:422,json:{error:{code:'PLAN_QUALITY_ERROR',message:audit.blocking.join(' '),audit,conflicts:complianceReport.violations.filter(v=>v.hardReject),repairPasses}}};
     }
+    const warnings = [...feasibility.advisories, ...audit.warnings];
     const synthesizedBuilding = {
       ...synthesizedBase, qualityScore, metadata:{...synthesizedBase.metadata,spaceStrategy:{
         audit,aiGuided:Boolean(strategy),model:strategy?.model,latencyMs:strategy?.latencyMs,repairPasses,
@@ -245,6 +248,7 @@ export async function handleProjectGeneration(
         qualityScore,
         proposal: proposalResult.proposal,
         telemetry: initialTelemetry,
+        warnings,
       },
     };
   } catch (error) {
