@@ -652,7 +652,40 @@ export interface ArchitecturalQualityScorecard {
 }
 
 /** The root building entity — source of truth for all plan data. */
+/**
+ * Structural design synced 1:1 to the architecture (Part 2). Exposed for BIM,
+ * MEP and visualisation consumers; regenerated whenever
+ * `architectureGeometryHash` changes. Preliminary — professional review required.
+ */
+export interface CanonicalStructuralDesign {
+  readonly architectureGeometryHash: string;
+  readonly structuralStoryCount: number;
+  readonly activeBuildingStructuralLevelCount: number;
+  readonly storyCountDelta: number;
+  readonly concreteGrade: string;
+  readonly steelGrade: string;
+  readonly seismicZone: string;
+  readonly score: number;
+  readonly maxMemberDc: number;
+  readonly maxDriftRatio: number;
+  readonly columns: readonly { readonly id: string; readonly tag: string; readonly storyIndex: number; readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm: number; readonly heightMm: number }[];
+  readonly beams: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm: number }[];
+  readonly shearWalls: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly thicknessMm: number; readonly baseElevationMm: number; readonly heightMm: number }[];
+  readonly foundations: {
+    readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap';
+    readonly sbcKnM2: number;
+    readonly anchorElevationMm: number;
+    readonly items: readonly { readonly tag: string; readonly kind: string; readonly centreMm: readonly [number, number]; readonly lengthMm: number; readonly widthMm: number; readonly depthMm: number; readonly status: 'PASS' | 'FAIL' }[];
+    readonly raft?: { readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number };
+    readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
+    readonly tieBeams: readonly { readonly tag: string; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number }[];
+  };
+  readonly professionalReviewRequired: true;
+}
+
 export interface Building {
+  /** Part 2 structural frame, foundations and design summary synced to this building. */
+  readonly structuralDesign?: CanonicalStructuralDesign;
   readonly mep?: CanonicalMepSystems;
   /** Phase 3 coordinated electrical / plumbing / ceiling / fire / cantilever plan. */
   readonly mepEngineering?: import('../mep/mep-engineering-plan').CoordinatedMepEngineeringPlan;

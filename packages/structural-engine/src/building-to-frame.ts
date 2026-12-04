@@ -1399,6 +1399,13 @@ export function buildingToFrame(
       { id: '1.5(DL+LL)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: llLoads, factor: 1.5 }]) },
       { id: '1.2(DL+LL+EQX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqxLoads, factor: 1.2 }]) },
       { id: '1.2(DL+LL+EQY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqyLoads, factor: 1.2 }]) },
+      // IS 1893 Cl. 6.3.4: reversed seismic sense and 0.9DL ± 1.5EQ (uplift / tension governing).
+      { id: '1.2(DL+LL-EQX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqxLoads, factor: -1.2 }]) },
+      { id: '1.2(DL+LL-EQY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.2 }, { map: llLoads, factor: 1.2 }, { map: eqyLoads, factor: -1.2 }]) },
+      { id: '0.9DL+1.5EQX', nodalLoads: combineLoads([{ map: dlLoads, factor: 0.9 }, { map: eqxLoads, factor: 1.5 }]) },
+      { id: '0.9DL-1.5EQX', nodalLoads: combineLoads([{ map: dlLoads, factor: 0.9 }, { map: eqxLoads, factor: -1.5 }]) },
+      { id: '0.9DL+1.5EQY', nodalLoads: combineLoads([{ map: dlLoads, factor: 0.9 }, { map: eqyLoads, factor: 1.5 }]) },
+      { id: '0.9DL-1.5EQY', nodalLoads: combineLoads([{ map: dlLoads, factor: 0.9 }, { map: eqyLoads, factor: -1.5 }]) },
       { id: '1.5(DL+EQX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: eqxLoads, factor: 1.5 }]) },
       { id: '1.5(DL+EQY)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: eqyLoads, factor: 1.5 }]) },
       { id: '1.5(DL+WLX)', nodalLoads: combineLoads([{ map: dlLoads, factor: 1.5 }, { map: wlxLoads, factor: 1.5 }]) },

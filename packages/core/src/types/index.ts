@@ -91,6 +91,7 @@ export type {
   ArchitecturalQualityPillar,
   ArchitecturalQualityScorecard,
   Building,
+  CanonicalStructuralDesign,
   Project,
   PlanVersion,
   CornerWindowStyle,

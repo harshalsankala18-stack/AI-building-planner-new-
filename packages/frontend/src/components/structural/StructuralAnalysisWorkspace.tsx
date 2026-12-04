@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import {
   STAIRCASE_STYLES,
+  architectureGeometryHash,
   type Building,
   type BuildingArchetypeId,
   type ColumnSectionType,
@@ -36,10 +37,30 @@ import {
   type InspectorSlabItem,
 } from './StructuralMemberInspector';
 import { ArgonBadge, ArgonButton } from '../argon/ui';
+import {
+  FoundationSummary,
+  JointDetailPanel,
+  LeastMaterialPill,
+  SeismicSimulatorPanel,
+  SfdBmdPanel,
+  type Part2LeastMaterial,
+  type Part2Outputs,
+  type Part2SeismicResult,
+  type SimDirection,
+  type SimZone,
+} from './Part2StructuralPanels';
+import type { Part2ViewerOverlay } from './Structural3DRebarViewer';
 import { authService } from '../../services/auth-service';
 
 type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
-type SubViewTab = '3d-rebar' | 'heatmap' | 'diagrams' | 'bbs' | 'shear-footings';
+type SubViewTab = '3d-rebar' | 'heatmap' | 'diagrams' | 'bbs' | 'shear-footings' | 'sfd-bmd' | 'joints';
+
+/** Map the workspace foundation preference onto the Part 2 designer's types. */
+function part2FoundationType(pref: string): string {
+  if (pref === 'isolated_pad') return 'pad_footing';
+  if (pref === 'combined_strap' || pref === 'mat_raft' || pref === 'bored_pile_cap') return pref;
+  return 'auto';
+}
 
 interface StoryDrift {
   storyIndex: number;
@@ -273,6 +294,10 @@ type SolveResult = {
   optimizedCount?: number;
   previousMaxDc?: number;
   updatedBuilding?: Building;
+  architectureGeometryHash?: string;
+  part2?: Part2Outputs;
+  leastMaterial?: Part2LeastMaterial;
+  recommendation?: string;
   cases: Array<{
     id: string;
     normalizedFreeResidual: number;
@@ -282,8 +307,8 @@ type SolveResult = {
 };
 
 function dcColor(dc: number): string {
-  if (dc > 0.95) return '#EF4444';
-  if (dc >= 0.7) return '#F59E0B';
+  if (dc > 1.0) return '#DC2626';
+  if (dc >= 0.85) return '#F59E0B';
   return '#10B981';
 }
 
@@ -396,6 +421,16 @@ export function StructuralAnalysisWorkspace({
     model: string;
   } | null>(null);
 
+  // Part 2: least-material optimiser, Maharashtra seismic simulator and X-ray rebar cage
+  const [leastMaterialNote, setLeastMaterialNote] = useState('');
+  const [p2SimOpen, setP2SimOpen] = useState(false);
+  const [p2SimBusy, setP2SimBusy] = useState(false);
+  const [p2Scenario, setP2Scenario] = useState<{ zone: SimZone; magnitude: number; direction: SimDirection }>({ zone: 'III', magnitude: 6.5, direction: 'EQX+0.3EQY' });
+  const [p2SimResult, setP2SimResult] = useState<Part2SeismicResult | null>(null);
+  const [p2UpgradeNote, setP2UpgradeNote] = useState('');
+  const [rebarCage, setRebarCage] = useState<Part2ViewerOverlay['rebarCage']>(null);
+  const geometryHash = useMemo(() => (building ? architectureGeometryHash(building) : ''), [building]);
+
   const viewerRef = useRef<Structural3DRebarViewerHandle | null>(null);
   const effectiveProjectId = projectId && projectId !== 'new' ? projectId : (building?.projectId || 'proj-demo-canonical');
   const endpoint = '/api/projects/' + encodeURIComponent(effectiveProjectId) + '/structural/';
@@ -467,6 +502,7 @@ export function StructuralAnalysisWorkspace({
       responseReductionFactor,
       basicWindSpeedMs,
       sbcKnM2,
+      foundationType: part2FoundationType(foundationPreference),
       concreteRatePerM3,
       steelRatePerMt,
       shutteringRatePerM2,
@@ -635,8 +671,89 @@ export function StructuralAnalysisWorkspace({
     }
     void runAnalysis(false);
     return () => abortRef.current?.abort();
+    // 1:1 live sync: any architectural geometry change re-derives the frame.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveProjectId, building?.id, building?.version]);
+  }, [effectiveProjectId, building?.id, building?.version, geometryHash]);
+
+  // X-ray rebar cage (instanced in the viewer) for the selected storey.
+  const cageStory = typeof storySliceLimit === 'number' ? storySliceLimit : Math.min(1, Math.max(0, (result?.stories?.length ?? 1) - 1));
+  useEffect(() => {
+    if (!result?.part2 || view3dMode !== 'xray-rebar') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await send('rebar-cage?story=' + cageStory);
+        const data = (await res.json()) as NonNullable<Part2ViewerOverlay['rebarCage']>;
+        if (!cancelled) setRebarCage(data);
+      } catch {
+        if (!cancelled) setRebarCage(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result?.revision, result?.part2?.sync.architectureGeometryHash, result?.leastMaterial?.comparisonPill, view3dMode, cageStory]);
+
+  const runLeastMaterial = async () => {
+    setBusy(true);
+    setError('');
+    setLeastMaterialNote('');
+    setP2SimResult(null);
+    try {
+      const response = await send('least-material', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildRequestPayload(true)),
+      });
+      const data = (await response.json()) as SolveResult;
+      setResult(data);
+      if (data.concreteGrade) setConcreteGrade(data.concreteGrade);
+      setLeastMaterialNote(data.leastMaterial?.comparisonPill ?? '');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Least-material optimisation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runSeismicScenario = async (scenario = p2Scenario) => {
+    setP2SimBusy(true);
+    setError('');
+    try {
+      const response = await send('seismic-simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...buildRequestPayload(true), simZone: scenario.zone, magnitude: scenario.magnitude, direction: scenario.direction }),
+      });
+      setP2SimResult((await response.json()) as Part2SeismicResult);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Seismic simulation failed.');
+    } finally {
+      setP2SimBusy(false);
+    }
+  };
+
+  const upgradeForZone = async () => {
+    setP2SimBusy(true);
+    setError('');
+    setP2UpgradeNote('');
+    try {
+      const response = await send('upgrade-zone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...buildRequestPayload(true), simZone: p2Scenario.zone, magnitude: p2Scenario.magnitude, direction: p2Scenario.direction }),
+      });
+      const data = (await response.json()) as SolveResult;
+      setResult(data);
+      if (data.part2?.seismic) setP2SimResult(data.part2.seismic);
+      setP2UpgradeNote([data.leastMaterial?.comparisonPill, data.recommendation].filter(Boolean).join(' — '));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Structural upgrade failed.');
+    } finally {
+      setP2SimBusy(false);
+    }
+  };
 
   const optimizeSections = async () => {
     setBusy(true);
@@ -741,7 +858,7 @@ export function StructuralAnalysisWorkspace({
     }
   };
 
-  const handleDownloadFile = async (action: 'bbs.csv' | 'detailing.dxf', fallbackFilename: string) => {
+  const handleDownloadFile = async (action: 'bbs.csv' | 'detailing.dxf' | 'joints-bbs.csv', fallbackFilename: string) => {
     setBusy(true);
     setError('');
     try {
@@ -829,6 +946,17 @@ export function StructuralAnalysisWorkspace({
     return result.deformationModes[deformationMode] ?? [];
   }, [result?.deformationModes, deformationMode]);
 
+  const part2Overlay = useMemo<Part2ViewerOverlay | undefined>(() => {
+    if (!result?.part2) return undefined;
+    return {
+      foundations: result.part2.canonical.foundations,
+      rebarCage: view3dMode === 'xray-rebar' ? rebarCage : null,
+      seismic: p2SimOpen && p2SimResult
+        ? { members: p2SimResult.members, storeys: p2SimResult.storeys, direction: p2SimResult.scenario.direction, exaggeration: 60 }
+        : null,
+    };
+  }, [result?.part2, rebarCage, view3dMode, p2SimOpen, p2SimResult]);
+
   const toggleSeismicSim = () => {
     setSubView('3d-rebar');
     if (seismicSimOpen) {
@@ -890,6 +1018,7 @@ export function StructuralAnalysisWorkspace({
             pourTimeline={pourTimelineProp}
             columnFailureSim={columnFailureSim}
             memberDetailsById={memberDetailsById}
+            part2Overlay={part2Overlay}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[#0B1220] text-xs text-slate-300">
@@ -971,6 +1100,7 @@ export function StructuralAnalysisWorkspace({
               P-M Chart
             </button>
           ) : null}
+          {result?.leastMaterial ? <LeastMaterialPill lm={result.leastMaterial} /> : null}
         </div>
 
         {/* Compact KPI Pill */}
@@ -1473,6 +1603,8 @@ export function StructuralAnalysisWorkspace({
                 {subView === 'heatmap' ? '2D Structural Framing Utilization Heatmap'
                   : subView === 'diagrams' ? 'Member BMD / SFD & IS 1893 Drift Profile'
                   : subView === 'bbs' ? 'Bar Bending Schedule (BBS), Slabs & 4D Pour Schedule'
+                  : subView === 'sfd-bmd' ? 'SFD / BMD / AFD & Biaxial P-M (IS 456 / IS 1893)'
+                  : subView === 'joints' ? 'Joint Detailing — 90° / 135° Bends, Ld & IS 2502 BBS'
                   : 'Lift-Core Shear Walls & Footing Sizing'}
               </h3>
               <select
@@ -1667,6 +1799,13 @@ export function StructuralAnalysisWorkspace({
               </div>
             )}
 
+            {subView === 'sfd-bmd' && result.part2 && <SfdBmdPanel part2={result.part2} />}
+            {subView === 'joints' && result.part2 && (
+              <JointDetailPanel joints={result.part2.joints} onDownloadCsv={() => void handleDownloadFile('joints-bbs.csv', 'structural-joint-bbs-is2502.csv')} />
+            )}
+            {subView === 'shear-footings' && result.part2 && (
+              <FoundationSummary foundation={result.part2.foundation} sync={result.part2.sync} />
+            )}
             {subView === 'shear-footings' && (
               <div className="space-y-4">
                 {(result.ductileAudit || result.foundationSummary || result.staircaseDesign) && (
@@ -1911,6 +2050,25 @@ export function StructuralAnalysisWorkspace({
         </div>
       )}
 
+      {p2SimOpen && result?.part2 && (
+        <SeismicSimulatorPanel
+          presets={result.part2.zonePresets}
+          scenario={p2Scenario}
+          onScenario={setP2Scenario}
+          result={p2SimResult}
+          busy={p2SimBusy || busy}
+          onRun={() => void runSeismicScenario()}
+          onUpgrade={() => void upgradeForZone()}
+          onSelectMember={id => {
+            const hit = result.structural3dModel?.concreteElements.find(el => el.id === id);
+            if (hit) setSelectedElement(hit);
+          }}
+          onClose={() => setP2SimOpen(false)}
+          upgradeNote={p2UpgradeNote}
+        />
+      )}
+      {leastMaterialNote ? <span data-testid="least-material-note" className="sr-only">{leastMaterialNote}</span> : null}
+
       {/* SLEEK FLOATING BOTTOM PILL DOCK */}
       <nav
         data-testid="structural-subview-tabs"
@@ -1946,6 +2104,8 @@ export function StructuralAnalysisWorkspace({
           ['diagrams', 'BMD & Drift'],
           ['bbs', 'Rebar & BBS'],
           ['shear-footings', 'Walls & Footings'],
+          ['sfd-bmd', 'SFD / BMD'],
+          ['joints', 'Joints'],
         ] as const).map(([id, label]) => (
           <button
             key={id}
@@ -1985,6 +2145,29 @@ export function StructuralAnalysisWorkspace({
         </button>
 
         <div className="h-4 w-px bg-slate-700 mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          data-testid="structural-maharashtra-sim-btn"
+          onClick={() => {
+            setSubView('3d-rebar');
+            setP2SimOpen(o => !o);
+            if (!p2SimResult) void runSeismicScenario();
+          }}
+          className={`rounded-full px-2.5 py-1 font-semibold transition ${p2SimOpen ? 'bg-red-600 text-white' : 'text-red-300 hover:bg-slate-800'}`}
+        >
+          MH Seismic
+        </button>
+
+        <button
+          type="button"
+          data-testid="structural-least-material-btn"
+          disabled={busy}
+          onClick={() => void runLeastMaterial()}
+          className="rounded-full bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+        >
+          ⚡ Optimize Least-Material Design
+        </button>
 
         <button
           type="button"

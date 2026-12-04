@@ -69,6 +69,9 @@ export interface ColumnDesignResult {
   readonly steelCoreAreaMm2?: number;
   readonly puzKn: number;
   readonly breslerAlphaN: number;
+  /** Uniaxial moment capacities Mux1 / Muy1 at the design axial load (IS 456 Cl. 39.6). */
+  readonly mux1KnM?: number;
+  readonly muy1KnM?: number;
   readonly pmCurve: readonly PmCurvePoint[];
   readonly demandPoint: { readonly pKn: number; readonly mKnM: number };
   readonly governingCase: string;
@@ -184,6 +187,8 @@ export interface DuctileDetailingAudit {
   readonly failedJointCount: number;
   readonly strongColumnWeakBeamPassPct: number;
   readonly minScwbRatio: number;
+  /** Joint node ids failing Sum(Mc) >= 1.4 Sum(Mb) (IS 13920 Cl. 7.2.1). */
+  readonly failingJointNodeIds?: readonly string[];
   readonly confiningZoneLoMm: number;
   readonly hoopSpacingMm: number;
   readonly ashRequiredMm2: number;
@@ -411,7 +416,7 @@ export function evaluateStructuralDesign(
   const factors = designCodeFactors(designCode);
 
   const designCases = analysis.cases.filter(
-    c => c.id.startsWith('1.5(') || c.id.startsWith('1.2('),
+    c => c.id.startsWith('1.5(') || c.id.startsWith('1.2(') || c.id.startsWith('0.9DL'),
   );
   const governingPool = designCases.length > 0 ? designCases : analysis.cases;
 
@@ -563,6 +568,8 @@ export function evaluateStructuralDesign(
       steelCoreAreaMm2: colProps.steelCoreAreaMm2,
       puzKn: chosenPm.puzKn,
       breslerAlphaN: chosenPm.breslerAlphaN,
+      mux1KnM: chosenPm.mux1KnM,
+      muy1KnM: chosenPm.muy1KnM,
       pmCurve: chosenPm.pmCurve,
       demandPoint: chosenPm.demandPoint,
       governingCase: govCase,
@@ -583,7 +590,7 @@ export function evaluateStructuralDesign(
       const res = c.members.get(beam.id);
       if (!res) continue;
       const factor = c.id.startsWith('1.5(') ? 1.5 : 1.2;
-      const wU = factor * (beam.serviceDlKnPerM + beam.serviceLlKnPerM);
+      const wU = c.id.startsWith('0.9DL') ? 0.9 * beam.serviceDlKnPerM : factor * (beam.serviceDlKnPerM + beam.serviceLlKnPerM);
       const mStart = Math.abs(res.startForces[4]!) / 1_000_000;
       const mEnd = Math.abs(res.endForces[4]!) / 1_000_000;
       const mLateral = Math.max(Math.abs(res.startForces[5]!), Math.abs(res.endForces[5]!)) / 1_000_000;
@@ -794,16 +801,32 @@ export function evaluateStructuralDesign(
   let prevDyMm = 0;
   const driftLimit = 0.0040;
   let maxTorsionRatio = 1.0;
+  const nodePosMap = new Map(derived.frame.nodes.map(nd => [nd.id, nd.positionMm]));
 
   const stories: StoryDriftResult[] = derived.levels.map(lvl => {
     const dxs = lvl.nodeIds.map(id => Math.abs(eqxNodeMap.get(id)?.[0] ?? 0));
     const dys = lvl.nodeIds.map(id => Math.abs(eqyNodeMap.get(id)?.[1] ?? 0));
     const avgDx = dxs.reduce((s, v) => s + v, 0) / Math.max(1, dxs.length);
     const avgDy = dys.reduce((s, v) => s + v, 0) / Math.max(1, dys.length);
-    const maxDx = Math.max(0, ...dxs);
-    const maxDy = Math.max(0, ...dys);
-    const torsionX = avgDx > 1e-4 ? maxDx / avgDx : 1.0;
-    const torsionY = avgDy > 1e-4 ? maxDy / avgDy : 1.0;
+    // IS 1893 Cl. 7.6.4 rigid slab diaphragm: fit u = a + b*t across the plate
+    // (t = transverse coordinate) and compare the two extreme edges, so a
+    // locally flexible joint cannot masquerade as plan torsion.
+    const edgeRatio = (vals: number[], coord: (id: string) => number) => {
+      const ts = lvl.nodeIds.map(coord);
+      const n = ts.length;
+      if (n < 2) return 1.0;
+      const mt = ts.reduce((a, v) => a + v, 0) / n, mu = vals.reduce((a, v) => a + v, 0) / n;
+      let sxy = 0, sxx = 0;
+      for (let i = 0; i < n; i++) { sxy += (ts[i]! - mt) * (vals[i]! - mu); sxx += (ts[i]! - mt) ** 2; }
+      const slope = sxx > 1e-9 ? sxy / sxx : 0;
+      const e1 = Math.abs(mu + slope * (Math.min(...ts) - mt));
+      const e2 = Math.abs(mu + slope * (Math.max(...ts) - mt));
+      const avgEdge = (e1 + e2) / 2;
+      return avgEdge > 1e-4 ? Math.max(e1, e2) / avgEdge : 1.0;
+    };
+    const nodePos = (id: string) => nodePosMap.get(id);
+    const torsionX = avgDx > 1e-4 ? edgeRatio(dxs, id => nodePos(id)?.[1] ?? 0) : 1.0;
+    const torsionY = avgDy > 1e-4 ? edgeRatio(dys, id => nodePos(id)?.[0] ?? 0) : 1.0;
     const torsionRatio = roundTo(Math.max(torsionX, torsionY, 1.0), 3);
     maxTorsionRatio = Math.max(maxTorsionRatio, torsionRatio);
 
@@ -1156,21 +1179,39 @@ export function evaluateStructuralDesign(
     colsByBotNode.set(cm.startNodeId, cd);
   });
 
+  // IS 13920:2016 Cl. 7.2.1: in each principal plane the column capacities at
+  // the joint, at their design axial load, must be >= 1.4 x the beam capacities
+  // framing in that plane. Roof joints have no column above and are exempt.
   let jointsChecked = 0;
+  const failingJointNodeIds: string[] = [];
   let passedJointCount = 0;
   let minScwbRatio = 9.9;
   for (const [nodeId, jointBeams] of beamsByJoint.entries()) {
     const colBelow = colsByTopNode.get(nodeId);
-    if (!colBelow) continue;
     const colAbove = colsByBotNode.get(nodeId);
-    const sumMb = jointBeams.reduce((s, b) => s + Math.max(35, b.muKnM / Math.max(0.25, b.flexureDc)), 0);
-    const mcSingle = (colBelow.muxKnM + colBelow.muyKnM * 0.45) / Math.max(0.25, colBelow.dcRatio);
-    const mcAbove = colAbove ? (colAbove.muxKnM + colAbove.muyKnM * 0.45) / Math.max(0.25, colAbove.dcRatio) : 0;
-    const sumMc = mcSingle + mcAbove;
-    const scwbRatio = sumMc / Math.max(1, sumMb);
+    if (!colBelow || !colAbove) continue;
+    const beamCap = (b: BeamDesignResult) => Math.max(1, b.muKnM / Math.max(0.05, b.flexureDc));
+    const colCap = (c: ColumnDesignResult, alongX: boolean) =>
+      (alongX ? c.muy1KnM : c.mux1KnM) ?? (alongX ? c.muyKnM : c.muxKnM) / Math.max(0.25, c.dcRatio);
+    let jointPass = true;
+    let jointMin = 9.9;
+    for (const alongX of [true, false]) {
+      const planeBeams = jointBeams.filter(b => {
+        const dx = Math.abs(b.endMm[0] - b.startMm[0]), dy = Math.abs(b.endMm[1] - b.startMm[1]);
+        return alongX ? dx >= dy : dy > dx;
+      });
+      if (!planeBeams.length) continue;
+      const sumMb = planeBeams.reduce((acc, b) => acc + beamCap(b), 0);
+      const sumMc = colCap(colBelow, alongX) + colCap(colAbove, alongX);
+      const ratio = sumMc / Math.max(1, sumMb);
+      jointMin = Math.min(jointMin, ratio);
+      if (ratio < 1.4) jointPass = false;
+    }
+    if (jointMin === 9.9) continue;
     jointsChecked++;
-    if (scwbRatio >= 1.4) passedJointCount++;
-    minScwbRatio = Math.min(minScwbRatio, scwbRatio);
+    if (jointPass) passedJointCount++;
+    else failingJointNodeIds.push(nodeId);
+    minScwbRatio = Math.min(minScwbRatio, jointMin);
   }
   if (jointsChecked === 0) {
     jointsChecked = Math.max(1, columns.length);
@@ -1192,6 +1233,7 @@ export function evaluateStructuralDesign(
     passedJointCount,
     failedJointCount,
     strongColumnWeakBeamPassPct,
+    failingJointNodeIds,
     minScwbRatio: roundTo(minScwbRatio, 2),
     confiningZoneLoMm: loMm,
     hoopSpacingMm,

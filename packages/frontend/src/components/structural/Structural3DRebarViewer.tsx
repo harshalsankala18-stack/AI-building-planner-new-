@@ -82,6 +82,38 @@ export interface Structural3DRebarViewerHandle {
   captureSnapshotBase64: () => string | undefined;
 }
 
+/** Part 2 overlays: mandatory foundations, instanced X-ray rebar and seismic breakage state. */
+export interface Part2ViewerOverlay {
+  foundations?: {
+    type: string;
+    anchorElevationMm: number;
+    items: ReadonlyArray<{ tag: string; kind: string; centreMm: readonly [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>;
+    raft?: { tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number };
+    piles: ReadonlyArray<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>;
+    tieBeams: ReadonlyArray<{ tag: string; startMm: readonly [number, number]; endMm: readonly [number, number]; widthMm: number; depthMm: number }>;
+  };
+  rebarCage?: { storyIndex: number; stride: number; groups: Readonly<Record<string, readonly number[]>> } | null;
+  seismic?: {
+    members: ReadonlyArray<{ id: string; kind: string; state: 'ELASTIC' | 'HINGE_FORMING' | 'FAILED'; governingRatio: number }>;
+    storeys: ReadonlyArray<{ storyIndex: number; displacementMm: number }>;
+    direction: string;
+    exaggeration: number;
+  } | null;
+}
+
+export const REBAR_KIND_COLORS: Record<string, number> = {
+  beam_top: 0xef4444,
+  beam_bottom: 0x3b82f6,
+  cantilever_top: 0xf59e0b,
+  stirrup: 0x10b981,
+  column_long: 0x94a3b8,
+  column_tie: 0x10b981,
+  spiral: 0x06b6d4,
+  slab_top: 0xf87171,
+  slab_bottom: 0x60a5fa,
+  dowel: 0xa78bfa,
+};
+
 export interface Structural3DRebarViewerProps {
   model: Structural3DModelData;
   stories: ReadonlyArray<{ storyIndex: number; storyName: string }>;
@@ -96,27 +128,27 @@ export interface Structural3DRebarViewerProps {
   pourTimeline?: PourTimelineState | null;
   columnFailureSim?: ColumnFailureSimulationState | null;
   memberDetailsById?: Readonly<Record<string, MemberHoverSummary>>;
+  part2Overlay?: Part2ViewerOverlay;
 }
 
+/** Heatmap / failure views only: green < 0.85, amber 0.85–1.0, crimson > 1.0. */
 function utilizationColorHex(dc: number): number {
-  if (dc > 0.95) return 0xef4444;
-  if (dc >= 0.7) return 0xf59e0b;
+  if (dc > 1.0) return 0xdc2626;
+  if (dc >= 0.85) return 0xf59e0b;
   return 0x10b981;
 }
 
+/** Neutral engineering palette for the normal view. */
+export const NEUTRAL_PALETTE = {
+  SHEAR_WALL: 0x6b7280, // concrete grey / slate
+  COLUMN: 0x4f7cac, // steel blue
+  BEAM: 0xa8b0b8, // silver grey
+  FOOTING: 0x8b6f47, // earth
+  SLAB: 0xdfe4ea,
+} as const;
+
 function concreteBaseColor(type: Structural3DConcreteElement['memberType']): number {
-  switch (type) {
-    case 'SHEAR_WALL':
-      return 0xd97706;
-    case 'COLUMN':
-      return 0x94a3b8;
-    case 'BEAM':
-      return 0x64748b;
-    case 'FOOTING':
-      return 0x78716c;
-    case 'SLAB':
-      return 0xdbeafe;
-  }
+  return NEUTRAL_PALETTE[type];
 }
 
 export const Structural3DRebarViewer = forwardRef<
@@ -136,6 +168,7 @@ export const Structural3DRebarViewer = forwardRef<
     pourTimeline = null,
     columnFailureSim = null,
     memberDetailsById = {},
+    part2Overlay,
   },
   ref,
 ) {
@@ -174,13 +207,15 @@ export const Structural3DRebarViewer = forwardRef<
     },
   }));
 
+  const hasPart2Foundations = Boolean(part2Overlay?.foundations?.items.length);
   const filteredConcrete = useMemo(() => {
     return model.concreteElements.filter(el => {
+      if (hasPart2Foundations && el.memberType === 'FOOTING') return false;
       if (storySliceLimit !== 'all' && el.storyIndex > storySliceLimit) return false;
       if (pourTimeline && el.storyIndex > pourTimeline.activeFloorIndex) return false;
       return true;
     });
-  }, [model.concreteElements, storySliceLimit, pourTimeline]);
+  }, [model.concreteElements, storySliceLimit, pourTimeline, hasPart2Foundations]);
 
   const filteredRebar = useMemo(() => {
     return model.rebarElements.filter(r => {
@@ -288,6 +323,8 @@ export const Structural3DRebarViewer = forwardRef<
     };
 
     const simDcMap = columnFailureSim?.updatedMemberDcMap ?? {};
+    const seismicState = new Map((part2Overlay?.seismic?.members ?? []).map(m => [m.id, m]));
+    const seismicActive = Boolean(part2Overlay?.seismic);
     const removedId = columnFailureSim?.removedColumnId;
 
     for (const el of filteredConcrete) {
@@ -314,8 +351,11 @@ export const Structural3DRebarViewer = forwardRef<
       const effDc = simDcMap[el.id] ?? el.dcRatio;
       const isSteelComposite = el.columnShapeProfile === 'SRC_I' || el.columnShapeProfile === 'CFST';
 
+      const simMember = seismicState.get(el.id);
       let color =
-        viewMode === 'utilization' || Boolean(columnFailureSim)
+        seismicActive && simMember
+          ? simMember.state === 'FAILED' ? 0xdc2626 : simMember.state === 'HINGE_FORMING' ? 0xf59e0b : concreteBaseColor(el.memberType)
+          : viewMode === 'utilization' || Boolean(columnFailureSim)
           ? utilizationColorHex(effDc)
           : isSteelComposite
             ? 0x475569
@@ -373,7 +413,7 @@ export const Structural3DRebarViewer = forwardRef<
             : isRemovedCol
               ? 0xef4444
               : el.memberType === 'SHEAR_WALL'
-                ? 0xf59e0b
+                ? 0x4b5563
                 : isXray
                   ? 0x475569
                   : 0x334155,
@@ -396,7 +436,7 @@ export const Structural3DRebarViewer = forwardRef<
       { role: 'MAT', color: 0x34d399, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.95 : 0.42 },
     ];
 
-    const storyIndices = new Set<number>(filteredRebar.map(r => r.storyIndex));
+    const storyIndices = new Set<number>(viewMode === 'xray-rebar' && part2Overlay?.rebarCage ? [] : filteredRebar.map(r => r.storyIndex));
     for (const sIdx of storyIndices) {
       const grp = getStoryGroup(sIdx);
       for (const cfg of roleConfigs) {
@@ -424,6 +464,136 @@ export const Structural3DRebarViewer = forwardRef<
         }
       }
     }
+
+    // ── Part 2: mandatory foundations anchored at the lowest column base ──
+    const toV = (xMm: number, yMm: number, zMm: number) => new THREE.Vector3(xMm / 1000 - cx, zMm / 1000, yMm / 1000 - cy);
+    let foundationMeshCount = 0;
+    const fdn = part2Overlay?.foundations;
+    if (fdn) {
+      const baseZ = frameBaseZM * 1000 + (fdn.anchorElevationMm ?? 0);
+      const grp = getStoryGroup(-1);
+      const earth = new THREE.MeshStandardMaterial({ color: NEUTRAL_PALETTE.FOOTING, roughness: 0.85, metalness: 0.02, transparent: viewMode === 'xray-rebar', opacity: viewMode === 'xray-rebar' ? 0.35 : 1 });
+      const earthDark = new THREE.MeshStandardMaterial({ color: 0x6f5636, roughness: 0.9, metalness: 0.02 });
+      const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+      disposables.push(earth, earthDark, failMat);
+      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string) => {
+        const geo = new THREE.BoxGeometry(lx / 1000, depth / 1000, ly / 1000);
+        disposables.push(geo);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(toV(xMm, yMm, baseZ - depth / 2));
+        mesh.userData = { element: { id: tag, memberType: 'FOOTING', storyIndex: -1, storyName: 'FOUNDATION', minMm: [xMm - lx / 2, yMm - ly / 2, baseZ - depth], maxMm: [xMm + lx / 2, yMm + ly / 2, baseZ], dcRatio: 0, status: 'PASS', summary: tag } };
+        grp.add(mesh);
+        selectableMeshes.push(mesh);
+        foundationMeshCount++;
+      };
+      if (fdn.raft) {
+        const r = fdn.raft;
+        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag);
+      }
+      const failingFootings = new Set((part2Overlay?.seismic?.members ?? []).filter(m => m.kind === 'FOOTING' && m.state === 'FAILED').map(m => m.id));
+      for (const it of fdn.items) {
+        if (it.kind === 'RAFT_ZONE') continue;
+        addBox(it.centreMm[0], it.centreMm[1], it.lengthMm, it.widthMm, it.depthMm, failingFootings.has(it.tag) ? failMat : earth, it.tag);
+      }
+      for (const tb of fdn.tieBeams) {
+        const len = Math.hypot(tb.endMm[0] - tb.startMm[0], tb.endMm[1] - tb.startMm[1]);
+        if (len < 1) continue;
+        const geo = new THREE.BoxGeometry(len / 1000, tb.depthMm / 1000, tb.widthMm / 1000);
+        disposables.push(geo);
+        const mesh = new THREE.Mesh(geo, earthDark);
+        mesh.position.copy(toV((tb.startMm[0] + tb.endMm[0]) / 2, (tb.startMm[1] + tb.endMm[1]) / 2, baseZ - tb.depthMm / 2));
+        mesh.rotation.y = -Math.atan2(tb.endMm[1] - tb.startMm[1], tb.endMm[0] - tb.startMm[0]);
+        grp.add(mesh);
+        foundationMeshCount++;
+      }
+      if (fdn.piles.length) {
+        // Visible bored-pile cylinders below the caps (one instanced draw call).
+        const pileGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
+        disposables.push(pileGeo);
+        const piles = new THREE.InstancedMesh(pileGeo, earthDark, fdn.piles.length);
+        const m = new THREE.Matrix4();
+        const capDepth = Math.max(0, ...fdn.items.map(i => i.depthMm));
+        fdn.piles.forEach((p, i) => {
+          m.compose(toV(p.xMm, p.yMm, baseZ - capDepth - p.lengthMm / 2), new THREE.Quaternion(), new THREE.Vector3(p.diameterMm / 1000, p.lengthMm / 1000, p.diameterMm / 1000));
+          piles.setMatrixAt(i, m);
+        });
+        grp.add(piles);
+        foundationMeshCount += 1;
+      }
+    }
+
+    // ── Part 2: X-ray rebar cage as InstancedMesh per bar family (one draw call each) ──
+    let instancedBars = 0;
+    const cage = viewMode === 'xray-rebar' ? part2Overlay?.rebarCage : null;
+    if (cage) {
+      const grp = getStoryGroup(cage.storyIndex);
+      const barGeo = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
+      disposables.push(barGeo);
+      const up = new THREE.Vector3(0, 1, 0);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
+      for (const [kind, flat] of Object.entries(cage.groups)) {
+        const n = Math.floor(flat.length / cage.stride);
+        if (!n) continue;
+        const mat = new THREE.MeshBasicMaterial({ color: REBAR_KIND_COLORS[kind] ?? 0x94a3b8 });
+        disposables.push(mat);
+        const inst = new THREE.InstancedMesh(barGeo, mat, n);
+        for (let i = 0; i < n; i++) {
+          const o = i * cage.stride;
+          const a = toV(flat[o]!, flat[o + 1]!, flat[o + 2]!), b = toV(flat[o + 3]!, flat[o + 4]!, flat[o + 5]!);
+          dir.subVectors(b, a);
+          const len = Math.max(1e-4, dir.length());
+          mid.addVectors(a, b).multiplyScalar(0.5);
+          q.setFromUnitVectors(up, dir.normalize());
+          const rad = Math.max(0.006, (flat[o + 6]! / 2000) * 1.6);
+          sc.set(rad, len, rad);
+          m.compose(mid, q, sc);
+          inst.setMatrixAt(i, m);
+        }
+        inst.userData = { rebarKind: kind };
+        grp.add(inst);
+        instancedBars += n;
+      }
+    }
+
+    // ── Part 2: seismic hinge rings (amber) and fracture markers (crimson) ──
+    let hingeRings = 0, fractureMarkers = 0;
+    if (seismicActive) {
+      const ringGeo = new THREE.TorusGeometry(0.32, 0.06, 8, 20);
+      const markGeo = new THREE.OctahedronGeometry(0.34);
+      const amber = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+      const crimson = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+      disposables.push(ringGeo, markGeo, amber, crimson);
+      for (const el of filteredConcrete) {
+        const st = seismicState.get(el.id);
+        if (!st || st.state === 'ELASTIC') continue;
+        const grp = getStoryGroup(el.storyIndex);
+        const isBeam = el.memberType === 'BEAM';
+        const ends: [number, number, number][] = isBeam
+          ? [[el.minMm[0], el.minMm[1], el.maxMm[2]], [el.maxMm[0], el.maxMm[1], el.maxMm[2]]]
+          : [[(el.minMm[0] + el.maxMm[0]) / 2, (el.minMm[1] + el.maxMm[1]) / 2, el.maxMm[2]]];
+        for (const p of ends) {
+          const mesh = new THREE.Mesh(st.state === 'FAILED' ? markGeo : ringGeo, st.state === 'FAILED' ? crimson : amber);
+          mesh.position.copy(toV(p[0], p[1], p[2]));
+          if (st.state !== 'FAILED') mesh.rotation.x = Math.PI / 2;
+          grp.add(mesh);
+          if (st.state === 'FAILED') fractureMarkers++;
+          else hingeRings++;
+        }
+      }
+    }
+    const metricsWin = window as unknown as { __PART2_STRUCTURAL_METRICS__?: Record<string, unknown> };
+    metricsWin.__PART2_STRUCTURAL_METRICS__ = {
+      ...(metricsWin.__PART2_STRUCTURAL_METRICS__ ?? {}),
+      foundationType: fdn?.type ?? null,
+      foundationMeshCount,
+      pileCount: fdn?.piles.length ?? 0,
+      instancedBars,
+      rebarKinds: cage ? Object.keys(cage.groups) : [],
+      hingeRings,
+      fractureMarkers,
+      seismicActive,
+      viewMode,
+    };
 
     // Hover wireframe highlight box (reused without reallocating materials)
     const hoverBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -517,10 +687,35 @@ export const Structural3DRebarViewer = forwardRef<
 
     let rafId = 0;
     const startTs = performance.now();
+    let fpsFrames = 0, fpsStart = startTs;
+    const seismicStoreys = new Map((part2Overlay?.seismic?.storeys ?? []).map(st => [st.storyIndex, st.displacementMm]));
+    const seismicDir = part2Overlay?.seismic?.direction ?? 'EQX';
+    const seismicExag = part2Overlay?.seismic?.exaggeration ?? 60;
     const animate = (ts: number) => {
       rafId = window.requestAnimationFrame(animate);
+      fpsFrames++;
+      if (ts - fpsStart >= 1000) {
+        const pm = (window as unknown as { __PART2_STRUCTURAL_METRICS__?: Record<string, unknown> }).__PART2_STRUCTURAL_METRICS__;
+        if (pm) pm.measuredFps = Math.round((fpsFrames * 1000) / (ts - fpsStart));
+        fpsFrames = 0;
+        fpsStart = ts;
+      }
       const sim = simRef.current;
       const activeMode = sim.deformationMode;
+
+      if (seismicActive) {
+        // Static deformed shape: each storey offset by its simulated displacement
+        // (inter-storey shear makes the columns read in double curvature).
+        const ux = seismicDir === 'EQY' ? 0 : 1, uy = seismicDir === 'EQX' ? 0 : seismicDir === 'EQY' ? 1 : 0.3;
+        for (const [sIdx, grp] of storyGroups.entries()) {
+          const d = ((seismicStoreys.get(sIdx) ?? 0) * seismicExag) / 1000;
+          grp.position.set(cx + d * ux, 0, cy + d * uy);
+          grp.rotation.set(0, 0, 0);
+        }
+        controls.update();
+        renderer.render(scene, camera);
+        return;
+      }
 
       for (const [sIdx, grp] of storyGroups.entries()) {
         if (activeMode === 'NONE' || sIdx < 0 || (activeMode === 'GRAVITY' && sIdx <= 0)) {
@@ -563,7 +758,7 @@ export const Structural3DRebarViewer = forwardRef<
       renderer.dispose();
       rendererRef.current = null;
     };
-  }, [filteredConcrete, filteredRebar, model.boundsMm, viewMode, selectedMemberId, pourTimeline, columnFailureSim]);
+  }, [filteredConcrete, filteredRebar, model.boundsMm, viewMode, selectedMemberId, pourTimeline, columnFailureSim, part2Overlay]);
 
   const hoverMeta = hoverInfo ? memberDetailsById[hoverInfo.element.id] : undefined;
   const hoverEffDc = hoverInfo
@@ -593,10 +788,22 @@ export const Structural3DRebarViewer = forwardRef<
 
       {/* Floating Legend Pill (bottom-left above dock) */}
       <div className="pointer-events-none absolute left-4 bottom-20 hidden sm:flex flex-wrap gap-2.5 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-[10px] text-slate-200 backdrop-blur-md shadow">
-        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-sky-400" /> Main Steel</span>
-        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-amber-400" /> Stirrups / Ties</span>
-        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-rose-500" /> Lift Shear Core</span>
-        <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full bg-emerald-400" /> Footing / Slab</span>
+        {viewMode === 'xray-rebar' ? (
+          <>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#EF4444' }} /> Top bars (0.3L)</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#3B82F6' }} /> Bottom bars</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#F59E0B' }} /> Cantilever top</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#10B981' }} /> 135° stirrups</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#06B6D4' }} /> Spirals</span>
+          </>
+        ) : (
+          <>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#6B7280' }} /> Shear core</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#4F7CAC' }} /> Columns</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#A8B0B8' }} /> Beams</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#8B6F47' }} /> Foundations</span>
+          </>
+        )}
       </div>
 
       {/* Zero-Lag Floating Hover Inspector Tooltip */}
@@ -612,7 +819,7 @@ export const Structural3DRebarViewer = forwardRef<
             </span>
             <span
               className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums ${
-                hoverEffDc > 0.95 ? 'bg-red-500 text-white' : hoverEffDc >= 0.7 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500 text-slate-950'
+                hoverEffDc > 1.0 ? 'bg-red-600 text-white' : hoverEffDc >= 0.85 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500 text-slate-950'
               }`}
             >
               D/C {hoverEffDc.toFixed(2)}

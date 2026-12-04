@@ -31,6 +31,18 @@ import {
   type SolverBackend,
   type StructuralEvaluationResult,
   type StructuralRatingScorecard,
+  architectureGeometryHash,
+  buildPart2Outputs,
+  buildStoreyRebarCage,
+  optimizeLeastMaterialStructure,
+  simulateSeismicScenario,
+  upgradeStructureForScenario,
+  type AnalyzedFrameResult,
+  type DerivedBuildingFrame,
+  type LeastMaterialResult,
+  type Part2FoundationType,
+  type Part2StructuralOutputs,
+  type SeismicScenario,
 } from '@ai-floor-planner/structural-engine';
 import { renderConsultingDbrPdf } from '../services/structural-dbr-pdf.js';
 import { sessionForRequest } from './auth-routes.js';
@@ -63,6 +75,9 @@ type WorkbenchResult = Awaited<ReturnType<typeof analyzeFrame>> &
     steelDeltaMt?: number;
     optimizationDelta?: GenerateBestStructureResult['optimizationDelta'];
     updatedBuilding?: Building;
+    architectureGeometryHash?: string;
+    part2?: Omit<Part2StructuralOutputs, 'jointBbsCsv'>;
+    leastMaterial?: Omit<LeastMaterialResult, 'derived' | 'analysis' | 'evaluation' | 'rating' | 'options'>;
   };
 
 type AnyAnalysisResult = ReviewedResult | WorkbenchResult;
@@ -75,6 +90,34 @@ interface CachedReportRecord {
   buildingName: string;
   options?: BuildingToFrameOptions & { solverBackend?: SolverBackend };
   upsizedMembers?: Record<string, { widthMm: number; depthMm: number }>;
+  derived?: DerivedBuildingFrame;
+  analysis?: AnalyzedFrameResult;
+  jointBbsCsv?: string;
+}
+
+type Part2Options = { sbcKnM2?: number; foundationType?: 'auto' | Part2FoundationType; scenario?: SeismicScenario };
+
+function parseScenario(payload: Record<string, unknown> | null | undefined): SeismicScenario | undefined {
+  const zone = payload?.simZone;
+  if (zone !== 'II' && zone !== 'III' && zone !== 'IV' && zone !== 'V') return undefined;
+  const magnitude = Math.max(5, Math.min(8, Number(payload?.magnitude ?? 6.5)));
+  const direction = payload?.direction === 'EQY' || payload?.direction === 'EQX' ? payload.direction : 'EQX+0.3EQY';
+  return { zone, magnitude: Number.isFinite(magnitude) ? magnitude : 6.5, direction };
+}
+
+function part2Options(payload: Record<string, unknown> | null | undefined, existing?: BuildingToFrameOptions): Part2Options {
+  const sbc = typeof payload?.sbcKnM2 === 'number' ? payload.sbcKnM2 : existing?.sbcKnM2;
+  const ft = payload?.foundationType;
+  return {
+    sbcKnM2: typeof sbc === 'number' && Number.isFinite(sbc) ? Math.max(80, Math.min(600, sbc)) : undefined,
+    foundationType: ft === 'pad_footing' || ft === 'combined_strap' || ft === 'mat_raft' || ft === 'bored_pile_cap' ? ft : 'auto',
+    scenario: parseScenario(payload),
+  };
+}
+
+/** Revision of the architecture only; the attached structural design never invalidates itself. */
+function architectureRevision(building: Building): string {
+  return canonicalRevisionHash({ ...building, structuralDesign: undefined });
 }
 
 const cleanAscii = (value: string) =>
@@ -167,19 +210,20 @@ function extractWorkbenchOptions(
   };
 }
 
-async function runWorkbenchAnalysis(
+function workbenchFromParts(
   building: Building,
   revision: string,
-  options: BuildingToFrameOptions & { solverBackend?: SolverBackend },
-): Promise<{
-  result: WorkbenchResult;
-  frame: FrameModel;
-  shearWallSegments: readonly FrameShearWallMeta[];
-}> {
-  const derived = buildingToFrame(building, options);
-  const analysis = await analyzeFrame(derived.frame, options.solverBackend ?? 'auto');
-  const evaluation = evaluateStructuralDesign(derived, analysis);
-  const structuralRating = scoreStructuralDesign(evaluation, building);
+  derived: DerivedBuildingFrame,
+  analysis: AnalyzedFrameResult,
+  evaluation: StructuralEvaluationResult,
+  structuralRating: StructuralRatingScorecard,
+  p2opts: Part2Options = {},
+): { result: WorkbenchResult; jointBbsCsv: string } {
+  const { jointBbsCsv, ...part2 } = buildPart2Outputs(building, derived, analysis, evaluation, structuralRating, {
+    sbcKnM2: p2opts.sbcKnM2 ?? derived.sbcKnM2,
+    foundationType: p2opts.foundationType,
+    scenario: p2opts.scenario,
+  });
   const result: WorkbenchResult = {
     ...analysis,
     ...evaluation,
@@ -189,8 +233,31 @@ async function runWorkbenchAnalysis(
     shearWallsAnalyzed: evaluation.shearWalls.length,
     designStatus: 'PRELIMINARY_CODE_CHECKED',
     structuralRating,
+    architectureGeometryHash: part2.sync.architectureGeometryHash,
+    part2,
   };
-  return { result, frame: derived.frame, shearWallSegments: derived.shearWalls };
+  return { result, jointBbsCsv };
+}
+
+async function runWorkbenchAnalysis(
+  building: Building,
+  revision: string,
+  options: BuildingToFrameOptions & { solverBackend?: SolverBackend },
+  p2opts: Part2Options = {},
+): Promise<{
+  result: WorkbenchResult;
+  frame: FrameModel;
+  shearWallSegments: readonly FrameShearWallMeta[];
+  derived: DerivedBuildingFrame;
+  analysis: AnalyzedFrameResult;
+  jointBbsCsv: string;
+}> {
+  const derived = buildingToFrame(building, options);
+  const analysis = await analyzeFrame(derived.frame, options.solverBackend ?? 'auto');
+  const evaluation = evaluateStructuralDesign(derived, analysis);
+  const structuralRating = scoreStructuralDesign(evaluation, building);
+  const { result, jointBbsCsv } = workbenchFromParts(building, revision, derived, analysis, evaluation, structuralRating, p2opts);
+  return { result, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv };
 }
 
 type SendJson = (response: ServerResponse, status: number, payload: unknown) => void;
@@ -215,11 +282,11 @@ export function createStructuralAnalysisRoutes() {
     repository: ProjectRepository,
     storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram)$/.exec(url.pathname);
+    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram|least-material|seismic-simulate|upgrade-zone|rebar-cage|joints-bbs\.csv)$/.exec(url.pathname);
     if (!match) return false;
     const [, encodedId, action] = match;
     const projectId = decodeURIComponent(encodedId!);
-    const postActions = new Set(['analyze', 'optimize', 'optimize-floors', 'generate-best', 'simulate-column-failure', 'open-in-cad']);
+    const postActions = new Set(['analyze', 'optimize', 'optimize-floors', 'generate-best', 'simulate-column-failure', 'open-in-cad', 'least-material', 'seismic-simulate', 'upgrade-zone']);
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
@@ -263,6 +330,14 @@ export function createStructuralAnalysisRoutes() {
 
     const fallback = await repository.getProjectSnapshot(projectId);
     let building = getProjectBuilding(projectId, false) ?? fallback?.building;
+    // 1:1 live sync: a posted client building whose architecture differs from the
+    // registry copy is the newer edit and becomes the source for the frame.
+    const posted = parsedPayload?.building && Array.isArray(parsedPayload.building.floors) ? parsedPayload.building : undefined;
+    if (posted && building && building.projectId === projectId && (posted.projectId ?? projectId) === projectId &&
+        architectureGeometryHash(posted) !== architectureGeometryHash(building)) {
+      building = { ...posted, projectId };
+      registerProjectBuilding(projectId, building);
+    }
     if ((!building || building.projectId !== projectId) && parsedPayload?.building && Array.isArray(parsedPayload.building.floors)) {
       building =
         parsedPayload.building.projectId === projectId
@@ -275,8 +350,9 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
-    const revision = canonicalRevisionHash(building);
-    const cacheKey = session.token + ':' + projectId;
+    const revision = architectureRevision(building);
+    const geometryHash = architectureGeometryHash(building);
+    const cacheKey = session.token + ':' + projectId + ':' + geometryHash;
 
     const ensureCachedWorkbench = async (): Promise<CachedReportRecord> => {
       let record = reports.get(cacheKey);
@@ -297,11 +373,33 @@ export function createStructuralAnalysisRoutes() {
           buildingName: building!.name,
           options: defaultOpts,
           upsizedMembers: {},
+          derived: computed.derived,
+          analysis: computed.analysis,
+          jointBbsCsv: computed.jointBbsCsv,
         };
         setCache(cacheKey, record);
       }
       return record;
     };
+
+    if (action === 'rebar-cage' || action === 'joints-bbs.csv') {
+      let record = reports.get(cacheKey);
+      if (!record || record.result.revision !== revision || !record.derived) record = await ensureCachedWorkbench();
+      const wb = record.result as WorkbenchResult;
+      if (action === 'joints-bbs.csv') {
+        const bytes = Buffer.from(record.jointBbsCsv ?? '', 'utf8');
+        response.writeHead(200, { ...cors, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="structural-joint-bbs-is2502.csv"', 'Content-Length': bytes.length, 'Cache-Control': 'no-store' });
+        response.end(bytes);
+        return true;
+      }
+      const storyIndex = Math.max(0, Math.min(record.derived!.levels.length - 1, Number(url.searchParams.get('story') ?? 1) || 0));
+      const cage = buildStoreyRebarCage(record.derived!, wb, storyIndex);
+      // Compact payload: [ax, ay, az, bx, by, bz, dia] per segment, grouped by kind.
+      const groups: Record<string, number[]> = {};
+      for (const seg of cage.segments) (groups[seg.kind] ??= []).push(Math.round(seg.a[0]), Math.round(seg.a[1]), Math.round(seg.a[2]), Math.round(seg.b[0]), Math.round(seg.b[1]), Math.round(seg.b[2]), seg.diaMm);
+      sendJson(response, 200, { storyIndex, counts: cage.counts, stirrupSpacing: cage.stirrupSpacing, curtailmentFraction: cage.curtailmentFraction, stride: 7, groups });
+      return true;
+    }
 
     if (action === 'report.pdf' || action === 'member-diagram' || action === 'bbs.csv' || action === 'detailing.dxf') {
       const existing = reports.get(cacheKey);
@@ -321,7 +419,8 @@ export function createStructuralAnalysisRoutes() {
 
       if (action === 'bbs.csv') {
         const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
-        const csv = formatBbsCsv(wbRecord.result as WorkbenchResult, wbRecord.buildingName);
+        const csv = formatBbsCsv(wbRecord.result as WorkbenchResult, wbRecord.buildingName) +
+          (wbRecord.jointBbsCsv ? '\n# Joint detailing schedule (IS 2502 shape codes, IS 13920 bend rules)\n' + wbRecord.jointBbsCsv : '');
         const bytes = Buffer.from(csv, 'utf8');
         response.writeHead(200, {
           ...cors,
@@ -434,6 +533,52 @@ export function createStructuralAnalysisRoutes() {
       } catch (err) {
         reply(404, 'COLUMN_NOT_FOUND', err instanceof Error ? err.message : 'Selected column was not found.');
       }
+      return true;
+    }
+
+    if (action === 'least-material' || action === 'upgrade-zone') {
+      const existing = reports.get(cacheKey);
+      const baseOptions = extractWorkbenchOptions(payload, existing?.options, requested);
+      const p2opts = part2Options(payload, baseOptions);
+      let opt: LeastMaterialResult;
+      let recommendation: string | undefined;
+      if (action === 'upgrade-zone') {
+        const scenario: SeismicScenario = p2opts.scenario ?? { zone: 'V', magnitude: 7.5, direction: 'EQX+0.3EQY' };
+        const up = await upgradeStructureForScenario(building, { ...baseOptions, sbcKnM2: p2opts.sbcKnM2 }, scenario);
+        opt = up.optimizer;
+        recommendation = up.recommendation;
+        p2opts.scenario = scenario;
+      } else {
+        opt = await optimizeLeastMaterialStructure(building, { baseOptions: { ...baseOptions, sbcKnM2: p2opts.sbcKnM2 ?? baseOptions.sbcKnM2 }, verifyBackend: requested === 'auto' ? 'builtin-fea' : requested });
+      }
+      const { derived: od, analysis: oa, evaluation: oe, rating: orating, options: oOptions, ...summary } = opt;
+      const { result, jointBbsCsv } = workbenchFromParts(building, revision, od, oa, oe, orating, p2opts);
+      const full: WorkbenchResult & { recommendation?: string } = { ...result, leastMaterial: summary, recommendation };
+      const withDesign: Building = { ...building, structuralDesign: full.part2!.canonical };
+      registerProjectBuilding(projectId, withDesign);
+      setCache(cacheKey, {
+        result: full,
+        frame: od.frame,
+        shearWallSegments: od.shearWalls,
+        building: withDesign,
+        buildingName: building.name,
+        options: { ...oOptions, solverBackend: requested },
+        upsizedMembers: { ...(oOptions.upsizedMembers ?? {}) },
+        derived: od,
+        analysis: oa,
+        jointBbsCsv,
+      });
+      sendJson(response, 200, full);
+      return true;
+    }
+
+    if (action === 'seismic-simulate') {
+      let record = reports.get(cacheKey);
+      if (!record || record.result.revision !== revision || !record.derived) record = await ensureCachedWorkbench();
+      const scenario: SeismicScenario = parseScenario(payload) ?? { zone: 'III', magnitude: 6.5, direction: 'EQX+0.3EQY' };
+      const wb = record.result as WorkbenchResult;
+      const sim = simulateSeismicScenario(record.derived!, record.analysis!, wb, scenario);
+      sendJson(response, 200, sim);
       return true;
     }
 
@@ -621,18 +766,20 @@ export function createStructuralAnalysisRoutes() {
             },
           }
         : building;
-    if (activeBuilding !== building) {
-      registerProjectBuilding(projectId, activeBuilding);
-    }
-    const computed = await runWorkbenchAnalysis(activeBuilding, revision, workbenchOptions);
+    const computed = await runWorkbenchAnalysis(activeBuilding, revision, workbenchOptions, part2Options(payload, workbenchOptions));
+    const syncedBuilding: Building = { ...activeBuilding, structuralDesign: computed.result.part2!.canonical };
+    registerProjectBuilding(projectId, syncedBuilding);
     setCache(cacheKey, {
       result: computed.result,
       frame: computed.frame,
       shearWallSegments: computed.shearWallSegments,
-      building: activeBuilding,
+      building: syncedBuilding,
       buildingName: activeBuilding.name,
       options: workbenchOptions,
       upsizedMembers: {},
+      derived: computed.derived,
+      analysis: computed.analysis,
+      jointBbsCsv: computed.jointBbsCsv,
     });
     sendJson(response, 200, computed.result);
     return true;

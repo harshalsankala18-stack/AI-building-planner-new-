@@ -330,11 +330,23 @@ export function computeBiaxialPMCurveAndRatio(input: {
 
   const mux1KnM = momentCapacityAtP(input.puKn, muxPureKnM, mMaxXKnM);
   const muy1KnM = momentCapacityAtP(input.puKn, muyPureKnM, mMaxYKnM);
-  const bresler =
-    Math.pow(effMux / Math.max(1, mux1KnM), alphaN) +
-    Math.pow(effMuy / Math.max(1, muy1KnM), alphaN);
   const axialDc = Math.abs(input.puKn) / Math.max(1, p0Kn);
-  const dcRatio = Math.max(axialDc, Math.pow(Math.max(0, bresler), 1 / alphaN));
+  // Radial D/C: scale (Pu, Mux, Muy) by 1/lambda until the point reaches the
+  // IS 456 Cl. 39.6 interaction surface. This stays continuous near p0, where
+  // the moment capacity tends to zero and a fixed-P Bresler sum diverges.
+  const outside = (k: number) => {
+    const p = input.puKn * k;
+    if (Math.abs(p) >= p0Kn) return true;
+    const r = Math.max(0.2, Math.min(0.8, Math.abs(p) / Math.max(1, puzKn)));
+    const a = 1.0 + (r - 0.2) / 0.6;
+    const cx = momentCapacityAtP(p, muxPureKnM, mMaxXKnM);
+    const cy = momentCapacityAtP(p, muyPureKnM, mMaxYKnM);
+    return Math.pow((effMux * k) / Math.max(1, cx), a) + Math.pow((effMuy * k) / Math.max(1, cy), a) >= 1;
+  };
+  let lo = 0, hi = 1;
+  while (!outside(hi) && hi < 1e4) { lo = hi; hi *= 2; }
+  for (let i = 0; i < 48; i++) { const mid = (lo + hi) / 2; if (outside(mid)) hi = mid; else lo = mid; }
+  const dcRatio = Math.max(axialDc, 1 / Math.max(1e-6, hi));
 
   const majorPure = Math.max(muxPureKnM, muyPureKnM);
   const majorBal = Math.max(mMaxXKnM, mMaxYKnM);
