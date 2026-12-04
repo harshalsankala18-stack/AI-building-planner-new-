@@ -55,22 +55,25 @@ const fmt = (v: number, dp = 1) => (Number.isFinite(v) ? v.toFixed(dp) : '—');
 
 /** Generic SVG line diagram along a member (x in m), shaded about zero. */
 function MemberChart({ stations, pick, color, label, unit, invert = false, testId }: { stations: Part2DiagramStation[]; pick: (s: Part2DiagramStation) => number; color: string; label: string; unit: string; invert?: boolean; testId: string }) {
-  const W = 520, H = 120, P = 26;
+  const W = 520, H = 132, P = 26, y0 = 78, amp = 38;
   const L = stations[stations.length - 1]?.xM ?? 1;
   const vals = stations.map(pick);
   const max = Math.max(1e-6, ...vals.map(Math.abs));
   const sx = (x: number) => P + ((W - 2 * P) * x) / Math.max(1e-6, L);
-  const sy = (v: number) => H / 2 - ((invert ? -1 : 1) * v * (H / 2 - 14)) / max;
+  const sy = (v: number) => y0 - ((invert ? -1 : 1) * v * amp) / max;
   const path = stations.map((s, i) => `${i ? 'L' : 'M'}${sx(s.xM).toFixed(1)},${sy(pick(s)).toFixed(1)}`).join(' ');
-  const area = `M${sx(0)},${H / 2} ${stations.map(s => `L${sx(s.xM).toFixed(1)},${sy(pick(s)).toFixed(1)}`).join(' ')} L${sx(L)},${H / 2} Z`;
+  const area = `M${sx(0)},${y0} ${stations.map(s => `L${sx(s.xM).toFixed(1)},${sy(pick(s)).toFixed(1)}`).join(' ')} L${sx(L)},${y0} Z`;
   const iMax = vals.reduce((bi, v, i) => (Math.abs(v) > Math.abs(vals[bi]!) ? i : bi), 0);
+  const peakY = sy(vals[iMax]!);
+  const labelY = peakY < y0 ? Math.max(28, peakY - 5) : Math.min(H - 12, peakY + 11);
+  const anchor = iMax === 0 ? 'start' : iMax === vals.length - 1 ? 'end' : 'middle';
   return (
     <svg data-testid={testId} viewBox={`0 0 ${W} ${H}`} className="w-full rounded border border-[#E2DDD5] bg-[#FAF9F6]">
-      <text x={6} y={12} fontSize={10} fontWeight={700} fill="#334155">{label} ({unit})</text>
-      <line x1={P} x2={W - P} y1={H / 2} y2={H / 2} stroke="#94A3B8" strokeWidth={1} />
+      <text x={8} y={14} fontSize={10} fontWeight={700} fill="#334155">{label} ({unit})</text>
+      <line x1={P} x2={W - P} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1} />
       <path d={area} fill={color} fillOpacity={0.18} />
       <path d={path} fill="none" stroke={color} strokeWidth={2} />
-      <text x={sx(stations[iMax]!.xM)} y={sy(vals[iMax]!) + (sy(vals[iMax]!) < H / 2 ? -4 : 12)} fontSize={9} textAnchor="middle" fill={color} fontWeight={700}>{fmt(vals[iMax]!)}</text>
+      <text x={sx(stations[iMax]!.xM)} y={labelY} fontSize={9} textAnchor={anchor} fill={color} fontWeight={700}>{fmt(vals[iMax]!)}</text>
       <text x={P} y={H - 4} fontSize={8} fill="#64748B">0</text>
       <text x={W - P} y={H - 4} fontSize={8} fill="#64748B" textAnchor="end">{fmt(L, 2)} m</text>
     </svg>
