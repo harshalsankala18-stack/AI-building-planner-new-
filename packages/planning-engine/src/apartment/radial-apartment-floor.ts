@@ -79,7 +79,7 @@ function polygon(r: Ring): Polygon {
 // Insert both owners' T-junctions before the wall builder snaps endpoints to
 // millimetres. Otherwise adjoining parts of one inclined wall can round onto
 // different lines and lose their shared opening host.
-function wallOwners(rooms: Room[]): Room[] {
+export function wallOwners(rooms: Room[]): Room[] {
   const points = rooms.flatMap((r) => r.boundary.points);
   return rooms.map((r) => ({
     ...r,

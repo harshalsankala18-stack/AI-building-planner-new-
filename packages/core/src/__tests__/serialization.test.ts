@@ -107,3 +107,36 @@ describe('Serialization', () => {
     }
   });
 });
+
+describe('Room area validation', () => {
+  beforeEach(() => setIdSeed(300));
+  afterEach(() => resetIdGenerator());
+
+  function withRoomArea(area: number) {
+    let building = createBuilding({
+      projectId: 'poly', name: 'Polygon Room',
+      site: { plotWidth: 20000, plotDepth: 20000 },
+      floors: [{ buildingId: '', level: 0, name: 'Ground Floor' }],
+    });
+    const floorId = building.floors[0]!.id;
+    building = addRoom(building, floorId, { floorId, type: RoomType.Living, x: 0, y: 0, width: 6000, height: 6000 });
+    const json = JSON.parse(serializeBuilding(building));
+    const room = json.floors[0].rooms[0];
+    // L-shaped living room: 6m x 6m box with a 3m x 3m notch removed.
+    room.boundary = { points: [{ x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 3000 }, { x: 3000, y: 3000 }, { x: 3000, y: 6000 }, { x: 0, y: 6000 }] };
+    room.area = area;
+    return JSON.stringify(json);
+  }
+
+  it('accepts the exact polygon area of a non-rectangular room', () => {
+    expect(() => deserializeBuilding(withRoomArea(27e6))).not.toThrow();
+  });
+
+  it('still accepts the bounding-box area', () => {
+    expect(() => deserializeBuilding(withRoomArea(36e6))).not.toThrow();
+  });
+
+  it('rejects an area matching neither the polygon nor the box', () => {
+    expect(() => deserializeBuilding(withRoomArea(20e6))).toThrow(DeserializationError);
+  });
+});

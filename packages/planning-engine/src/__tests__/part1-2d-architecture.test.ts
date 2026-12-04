@@ -134,16 +134,19 @@ describe('R1 buildable plot and room program', () => {
   it.each(['triangle_wedge', 'y_shape_triwing'] as const)(
     'preserves the actual %s footprint across room polygons',
     (shape) => {
+      const site = shape === 'y_shape_triwing'
+        ? { ...config, plotWidthMm: 44000, plotDepthMm: 41000 }
+        : { ...config, plotWidthMm: 53000, plotDepthMm: 48000 };
       const building = solveMultiSheetApartmentProject({
-        ...config,
+        ...site,
         buildingShape: shape,
         includeSeparateDining: true,
         includeStudyRoom: false,
       }).building;
       const floor = building.floors.find((f) => f.floorUse === 'RESIDENTIAL')!;
       const env = setbackEnvelope(
-        config.plotWidthMm,
-        config.plotDepthMm,
+        site.plotWidthMm,
+        site.plotDepthMm,
         config.setbacksMm!,
       );
       const bx = Math.round(env.w * 0.015),

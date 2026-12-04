@@ -340,3 +340,5 @@ export {
   type LayoutAuditRepairResult,
 } from './orchestration/layout-audit-repair';
 
+
+export { planSpaceStrategy, validateSpaceBlueprint } from './orchestration/aiFloorPlanStrategist';

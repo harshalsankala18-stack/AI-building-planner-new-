@@ -75,8 +75,38 @@ export function plateContains(
 }
 export function plateRings(plate: MultiPolygon): Point[][] {
   return plate.flatMap((poly) =>
-    poly.map((r) => r.slice(0, -1).map(([x, y]) => ({ x, y }))),
+    poly.map((r, index) => {
+      const pts = r.slice(0, -1).map(([x,y]) => ({x,y}));
+      const signed = pts.reduce((sum,p,i) => {
+        const q=pts[(i+1)%pts.length]!;
+        return sum+p.x*q.y-p.y*q.x;
+      },0);
+      return (index===0 ? signed<0 : signed>0) ? pts.reverse() : pts;
+    }),
   );
+}
+
+/** Canonical wall endpoints snap independently to millimetres. Restore a wall
+ * to its unsnapped perimeter line before clipping, including at angled corners.
+ * Both endpoints must fit the same finite edge, so this cannot bridge a court. */
+export function alignFacadeSegment(plate: MultiPolygon, startPoint: Point, endPoint: Point) {
+  const tolerance = 1;
+  let best = { startPoint, endPoint };
+  let error = tolerance;
+  for (const polygon of plate) for (const ring of polygon) for (let i=1; i<ring.length; i++) {
+    const [x,y] = ring[i-1]!, [x1,y1] = ring[i]!;
+    const length = Math.hypot(x1-x,y1-y);
+    if (length < 1) continue;
+    const ux=(x1-x)/length, uy=(y1-y)/length;
+    const project = (p: Point) => {
+      const t=Math.max(0,Math.min(length,(p.x-x)*ux+(p.y-y)*uy));
+      return {x:x+t*ux,y:y+t*uy};
+    };
+    const a=project(startPoint), b=project(endPoint);
+    const residual=Math.max(Math.hypot(a.x-startPoint.x,a.y-startPoint.y),Math.hypot(b.x-endPoint.x,b.y-endPoint.y));
+    if (residual < error) { best={startPoint:a,endPoint:b}; error=residual; }
+  }
+  return best;
 }
 
 // Split a canonical centreline wherever it enters or leaves a wing. Sample both

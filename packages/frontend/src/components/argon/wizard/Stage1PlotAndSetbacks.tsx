@@ -1,3 +1,4 @@
+import { ShapeFeasibilityPanel, wizardFeasibility } from './ShapeFeasibilityPanel';
 import { lengthMm, resolveIntakePlot } from '../../../services/intake-plot';
 import React, { useState } from 'react';
 import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
@@ -37,6 +38,8 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
   const displayLength = (mm: number) => Number((mm / (unit === 'ft' ? 304.8 : 1000)).toFixed(4));
   const metresFromInput = (raw: string) => lengthMm(Math.max(0, Number(raw)), unit) / 1000;
   const { plotWidthMm, plotDepthMm, setbacksMm, envelope } = resolveIntakePlot(wizard);
+  const feasibility = wizardFeasibility(wizard);
+  const shapePath = [feasibility.footprint.outline, ...feasibility.footprint.courts].filter(p => p.points.length).map(p => 'M'+p.points.map(q => q.x+','+(plotDepthMm-q.y)).join(' L')+' Z').join(' ');
   const openArea = plotAreaM2 - buildableFootprintM2;
   const openPct = plotAreaM2 > 0 ? 100 * openArea / plotAreaM2 : 0;
   const sides = ['front', 'rear', 'left', 'right'] as const;
@@ -341,12 +344,14 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
             <svg viewBox={`0 0 ${Math.max(1, plotWidthMm)} ${Math.max(1, plotDepthMm)}`}
               role="img" aria-label="Setbacks and net buildable area, front at top" className="my-2 h-28 w-full">
               <rect width={plotWidthMm} height={plotDepthMm} fill="#e2d8bd" />
-              <rect x={envelope.x} y={setbacksMm.front} width={Math.max(0, envelope.w)} height={Math.max(0, envelope.h)} fill="#647d70" />
+              <rect x={envelope.x} y={setbacksMm.front} width={Math.max(0, envelope.w)} height={Math.max(0, envelope.h)} fill="none" stroke="#8f8067" strokeWidth={180} strokeDasharray="400 280" />
+              <path d={shapePath} fill="#647d70" fillRule="evenodd" />
             </svg>
             <p>Gross plot {plotAreaM2.toLocaleString()} m² · {plotAreaSqFt.toLocaleString()} sq ft</p>
             <p>Open margins {openArea.toFixed(2)} m² · {openPct.toFixed(1)}%</p>
             <p>Net {displayLength(buildableWidthM * 1000)}{unit} (W) × {displayLength(buildableDepthM * 1000)}{unit} (D) · {buildableFootprintM2} m² ({buildableFootprintSqFt.toLocaleString()} sq ft)</p>
             <p>Maximum ground coverage {groundCoveragePct}%</p>
+            <ShapeFeasibilityPanel result={feasibility} />
             {warning && <p role="status" className="mt-1 text-amber-800">{warning}</p>}
           </div>
         </div>

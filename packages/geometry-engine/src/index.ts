@@ -318,3 +318,5 @@ export * from './architectural-solids';
 export * from './architectural-validation';
 
 export * from './wing-map';
+
+export { orientedDimensions } from './oriented-bounds';

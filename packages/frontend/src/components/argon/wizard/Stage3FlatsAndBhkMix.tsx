@@ -19,7 +19,7 @@ export const Stage3FlatsAndBhkMix: React.FC = () => {
   } = useStudioStore();
 
   const strategies: Array<{
-    count: 2 | 3 | 4;
+    count: 2 | 3 | 4 | 6;
     title: string;
     description: string;
     tag: string;
@@ -42,6 +42,7 @@ export const Stage3FlatsAndBhkMix: React.FC = () => {
       description: '4 Quadrant Flats with corner cross-ventilation and central core spine.',
       tag: '4 Units/Floor',
     },
+    { count: 6, title: 'Six Flat Layout', description: 'Two apartments per wing around a shared central lobby.', tag: '6 Units/Floor' },
   ];
 
   const bhkTypes: Array<{

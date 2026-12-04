@@ -576,7 +576,8 @@ export class GeometryValidator {
 
           // Check if outside has an adjacent balcony or terrace
           const hasOutdoorTarget = floor.rooms.some(room =>
-            (outdoorRoomTypes.has(room.type) || room.type === RoomType.Utility)
+            (outdoorRoomTypes.has(room.type) || room.type === RoomType.Utility ||
+              (room.type===RoomType.Corridor && room.architecturalRole==='OPEN_CIRCULATION' && room.tags.includes('circulation:open-gallery')))
             && door.connectsRooms.includes(room.id)
             && room.boundary.points.some((point, index) => {
               const end = room.boundary.points[(index + 1) % room.boundary.points.length]!;

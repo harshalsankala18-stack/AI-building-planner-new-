@@ -1,3 +1,4 @@
+import { planningTriwingFrame } from './radial-wing-frame';
 import type { Point, Polygon } from '../types/geometry';
 
 export const INDIAN_FLOOR_PLATES = {
@@ -98,41 +99,9 @@ export function indianFloorPlate(
         [0, 1],
       ]);
       break;
-    case 'y_shape_triwing': {
-      // Size the oblique arms in world millimetres so rectangular plots retain 120-degree axes.
-      const half = Math.min(box.w, box.h) * 0.18;
-      const slant = (box.w / 2 - half / 2) / Math.cos(Math.PI / 6);
-      const top = slant / 2 + half * Math.sin(Math.PI / 3);
-      const points: Point[] = [];
-      for (const deg of [-150, -30, 90]) {
-        const angle = (deg * Math.PI) / 180,
-          dx = Math.cos(angle),
-          dy = Math.sin(angle);
-        const length = deg === 90 ? box.h - top : slant;
-        if (length <= half)
-          throw new RangeError('Plot is too shallow for a three-wing plan.');
-        for (const side of [-1, 1])
-          points.push(
-            local(
-              box.w / 2 + length * dx - side * half * dy,
-              top + length * dy + side * half * dx,
-            ),
-          );
-        const bisector = angle + Math.PI / 3;
-        const shoulder = Math.max(
-          half / Math.sin(Math.PI / 3),
-          Math.min(box.w, box.h) * 0.405,
-        );
-        points.push(
-          local(
-            box.w / 2 + shoulder * Math.cos(bisector),
-            top + shoulder * Math.sin(bisector),
-          ),
-        );
-      }
-      outline = { points };
+    case 'y_shape_triwing':
+      outline = planningTriwingFrame(box,0,4).outline;
       break;
-    }
     case 'c_shape_courtyard':
       outline = scaled([
         [0, 0],

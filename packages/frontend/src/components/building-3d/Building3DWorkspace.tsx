@@ -453,10 +453,17 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
     let lastTime = performance.now();
     let prevTick = performance.now();
     let frameCount = 0;
+    let totalFrames = 0;
+    const durations:number[]=[];
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const now = performance.now();
-      const dtSec = Math.min(0.1, (now - prevTick) / 1000);
+      const frameMs=now-prevTick;
+      const dtSec = Math.min(0.1,frameMs / 1000);
+      if(totalFrames>=10 && frameMs>0) {
+        durations.push(frameMs);
+        if(durations.length>120)durations.shift();
+      }
       prevTick = now;
 
       const cam = activeCamRef.current ?? perspCam;
@@ -505,6 +512,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
       renderer.render(scene, cam);
 
       frameCount++;
+      totalFrames++;
       if (now - lastTime >= 500) {
         const measured = Math.min(120, Math.round((frameCount * 1000) / (now - lastTime)));
         fpsRef.current = measured;
@@ -518,6 +526,10 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           buildingStyleId: configRef.current.buildingStyleId ?? building.metadata?.buildingStyleId,
           film: filmRef.current?.state() ?? null,
           measuredFps: measured,
+          frameSamples:durations.length,
+          sampledFrames:totalFrames,
+          medianFps:durations.length ? 1000/[...durations].sort((a,b)=>a-b)[Math.floor(durations.length/2)]! : 0,
+          gpuDrawCalls:renderer.info.render.calls,
           fps: measured,
           floorCount: boundsRef.current.floorCount,
           heightM: boundsRef.current.heightM,

@@ -589,6 +589,7 @@ export interface Floor {
 
 /** Metadata associated with a building. */
 export interface BuildingMetadata {
+  readonly spaceStrategy?: { readonly audit?: { readonly qualityScore:number; readonly maxLivingRoomSqm:number; readonly maxLivingAspectRatio:number; readonly overlappingEntryBadges:number; readonly floatingWindowTagCount:number; readonly redValidationCount:number; readonly violations:readonly string[] }; readonly aiGuided: boolean; readonly model?: string; readonly latencyMs?: number; readonly repairPasses: number; readonly strategySummary: string; readonly blueprint?: import('./space-strategy').AiArchitecturalBlueprint };
   readonly generationReport?: import('./multi-sheet-apartment').ApartmentGenerationReport;
   readonly bedroomBalconySchedule?: readonly {
     flatId: string | null; floorId: string; bedroomId: string; balconyId: string | null;

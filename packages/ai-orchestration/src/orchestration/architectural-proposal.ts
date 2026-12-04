@@ -511,6 +511,7 @@ function sanitizeProposalWithPromptGuardrails(
 }
 
 export interface GenerateArchitecturalProposalOptions {
+  readonly model?: string;
   readonly config: MultiSheetApartmentConfig;
   readonly seed?: number;
   readonly rejectedTopologyHashes?: readonly string[];
@@ -661,7 +662,7 @@ export async function generateArchitecturalProposal(
       : '',
   ].filter(Boolean).join('\n');
 
-  const cacheKey = buildProposalCacheKey(input.config, seed, rejected, Boolean(imagePart));
+  const cacheKey = (input.model ?? 'provider-default') + buildProposalCacheKey(input.config, seed, rejected, Boolean(imagePart));
   if (provider) {
     const cache = providerProposalCache.get(provider);
     const hit = cache?.get(cacheKey);
@@ -685,7 +686,9 @@ export async function generateArchitecturalProposal(
         responseFormat: 'json',
         responseSchema: ARCHITECTURAL_PROPOSAL_SCHEMA,
         responseSchemaName: 'architectural_proposal',
-        thinkingLevel: 'LOW',
+        model: input.model,
+        maxTokens: 16384,
+        thinkingLevel: 'MEDIUM',
         timeoutMs: 7_500,
         signal: step1Controller.signal,
       }),

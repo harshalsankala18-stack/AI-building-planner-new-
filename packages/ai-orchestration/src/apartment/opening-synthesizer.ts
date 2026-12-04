@@ -31,6 +31,14 @@ function snap(val: number, grid = 10): number {
   return Math.round(val / grid) * grid;
 }
 
+/** Point at `offset` along a wall. Axis-aligned walls snap to the 10 mm grid;
+ * oblique walls keep the exact point so the opening stays on the wall line. */
+function alongWall(start: Point, offset: number, dx: number, dy: number): Point {
+  const x = start.x + offset * dx,
+    y = start.y + offset * dy;
+  return Math.abs(dx) < 1e-9 || Math.abs(dy) < 1e-9 ? { x: snap(x), y: snap(y) } : { x, y };
+}
+
 function dist(p1: Point, p2: Point): number {
   return Math.hypot(p2.x - p1.x, p2.y - p1.y);
 }
@@ -565,8 +573,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
           const doorWidth = wallLen >= preferredWidth + 300 && preferredWidth >= 1050 ? preferredWidth : 1050;
           const dx = (w.endPoint.x - w.startPoint.x) / wallLen;
           const dy = (w.endPoint.y - w.startPoint.y) / wallLen;
-          const posX = snap(w.startPoint.x + offset * dx);
-          const posY = snap(w.startPoint.y + offset * dy);
+          const { x: posX, y: posY } = alongWall(w.startPoint, offset, dx, dy);
 
           const catalogItem = DOOR_CATALOG.find(c => c.category === 'main_entry_single')!;
           const newDoor: Door = {
@@ -750,8 +757,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
           if (offset !== null) {
             const dx = (sharedWall.endPoint.x - sharedWall.startPoint.x) / wallLen;
             const dy = (sharedWall.endPoint.y - sharedWall.startPoint.y) / wallLen;
-            const posX = snap(sharedWall.startPoint.x + offset * dx);
-            const posY = snap(sharedWall.startPoint.y + offset * dy);
+            const { x: posX, y: posY } = alongWall(sharedWall.startPoint, offset, dx, dy);
 
             const newDoor: Door = {
               id: `door_${floor.id}_${currentRoom.id}_${targetRoom.id}_${doorSeq++}`,
@@ -835,8 +841,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
         if (offset !== null) {
           const dx = (candidateSharedWall.endPoint.x - candidateSharedWall.startPoint.x) / wallLen;
           const dy = (candidateSharedWall.endPoint.y - candidateSharedWall.startPoint.y) / wallLen;
-          const posX = snap(candidateSharedWall.startPoint.x + offset * dx);
-          const posY = snap(candidateSharedWall.startPoint.y + offset * dy);
+          const { x: posX, y: posY } = alongWall(candidateSharedWall.startPoint, offset, dx, dy);
 
           const category: DoorCategory = openKitchenPair
             ? ('open_kitchen_archway' as DoorCategory)
@@ -956,8 +961,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
         if (offset !== null) {
           const dx = (hw.endPoint.x - hw.startPoint.x) / wallLen;
           const dy = (hw.endPoint.y - hw.startPoint.y) / wallLen;
-          const posX = snap(hw.startPoint.x + offset * dx);
-          const posY = snap(hw.startPoint.y + offset * dy);
+          const { x: posX, y: posY } = alongWall(hw.startPoint, offset, dx, dy);
 
           const newWindow: Window = {
             id: `win_${floor.id}_${r.id}_${winSeq++}`,

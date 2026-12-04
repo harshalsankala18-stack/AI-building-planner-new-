@@ -1,3 +1,4 @@
+import { extendLivingTerrace } from './living-terrace';
 import {
   rectToPolygon,
   DoorType,
@@ -413,6 +414,21 @@ export function applyRoomProgram(
         throw new Error(
           `No independently accessible study fits in ${unit.id}. Increase the plot or adjust the flat mix.`,
         );
+    }
+    if (living && config.areaMode === 'auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000) {
+      const hall = rooms.get(living.id)!;
+      const neighbours = floor.doors.flatMap(d => {
+        const ids=d.connectsRooms.map(resolve);
+        if (!ids.includes(hall.id)) return [];
+        const other=ids.find(key=>key!==hall.id);
+        const room=other && rooms.get(other);
+        return room?[{room,width:d.width}]:[];
+      });
+      const adjusted=extendLivingTerrace(hall,members(),neighbours,unit.unitType==='4BHK'?62:48);
+      if(adjusted){
+        for(const r of adjusted) rooms.set(r.id,r);
+        changedBoundaries=true;
+      }
     }
   }
   if (!replacement.size && !addedDoors.length && !changedBoundaries)

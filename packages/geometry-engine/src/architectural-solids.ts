@@ -144,22 +144,33 @@ export function proposeArchitecturalStair(
     y = Math.min(...points.map((p) => p.y));
   const w = Math.max(...points.map((p) => p.x)) - x,
     h = Math.max(...points.map((p) => p.y)) - y;
-  if (
-    points.length !== 4 ||
-    points.some((p) => ![x, x + w].includes(p.x) || ![y, y + h].includes(p.y))
-  )
-    throw new Error(`Unsupported stair enclosure: ${room.id}`);
-  const horizontal = Math.abs(host.startPoint.y - host.endPoint.y) < 0.001;
-  const inset = host.thickness / 2,
-    width = (horizontal ? w : h) - 2 * inset,
-    depth = (horizontal ? h : w) - 2 * inset;
-  const far = horizontal
-    ? Math.abs(host.startPoint.y - (y + h)) < 0.001
-    : Math.abs(host.startPoint.x - (x + w)) < 0.001;
-  const point = (u: number, v: number): Point =>
-    horizontal
-      ? { x: x + inset + u, y: far ? y + h - inset - v : y + inset + v }
-      : { x: far ? x + w - inset - v : x + inset + v, y: y + inset + u };
+  const inset = host.thickness / 2;
+  let width: number, depth: number, point: (u:number,v:number)=>Point;
+  if (points.length === 4 && points.every(p =>
+    Math.min(Math.abs(p.x-x),Math.abs(p.x-x-w)) < 1e-6 && Math.min(Math.abs(p.y-y),Math.abs(p.y-y-h)) < 1e-6)) {
+    const horizontal = Math.abs(host.startPoint.y - host.endPoint.y) < 0.001;
+    width = (horizontal ? w : h) - 2*inset;
+    depth = (horizontal ? h : w) - 2*inset;
+    const far = horizontal ? Math.abs(host.startPoint.y-y-h)<1 : Math.abs(host.startPoint.x-x-w)<1;
+    point = (u,v) => horizontal
+      ? {x:x+inset+u,y:far?y+h-inset-v:y+inset+v}
+      : {x:far?x+w-inset-v:x+inset+v,y:y+inset+u};
+  } else {
+    const i=points.findIndex((p,i)=>{
+      const q=points[(i+1)%points.length]!;
+      const len=Math.hypot(q.x-p.x,q.y-p.y);
+      return len>1 && [host.startPoint,host.endPoint].every(a=>
+        Math.abs((a.x-p.x)*(q.y-p.y)-(a.y-p.y)*(q.x-p.x))/len<1);
+    });
+    if(points.length!==4 || i<0)throw new Error(`Unsupported stair enclosure: ${room.id}`);
+    const a=points[i]!, b=points[(i+1)%4]!, c=points[(i+2)%4]!, d=points[(i+3)%4]!;
+    const along=Math.hypot(b.x-a.x,b.y-a.y), inward=Math.hypot(d.x-a.x,d.y-a.y);
+    const ux=(b.x-a.x)/along, uy=(b.y-a.y)/along, vx=(d.x-a.x)/inward,vy=(d.y-a.y)/inward;
+    if(Math.abs(ux*vx+uy*vy)>1e-5 || Math.hypot(c.x-b.x-d.x+a.x,c.y-b.y-d.y+a.y)>1)
+      throw new Error(`Unsupported stair enclosure: ${room.id}`);
+    width=along-2*inset; depth=inward-2*inset;
+    point=(u,v)=>({x:a.x+ux*(u+inset)+vx*(v+inset),y:a.y+uy*(u+inset)+vy*(v+inset)});
+  }
   const poly = (u: number, v: number, a: number, b: number): Polygon => ({
     points: [
       point(u, v),

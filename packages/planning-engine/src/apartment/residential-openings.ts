@@ -109,7 +109,7 @@ function backPrivateDoors(floor: Floor) {
         if (
           !sides.some(
             (q) =>
-              Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy) <= 1 &&
+              Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy) <= 1 + .001 * Math.hypot(q.x - p.x, q.y - p.y) &&
               Math.hypot(q.x - p.x, q.y - p.y) >= d.width,
           )
         )
@@ -119,8 +119,8 @@ function backPrivateDoors(floor: Floor) {
             const center =
               v + (hingeJamb === 'start' ? 1 : -1) * (clearance + d.width / 2);
             if (
-              center < 100 + d.width / 2 ||
-              center > length - 100 - d.width / 2 ||
+              center < 99 + d.width / 2 ||
+              center > length - 99 - d.width / 2 ||
               occupied.some(
                 (o) =>
                   Math.abs(center - project(o.position)) <
@@ -297,7 +297,8 @@ function exposure(w: Wall, r: Room, rooms: Map<string, Room>): boolean {
     others.some(
       (other) =>
         other &&
-        ((other.spaceUse === 'OUTDOOR' &&
+        ((other.tags.includes('circulation:open-gallery') && w.wallUse==='EXTERNAL') ||
+          (other.spaceUse === 'OUTDOOR' &&
           (!other.unitId || other.unitId === r.unitId)) ||
           architecturalSpaceRole(other) === 'OPEN_TO_SKY_VOID' ||
           (r.type === RoomType.Bathroom &&
@@ -336,7 +337,14 @@ export function sizeResidentialOpenings(
       !unitRooms.has(byId.get(w.roomId)?.type as RoomType) ||
       w.kind === 'corner_window' ||
       w.category === 'curved_panoramic_glazing',
-  );
+  ).map(opening => {
+    const wall = floor.walls.find(candidate => candidate.id === opening.wallId);
+    if (!wall) return opening;
+    const frame = axis(wall);
+    const at = Math.min(frame.length, Math.max(0, frame.project(opening.position)));
+    return { ...opening, position: frame.at(at) };
+  });
+  const angledWing = floor.rooms.some(r=>r.id==='triwing-hub' || r.id==='triangle-atrium');
   const rooms = floor.rooms.map((r) => {
     if (!r.unitId || !unitRooms.has(r.type)) return r;
     const area = polygonArea(r.boundary);
@@ -363,7 +371,7 @@ export function sizeResidentialOpenings(
         ? Math.min(1650, floor.floorHeight - 1350)
         : living
           ? Math.min(2450, floor.floorHeight - 550)
-          : Math.min(2100, floor.floorHeight - 1000);
+          : angledWing && r.type === RoomType.Bedroom ? Math.min(2350,floor.floorHeight - 800) : Math.min(2100, floor.floorHeight - 1000);
     const hosts = floor.walls
       .filter((w) => exposure(w, r, byId))
       .sort((a, b) => {
@@ -463,7 +471,7 @@ export function sizeResidentialOpenings(
           positionReference: 'CENTER',
           width,
           height,
-          sillHeight: bath ? 1500 : kitchen ? 1050 : living ? 300 : 750,
+          sillHeight: bath ? 1500 : kitchen ? 1050 : living ? 300 : angledWing && r.type===RoomType.Bedroom ? 600 : 750,
           type: bath
             ? WindowType.Ventilator
             : living

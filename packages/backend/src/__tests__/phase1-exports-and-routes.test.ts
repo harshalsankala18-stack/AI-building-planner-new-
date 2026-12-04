@@ -56,7 +56,7 @@ function makeApartmentConfig(): MultiSheetApartmentConfig {
     parkingMode: 'STILT_AND_SURFACE',
     centerBuildingInEnvelope: true,
     aiPrompt: 'G+4 4x2BHK NO OTS CENTER BUILDING central lift',
-    targetAreaSqFt: 2000,
+    targetAreaSqFt: 3200,
     areaTargetScope: 'FLOOR_TOTAL_CARPET',
   };
 }
@@ -176,6 +176,32 @@ describe('RH Planner Phase 1 — Backend Hybrid AI Generation & Exports', () => 
     };
     expect(health.planGeneration).toBe('hybrid-gemini');
     expect(health.gemini.model).toBe('gemini-4-hydrogen');
+
+    const infeasible = await fetch(`${base}/api/v1/projects/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config: { ...makeApartmentConfig(), targetAreaSqFt: 2000 }, seed: 2 }),
+    });
+    expect(infeasible.status).toBe(422);
+    expect((await infeasible.json()).error).toMatchObject({
+      code: 'FEASIBILITY_ERROR', cause: 'CARPET_TARGET_DEFICIT',
+      mathBreakdown: { requiredCarpetSqm: 260, availableCarpetSqm: 185.81 },
+    });
+
+    for (const [buildingShape, plotWidthMm, plotDepthMm, cause] of [
+      ['y_shape_triwing', 20000, 18000, 'MINIMUM_SHAPE_SPAN'],
+      ['o_shape_donut', 18000, 16000, 'MINIMUM_SHAPE_SPAN'],
+      ['triangle_wedge', 40000, 32000, 'TRIANGLE_ATRIUM_CLEARANCE'],
+    ] as const) {
+      const config = { ...makeApartmentConfig(), buildingShape, plotWidthMm, plotDepthMm,
+        setbacksMm: { front: 3300, rear: 2100, left: 1800, right: 2900 } };
+      const response = await fetch(`${base}/api/projects/generate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }),
+      });
+      expect(response.status).toBe(422);
+      const { error } = await response.json();
+      expect(error).toMatchObject({ code: 'FEASIBILITY_ERROR', cause });
+      expect(error.suggestedFixes.length).toBeGreaterThanOrEqual(2);
+    }
 
     // 2. Hybrid generation endpoint (falls back gracefully to deterministic with gemini: null)
     const genRes = await fetch(`${base}/api/v1/projects/generate`, {

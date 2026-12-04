@@ -178,7 +178,7 @@ try {
         () => JSON.parse(localStorage.getItem("argon_auth_session")).token,
       )),
   };
-  const tower = await generate("h_shape", 40000, 32000, headers);
+  const tower = await generate("h_shape", 60000, 50000, headers);
   const { doc, m } = await openProject(tower, "generated-from-2d");
   await studio.getByText("Current layer:", { exact: false }).first().waitFor();
   await studio.getByText("Draw", { exact: true }).first().waitFor();

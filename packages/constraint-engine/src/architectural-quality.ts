@@ -6,7 +6,7 @@ import type {
   Room,
 } from '@ai-floor-planner/core';
 import { RoomType } from '@ai-floor-planner/core';
-import { polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
+import { polygonArea, orientedDimensions, polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
 
 const JUNK_HALL_NAME_RE = /\b(cross\s*hall|bedroom\s*hall)\b/i;
 const OVERSIZED_ENTRANCE_HALL_RE = /\bentrance\s*hall\b/i;
@@ -92,6 +92,13 @@ function gradeFromScore(score: number): ArchitecturalQualityScorecard['grade'] {
  * (100 pts max): Spatial Logic (25), Proportions & Efficiency (20), Daylight & Wet Ducts (20),
  * Code/Circulation/Structure/Egress (20), and Architectural Furnishing & Alignment (15).
  */
+function roomDimensions(r:Room) {
+  const pts=r.boundary.points;
+  return pts.some((p,i)=>Math.abs(pts[(i+1)%pts.length]!.x-p.x)>1 && Math.abs(pts[(i+1)%pts.length]!.y-p.y)>1)
+    ? orientedDimensions(r.boundary)
+    : {shortDim:Math.min(r.width,r.height),longDim:Math.max(r.width,r.height)};
+}
+
 export function scoreArchitecturalPlan(building: Building): ArchitecturalQualityScorecard {
   const floor = getTargetResidentialFloor(building);
   const issues: string[] = [];
@@ -145,7 +152,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   let spatialHardPenalty = 0;
 
   const junkHalls = floor.rooms.filter(r => {
-    const areaSqM = (r.width * r.height) / 1_000_000;
+    const areaSqM = (polygonArea(r.boundary)) / 1_000_000;
     if (JUNK_HALL_NAME_RE.test(r.name)) return true;
     if (OVERSIZED_ENTRANCE_HALL_RE.test(r.name) && areaSqM > 4.0) return true;
     return false;
@@ -178,7 +185,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
           );
 
     const living = unit.rooms.find(r => r.type === RoomType.Living || r.type === RoomType.FamilyLiving || r.type === RoomType.Drawing);
-    const dining = unit.rooms.find(r => r.type === RoomType.Dining);
+    const dining = unit.rooms.find(r => r.type === RoomType.Dining) ?? (living && /living.*dining/i.test(living.name) ? living : undefined);
     const kitchen = unit.rooms.find(r => r.type === RoomType.Kitchen);
     const balconies = unit.rooms.filter(r => r.type === RoomType.Balcony);
     const bedrooms = unit.rooms.filter(r => r.type === RoomType.Bedroom);
@@ -192,7 +199,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
       if (target.type === RoomType.Living || target.type === RoomType.FamilyLiving || target.type === RoomType.Drawing || target.type === RoomType.Dining) {
         unitEntryOk = true;
       } else if (target.type === RoomType.Foyer) {
-        const foyerSqM = (target.width * target.height) / 1_000_000;
+        const foyerSqM = (polygonArea(target.boundary)) / 1_000_000;
         const opensToSocial = floor.doors.some(
           d =>
             d.id !== ed.id &&
@@ -230,7 +237,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
 
     const livingDiningLinked =
       !living ||
-      !dining ||
+      !dining || living.id === dining.id ||
       areConnected(floor, living, dining) ||
       sharesOrthogonalEdge(living, dining, 500);
     const balconyLinked =
@@ -287,8 +294,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   );
   let proportionGood = 0;
   for (const hr of habitableRooms) {
-    const shortDim = Math.min(hr.width, hr.height);
-    const longDim = Math.max(hr.width, hr.height);
+    const {shortDim,longDim} = roomDimensions(hr);
     const ratio = shortDim > 0 ? longDim / shortDim : 99;
     const minReq =
       hr.type === RoomType.Kitchen ? 2000 : hr.type === RoomType.Dining ? 2400 : 2850;
@@ -297,7 +303,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     } else if (shortDim >= minReq - 250 && ratio <= 2.2) {
       proportionGood += 0.5;
     } else {
-      issues.push(`Poor proportions in ${hr.name} (${Math.round(hr.width)}x${Math.round(hr.height)}mm, ${ratio.toFixed(2)}:1).`);
+      issues.push(`Poor proportions in ${hr.name} (${Math.round(shortDim)}x${Math.round(longDim)}mm, ${ratio.toFixed(2)}:1).`);
     }
   }
   const propSubPts = habitableRooms.length > 0 ? Math.round((proportionGood / habitableRooms.length) * 10) : 0;
@@ -306,7 +312,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   let wastedHallArea = 0;
   for (const unit of unitGroups) {
     for (const r of unit.rooms) {
-      const a = r.width * r.height;
+      const a = polygonArea(r.boundary);
       const isJunk = JUNK_HALL_NAME_RE.test(r.name) || (OVERSIZED_ENTRANCE_HALL_RE.test(r.name) && a / 1e6 > 4.0);
       const wideCorridor =
         r.type === RoomType.Corridor && Math.min(r.width, r.height) > 1400 && a / 1e6 > 6.5;
@@ -333,13 +339,12 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   );
   let badBathrooms = 0;
   for (const bath of wetRooms) {
-    const shortDim = Math.min(bath.width, bath.height);
-    const longDim = Math.max(bath.width, bath.height);
+    const {shortDim,longDim} = roomDimensions(bath);
     const ratio = shortDim > 0 ? longDim / shortDim : 99;
     if (ratio > 1.8501 || longDim > 3200 || shortDim < 1200) {
       badBathrooms += 1;
       issues.push(
-        `Bathroom proportion violation in "${bath.name}" (${Math.round(bath.width)}x${Math.round(bath.height)}mm, ${ratio.toFixed(2)}:1).`,
+        `Bathroom proportion violation in "${bath.name}" (${Math.round(shortDim)}x${Math.round(longDim)}mm, ${ratio.toFixed(2)}:1).`,
       );
     }
   }
@@ -359,14 +364,13 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   const habitableAspectCheckRooms = [...habitableRooms, ...wetRooms];
   let hasHabitableAspectViolation = false;
   for (const rm of habitableAspectCheckRooms) {
-    const shortDim = Math.min(rm.width, rm.height);
-    const longDim = Math.max(rm.width, rm.height);
+    const {shortDim,longDim} = roomDimensions(rm);
     const ratio = shortDim > 0 ? longDim / shortDim : 99;
     if (ratio > 1.8501) {
       hasHabitableAspectViolation = true;
       if (rm.type !== RoomType.Bathroom) {
         issues.push(
-          `Habitable room aspect ratio violation (> 1.85:1) in "${rm.name}" (${Math.round(rm.width)}x${Math.round(rm.height)}mm, ${ratio.toFixed(2)}:1).`,
+          `Habitable room aspect ratio violation (> 1.85:1) in "${rm.name}" (${Math.round(shortDim)}x${Math.round(longDim)}mm, ${ratio.toFixed(2)}:1).`,
         );
       }
     }
@@ -389,7 +393,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   );
   let hasOversizedDuct = false;
   for (const duct of ductRooms) {
-    const ductAreaSqM = (duct.width * duct.height) / 1_000_000;
+    const ductAreaSqM = (polygonArea(duct.boundary)) / 1_000_000;
     if (ductAreaSqM > 8.0) {
       hasOversizedDuct = true;
       issues.push(
@@ -403,7 +407,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
 
   const builtFloorAreaMm2 = floor.rooms
     .filter(r => !r.tags?.includes('recess:perimeter'))
-    .reduce((sum, r) => sum + r.width * r.height, 0);
+    .reduce((sum, r) => sum + polygonArea(r.boundary), 0);
   const commonCircAreaMm2 = floor.rooms
     .filter(
       r =>
@@ -413,7 +417,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
         r.spaceUse !== 'OUTDOOR' &&
         !r.openToSky,
     )
-    .reduce((sum, r) => sum + r.width * r.height, 0);
+    .reduce((sum, r) => sum + polygonArea(r.boundary), 0);
   if (builtFloorAreaMm2 > 0 && commonCircAreaMm2 / builtFloorAreaMm2 > 0.35) {
     antiRegressionPenalty += 25;
     issues.push(

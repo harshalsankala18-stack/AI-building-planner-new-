@@ -1,3 +1,4 @@
+import { ShapeFeasibilityPanel, wizardFeasibility } from './wizard/ShapeFeasibilityPanel';
 import type { InterFlatOtsMode, FlatOrientationMode, BalconyGeometry } from '@ai-floor-planner/core';
 import React from 'react';
 import type {
@@ -88,7 +89,7 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
   onOpenDemo: _onOpenDemo,
 }) => {
   const {
-    currentStep,
+    currentStep, wizard,
     setStep,
     nextStep,
     prevStep,
@@ -103,7 +104,9 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
     { id: 4, label: 'AI Intent', sublabel: 'Reference Upload' },
   ];
 
+  const feasibility = wizardFeasibility(wizard);
   const handleFinish = () => {
+    if (!feasibility.feasible) return;
     const data = getProjectSetupWizardData();
     onGenerate(data);
   };
@@ -146,6 +149,7 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
           {currentStep === 2 && <Stage2FloorsAndParking />}
           {currentStep === 3 && <Stage3FlatsAndBhkMix />}
           {currentStep === 4 && <Stage4PromptAndUpload />}
+          {(currentStep === 3 || currentStep === 4) && <ShapeFeasibilityPanel result={feasibility} />}
         </div>
 
         {/* Wizard Footer Controls */}
@@ -178,7 +182,7 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
                 variant="primary"
                 size="md"
                 leftIcon={<Sparkles className="w-4 h-4" />}
-                disabled={!isBhkMixValid}
+                disabled={!isBhkMixValid || !feasibility.feasible}
                 onClick={handleFinish}
               >
                 Generate Architectural Project

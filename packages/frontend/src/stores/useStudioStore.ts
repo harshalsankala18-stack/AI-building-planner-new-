@@ -58,7 +58,7 @@ export interface WizardState {
   plotLengthUnit?: 'm' | 'ft';
   floorsCount: number;
   hasStiltParking: boolean;
-  flatsPerFloor: 2 | 3 | 4;
+  flatsPerFloor: 2 | 3 | 4 | 6;
   buildingShape: BuildingShape;
   buildingShapeExplicit?: boolean;
   bhkCounts: Record<BhkType, number>;
@@ -370,7 +370,7 @@ export const studioStoreActions = {
     emitChange();
   },
 
-  setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4) {
+  setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4 | 6) {
     storeState = {
       ...storeState,
       wizard: syncWizardPrompt({ ...storeState.wizard, flatsPerFloor }),

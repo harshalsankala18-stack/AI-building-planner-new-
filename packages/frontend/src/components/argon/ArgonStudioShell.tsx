@@ -282,6 +282,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         if (workerRef.current !== worker) return;
         if (event.data.progress) setPipelineProgress(event.data.progress);
         if (event.data.type === 'error') {
+          setIsGenerating(false);
           setGenerationError(event.data.message ?? 'Generation failed. Review the plot and program.');
           worker.terminate();
         }
@@ -626,6 +627,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           />
             {editor.activeFloor.openingAudit && <output data-testid="plan-ventilation-summary"
               className="pointer-events-none absolute bottom-14 left-3 z-20 rounded-md border border-argon-border bg-argon-card px-2 py-1 text-xs text-argon-text">
+              {editor.building?.metadata.spaceStrategy?.aiGuided && <>✨ AI-Guided Plan · Score {editor.building.qualityScore?.totalScore}/100 · </>}
               NBC 2016 ventilation {editor.activeFloor.openingAudit.meetsVentilationTargets ? 'PASS' : 'REVIEW'}
               {' · Living WFR '}{editor.activeFloor.openingAudit.livingWfrPct.toFixed(1)}%
               {' · Operable '}{editor.activeFloor.openingAudit.livingOperablePct.toFixed(1)}%

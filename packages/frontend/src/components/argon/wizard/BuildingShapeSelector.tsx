@@ -1,6 +1,6 @@
 import React from 'react';
 import { Check, Shapes } from 'lucide-react';
-import { INDIAN_FLOOR_PLATES, indianFloorPlate, isIndianFloorPlate, type BuildingShape } from '@ai-floor-planner/core';
+import { INDIAN_FLOOR_PLATES, feasibilityFootprint, isIndianFloorPlate, type BuildingShape } from '@ai-floor-planner/core';
 import { useStudioStore } from '../../../stores/useStudioStore';
 import { ArgonBadge, ArgonCard } from '../ui';
 
@@ -65,9 +65,9 @@ const ShapeThumbnail: React.FC<{ shape: BuildingShape; active: boolean }> = ({ s
   const coreFill = active ? '#B45309' : '#8C7D70';
 
   if (isIndianFloorPlate(shape)) {
-    const {outline,courts} = indianFloorPlate(shape,{x:0,y:0,w:28000,h:20000});
+    const {outline,courts} = feasibilityFootprint(shape,{x:0,y:0,w:38000,h:36000});
     const d = [outline,...courts].map(p => 'M'+p.points.map(q => q.x+','+q.y).join(' L')+' Z').join(' ');
-    return <svg viewBox="-2000 -2000 32000 24000" aria-hidden="true" className="w-14 h-10 shrink-0">
+    return <svg viewBox="-2000 -2000 42000 40000" aria-hidden="true" className="w-14 h-10 shrink-0">
       <path d={d} fill={wingFill} fillRule="evenodd" stroke={wallStroke} strokeWidth={750} />
     </svg>;
   }

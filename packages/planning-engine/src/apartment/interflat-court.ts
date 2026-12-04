@@ -62,7 +62,26 @@ function carveCourt(floor: Floor): Floor {
           : 0;
   const score = (w: Wall) =>
     w.roomIds.reduce((n, id) => n + priority(byId.get(id)!), 0);
-  for (const host of hosts.sort((a, b) => score(b) - score(a))) {
+  for (const snapped of hosts.sort((a, b) => score(b) - score(a))) {
+    // Walls snap their endpoints to millimetres. Cut the notch in the
+    // owner's original coordinate frame so oblique parties conserve area.
+    const owner=byId.get(snapped.roomIds[0]!);
+    const points=owner?.boundary.points??[];
+    const length=Math.hypot(snapped.endPoint.x-snapped.startPoint.x,snapped.endPoint.y-snapped.startPoint.y);
+    if(length<1)continue;
+    let host=snapped;
+    for(const [i,p] of points.entries()){
+      const q=points[(i+1)%points.length]!,run=Math.hypot(q.x-p.x,q.y-p.y);
+      if(run<length-2)continue;
+      const ux=(q.x-p.x)/run,uy=(q.y-p.y)/run;
+      const t=(v:Point)=>(v.x-p.x)*ux+(v.y-p.y)*uy;
+      const normal=(v:Point)=>Math.abs((v.x-p.x)*uy-(v.y-p.y)*ux);
+      if([snapped.startPoint,snapped.endPoint].every(v=>t(v)>=-1 && t(v)<=run+1 && normal(v)<1)){
+        const project=(v:Point)=>({x:p.x+t(v)*ux,y:p.y+t(v)*uy});
+        host={...snapped,startPoint:project(snapped.startPoint),endPoint:project(snapped.endPoint)};
+        break;
+      }
+    }
     const dx = host.endPoint.x - host.startPoint.x,
       dy = host.endPoint.y - host.startPoint.y;
     const len = Math.hypot(dx, dy);

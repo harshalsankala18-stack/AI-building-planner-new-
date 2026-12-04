@@ -615,6 +615,7 @@ function renderRooms(
       floor.rooms.filter(r => !r.unitId && [RoomType.Corridor, RoomType.Foyer].includes(r.type)).map(r => r.id),
     );
     const drawnUnits = new Set<string>();
+    const badges: Point[] = [];
     for (const d of floor.doors) {
       const aCore = coreRoomIds.has(d.connectsRooms[0]);
       const bCore = coreRoomIds.has(d.connectsRooms[1]);
@@ -639,11 +640,18 @@ function renderRooms(
       const ay1 = cPt.y - uy * 16;
       const ax2 = cPt.x - ux * 2;
       const ay2 = cPt.y - uy * 2;
-      const bx = cPt.x - ux * 26;
-      const by = cPt.y - uy * 26;
+      const separation = Math.max(17, scaleToScreen(1400, transform));
+      let bx = cPt.x - ux * 26, by = cPt.y - uy * 26;
+      // Slide badges along the lobby frontage. Keep the leader on its actual door.
+      for (let step = 0; badges.some(p => Math.hypot(p.x-bx,p.y-by)<separation); step++) {
+        const offset = (step%2 ? -1 : 1)*Math.ceil((step+1)/2)*separation;
+        bx = cPt.x-ux*26-uy*offset;
+        by = cPt.y-uy*26+ux*offset;
+      }
+      badges.push({x:bx,y:by});
       elements.push(
-        `<g class="flat-entry-badge">` +
-        `<line x1="${ax1.toFixed(1)}" y1="${ay1.toFixed(1)}" x2="${ax2.toFixed(1)}" y2="${ay2.toFixed(1)}" stroke="#dc2626" stroke-width="1.6"/>` +
+        `<g class="flat-entry-badge" data-entry-door="${escapeXml(d.id)}">` +
+        `<line x1="${bx.toFixed(1)}" y1="${by.toFixed(1)}" x2="${ax1.toFixed(1)}" y2="${ay1.toFixed(1)}" stroke="#dc2626" stroke-width="0.8"/><line x1="${ax1.toFixed(1)}" y1="${ay1.toFixed(1)}" x2="${ax2.toFixed(1)}" y2="${ay2.toFixed(1)}" stroke="#dc2626" stroke-width="1.6"/>` +
         `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="7.5" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>` +
         `<text x="${bx.toFixed(1)}" y="${(by + 2.4).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="6.2" font-weight="700" fill="#dc2626">${flatNum}</text>` +
         `</g>`,
@@ -1138,7 +1146,8 @@ function renderWindows(floor: Floor, transform: ViewTransform, includeChajjas = 
         && box.top < other.bottom && box.bottom > other.top);
       if (overlapsTag) continue;
       occupied.push(box);
-      tag = `<text data-fixed-annotation="true" data-window-annotation="${escapeXml(win.id)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" dominant-baseline="central" font-size="7" fill="#0369a1" font-weight="bold" text-anchor="middle">${winTag}</text>`;
+      const midpoint = worldToScreen(center, transform);
+      tag = `<line data-window-leader="${escapeXml(win.id)}" x1="${midpoint.x.toFixed(2)}" y1="${midpoint.y.toFixed(2)}" x2="${x.toFixed(2)}" y2="${y.toFixed(2)}" stroke="#0369a1" stroke-width="0.55"/><text data-fixed-annotation="true" data-window-annotation="${escapeXml(win.id)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" dominant-baseline="central" font-size="7" fill="#0369a1" font-weight="bold" text-anchor="middle">${winTag}</text>`;
       break;
     }
     const categoryAttr = win.category ? ` data-window-category="${escapeXml(win.category)}"` : '';

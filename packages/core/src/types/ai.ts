@@ -43,6 +43,8 @@ export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 
 /** An AI request payload. */
 export interface AIRequest {
+  /** Pin a provider model for workflows with a model-specific output contract. */
+  readonly model?: string;
   readonly taskType: AITaskType;
   readonly systemPrompt: string;
   readonly userPrompt: string;

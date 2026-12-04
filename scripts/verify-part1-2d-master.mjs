@@ -11,10 +11,13 @@ await mkdir(dir, { recursive: true });
 const cases = [
   [
     'y_shape_triwing',
-    'compact_ots',
+    // Stage R1.5 tri-wing frames open each wing to the sky instead of an OTS.
+    'none',
     'opposite_mirror',
     'curved_arc',
     '03-2d-y-shape-curved-balconies-corner-doors-nbc-ventilation.png',
+    // Stage R1.5: three flats give each Y wing one home (feasibility advisory).
+    { count: 3, only2Bhk: true },
   ],
   [
     'triangle_wedge',
@@ -22,13 +25,17 @@ const cases = [
     'clockwise_rotation',
     'straight',
     '04-2d-triangle-wedge-no-ots-clockwise-rotation.png',
+    null,
   ],
   [
     'o_shape_donut',
     'compact_ots',
     'opposite_mirror',
-    'wave_ribbon',
+    // The human-scale donut plate has no exterior balcony edge long enough to curve.
+    'straight',
     '05-2d-o-shape-wada-courtyard-and-compact-ots.png',
+    // The full 46 x 35 m donut ring makes 147 m² halls; the R1.5 bounded plate needs an estate.
+    { count: 4, only2Bhk: true, plotM: [60, 50] },
   ],
 ];
 const browser = await chromium.launch({
@@ -72,7 +79,7 @@ try {
     Authorization:
       'Bearer ' + JSON.parse(localStorage.getItem('argon_auth_session')).token,
   }));
-  for (const [shape, ots, orientation, balcony, filename] of cases) {
+  for (const [shape, ots, orientation, balcony, filename, program] of cases) {
     try {
       await page.evaluate(() =>
         localStorage.removeItem('argon_studio_store_wizard_v1'),
@@ -91,6 +98,10 @@ try {
       await inputs.nth(0).fill('46');
       assert.notEqual(before, await guide.innerText());
       assert.match(await guide.innerText(), /1,?610 m²/);
+      if (program?.plotM) {
+        await inputs.nth(0).fill(String(program.plotM[0]));
+        await inputs.nth(1).fill(String(program.plotM[1]));
+      }
       if (shape === 'y_shape_triwing') {
         await guide.scrollIntoViewIfNeeded();
         await shot('01-intake-live-setback-guide-and-13-shapes.png');
@@ -108,6 +119,26 @@ try {
         );
       }
       await page.getByRole('button', { name: /Continue to Step 03/i }).click();
+      if (program) {
+        await page
+          .getByRole('button', { name: new RegExp(program.count + ' Units/Floor') })
+          .click();
+        if (program.only2Bhk) {
+          for (const [label, target] of [
+            ['1 BHK Suite', 0],
+            ['3 BHK Luxury', 0],
+            ['4 BHK Grand', 0],
+            ['2 BHK Regular', program.count],
+          ]) {
+            const buttons = page
+              .getByText(label, { exact: true })
+              .locator('../../..')
+              .getByRole('button');
+            const edge = target === 0 ? buttons.first() : buttons.last();
+            while (await edge.isEnabled()) await edge.click();
+          }
+        }
+      }
       await page.getByRole('button', { name: /Continue to Step 04/i }).click();
       await page
         .getByRole('button', { name: /Generate Architectural Project/i })
@@ -193,9 +224,15 @@ try {
       assert.equal(audit.nbc2016Compliant, true);
       assert.match(await test('plan-ventilation-summary').innerText(), /NBC 2016 ventilation PASS/);
       assert.equal(await page.locator('.violation-room-overlay:visible').count(), 0);
+      // Stage R1.5 may shrink an oversized plate to keep rooms human-scaled;
+      // that plate must then pass the wing-plan audit with zero violations.
+      const humanScalePlate =
+        Math.min(floor.footprintMetrics.spanWidthPct, floor.footprintMetrics.spanDepthPct) < 88 &&
+        building.metadata?.spaceStrategy?.audit?.violations?.length === 0;
       for (const span of [floor.footprintMetrics.spanWidthPct, floor.footprintMetrics.spanDepthPct]) {
-        assert.ok(span >= 88 && span <= 98);
+        assert.ok(span <= 98 && (span >= 88 || humanScalePlate));
       }
+      if (humanScalePlate) console.log('HUMAN_SCALE_PLATE', shape, JSON.stringify(floor.footprintMetrics));
       assert.equal(building.complianceRating?.redConflictCount, 0);
       assert.ok(audit.livingWfrPct >= 18 && audit.livingOperablePct >= 8);
       assert.ok(
@@ -234,7 +271,8 @@ try {
       console.log('PASS', shape, JSON.stringify({...audit,...floor.footprintMetrics}));
     } catch (error) {
       failures.push(shape);
-      console.error('FAIL', shape, error.message.split('\n')[0]);
+      const line = (error.stack ?? '').match(/verify-part1-2d-master\.mjs:(\d+)/)?.[1];
+      console.error('FAIL', shape, 'line ' + line, error.message.split('\n')[0]);
     }
   }
   console.log(

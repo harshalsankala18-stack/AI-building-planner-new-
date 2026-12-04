@@ -1,6 +1,8 @@
+import { evaluatePlotShapeFeasibility } from '@ai-floor-planner/core';
 import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
 import {
   executeAuditedPlanningPipeline,
+  auditWingPlan, scoreArchitecturalPlan, evaluateArchitecturalComplianceScore,
   generateApartmentOutcome,
   withMepEngineering,
   PipelineProgressEmitter,
@@ -15,6 +17,8 @@ const LIVE_STAGES: PipelineStageId[] = [
   'GEOMETRY_ZERO_ERROR_AUDIT',
   'UDCPR_CHECK',
 ];
+
+class PlanRejected extends Error {}
 
 async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
   if (typeof fetch !== 'function') return null;
@@ -42,6 +46,11 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       }),
       ...(controller ? { signal: controller.signal } : {}),
     });
+    if (response.status === 422) {
+      const rejection = await response.json().catch(() => ({}));
+      throw new PlanRejected(rejection.error?.message ?? 'The requested plan cannot be generated.');
+    }
+    if (!response.ok && response.status !== 404) throw new PlanRejected('The generation service returned HTTP '+response.status+'.');
     if (!response.ok) return null;
     const payload = (await response.json()) as {
       building?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['building'];
@@ -65,7 +74,8 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       regulatoryStatus: payload.regulatoryStatus,
       udcprReport: payload.udcprReport,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof PlanRejected) throw error;
     return null;
   } finally {
     clearInterval(stageTicker);
@@ -75,6 +85,8 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
 
 self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig>) => {
   try {
+    const preflight = evaluatePlotShapeFeasibility(event.data);
+    if (!preflight.feasible) throw new PlanRejected(preflight.reason);
     const backendResult = await tryBackendHybridGeneration(event.data);
     if (backendResult) {
       self.postMessage({ type: 'complete', result: backendResult });
@@ -84,8 +96,17 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig>) => {
     const enrichedBuilding = result.building.mepEngineering
       ? result.building
       : withMepEngineering(result.building);
-    self.postMessage({ type: 'complete', result: { ...result, building: enrichedBuilding } });
+    const quality=scoreArchitecturalPlan(enrichedBuilding);
+    const compliance=evaluateArchitecturalComplianceScore(enrichedBuilding,{config:event.data});
+    const audit=auditWingPlan(enrichedBuilding,quality.totalScore,compliance.redConflictCount);
+    if(audit.violations.length)throw new PlanRejected(audit.violations.join(' '));
+    self.postMessage({ type: 'complete', result: { ...result, building: {...enrichedBuilding,qualityScore:quality,
+      metadata:{...enrichedBuilding.metadata,spaceStrategy:{aiGuided:false,repairPasses:0,audit,strategySummary:'Offline deterministic plan.'}}} } });
   } catch (error) {
+    if (error instanceof PlanRejected) {
+      self.postMessage({ type: 'error', message: error.message });
+      return;
+    }
     const outcome = generateApartmentOutcome(event.data);
     if (outcome.status === 'PLAN') {
       // Preserve any plan produced despite a later orchestration failure.

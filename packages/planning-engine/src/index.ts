@@ -268,3 +268,5 @@ export {
   computeReraAreaStatement,
   type DerivedCustomAreaProgram,
 } from './rera-area-engine';
+
+export { auditWingPlan } from './apartment/wing-plan-audit';

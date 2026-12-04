@@ -1,3 +1,9 @@
+import { solveSerpentineFloor } from './serpentine-wing-floor';
+import { refitRectangularWingBays } from './rectangular-wing-bays';
+import { auditWingPlan } from './wing-plan-audit';
+import { solveTriangleFloor } from './triangle-wing-floor';
+import { solveTriwingFloor, alignWingServiceLevel } from './wing-frame-floor';
+import { resolveDefaultSetbacks } from '@ai-floor-planner/core';
 import { fitRadialApartments } from './radial-apartment-floor';
 import { butterflyWingPlate } from '@ai-floor-planner/core';
 import { recessLivingBalconies } from './recess-living-balcony';
@@ -2065,14 +2071,25 @@ export function solveTypicalFloorSheet(
 
   // Keep repairedFloor.boundary planar-conserved (`delta === 0`, `ROOM_OUTSIDE_FLOOR === 0`);
   // concave/curved 3D slabs and 2D courtyard rendering derive perimeter contours directly from built rooms.
+  // The bounded wing refit rebuilds walls from rectangular bays. Curved arcs
+  // keep their panoramic crescent facade, so they are not refitted.
+  const refitsWingBays = config.areaMode==='auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000 &&
+    ['h_shape','u_shape','t_shape','l_shape','cruciform_plus','c_shape_courtyard','o_shape_donut','butterfly_pinwheel'].includes(resolvedBuildingShape);
   if (resolvedBuildingShape === 'curved_arc') {
     repairedFloor = applyCurvedArcPerimeter(repairedFloor, envelope);
   }
-  const nativeWing = topology && (resolvedBuildingShape === 'triangle_wedge' || resolvedBuildingShape === 'y_shape_triwing')
+  const sparseSerpentine = resolvedBuildingShape === 's_shape_serpentine' && config.flatsPerFloor===4 &&
+    config.areaMode==='auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000;
+  const nativeWing = sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 3
+    ? solveTriwingFloor(repairedFloor, envelope, config)
+    : topology && resolvedBuildingShape === 'y_shape_triwing'
     ? fitRadialApartments(repairedFloor,resolvedBuildingShape,envelope,topology.macro.coreBox,config) : undefined;
   if (nativeWing) repairedFloor = nativeWing.floor;
   else if (!(resolvedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor===4)) {
     repairedFloor = mapWingFloor(repairedFloor, resolvedBuildingShape, envelope, topology?.macro.coreBox);
+  }
+  if (refitsWingBays) {
+    repairedFloor=refitRectangularWingBays(repairedFloor,config);
   }
   if (config.interFlatOtsMode === 'compact_ots') repairedFloor = insertInterflatCourt(repairedFloor);
   repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
@@ -2746,16 +2763,7 @@ const FLAT_BUILT_UP_LIMITS_SQM = {
   '4BHK': [175, 235],
 } as const;
 
-function resolveDefaultSetbacks(plotWidthMm: number, plotDepthMm: number) {
-  if (plotWidthMm <= 10500 || plotDepthMm <= 16500) {
-    const side = plotWidthMm <= 8000 ? 450 : 600;
-    return { left: side, right: side, rear: 1200, front: 1500 };
-  }
-  if (plotWidthMm <= 15000) {
-    return { left: 1000, right: 1000, rear: 2000, front: 3000 };
-  }
-  return { left: 3000, rear: 3000, right: 3000, front: 4500 };
-}
+
 
 function sizeOversizedApartmentEnvelope(
   envelope: Box2D,
@@ -2880,6 +2888,7 @@ export function solveMultiSheetApartmentProject(
     readonly legacyOnly?: boolean;
     readonly skipComplianceGate?: boolean;
     readonly complianceAttempt?: number;
+    readonly wingEnvelopeMm?: readonly [number, number];
   },
 ): MultiSheetApartmentResult {
   const plotWidthMm = rawConfig.plotWidthMm ?? (rawConfig as any).siteWidthMm ?? 50000;
@@ -3091,7 +3100,11 @@ export function solveMultiSheetApartmentProject(
       const targetGrossPerFlatMm2 = (targetCarpetPerFlatM2 / netToGrossFloorRatio) * 1e6;
       const minWingW = wantsBedBalcs ? 7800 : 7200;
       const minFlatH = wantsBedBalcs ? 8550 : 7600;
-      const wingW = Math.max(minWingW, snap10(Math.sqrt(targetGrossPerFlatMm2 * 0.91)));
+      // Square two-bedroom bays keep the joined living/dining frontage wide enough.
+      const defaultAspect=config.includeStudyRoom!==undefined && config.units?.every(u=>u.bhkType==='2BHK') ? 1 : .91;
+      const strategy=config.spaceBlueprint?.wingLayoutStrategy;
+      const bayAspect=strategy ? Math.max(.72,Math.min(1.25,strategy.lengthM/strategy.depthM)) : defaultAspect;
+      const wingW = Math.max(minWingW, snap10(Math.sqrt(targetGrossPerFlatMm2*bayAspect)));
       const flatH = Math.max(minFlatH, snap10(targetGrossPerFlatMm2 / Math.max(1, wingW)));
       const flatsPerWing = Math.max(1, Math.ceil(config.flatsPerFloor / 2));
       builtW = Math.min(permissibleEnvelope.w, Math.max(minHabitableW, 2 * wingW + coreW));
@@ -3135,6 +3148,16 @@ export function solveMultiSheetApartmentProject(
     }
   }
 
+  if(config.areaMode === 'auto_built_up' && Math.max(envelope.w,envelope.h)>48000 &&
+    !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')){
+    envelope=sizeOversizedApartmentEnvelope(envelope,config,effectiveMassingShape);
+  }
+  if (recovery?.wingEnvelopeMm) {
+    const w = Math.min(permissibleEnvelope.w, recovery.wingEnvelopeMm[0]);
+    const h = Math.min(permissibleEnvelope.h, recovery.wingEnvelopeMm[1]);
+    envelope = { x: permissibleEnvelope.x + snap10((permissibleEnvelope.w - w) / 2),
+      y: permissibleEnvelope.y + snap10((permissibleEnvelope.h - h) / 2), w, h };
+  }
   const minSpanReq = (config.flatsPerFloor as number) === 1 ? 7000 : 8500;
   const minRunReq = (config.flatsPerFloor as number) === 1 ? 7000 : 8500;
   if (envelope.w < minSpanReq || envelope.h < minRunReq) throw new Error('The requested setbacks leave too little buildable space for this apartment topology. Increase the plot or reduce the program.');
@@ -3199,7 +3222,7 @@ export function solveMultiSheetApartmentProject(
     : partitionMacroFootprint(envelope, config.flatsPerFloor, safePlacement,
         corePlacement === 'EAST' || corePlacement === 'WEST' ? corePlacement : undefined);
 
-  const wingOutline = requestedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor === 4
+  let wingOutline: Polygon | undefined = requestedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor === 4
     ? butterflyWingPlate(envelope,macro.coreBox,config.flatOrientationMode === 'anticlockwise_rotation').outline
     : undefined;
   onStage?.('WALL_AND_OPENING_TOPOLOGY');
@@ -3221,17 +3244,24 @@ export function solveMultiSheetApartmentProject(
     );
   }
   const typicalSheet = residentialSheets[0]!;
+  if(requestedBuildingShape === 'y_shape_triwing') wingOutline = typicalSheet.floor.boundary;
 
+  const mapServiceLevel=(level:Floor)=>{
+    if (requestedBuildingShape==='s_shape_serpentine' && typicalSheet.alignedCoreCenter)
+      return alignWingServiceLevel(level,typicalSheet.floor);
+    const mapped=mapWingFloor(level,requestedBuildingShape??'rectangular',envelope,macro.coreBox,wingOutline,typicalSheet.alignedCoreCenter);
+    return (requestedBuildingShape==='triangle_wedge' || requestedBuildingShape==='y_shape_triwing' && config.flatsPerFloor>=3) ? alignWingServiceLevel(mapped,typicalSheet.floor) : mapped;
+  };
   // 4. Solve Sheet 2: STILT_PARKING_PLAN (+ optional Underground Basement B1/B2 Sheets)
   const stilt = solveStiltParkingSheet(config, envelope, macro, stackParams);
-  const stiltSheet = { ...stilt, floor: mapWingFloor(stilt.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) };
+  const stiltSheet = { ...stilt, floor: mapServiceLevel(stilt.floor) };
   const basementCount = stackParams.hasBasement
     ? Math.max(1, Math.min(2, config.parkingConfig?.basementLevels ?? (config.verticalStackType === 'BASEMENT_STILT_PLUS_N' ? 1 : 0)))
     : 0;
   const basementSheets: BasementParkingSheetResult[] = [];
   for (let b = 1; b <= basementCount; b++) {
     const basement = solveBasementParkingSheet(config, envelope, macro, stackParams, b as 1 | 2);
-    basementSheets.push({ ...basement, floor: mapWingFloor(basement.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) });
+    basementSheets.push({ ...basement, floor: mapServiceLevel(basement.floor) });
   }
 
   onStage?.('COLUMN_AND_BEAM_GRID');
@@ -3248,7 +3278,7 @@ export function solveMultiSheetApartmentProject(
   // 8. Solve Sheet 6: TERRACE_PLAN
   const terraceLevel = config.numTypicalFloors + (config.verticalStackType === 'G_PLUS_N' ? 0 : 1);
   const terrace = solveTerraceSheet(config, envelope, macro, terraceLevel);
-  const terraceSheet = { ...terrace, floor: mapWingFloor(terrace.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) };
+  const terraceSheet = { ...terrace, floor: mapServiceLevel(terrace.floor) };
 
   // 9. Solve Sheet 7: AREA_SCHEDULE_SHEET
   const schedule = generateApartmentProjectSchedule({
@@ -3654,6 +3684,31 @@ export function solveMultiSheetApartmentProject(
     const archOnly = q.totalScore - furnP;
     return furnP >= 12 ? q.totalScore : Math.round((archOnly / 85) * 100);
   };
+  // On a sparse estate, compare smaller occupied plates before varying room
+  // programs. Each trial keeps the identical plot, shape, setbacks and BHK mix.
+  if (!recovery?.skipComplianceGate && !recovery?.legacyOnly && config.areaMode==='auto_built_up' &&
+      Math.max(permissibleEnvelope.w,permissibleEnvelope.h)>48000 &&
+      !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')) {
+    const acceptable = (item:MultiSheetApartmentResult) => !auditWingPlan(item.building,
+      item.building.qualityScore!.totalScore,item.building.complianceRating!.redConflictCount).violations.length;
+    if (!acceptable(finalResult)) {
+      const unitPitch=7000;
+      const depth=Math.min(15500,unitPitch*2);
+      const plates:readonly (readonly [number,number])[]=[
+        [2*depth+4000,2*depth],[2*depth+6000,2*depth+2000],[2*depth,2*depth-4000],[2*depth-8000,2*depth],
+        [2*depth+2000,2*depth-4000],[2*depth+2000,2*depth-2000],[2*depth-2000,2*depth+2000]
+      ];
+      for(const wingEnvelopeMm of plates){
+        try {
+          const alternate=solveMultiSheetApartmentProject(rawConfig,undefined,{skipComplianceGate:true,wingEnvelopeMm});
+          if(acceptable(alternate)) return finalizeWithMep(alternate);
+        } catch(error) {
+          if(!(error instanceof Error))throw error;
+          // Insufficient frontage or a disconnected stair rules out this plate.
+        }
+      }
+    }
+  }
   const qualityMeetsGate = scoreWithoutFurn(finalResult.building.qualityScore) >= 82;
   if (
     (!finalCompliance.passed || !qualityMeetsGate) &&

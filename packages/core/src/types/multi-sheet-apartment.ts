@@ -174,6 +174,7 @@ export interface MultiSheetApartmentConfig {
   readonly preferredArchetype?: string;
   readonly buildingShape?: BuildingShape;
   readonly buildingMassingShape?: BuildingMassingShape;
+  readonly spaceBlueprint?: import('./space-strategy').AiArchitecturalBlueprint;
   readonly aiProposal?: Record<string, unknown>;
   readonly aiTelemetryOverride?: {
     readonly geminiInvoked: boolean;

@@ -130,10 +130,10 @@ async function main() {
       await gallery.scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(SHOTS_DIR, '01-step1-optional-gallery-and-hshape.png') });
 
-      // Configure clean plot dimensions (40m x 32m) & navigate to Step 4
+      // Configure a 60m x 50m estate (Stage R1.5 bounded wing refit keeps H wings human-scaled) & navigate to Step 4
       const numInputs = page.locator('input[type="number"]');
-      await numInputs.nth(0).fill('40');
-      await numInputs.nth(1).fill('32');
+      await numInputs.nth(0).fill('60');
+      await numInputs.nth(1).fill('50');
 
       await page.getByRole('button', { name: /Continue to Step 02/i }).click();
       await page.getByRole('button', { name: /Continue to Step 03/i }).click();

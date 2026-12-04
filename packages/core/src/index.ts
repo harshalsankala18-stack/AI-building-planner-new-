@@ -34,3 +34,6 @@ export * from './staircase-styles';
 export * from './models/parking-bays';
 export * from './models/setback-envelope';
 export * from './models/indian-floor-plates';
+export * from './feasibility-engine';
+export * from './models/radial-wing-frame';
+export * from './types/space-strategy';

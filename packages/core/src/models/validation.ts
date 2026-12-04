@@ -38,6 +38,28 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** Absolute shoelace area of a room boundary, or undefined when it is not a usable polygon. */
+function boundaryArea(boundary: unknown): number | undefined {
+  if (!isObject(boundary) || !isArray(boundary['points']) || boundary['points'].length < 3) return undefined;
+  const pts = boundary['points'] as unknown[];
+  let twice = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    if (!isObject(p) || !isObject(q) || !isFiniteNumber(p['x']) || !isFiniteNumber(p['y']) ||
+        !isFiniteNumber(q['x']) || !isFiniteNumber(q['y'])) return undefined;
+    twice += (p['x'] as number) * (q['y'] as number) - (q['x'] as number) * (p['y'] as number);
+  }
+  return Math.abs(twice) / 2;
+}
+
+/** A room's area may be its bounding box (rectangular rooms) or its exact polygon area. */
+function roomAreaMatches(room: Record<string, unknown>): boolean {
+  const area = room['area'] as number;
+  if (Math.abs(area - (room['width'] as number) * (room['height'] as number)) <= 1) return true;
+  const exact = boundaryArea(room['boundary']);
+  return exact !== undefined && Math.abs(area - exact) <= 1;
+}
+
 function isArray(v: unknown): v is unknown[] {
   return Array.isArray(v);
 }
@@ -115,10 +137,10 @@ export function validateRoomSchema(room: unknown): ValidationError[] {
     errors.push({ path: `${path}.height`, message: 'Must be a positive number', value: room['height'] });
   }
 
-  // Area must match width × height (tolerance: 1 sq mm)
+  // Area must match width × height or the exact boundary polygon (tolerance: 1 sq mm)
   if (isPositiveNumber(room['width']) && isPositiveNumber(room['height']) && isFiniteNumber(room['area'])) {
     const expectedArea = (room['width'] as number) * (room['height'] as number);
-    if (Math.abs((room['area'] as number) - expectedArea) > 1) {
+    if (!roomAreaMatches(room)) {
       errors.push({
         path: `${path}.area`,
         message: `Area mismatch: expected ${expectedArea}, got ${room['area'] as number}`,
@@ -264,7 +286,7 @@ export function validateBuildingSchema(building: unknown): ValidationError[] {
           // Area validation
           if (isPositiveNumber(room['width']) && isPositiveNumber(room['height']) && isFiniteNumber(room['area'])) {
             const expected = (room['width'] as number) * (room['height'] as number);
-            if (Math.abs((room['area'] as number) - expected) > 1) {
+            if (!roomAreaMatches(room)) {
               errors.push({
                 path: `${rp}.area`,
                 message: `Area mismatch: expected ${expected}, got ${room['area'] as number}`,

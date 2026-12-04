@@ -246,8 +246,8 @@ export class GeminiProvider extends BaseAIProvider {
       },
     };
 
-    const primaryModel = this.options.model;
-    const modelsToExecute: string[] = [primaryModel, ...this.options.fallbackModels];
+    const primaryModel = request.model ?? this.options.model;
+    const modelsToExecute: string[] = request.model ? [primaryModel] : [primaryModel, ...this.options.fallbackModels];
     const callerDeadlineAt = request.timeoutMs ? Date.now() + request.timeoutMs : undefined;
 
     let lastError: unknown;

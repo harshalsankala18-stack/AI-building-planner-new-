@@ -1,0 +1,75 @@
+import {
+  SwingDirection,
+  type DoorType,
+  type Door,
+  type Floor,
+  type Room,
+  type Polygon,
+} from "@ai-floor-planner/core";
+import { generateApartmentWalls } from "@ai-floor-planner/geometry-engine";
+import { wallOwners } from "./radial-apartment-floor";
+
+export type FrameLink = {
+  a: string;
+  b: string;
+  type: DoorType;
+  width: number;
+  id: string;
+};
+export function frameWallsAndDoors(
+  floor: Floor,
+  outline: Polygon,
+  rooms: Room[],
+  links: FrameLink[],
+) {
+  const owners = new Map(rooms.map((r) => [r.id, r]));
+  const walls = generateApartmentWalls(
+    wallOwners(rooms),
+    floor.id,
+    outline,
+    true,
+  ).map((w) => {
+    const adjacent = w.roomIds.map((id) => owners.get(id));
+    if (!adjacent.some((r) => r?.tags.includes("circulation:open-gallery")))
+      return w;
+    if (adjacent.some((r) => r?.spaceUse === "UNIT"))
+      return {
+        ...w,
+        wallUse: "EXTERNAL" as const,
+        boundaryRole: "FULL_HEIGHT_WALL" as const,
+      };
+    if (adjacent.every((r) => r?.tags.includes("circulation:open-gallery")))
+      return { ...w, boundaryRole: "OPEN_BOUNDARY" as const };
+    return w;
+  });
+  const doors: Door[] = links.flatMap(({ a, b, type, width, id }) => {
+    const host = walls
+      .filter((w) => w.roomIds.includes(a) && w.roomIds.includes(b))
+      .map((w) => ({
+        w,
+        length: Math.hypot(
+          w.endPoint.x - w.startPoint.x,
+          w.endPoint.y - w.startPoint.y,
+        ),
+      }))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!host || host.length < 900) return [];
+    const { startPoint: p, endPoint: q } = host.w;
+    return [
+      {
+        id,
+        wallId: host.w.id,
+        floorId: floor.id,
+        type,
+        width: Math.min(width, Math.floor(host.length - 200)),
+        height: 2100,
+        position: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 },
+        positionReference: "CENTER",
+        openingGeometryVersion: 1,
+        swingDirection: SwingDirection.Inward,
+        connectsRooms: [a, b],
+      },
+    ];
+  });
+  return { walls, doors };
+}

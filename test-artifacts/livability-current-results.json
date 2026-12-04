@@ -7,23 +7,23 @@
     "COURT_INFEASIBLE": 192,
     "CORE_NOT_ADJOINING": 736,
     "FAMILY_PRECONDITION": 48,
-    "OTHER: Too similar to present as separate concepts: sam": 41,
-    "OTHER: These layouts are identical up to mirroring or r": 120,
+    "OTHER: Too similar to present as separate concepts: sam": 27,
+    "OTHER: These layouts are identical up to mirroring or r": 122,
     "FLAT_RUN_BELOW_MIN": 1388,
     "OTHER: common circulation occupies 38.2% of built floor": 12,
-    "OTHER: beyond the requested number of concepts": 144,
-    "EVERY_BATHROOM_VENTILATED": 61,
+    "EVERY_BATHROOM_VENTILATED": 204,
     "OTHER: service shaft 1 has area 9.0 m², exceeding 8.0 m": 176,
     "OTHER: service shaft 2 has area 9.0 m², exceeding 8.0 m": 176,
     "OTHER: common circulation occupies 41.8% of built floor": 12,
     "OTHER: common circulation occupies 35.2% of built floor": 12,
     "OTHER: common circulation occupies 40.0% of built floor": 12,
     "OTHER: common circulation occupies 46.6% of built floor": 12,
+    "OTHER: beyond the requested number of concepts": 88,
     "OTHER: common circulation occupies 38.7% of built floor": 12,
     "OTHER: common circulation occupies 45.6% of built floor": 12,
     "OTHER: common circulation occupies 40.6% of built floor": 12,
     "OTHER: common circulation occupies 38.3% of built floor": 12,
-    "FLAT_OVERSIZED": 488,
+    "FLAT_OVERSIZED": 496,
     "EVERY_FLAT_REACHES_FACADE": 80,
     "OTHER: common circulation occupies 44.0% of built floor": 12
   },
@@ -36,11 +36,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "15x20 1x3BHK",
@@ -64,11 +64,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "15x20 1xMIXED",
@@ -78,11 +78,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "15x20 2x2BHK",
@@ -92,11 +92,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 11.664,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 10.72,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.52
+      "carpetRatio": 0.5221666666666667
     },
     {
       "label": "15x20 2x3BHK",
@@ -106,11 +106,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.6587,
-      "livingSqm": 13.394,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 10.72,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5148333333333334
+      "carpetRatio": 0.5221666666666667
     },
     {
       "label": "15x20 2x4BHK",
@@ -120,11 +120,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 11.664,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 10.72,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.52
+      "carpetRatio": 0.5221666666666667
     },
     {
       "label": "15x20 2xMIXED",
@@ -134,11 +134,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.6587,
-      "livingSqm": 13.394,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 10.72,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5148333333333334
+      "carpetRatio": 0.5221666666666667
     },
     {
       "label": "15x20 3x2BHK",
@@ -148,11 +148,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 17.732,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 14.911,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6658198924731182
+      "carpetRatio": 0.6436793010752688
     },
     {
       "label": "15x20 3x3BHK",
@@ -162,11 +162,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 17.732,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 14.911,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6658198924731182
+      "carpetRatio": 0.6436793010752688
     },
     {
       "label": "15x20 3x4BHK",
@@ -176,11 +176,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 17.732,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 14.911,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6678629032258064
+      "carpetRatio": 0.645722311827957
     },
     {
       "label": "15x20 3xMIXED",
@@ -190,11 +190,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 17.732,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 14.911,
       "bathsNoVent": 0,
       "bathsTotal": 7,
-      "carpetRatio": 0.6665456989247311
+      "carpetRatio": 0.6444051075268817
     },
     {
       "label": "15x20 4x2BHK",
@@ -205,7 +205,7 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.654247311827957
@@ -219,7 +219,7 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.654247311827957
@@ -233,7 +233,7 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.6571505376344086
@@ -247,7 +247,7 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 9,
       "carpetRatio": 0.6549731182795699
@@ -261,10 +261,10 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6428091397849462
+      "carpetRatio": 0.6490591397849462
     },
     {
       "label": "15x20 5x3BHK",
@@ -275,10 +275,10 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6428091397849462
+      "carpetRatio": 0.6490591397849462
     },
     {
       "label": "15x20 5x4BHK",
@@ -289,10 +289,10 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.6464381720430108
+      "carpetRatio": 0.6526881720430108
     },
     {
       "label": "15x20 5xMIXED",
@@ -303,10 +303,10 @@
       "maxStairH": 3200,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 11.47,
+      "livingSqm": 10.664,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.6435349462365592
+      "carpetRatio": 0.6497849462365591
     },
     {
       "label": "15x20 6x2BHK",
@@ -316,11 +316,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 2.2785,
+      "kitchenSqm": 1.9685,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6313709677419355
+      "carpetRatio": 0.6438709677419355
     },
     {
       "label": "15x20 6x3BHK",
@@ -330,11 +330,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 2.2785,
+      "kitchenSqm": 1.9685,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6313709677419355
+      "carpetRatio": 0.6438709677419355
     },
     {
       "label": "15x20 6x4BHK",
@@ -344,11 +344,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 2.2785,
+      "kitchenSqm": 1.9685,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.6357258064516129
+      "carpetRatio": 0.6482258064516129
     },
     {
       "label": "15x20 6xMIXED",
@@ -358,11 +358,11 @@
       "maxStairW": 2600,
       "maxStairH": 3200,
       "floorStairsEmpty": false,
-      "kitchenSqm": 2.2785,
+      "kitchenSqm": 1.9685,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.6328225806451613
+      "carpetRatio": 0.6453225806451612
     },
     {
       "label": "18x25 1x2BHK",
@@ -372,11 +372,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18x25 1x3BHK",
@@ -400,11 +400,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "18x25 1xMIXED",
@@ -414,81 +414,81 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18x25 2x2BHK",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.272,
-      "livingSqm": 20.91,
+      "kitchenSqm": 10.608,
+      "livingSqm": 22.44,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.524910569105691
+      "carpetRatio": 0.522530081300813
     },
     {
       "label": "18x25 2x3BHK",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.65,
-      "livingSqm": 20.216,
+      "kitchenSqm": 6.601,
+      "livingSqm": 12.084,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6095967479674796
+      "carpetRatio": 0.5952039024390244
     },
     {
       "label": "18x25 2x4BHK",
-      "concepts": 3,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 19.836,
+      "kitchenSqm": 5.977,
+      "livingSqm": 12.06,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6128520325203252
+      "carpetRatio": 0.5697560975609756
     },
     {
       "label": "18x25 2xMIXED",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.192,
-      "livingSqm": 21.242,
+      "kitchenSqm": 9.576,
+      "livingSqm": 16.83,
       "bathsNoVent": 0,
       "bathsTotal": 5,
-      "carpetRatio": 0.577759349593496
+      "carpetRatio": 0.5396035772357723
     },
     {
       "label": "18x25 3x2BHK",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.7418,
+      "kitchenSqm": 6.37878,
       "livingSqm": 21.8784,
-      "bathsNoVent": 0,
+      "bathsNoVent": 3,
       "bathsTotal": 6,
-      "carpetRatio": 0.5967528455284553
+      "carpetRatio": 0.6136585365853658
     },
     {
       "label": "18x25 3x3BHK",
@@ -499,10 +499,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.9267,
-      "livingSqm": 11.552,
+      "livingSqm": 16.112,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6047967479674796
+      "carpetRatio": 0.6078861788617886
     },
     {
       "label": "18x25 3x4BHK",
@@ -513,14 +513,14 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.6674,
-      "livingSqm": 10.944,
+      "livingSqm": 15.264,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.5338536585365854
+      "carpetRatio": 0.5367804878048781
     },
     {
       "label": "18x25 3xMIXED",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
@@ -528,9 +528,9 @@
       "floorStairsEmpty": false,
       "kitchenSqm": 4.9267,
       "livingSqm": 21.8784,
-      "bathsNoVent": 0,
+      "bathsNoVent": 1,
       "bathsTotal": 7,
-      "carpetRatio": 0.5775268292682927
+      "carpetRatio": 0.5845365853658536
     },
     {
       "label": "18x25 4x2BHK",
@@ -541,7 +541,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.7287479674796749
@@ -555,7 +555,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.7287479674796749
@@ -569,7 +569,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.7287479674796749
@@ -583,7 +583,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 9,
       "carpetRatio": 0.7287479674796749
@@ -597,10 +597,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7209349593495935
+      "carpetRatio": 0.723959349593496
     },
     {
       "label": "18x25 5x3BHK",
@@ -611,10 +611,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7209349593495935
+      "carpetRatio": 0.723959349593496
     },
     {
       "label": "18x25 5x4BHK",
@@ -625,10 +625,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.7209349593495935
+      "carpetRatio": 0.723959349593496
     },
     {
       "label": "18x25 5xMIXED",
@@ -639,10 +639,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 18.507,
+      "livingSqm": 18.414,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.7209349593495935
+      "carpetRatio": 0.723959349593496
     },
     {
       "label": "18x25 6x2BHK",
@@ -653,10 +653,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 9.269,
+      "livingSqm": 8.649,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7131219512195122
+      "carpetRatio": 0.719170731707317
     },
     {
       "label": "18x25 6x3BHK",
@@ -667,10 +667,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 9.269,
+      "livingSqm": 8.649,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7131219512195122
+      "carpetRatio": 0.719170731707317
     },
     {
       "label": "18x25 6x4BHK",
@@ -681,10 +681,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 9.269,
+      "livingSqm": 8.649,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.7131219512195122
+      "carpetRatio": 0.719170731707317
     },
     {
       "label": "18x25 6xMIXED",
@@ -695,10 +695,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 9.269,
+      "livingSqm": 8.649,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.7131219512195122
+      "carpetRatio": 0.719170731707317
     },
     {
       "label": "18.4x22.5 1x2BHK",
@@ -708,11 +708,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18.4x22.5 1x3BHK",
@@ -736,11 +736,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "18.4x22.5 1xMIXED",
@@ -750,15 +750,15 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18.4x22.5 2x2BHK",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
@@ -772,45 +772,45 @@
     },
     {
       "label": "18.4x22.5 2x3BHK",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 7.36,
-      "livingSqm": 15.56,
+      "livingSqm": 15.44,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6156746031746032
+      "carpetRatio": 0.6190151515151515
     },
     {
       "label": "18.4x22.5 2x4BHK",
-      "concepts": 3,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 7.36,
-      "livingSqm": 15.56,
+      "livingSqm": 15.44,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6365079365079365
+      "carpetRatio": 0.6376623376623377
     },
     {
       "label": "18.4x22.5 2xMIXED",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.9264,
-      "livingSqm": 20.92,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.9232,
+      "livingSqm": 16.665,
+      "bathsNoVent": 1,
       "bathsTotal": 5,
-      "carpetRatio": 0.609774531024531
+      "carpetRatio": 0.5764126984126984
     },
     {
       "label": "18.4x22.5 3x2BHK",
@@ -820,11 +820,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 20.677,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 22.1123,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.7337391774891775
+      "carpetRatio": 0.7188829365079366
     },
     {
       "label": "18.4x22.5 3x3BHK",
@@ -834,11 +834,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 20.677,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 22.1123,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.7039772727272727
+      "carpetRatio": 0.6891210317460318
     },
     {
       "label": "18.4x22.5 3x4BHK",
@@ -848,11 +848,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 20.677,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 22.1123,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.7337391774891775
+      "carpetRatio": 0.7188829365079366
     },
     {
       "label": "18.4x22.5 3xMIXED",
@@ -862,11 +862,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 20.677,
+      "kitchenSqm": 4.76355,
+      "livingSqm": 22.1123,
       "bathsNoVent": 0,
       "bathsTotal": 7,
-      "carpetRatio": 0.7337391774891775
+      "carpetRatio": 0.7188829365079366
     },
     {
       "label": "18.4x22.5 4x2BHK",
@@ -877,7 +877,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.7250721500721501
@@ -891,7 +891,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.7250721500721501
@@ -905,7 +905,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.7250721500721501
@@ -919,7 +919,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 9,
       "carpetRatio": 0.7250721500721501
@@ -933,10 +933,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7164051226551227
+      "carpetRatio": 0.7205988455988456
     },
     {
       "label": "18.4x22.5 5x3BHK",
@@ -947,10 +947,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7164051226551227
+      "carpetRatio": 0.7205988455988456
     },
     {
       "label": "18.4x22.5 5x4BHK",
@@ -961,10 +961,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.7164051226551227
+      "carpetRatio": 0.7205988455988456
     },
     {
       "label": "18.4x22.5 5xMIXED",
@@ -975,10 +975,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 14.632,
+      "livingSqm": 14.539,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.7164051226551227
+      "carpetRatio": 0.7205988455988456
     },
     {
       "label": "18.4x22.5 6x2BHK",
@@ -988,11 +988,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 3.565,
+      "kitchenSqm": 3.255,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7077380952380953
+      "carpetRatio": 0.7161255411255412
     },
     {
       "label": "18.4x22.5 6x3BHK",
@@ -1002,11 +1002,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 3.565,
+      "kitchenSqm": 3.255,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7077380952380953
+      "carpetRatio": 0.7161255411255412
     },
     {
       "label": "18.4x22.5 6x4BHK",
@@ -1016,11 +1016,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 3.565,
+      "kitchenSqm": 3.255,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.7077380952380953
+      "carpetRatio": 0.7161255411255412
     },
     {
       "label": "18.4x22.5 6xMIXED",
@@ -1030,11 +1030,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 3.565,
+      "kitchenSqm": 3.255,
       "livingSqm": 8.37,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.7077380952380953
+      "carpetRatio": 0.7161255411255412
     },
     {
       "label": "18.4x28.5 1x2BHK",
@@ -1044,11 +1044,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18.4x28.5 1x3BHK",
@@ -1072,11 +1072,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "18.4x28.5 1xMIXED",
@@ -1086,53 +1086,53 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "18.4x28.5 2x2BHK",
-      "concepts": 3,
-      "usedFallback": false,
-      "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
-      "floorStairsEmpty": false,
-      "kitchenSqm": 12.8304,
-      "livingSqm": 39.325,
-      "bathsNoVent": 0,
-      "bathsTotal": 4,
-      "carpetRatio": 0.5595167748917749
-    },
-    {
-      "label": "18.4x28.5 2x3BHK",
       "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.36,
-      "livingSqm": 22.76,
+      "kitchenSqm": 12.5136,
+      "livingSqm": 39.985,
       "bathsNoVent": 0,
-      "bathsTotal": 6,
-      "carpetRatio": 0.5755546536796536
+      "bathsTotal": 4,
+      "carpetRatio": 0.5595167748917749
     },
     {
-      "label": "18.4x28.5 2x4BHK",
-      "concepts": 3,
+      "label": "18.4x28.5 2x3BHK",
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.36,
-      "livingSqm": 22.76,
+      "kitchenSqm": 8.4,
+      "livingSqm": 16.12,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6022402597402597
+      "carpetRatio": 0.5581255411255411
+    },
+    {
+      "label": "18.4x28.5 2x4BHK",
+      "concepts": 0,
+      "usedFallback": false,
+      "planned": true,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
+      "floorStairsEmpty": false,
+      "kitchenSqm": 8.4,
+      "livingSqm": 16.12,
+      "bathsNoVent": 0,
+      "bathsTotal": 6,
+      "carpetRatio": 0.5851720779220779
     },
     {
       "label": "18.4x28.5 2xMIXED",
@@ -1143,24 +1143,24 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 12.3552,
-      "livingSqm": 29.92,
+      "livingSqm": 22.55,
       "bathsNoVent": 0,
       "bathsTotal": 5,
-      "carpetRatio": 0.562435606060606
+      "carpetRatio": 0.5514237012987013
     },
     {
       "label": "18.4x28.5 3x2BHK",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.56,
-      "livingSqm": 20.052,
-      "bathsNoVent": 0,
+      "kitchenSqm": 12.408,
+      "livingSqm": 18.15,
+      "bathsNoVent": 3,
       "bathsTotal": 6,
-      "carpetRatio": 0.5754580627705628
+      "carpetRatio": 0.5908279220779221
     },
     {
       "label": "18.4x28.5 3x3BHK",
@@ -1174,11 +1174,11 @@
       "livingSqm": 14.4,
       "bathsNoVent": 1,
       "bathsTotal": 7,
-      "carpetRatio": 0.6290814393939393
+      "carpetRatio": 0.630334145021645
     },
     {
       "label": "18.4x28.5 3x4BHK",
-      "concepts": 2,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
@@ -1188,7 +1188,7 @@
       "livingSqm": 14.4,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6699675324675325
+      "carpetRatio": 0.6716991341991342
     },
     {
       "label": "18.4x28.5 3xMIXED",
@@ -1198,11 +1198,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.448,
-      "livingSqm": 19.8,
-      "bathsNoVent": 1,
+      "kitchenSqm": 9.108,
+      "livingSqm": 18.15,
+      "bathsNoVent": 2,
       "bathsTotal": 7,
-      "carpetRatio": 0.6508252164502164
+      "carpetRatio": 0.6560281385281386
     },
     {
       "label": "18.4x28.5 4x2BHK",
@@ -1212,11 +1212,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "kitchenSqm": 4.224,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.7114177489177489
+      "carpetRatio": 0.6496590909090909
     },
     {
       "label": "18.4x28.5 4x3BHK",
@@ -1226,11 +1226,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "kitchenSqm": 4.224,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.7337391774891775
+      "carpetRatio": 0.694301948051948
     },
     {
       "label": "18.4x28.5 4x4BHK",
@@ -1240,11 +1240,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "kitchenSqm": 4.224,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7337391774891775
+      "carpetRatio": 0.694301948051948
     },
     {
       "label": "18.4x28.5 4xMIXED",
@@ -1254,11 +1254,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "kitchenSqm": 4.224,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.7225784632034632
+      "carpetRatio": 0.6719805194805195
     },
     {
       "label": "18.4x28.5 5x2BHK",
@@ -1269,10 +1269,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7160781926406926
+      "carpetRatio": 0.6851988636363636
     },
     {
       "label": "18.4x28.5 5x3BHK",
@@ -1283,10 +1283,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7272389069264069
+      "carpetRatio": 0.7075202922077922
     },
     {
       "label": "18.4x28.5 5x4BHK",
@@ -1297,10 +1297,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.7272389069264069
+      "carpetRatio": 0.7075202922077922
     },
     {
       "label": "18.4x28.5 5xMIXED",
@@ -1311,10 +1311,10 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 19.127,
+      "livingSqm": 13.857,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.7160781926406926
+      "carpetRatio": 0.6963595779220779
     },
     {
       "label": "18.4x28.5 6x2BHK",
@@ -1325,7 +1325,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 12.245,
+      "livingSqm": 11.439,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.7207386363636363
@@ -1339,7 +1339,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 12.245,
+      "livingSqm": 11.439,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.7207386363636363
@@ -1353,7 +1353,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 12.245,
+      "livingSqm": 11.439,
       "bathsNoVent": 0,
       "bathsTotal": 18,
       "carpetRatio": 0.7207386363636363
@@ -1367,7 +1367,7 @@
       "maxStairH": 4500,
       "floorStairsEmpty": false,
       "kitchenSqm": 4.4175,
-      "livingSqm": 12.245,
+      "livingSqm": 11.439,
       "bathsNoVent": 0,
       "bathsTotal": 14,
       "carpetRatio": 0.7207386363636363
@@ -1380,11 +1380,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "24x28.5 1x3BHK",
@@ -1408,11 +1408,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "24x28.5 1xMIXED",
@@ -1422,25 +1422,25 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "24x28.5 2x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 22.95,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.43594074074074074
+      "carpetRatio": 0.5649166666666666
     },
     {
       "label": "24x28.5 2x3BHK",
@@ -1450,11 +1450,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 29.7,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5616190476190476
+      "carpetRatio": 0.5391230158730159
     },
     {
       "label": "24x28.5 2x4BHK",
@@ -1464,39 +1464,39 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 29.7,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6092380952380952
+      "carpetRatio": 0.5907103174603174
     },
     {
       "label": "24x28.5 2xMIXED",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 31.487,
+      "kitchenSqm": 8.47,
+      "livingSqm": 24.753,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5780013227513228
+      "carpetRatio": 0.5560035714285714
     },
     {
       "label": "24x28.5 3x2BHK",
-      "concepts": 3,
+      "concepts": 1,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 29.7,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5876666666666667
+      "carpetRatio": 0.5830482804232804
     },
     {
       "label": "24x28.5 3x3BHK",
@@ -1506,11 +1506,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 29.7,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5757619047619048
+      "carpetRatio": 0.570151455026455
     },
     {
       "label": "24x28.5 3x4BHK",
@@ -1520,25 +1520,25 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 29.7,
+      "kitchenSqm": 6.3175,
+      "livingSqm": 22.89725,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.5995714285714285
+      "carpetRatio": 0.5959451058201058
     },
     {
       "label": "24x28.5 3xMIXED",
-      "concepts": 3,
+      "concepts": 1,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 20.677,
+      "kitchenSqm": 6.29,
+      "livingSqm": 22.1123,
       "bathsNoVent": 0,
       "bathsTotal": 7,
-      "carpetRatio": 0.5931600529100529
+      "carpetRatio": 0.5758051587301587
     },
     {
       "label": "24x28.5 4x2BHK",
@@ -1548,11 +1548,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 15.336,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 14.9075,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5899047619047619
+      "carpetRatio": 0.6011798941798941
     },
     {
       "label": "24x28.5 4x3BHK",
@@ -1562,11 +1562,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 15.336,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 14.9075,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5899047619047619
+      "carpetRatio": 0.6011798941798941
     },
     {
       "label": "24x28.5 4x4BHK",
@@ -1576,11 +1576,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 15.336,
+      "kitchenSqm": 5.1912,
+      "livingSqm": 14.9075,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.5899047619047619
+      "carpetRatio": 0.6011798941798941
     },
     {
       "label": "24x28.5 4xMIXED",
@@ -1591,10 +1591,10 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 5.958,
-      "livingSqm": 15.336,
+      "livingSqm": 15.228,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.5841732804232804
+      "carpetRatio": 0.5893121693121693
     },
     {
       "label": "24x28.5 5x2BHK",
@@ -1604,11 +1604,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 20.736,
+      "kitchenSqm": 6.174,
+      "livingSqm": 12.06,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6948796296296297
+      "carpetRatio": 0.6772222222222222
     },
     {
       "label": "24x28.5 5x3BHK",
@@ -1618,11 +1618,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 20.736,
+      "kitchenSqm": 6.174,
+      "livingSqm": 12.06,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7185238095238096
+      "carpetRatio": 0.702936507936508
     },
     {
       "label": "24x28.5 5x4BHK",
@@ -1632,11 +1632,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 20.736,
+      "kitchenSqm": 6.174,
+      "livingSqm": 12.06,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.7185238095238096
+      "carpetRatio": 0.702936507936508
     },
     {
       "label": "24x28.5 5xMIXED",
@@ -1646,11 +1646,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.958,
-      "livingSqm": 20.736,
+      "kitchenSqm": 6.174,
+      "livingSqm": 12.06,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.7090661375661376
+      "carpetRatio": 0.6900793650793651
     },
     {
       "label": "24x28.5 6x2BHK",
@@ -1660,11 +1660,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.58,
+      "kitchenSqm": 5.112,
       "livingSqm": 9.72,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6873412698412699
+      "carpetRatio": 0.7157142857142857
     },
     {
       "label": "24x28.5 6x3BHK",
@@ -1674,7 +1674,7 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.58,
+      "kitchenSqm": 5.112,
       "livingSqm": 9.72,
       "bathsNoVent": 0,
       "bathsTotal": 12,
@@ -1688,7 +1688,7 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.58,
+      "kitchenSqm": 5.112,
       "livingSqm": 9.72,
       "bathsNoVent": 0,
       "bathsTotal": 18,
@@ -1702,11 +1702,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.58,
+      "kitchenSqm": 5.112,
       "livingSqm": 9.72,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.7062566137566137
+      "carpetRatio": 0.7157142857142857
     },
     {
       "label": "25x30 1x2BHK",
@@ -1716,11 +1716,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "25x30 1x3BHK",
@@ -1744,11 +1744,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "25x30 1xMIXED",
@@ -1758,25 +1758,25 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "25x30 2x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 29.43,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.415252865497076
+      "carpetRatio": 0.5909824561403508
     },
     {
       "label": "25x30 2x3BHK",
@@ -1786,11 +1786,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 34.8128,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5755714619883041
+      "carpetRatio": 0.5561052631578948
     },
     {
       "label": "25x30 2x4BHK",
@@ -1800,39 +1800,39 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 34.8128,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6223363742690059
+      "carpetRatio": 0.6028701754385964
     },
     {
       "label": "25x30 2xMIXED",
-      "concepts": 3,
-      "usedFallback": false,
-      "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
-      "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 33.885,
-      "bathsNoVent": 0,
-      "bathsTotal": 4,
-      "carpetRatio": 0.4183113450292398
-    },
-    {
-      "label": "25x30 3x2BHK",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 34.8128,
+      "kitchenSqm": 10.988,
+      "livingSqm": 31.2574,
+      "bathsNoVent": 0,
+      "bathsTotal": 4,
+      "carpetRatio": 0.5727598830409357
+    },
+    {
+      "label": "25x30 3x2BHK",
+      "concepts": 1,
+      "usedFallback": false,
+      "planned": true,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
+      "floorStairsEmpty": false,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5808851461988304
+      "carpetRatio": 0.5847450292397661
     },
     {
       "label": "25x30 3x3BHK",
@@ -1842,25 +1842,25 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 34.8128,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5686769590643275
+      "carpetRatio": 0.5589438596491229
     },
     {
       "label": "25x30 3x4BHK",
-      "concepts": 3,
+      "concepts": 1,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 34.8128,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 28.3544,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.5879541520467836
+      "carpetRatio": 0.578221052631579
     },
     {
       "label": "25x30 3xMIXED",
@@ -1870,11 +1870,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 23.777,
+      "kitchenSqm": 8.4645,
+      "livingSqm": 25.2123,
       "bathsNoVent": 0,
       "bathsTotal": 7,
-      "carpetRatio": 0.6171688888888889
+      "carpetRatio": 0.6003435087719299
     },
     {
       "label": "25x30 4x2BHK",
@@ -1885,10 +1885,10 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 6.2376,
-      "livingSqm": 15.4928,
+      "livingSqm": 14.536,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5604444444444444
+      "carpetRatio": 0.5785076023391813
     },
     {
       "label": "25x30 4x3BHK",
@@ -1899,7 +1899,7 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 6.2376,
-      "livingSqm": 15.4928,
+      "livingSqm": 14.536,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.5617824561403508
@@ -1913,24 +1913,24 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 6.2376,
-      "livingSqm": 15.4928,
+      "livingSqm": 14.536,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.5535719298245614
     },
     {
       "label": "25x30 4xMIXED",
-      "concepts": 1,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.1314,
-      "livingSqm": 22.3617,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.1405,
+      "livingSqm": 15.72,
+      "bathsNoVent": 1,
       "bathsTotal": 9,
-      "carpetRatio": 0.6088895906432749
+      "carpetRatio": 0.6023730994152047
     },
     {
       "label": "25x30 5x2BHK",
@@ -1940,11 +1940,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 23.4861,
+      "kitchenSqm": 6.7095,
+      "livingSqm": 12.7413,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6927569590643274
+      "carpetRatio": 0.6858561403508772
     },
     {
       "label": "25x30 5x3BHK",
@@ -1954,11 +1954,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 23.4861,
+      "kitchenSqm": 6.7095,
+      "livingSqm": 12.7413,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.7054587134502924
+      "carpetRatio": 0.690353216374269
     },
     {
       "label": "25x30 5x4BHK",
@@ -1968,11 +1968,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 23.4861,
+      "kitchenSqm": 6.7095,
+      "livingSqm": 12.7413,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.6951955555555556
+      "carpetRatio": 0.6800900584795322
     },
     {
       "label": "25x30 5xMIXED",
@@ -1982,11 +1982,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 23.4861,
+      "kitchenSqm": 6.7095,
+      "livingSqm": 12.7413,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.6907043274853801
+      "carpetRatio": 0.6839614035087719
     },
     {
       "label": "25x30 6x2BHK",
@@ -1996,11 +1996,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 10.7085,
+      "kitchenSqm": 6.0788,
+      "livingSqm": 9.801,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6986947368421053
+      "carpetRatio": 0.7237824561403509
     },
     {
       "label": "25x30 6x3BHK",
@@ -2010,8 +2010,8 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 10.7085,
+      "kitchenSqm": 6.0788,
+      "livingSqm": 9.801,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.6986947368421053
@@ -2024,8 +2024,8 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 10.7085,
+      "kitchenSqm": 6.0788,
+      "livingSqm": 9.801,
       "bathsNoVent": 0,
       "bathsTotal": 18,
       "carpetRatio": 0.6863789473684211
@@ -2038,11 +2038,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.097,
-      "livingSqm": 10.7085,
+      "kitchenSqm": 6.0788,
+      "livingSqm": 9.801,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.6945894736842105
+      "carpetRatio": 0.7029520467836258
     },
     {
       "label": "30x30 1x2BHK",
@@ -2052,11 +2052,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "30x30 1x3BHK",
@@ -2080,11 +2080,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "30x30 1xMIXED",
@@ -2094,25 +2094,25 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "30x30 2x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 36.18,
+      "kitchenSqm": 8.23949,
+      "livingSqm": 41.15171,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.35201037037037036
+      "carpetRatio": 0.5880055555555556
     },
     {
       "label": "30x30 2x3BHK",
@@ -2122,11 +2122,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.3221,
-      "livingSqm": 60.75,
+      "kitchenSqm": 9.635,
+      "livingSqm": 42.6965,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.6090866666666667
+      "carpetRatio": 0.5896666666666667
     },
     {
       "label": "30x30 2x4BHK",
@@ -2136,39 +2136,39 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.3221,
-      "livingSqm": 60.75,
+      "kitchenSqm": 14.76288,
+      "livingSqm": 36.513,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.6272533333333333
+      "carpetRatio": 0.6051884444444444
     },
     {
       "label": "30x30 2xMIXED",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
-      "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 33.885,
-      "bathsNoVent": 0,
-      "bathsTotal": 4,
-      "carpetRatio": 0.3311631481481481
-    },
-    {
-      "label": "30x30 3x2BHK",
-      "concepts": 3,
-      "usedFallback": false,
-      "planned": true,
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 53.2128,
+      "kitchenSqm": 12.7836,
+      "livingSqm": 44.08718,
+      "bathsNoVent": 0,
+      "bathsTotal": 4,
+      "carpetRatio": 0.5876725
+    },
+    {
+      "label": "30x30 3x2BHK",
+      "concepts": 2,
+      "usedFallback": false,
+      "planned": true,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
+      "floorStairsEmpty": false,
+      "kitchenSqm": 8.23949,
+      "livingSqm": 41.15171,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5833151851851852
+      "carpetRatio": 0.5383490740740741
     },
     {
       "label": "30x30 3x3BHK",
@@ -2178,11 +2178,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 53.2128,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 46.7544,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5833151851851852
+      "carpetRatio": 0.563837962962963
     },
     {
       "label": "30x30 3x4BHK",
@@ -2192,39 +2192,39 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.3221,
-      "livingSqm": 60.75,
+      "kitchenSqm": 11.57445,
+      "livingSqm": 38.4831,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6065651851851852
+      "carpetRatio": 0.587687962962963
     },
     {
       "label": "30x30 3xMIXED",
-      "concepts": 3,
+      "concepts": 1,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.028,
-      "livingSqm": 37.792,
+      "kitchenSqm": 10.6875,
+      "livingSqm": 40.7123,
       "bathsNoVent": 0,
-      "bathsTotal": 8,
-      "carpetRatio": 0.6513859259259259
+      "bathsTotal": 7,
+      "carpetRatio": 0.5955997222222222
     },
     {
       "label": "30x30 4x2BHK",
       "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.2376,
-      "livingSqm": 23.8464,
+      "kitchenSqm": 6.4015,
+      "livingSqm": 12.0743,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5544696296296296
+      "carpetRatio": 0.48869259259259257
     },
     {
       "label": "30x30 4x3BHK",
@@ -2234,11 +2234,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.2376,
-      "livingSqm": 23.8464,
+      "kitchenSqm": 6.8888,
+      "livingSqm": 13.1744,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5748585185185185
+      "carpetRatio": 0.5513148148148148
     },
     {
       "label": "30x30 4x4BHK",
@@ -2248,25 +2248,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.9258,
-      "livingSqm": 24.975,
+      "kitchenSqm": 7.5225,
+      "livingSqm": 13.77,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.5785570370370371
+      "carpetRatio": 0.5665925925925926
     },
     {
       "label": "30x30 4xMIXED",
-      "concepts": 2,
+      "concepts": 1,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.4854,
-      "livingSqm": 42.098,
+      "kitchenSqm": 9.3555,
+      "livingSqm": 21.615,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6132431481481482
+      "carpetRatio": 0.5770885185185185
     },
     {
       "label": "30x30 5x2BHK",
@@ -2277,24 +2277,24 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 8.096,
-      "livingSqm": 23.8464,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.5834079629629629
+      "carpetRatio": 0.5779925925925926
     },
     {
       "label": "30x30 5x3BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.2538,
-      "livingSqm": 24.975,
+      "kitchenSqm": 8.096,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6054016666666666
+      "carpetRatio": 0.5818305555555555
     },
     {
       "label": "30x30 5x4BHK",
@@ -2305,10 +2305,10 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 8.096,
-      "livingSqm": 23.8464,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.5854774074074074
+      "carpetRatio": 0.5737055555555556
     },
     {
       "label": "30x30 5xMIXED",
@@ -2318,39 +2318,39 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.416,
-      "livingSqm": 19.127,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.448,
+      "livingSqm": 16.434,
+      "bathsNoVent": 1,
       "bathsTotal": 11,
-      "carpetRatio": 0.6027527777777778
+      "carpetRatio": 0.5974814814814815
     },
     {
       "label": "30x30 6x2BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.4456,
-      "livingSqm": 10.6797,
+      "kitchenSqm": 8.096,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6341277777777777
+      "carpetRatio": 0.6322074074074074
     },
     {
       "label": "30x30 6x3BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.2538,
-      "livingSqm": 12.285,
+      "kitchenSqm": 8.096,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6257462962962963
+      "carpetRatio": 0.6123462962962963
     },
     {
       "label": "30x30 6x4BHK",
@@ -2371,14 +2371,14 @@
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.744,
-      "livingSqm": 10.935,
+      "kitchenSqm": 8.096,
+      "livingSqm": 13.248,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.6297870370370371
+      "carpetRatio": 0.6157166666666667
     },
     {
       "label": "36x40 1x2BHK",
@@ -2388,11 +2388,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "36x40 1x3BHK",
@@ -2416,11 +2416,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "36x40 1xMIXED",
@@ -2430,11 +2430,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "36x40 2x2BHK",
@@ -2444,11 +2444,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.5752,
-      "livingSqm": 23.22,
+      "kitchenSqm": 8.5248,
+      "livingSqm": 15.255,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.17007241025641026
+      "carpetRatio": 0.16232779487179488
     },
     {
       "label": "36x40 2x3BHK",
@@ -2458,11 +2458,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 60.8832,
+      "kitchenSqm": 11.808,
+      "livingSqm": 34.425,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.27913415384615387
+      "carpetRatio": 0.26240615384615384
     },
     {
       "label": "36x40 2x4BHK",
@@ -2472,81 +2472,81 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 55.8432,
+      "kitchenSqm": 11.808,
+      "livingSqm": 29.925,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.28375979487179487
+      "carpetRatio": 0.26682666666666666
     },
     {
       "label": "36x40 2xMIXED",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.908,
-      "livingSqm": 48.375,
+      "kitchenSqm": 11.808,
+      "livingSqm": 36.045,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.24859446153846154
+      "carpetRatio": 0.2629421538461538
     },
     {
       "label": "36x40 3x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.664,
-      "livingSqm": 20.7,
+      "kitchenSqm": 12.1248,
+      "livingSqm": 16.875,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.2505852307692308
+      "carpetRatio": 0.2585556923076923
     },
     {
       "label": "36x40 3x3BHK",
       "concepts": 3,
-      "usedFallback": false,
+      "usedFallback": true,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.7614,
-      "livingSqm": 27.28656,
+      "kitchenSqm": 8.106,
+      "livingSqm": 130.464,
       "bathsNoVent": 0,
-      "bathsTotal": 6,
-      "carpetRatio": 0.28372646153846154
+      "bathsTotal": 9,
+      "carpetRatio": 0.7276153846153847
     },
     {
       "label": "36x40 3x4BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.7614,
-      "livingSqm": 27.28656,
+      "kitchenSqm": 4.7904,
+      "livingSqm": 13.568,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.28102646153846156
+      "carpetRatio": 0.19809230769230768
     },
     {
       "label": "36x40 3xMIXED",
-      "concepts": 3,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.664,
-      "livingSqm": 37.125,
-      "bathsNoVent": 0,
+      "kitchenSqm": 12.3264,
+      "livingSqm": 21.42,
+      "bathsNoVent": 1,
       "bathsTotal": 7,
-      "carpetRatio": 0.2798495384615385
+      "carpetRatio": 0.2743810256410256
     },
     {
       "label": "36x40 4x2BHK",
@@ -2556,8 +2556,8 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.4811,
-      "livingSqm": 54.714,
+      "kitchenSqm": 15.3428,
+      "livingSqm": 61.248,
       "bathsNoVent": 0,
       "bathsTotal": 8,
       "carpetRatio": 0.6152947692307692
@@ -2567,14 +2567,14 @@
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.428,
-      "livingSqm": 47.634,
+      "kitchenSqm": 11.0495,
+      "livingSqm": 46.659,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6660923076923077
+      "carpetRatio": 0.6670153846153846
     },
     {
       "label": "36x40 4x4BHK",
@@ -2584,11 +2584,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.733,
-      "livingSqm": 20.672,
+      "kitchenSqm": 10.608,
+      "livingSqm": 49.47,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.537025641025641
+      "carpetRatio": 0.648028717948718
     },
     {
       "label": "36x40 4xMIXED",
@@ -2598,11 +2598,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 15.5904,
+      "kitchenSqm": 15.264,
       "livingSqm": 73.0816,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6714054358974358
+      "carpetRatio": 0.6667478974358975
     },
     {
       "label": "36x40 5x2BHK",
@@ -2612,8 +2612,8 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.4811,
-      "livingSqm": 54.714,
+      "kitchenSqm": 17.0546,
+      "livingSqm": 61.248,
       "bathsNoVent": 0,
       "bathsTotal": 10,
       "carpetRatio": 0.5941409230769231
@@ -2623,14 +2623,14 @@
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 16.146,
-      "livingSqm": 47.634,
+      "kitchenSqm": 14.553,
+      "livingSqm": 46.659,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.6586846153846154
+      "carpetRatio": 0.6966670769230769
     },
     {
       "label": "36x40 5x4BHK",
@@ -2640,11 +2640,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.733,
-      "livingSqm": 20.672,
+      "kitchenSqm": 14.04,
+      "livingSqm": 49.47,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.5502051282051282
+      "carpetRatio": 0.6511405128205128
     },
     {
       "label": "36x40 5xMIXED",
@@ -2654,11 +2654,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 15.912,
-      "livingSqm": 54.855,
-      "bathsNoVent": 0,
+      "kitchenSqm": 14.0256,
+      "livingSqm": 44.04,
+      "bathsNoVent": 1,
       "bathsTotal": 12,
-      "carpetRatio": 0.6568342564102564
+      "carpetRatio": 0.6588197948717949
     },
     {
       "label": "36x40 6x2BHK",
@@ -2679,14 +2679,14 @@
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 16.146,
-      "livingSqm": 18.819,
+      "kitchenSqm": 14.553,
+      "livingSqm": 20.909,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.6512769230769231
+      "carpetRatio": 0.7263187692307692
     },
     {
       "label": "36x40 6x4BHK",
@@ -2696,11 +2696,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.752,
-      "livingSqm": 18.496,
+      "kitchenSqm": 14.04,
+      "livingSqm": 20.655,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.5633846153846154
+      "carpetRatio": 0.6542523076923077
     },
     {
       "label": "36x40 6xMIXED",
@@ -2710,11 +2710,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.9574,
-      "livingSqm": 41.769,
-      "bathsNoVent": 0,
+      "kitchenSqm": 14.04,
+      "livingSqm": 39.78,
+      "bathsNoVent": 2,
       "bathsTotal": 16,
-      "carpetRatio": 0.7027881025641025
+      "carpetRatio": 0.7084217435897436
     },
     {
       "label": "40x50 1x2BHK",
@@ -2724,11 +2724,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "40x50 1x3BHK",
@@ -2752,11 +2752,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "40x50 1xMIXED",
@@ -2766,11 +2766,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "40x50 2x2BHK",
@@ -2794,25 +2794,25 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.908,
-      "livingSqm": 38.34,
+      "kitchenSqm": 7.7472,
+      "livingSqm": 18.9,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.1692149480968858
+      "carpetRatio": 0.4537803251912483
     },
     {
       "label": "40x50 2x4BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 63.4032,
+      "kitchenSqm": 10.33649,
+      "livingSqm": 32.69542,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.20070782006920415
+      "carpetRatio": 0.5901599945958305
     },
     {
       "label": "40x50 2xMIXED",
@@ -2822,11 +2822,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.8381,
-      "livingSqm": 26.001,
-      "bathsNoVent": 0,
+      "kitchenSqm": 9.516,
+      "livingSqm": 25.4178,
+      "bathsNoVent": 1,
       "bathsTotal": 5,
-      "carpetRatio": 0.6227748412619262
+      "carpetRatio": 0.6183657458196203
     },
     {
       "label": "40x50 3x2BHK",
@@ -2836,11 +2836,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.664,
-      "livingSqm": 23.22,
+      "kitchenSqm": 4.87974,
+      "livingSqm": 23.61216,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.1792322491349481
+      "carpetRatio": 0.5472600670416781
     },
     {
       "label": "40x50 3x3BHK",
@@ -2850,11 +2850,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.7614,
-      "livingSqm": 44.08992,
+      "kitchenSqm": 11.125,
+      "livingSqm": 35.52,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.253617508650519
+      "carpetRatio": 0.565127229012222
     },
     {
       "label": "40x50 3x4BHK",
@@ -2864,25 +2864,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 13.9968,
-      "livingSqm": 34.596,
+      "kitchenSqm": 6.5863,
+      "livingSqm": 48.2116,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.24989314878892735
+      "carpetRatio": 0.6395495163458779
     },
     {
       "label": "40x50 3xMIXED",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 13.9968,
-      "livingSqm": 51.12,
+      "kitchenSqm": 9.7284,
+      "livingSqm": 38.4183,
       "bathsNoVent": 0,
       "bathsTotal": 7,
-      "carpetRatio": 0.2460318339100346
+      "carpetRatio": 0.5953056796771117
     },
     {
       "label": "40x50 4x2BHK",
@@ -2892,67 +2892,67 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 13.572,
-      "livingSqm": 46.096,
+      "kitchenSqm": 12.5045,
+      "livingSqm": 31.122,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.3281079584775087
+      "carpetRatio": 0.5650113519091847
     },
     {
       "label": "40x50 4x3BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 14.7443,
-      "livingSqm": 49.324,
+      "kitchenSqm": 6.846,
+      "livingSqm": 18.792,
       "bathsNoVent": 0,
-      "bathsTotal": 12,
-      "carpetRatio": 0.47935474048442905
+      "bathsTotal": 8,
+      "carpetRatio": 0.579373734409391
     },
     {
       "label": "40x50 4x4BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.908,
-      "livingSqm": 51.84,
+      "kitchenSqm": 11.3702,
+      "livingSqm": 22.8375,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.3900644982698962
+      "carpetRatio": 0.6305494934196184
     },
     {
       "label": "40x50 4xMIXED",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 23.832,
-      "livingSqm": 75.6045,
+      "kitchenSqm": 11.029,
+      "livingSqm": 31.416,
       "bathsNoVent": 0,
-      "bathsTotal": 10,
-      "carpetRatio": 0.500781384083045
+      "bathsTotal": 9,
+      "carpetRatio": 0.5824157006603081
     },
     {
       "label": "40x50 5x2BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.72,
-      "livingSqm": 46.096,
-      "bathsNoVent": 0,
+      "kitchenSqm": 6.6805,
+      "livingSqm": 12.96858,
+      "bathsNoVent": 3,
       "bathsTotal": 10,
-      "carpetRatio": 0.414440830449827
+      "carpetRatio": 0.5476407291684071
     },
     {
       "label": "40x50 5x3BHK",
@@ -2962,11 +2962,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.7912,
-      "livingSqm": 49.324,
+      "kitchenSqm": 8.586,
+      "livingSqm": 19.8,
       "bathsNoVent": 0,
-      "bathsTotal": 15,
-      "carpetRatio": 0.5820031833910034
+      "bathsTotal": 10,
+      "carpetRatio": 0.4758458431571512
     },
     {
       "label": "40x50 5x4BHK",
@@ -2976,39 +2976,39 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.664,
-      "livingSqm": 51.84,
+      "kitchenSqm": 16.5555,
+      "livingSqm": 55.932,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.3949115570934256
+      "carpetRatio": 0.7188343344809904
     },
     {
       "label": "40x50 5xMIXED",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 23.832,
-      "livingSqm": 57.268,
-      "bathsNoVent": 0,
-      "bathsTotal": 13,
-      "carpetRatio": 0.5514296193771626
+      "kitchenSqm": 12.4574,
+      "livingSqm": 29.08,
+      "bathsNoVent": 1,
+      "bathsTotal": 12,
+      "carpetRatio": 0.5018153150130836
     },
     {
       "label": "40x50 6x2BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.72,
-      "livingSqm": 46.096,
+      "kitchenSqm": 11.0032,
+      "livingSqm": 15.90176,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.5007737024221454
+      "carpetRatio": 0.5797749269649813
     },
     {
       "label": "40x50 6x3BHK",
@@ -3018,39 +3018,39 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 18.7912,
-      "livingSqm": 44.4152,
+      "kitchenSqm": 11.3208,
+      "livingSqm": 22.52868,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.6846516262975778
+      "carpetRatio": 0.7206915068016514
     },
     {
       "label": "40x50 6x4BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.664,
-      "livingSqm": 26.703,
+      "kitchenSqm": 16.058,
+      "livingSqm": 27.7236,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.399758615916955
+      "carpetRatio": 0.7050114081996435
     },
     {
       "label": "40x50 6xMIXED",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.7614,
-      "livingSqm": 44.604,
-      "bathsNoVent": 0,
-      "bathsTotal": 14,
-      "carpetRatio": 0.39648276816608996
+      "kitchenSqm": 14.04,
+      "livingSqm": 39.884,
+      "bathsNoVent": 2,
+      "bathsTotal": 16,
+      "carpetRatio": 0.711005341566206
     },
     {
       "label": "50x30 1x2BHK",
@@ -3060,11 +3060,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "50x30 1x3BHK",
@@ -3088,11 +3088,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "50x30 1xMIXED",
@@ -3102,39 +3102,39 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "50x30 2x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.3518,
-      "livingSqm": 20.16,
+      "kitchenSqm": 23.832,
+      "livingSqm": 143.055,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.5334242371403661
+      "carpetRatio": 0.6234909090909091
     },
     {
       "label": "50x30 2x3BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 21.0168,
+      "kitchenSqm": 18.603,
+      "livingSqm": 100.7564,
       "bathsNoVent": 0,
-      "bathsTotal": 4,
-      "carpetRatio": 0.45718715106997515
+      "bathsTotal": 6,
+      "carpetRatio": 0.6114824242424243
     },
     {
       "label": "50x30 2x4BHK",
@@ -3144,25 +3144,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 40.068,
+      "kitchenSqm": 18.603,
+      "livingSqm": 100.7564,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5949211199102077
+      "carpetRatio": 0.586480404040404
     },
     {
       "label": "50x30 2xMIXED",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.8381,
-      "livingSqm": 26.001,
+      "kitchenSqm": 10.4256,
+      "livingSqm": 19.98,
       "bathsNoVent": 0,
-      "bathsTotal": 5,
-      "carpetRatio": 0.6227748412619262
+      "bathsTotal": 4,
+      "carpetRatio": 0.17640555555555557
     },
     {
       "label": "50x30 3x2BHK",
@@ -3172,11 +3172,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9324,
-      "livingSqm": 22.464,
+      "kitchenSqm": 23.832,
+      "livingSqm": 143.055,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5587511080468827
+      "carpetRatio": 0.6091707070707071
     },
     {
       "label": "50x30 3x3BHK",
@@ -3186,11 +3186,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.9784,
-      "livingSqm": 55.4,
+      "kitchenSqm": 18.603,
+      "livingSqm": 100.7564,
       "bathsNoVent": 0,
-      "bathsTotal": 6,
-      "carpetRatio": 0.5817627729913845
+      "bathsTotal": 9,
+      "carpetRatio": 0.614240606060606
     },
     {
       "label": "50x30 3x4BHK",
@@ -3200,25 +3200,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.6936,
-      "livingSqm": 42.2776,
+      "kitchenSqm": 17.67,
+      "livingSqm": 110.664,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.65320006663335
+      "carpetRatio": 0.6023818181818181
     },
     {
       "label": "50x30 3xMIXED",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 32.953,
+      "kitchenSqm": 15.408,
+      "livingSqm": 36.045,
       "bathsNoVent": 0,
-      "bathsTotal": 8,
-      "carpetRatio": 0.643639964478525
+      "bathsTotal": 7,
+      "carpetRatio": 0.3547353535353535
     },
     {
       "label": "50x30 4x2BHK",
@@ -3228,11 +3228,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.0273,
-      "livingSqm": 18.2448,
+      "kitchenSqm": 17.676,
+      "livingSqm": 55.44,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5597082103281564
+      "carpetRatio": 0.5948505050505051
     },
     {
       "label": "50x30 4x3BHK",
@@ -3242,25 +3242,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.2072,
-      "livingSqm": 25.208,
+      "kitchenSqm": 13.0062,
+      "livingSqm": 37.9326,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6499794636015326
+      "carpetRatio": 0.6169987878787879
     },
     {
       "label": "50x30 4x4BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.9556,
-      "livingSqm": 24.2612,
+      "kitchenSqm": 8.3167,
+      "livingSqm": 36.8184,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6657684761281883
+      "carpetRatio": 0.5772121212121212
     },
     {
       "label": "50x30 4xMIXED",
@@ -3270,11 +3270,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 36.5883,
+      "kitchenSqm": 9.963,
+      "livingSqm": 24.1302,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.5969511111111111
+      "carpetRatio": 0.41559747474747477
     },
     {
       "label": "50x30 5x2BHK",
@@ -3284,11 +3284,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.4456,
-      "livingSqm": 20.3136,
+      "kitchenSqm": 8.51184,
+      "livingSqm": 13.6896,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.5855101746803529
+      "carpetRatio": 0.5795281829641635
     },
     {
       "label": "50x30 5x3BHK",
@@ -3298,11 +3298,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.4456,
-      "livingSqm": 28.6304,
+      "kitchenSqm": 8.924,
+      "livingSqm": 19.2464,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.5728558599695586
+      "carpetRatio": 0.562175799086758
     },
     {
       "label": "50x30 5x4BHK",
@@ -3312,11 +3312,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5304,
-      "livingSqm": 24.9136,
+      "kitchenSqm": 9.3958,
+      "livingSqm": 18.4552,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.5764616892024299
+      "carpetRatio": 0.5498190606832583
     },
     {
       "label": "50x30 5xMIXED",
@@ -3326,11 +3326,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 30.26,
+      "kitchenSqm": 12.2265,
+      "livingSqm": 35.244,
       "bathsNoVent": 0,
       "bathsTotal": 11,
-      "carpetRatio": 0.6160197701149426
+      "carpetRatio": 0.4998429292929293
     },
     {
       "label": "50x30 6x2BHK",
@@ -3340,8 +3340,8 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.4456,
-      "livingSqm": 16.05952,
+      "kitchenSqm": 8.924,
+      "livingSqm": 15.10272,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.6147100190287085
@@ -3354,8 +3354,8 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.8688,
-      "livingSqm": 17.8848,
+      "kitchenSqm": 8.924,
+      "livingSqm": 17.7744,
       "bathsNoVent": 0,
       "bathsTotal": 12,
       "carpetRatio": 0.560464265773311
@@ -3368,11 +3368,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.8688,
-      "livingSqm": 22.99264,
+      "kitchenSqm": 9.81,
+      "livingSqm": 12.76224,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.5646958024691358
+      "carpetRatio": 0.5327777777777778
     },
     {
       "label": "50x30 6xMIXED",
@@ -3382,11 +3382,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.8688,
-      "livingSqm": 27.232,
+      "kitchenSqm": 9.6138,
+      "livingSqm": 18.216,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.6181485619697911
+      "carpetRatio": 0.5951513897510173
     },
     {
       "label": "20x45 1x2BHK",
@@ -3396,11 +3396,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "20x45 1x3BHK",
@@ -3424,11 +3424,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "20x45 1xMIXED",
@@ -3438,81 +3438,81 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "20x45 2x2BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5147,
-      "livingSqm": 38.766,
-      "bathsNoVent": 0,
+      "kitchenSqm": 10.6255,
+      "livingSqm": 18.48,
+      "bathsNoVent": 2,
       "bathsTotal": 4,
-      "carpetRatio": 0.29675613652868554
+      "carpetRatio": 0.583472485768501
     },
     {
       "label": "20x45 2x3BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.908,
-      "livingSqm": 47.34,
+      "kitchenSqm": 5.98845,
+      "livingSqm": 19.4469,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.3837263616557734
+      "carpetRatio": 0.5255585351787774
     },
     {
       "label": "20x45 2x4BHK",
       "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 58.3632,
+      "kitchenSqm": 8.39208,
+      "livingSqm": 21.02562,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.42144633260711695
+      "carpetRatio": 0.6726745444314591
     },
     {
       "label": "20x45 2xMIXED",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
-      "floorStairsEmpty": false,
-      "kitchenSqm": 23.832,
-      "livingSqm": 84.2195,
-      "bathsNoVent": 0,
-      "bathsTotal": 5,
-      "carpetRatio": 0.6363657225853304
-    },
-    {
-      "label": "20x45 3x2BHK",
-      "concepts": 3,
-      "usedFallback": false,
-      "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 17.391,
-      "livingSqm": 38.766,
+      "kitchenSqm": 8.037,
+      "livingSqm": 31.453,
+      "bathsNoVent": 1,
+      "bathsTotal": 5,
+      "carpetRatio": 0.6351871053506148
+    },
+    {
+      "label": "20x45 3x2BHK",
+      "concepts": 2,
+      "usedFallback": false,
+      "planned": true,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
+      "floorStairsEmpty": false,
+      "kitchenSqm": 6.8607,
+      "livingSqm": 20.2362,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.4549420479302832
+      "carpetRatio": 0.5838871672845997
     },
     {
       "label": "20x45 3x3BHK",
@@ -3522,11 +3522,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.2799,
-      "livingSqm": 37.796,
+      "kitchenSqm": 8.47,
+      "livingSqm": 21.053,
       "bathsNoVent": 0,
-      "bathsTotal": 9,
-      "carpetRatio": 0.5966505446623094
+      "bathsTotal": 6,
+      "carpetRatio": 0.45707739938080494
     },
     {
       "label": "20x45 3x4BHK",
@@ -3536,11 +3536,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 58.3632,
+      "kitchenSqm": 8.47,
+      "livingSqm": 21.053,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.412281626724764
+      "carpetRatio": 0.4747368421052632
     },
     {
       "label": "20x45 3xMIXED",
@@ -3550,25 +3550,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.505,
-      "livingSqm": 48.224,
+      "kitchenSqm": 7.7175,
+      "livingSqm": 20.35925,
       "bathsNoVent": 0,
-      "bathsTotal": 8,
-      "carpetRatio": 0.6121927378358751
+      "bathsTotal": 7,
+      "carpetRatio": 0.46754437564499485
     },
     {
       "label": "20x45 4x2BHK",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 17.391,
-      "livingSqm": 35.6775,
+      "kitchenSqm": 5.958,
+      "livingSqm": 13.428,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5876029048656499
+      "carpetRatio": 0.4783259233926129
     },
     {
       "label": "20x45 4x3BHK",
@@ -3578,11 +3578,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.2041,
-      "livingSqm": 21.186,
+      "kitchenSqm": 6.29,
+      "livingSqm": 13.468,
       "bathsNoVent": 0,
-      "bathsTotal": 12,
-      "carpetRatio": 0.6567648511256354
+      "bathsTotal": 8,
+      "carpetRatio": 0.48086687306501547
     },
     {
       "label": "20x45 4x4BHK",
@@ -3592,67 +3592,67 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.992,
-      "livingSqm": 16.2,
+      "kitchenSqm": 6.29,
+      "livingSqm": 13.468,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.40669862018881625
+      "carpetRatio": 0.4736222910216718
     },
     {
       "label": "20x45 4xMIXED",
-      "concepts": 3,
+      "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.2041,
-      "livingSqm": 36.608,
-      "bathsNoVent": 0,
+      "kitchenSqm": 11.466,
+      "livingSqm": 23.7177,
+      "bathsNoVent": 2,
       "bathsTotal": 10,
-      "carpetRatio": 0.624644880174292
+      "carpetRatio": 0.6719298245614035
     },
     {
       "label": "20x45 5x2BHK",
       "concepts": 0,
-      "usedFallback": false,
+      "usedFallback": true,
       "planned": true,
-      "maxStairW": 3000,
+      "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 13.725,
-      "livingSqm": 25.56,
+      "kitchenSqm": 6.4512,
+      "livingSqm": 18.297,
       "bathsNoVent": 0,
       "bathsTotal": 10,
-      "carpetRatio": 0.6202541757443718
+      "carpetRatio": 0.6724866310160428
     },
     {
       "label": "20x45 5x3BHK",
       "concepts": 0,
-      "usedFallback": false,
+      "usedFallback": true,
       "planned": true,
-      "maxStairW": 3000,
+      "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.4128,
-      "livingSqm": 15.84,
-      "bathsNoVent": 3,
-      "bathsTotal": 11,
-      "carpetRatio": 0.662122149600581
+      "kitchenSqm": 6.4512,
+      "livingSqm": 18.297,
+      "bathsNoVent": 0,
+      "bathsTotal": 10,
+      "carpetRatio": 0.6806149732620321
     },
     {
       "label": "20x45 5x4BHK",
       "concepts": 0,
-      "usedFallback": false,
+      "usedFallback": true,
       "planned": true,
-      "maxStairW": 3000,
+      "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.495,
-      "livingSqm": 15.84,
+      "kitchenSqm": 6.4512,
+      "livingSqm": 18.297,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.6812447349310095
+      "carpetRatio": 0.6968716577540107
     },
     {
       "label": "20x45 5xMIXED",
@@ -3662,11 +3662,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 15.345,
-      "livingSqm": 25.56,
-      "bathsNoVent": 1,
+      "kitchenSqm": 14.2879,
+      "livingSqm": 27.761,
+      "bathsNoVent": 3,
       "bathsTotal": 12,
-      "carpetRatio": 0.6411392883079158
+      "carpetRatio": 0.648715177923021
     },
     {
       "label": "20x45 6x2BHK",
@@ -3676,11 +3676,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.3865,
-      "livingSqm": 25.7184,
+      "kitchenSqm": 5.7216,
+      "livingSqm": 12.0726,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7104095860566448
+      "carpetRatio": 0.6541711229946524
     },
     {
       "label": "20x45 6x3BHK",
@@ -3690,11 +3690,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.3865,
-      "livingSqm": 25.7184,
+      "kitchenSqm": 5.7216,
+      "livingSqm": 12.0726,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.7369019607843137
+      "carpetRatio": 0.6866844919786096
     },
     {
       "label": "20x45 6x4BHK",
@@ -3704,11 +3704,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.3865,
-      "livingSqm": 25.7184,
+      "kitchenSqm": 5.7216,
+      "livingSqm": 12.0726,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.7369019607843137
+      "carpetRatio": 0.6866844919786096
     },
     {
       "label": "20x45 6xMIXED",
@@ -3718,11 +3718,11 @@
       "maxStairW": 2600,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 5.3865,
-      "livingSqm": 25.7184,
+      "kitchenSqm": 5.7216,
+      "livingSqm": 12.0726,
       "bathsNoVent": 0,
       "bathsTotal": 14,
-      "carpetRatio": 0.7236557734204793
+      "carpetRatio": 0.670427807486631
     },
     {
       "label": "50x50 1x2BHK",
@@ -3732,11 +3732,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "50x50 1x3BHK",
@@ -3760,11 +3760,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3496,
-      "livingSqm": 24.056,
+      "kitchenSqm": 9.4016,
+      "livingSqm": 22.8656,
       "bathsNoVent": 0,
       "bathsTotal": 3,
-      "carpetRatio": 0.7724107404155692
+      "carpetRatio": 0.7764925373134328
     },
     {
       "label": "50x50 1xMIXED",
@@ -3774,11 +3774,11 @@
       "maxStairW": 2540,
       "maxStairH": 2440,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.496,
-      "livingSqm": 17.028,
-      "bathsNoVent": 0,
+      "kitchenSqm": 8.4525,
+      "livingSqm": 15.609,
+      "bathsNoVent": 1,
       "bathsTotal": 2,
-      "carpetRatio": 0.6817575431034483
+      "carpetRatio": 0.7068857758620689
     },
     {
       "label": "50x50 2x2BHK",
@@ -3802,11 +3802,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.6583,
-      "livingSqm": 21.0168,
+      "kitchenSqm": 7.7472,
+      "livingSqm": 18.9,
       "bathsNoVent": 0,
       "bathsTotal": 4,
-      "carpetRatio": 0.45718715106997515
+      "carpetRatio": 0.4537803251912483
     },
     {
       "label": "50x50 2x4BHK",
@@ -3816,11 +3816,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.582,
-      "livingSqm": 40.068,
+      "kitchenSqm": 10.33649,
+      "livingSqm": 32.69542,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5949211199102077
+      "carpetRatio": 0.5901599945958305
     },
     {
       "label": "50x50 2xMIXED",
@@ -3830,11 +3830,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.8381,
-      "livingSqm": 26.001,
-      "bathsNoVent": 0,
+      "kitchenSqm": 9.516,
+      "livingSqm": 25.4178,
+      "bathsNoVent": 1,
       "bathsTotal": 5,
-      "carpetRatio": 0.6227748412619262
+      "carpetRatio": 0.6183657458196203
     },
     {
       "label": "50x50 3x2BHK",
@@ -3844,25 +3844,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9324,
-      "livingSqm": 22.464,
+      "kitchenSqm": 4.87974,
+      "livingSqm": 23.61216,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5587511080468827
+      "carpetRatio": 0.5472600670416781
     },
     {
       "label": "50x50 3x3BHK",
-      "concepts": 3,
+      "concepts": 2,
       "usedFallback": false,
       "planned": true,
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.9784,
-      "livingSqm": 55.4,
+      "kitchenSqm": 11.125,
+      "livingSqm": 35.52,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5817627729913845
+      "carpetRatio": 0.565127229012222
     },
     {
       "label": "50x50 3x4BHK",
@@ -3872,25 +3872,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.6936,
-      "livingSqm": 51.4968,
+      "kitchenSqm": 6.5863,
+      "livingSqm": 48.2116,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6455497926175912
+      "carpetRatio": 0.6395495163458779
     },
     {
       "label": "50x50 3xMIXED",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.9425,
-      "livingSqm": 32.953,
+      "kitchenSqm": 9.7284,
+      "livingSqm": 38.4183,
       "bathsNoVent": 0,
-      "bathsTotal": 8,
-      "carpetRatio": 0.643639964478525
+      "bathsTotal": 7,
+      "carpetRatio": 0.5953056796771117
     },
     {
       "label": "50x50 4x2BHK",
@@ -3900,25 +3900,25 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.0273,
-      "livingSqm": 18.2448,
+      "kitchenSqm": 12.5045,
+      "livingSqm": 31.122,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5597082103281564
+      "carpetRatio": 0.5650113519091847
     },
     {
       "label": "50x50 4x3BHK",
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.2072,
-      "livingSqm": 27.508,
+      "kitchenSqm": 6.846,
+      "livingSqm": 18.792,
       "bathsNoVent": 0,
-      "bathsTotal": 12,
-      "carpetRatio": 0.653428613352898
+      "bathsTotal": 8,
+      "carpetRatio": 0.579373734409391
     },
     {
       "label": "50x50 4x4BHK",
@@ -3928,11 +3928,11 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 11.0352,
-      "livingSqm": 34.278,
+      "kitchenSqm": 11.3702,
+      "livingSqm": 22.8375,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.6398205454774936
+      "carpetRatio": 0.6305494934196184
     },
     {
       "label": "50x50 4xMIXED",
@@ -3942,25 +3942,25 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.5355,
-      "livingSqm": 47.502,
+      "kitchenSqm": 11.029,
+      "livingSqm": 31.416,
       "bathsNoVent": 0,
       "bathsTotal": 9,
-      "carpetRatio": 0.6083593543653705
+      "carpetRatio": 0.5824157006603081
     },
     {
       "label": "50x50 5x2BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 9.849,
-      "livingSqm": 23.2981,
-      "bathsNoVent": 0,
+      "kitchenSqm": 6.6805,
+      "livingSqm": 12.96858,
+      "bathsNoVent": 3,
       "bathsTotal": 10,
-      "carpetRatio": 0.5611659133820114
+      "carpetRatio": 0.5476407291684071
     },
     {
       "label": "50x50 5x3BHK",
@@ -3970,11 +3970,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 13.671,
-      "livingSqm": 33.511,
+      "kitchenSqm": 8.586,
+      "livingSqm": 19.8,
       "bathsNoVent": 0,
-      "bathsTotal": 15,
-      "carpetRatio": 0.6537185016066295
+      "bathsTotal": 10,
+      "carpetRatio": 0.4758458431571512
     },
     {
       "label": "50x50 5x4BHK",
@@ -3984,11 +3984,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 12.864,
-      "livingSqm": 22.56,
+      "kitchenSqm": 16.5856,
+      "livingSqm": 55.7904,
       "bathsNoVent": 0,
       "bathsTotal": 15,
-      "carpetRatio": 0.5403894721997872
+      "carpetRatio": 0.7189674023526568
     },
     {
       "label": "50x50 5xMIXED",
@@ -3998,11 +3998,11 @@
       "maxStairW": 3000,
       "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 16.848,
-      "livingSqm": 35.415,
-      "bathsNoVent": 0,
+      "kitchenSqm": 12.4574,
+      "livingSqm": 29.08,
+      "bathsNoVent": 1,
       "bathsTotal": 12,
-      "carpetRatio": 0.6353884832263597
+      "carpetRatio": 0.5018153150130836
     },
     {
       "label": "50x50 6x2BHK",
@@ -4012,39 +4012,39 @@
       "maxStairW": 4500,
       "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 10.4624,
-      "livingSqm": 17.03016,
+      "kitchenSqm": 11.0032,
+      "livingSqm": 15.90176,
       "bathsNoVent": 0,
       "bathsTotal": 12,
-      "carpetRatio": 0.5771773427183308
+      "carpetRatio": 0.5797749269649813
     },
     {
       "label": "50x50 6x3BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 15.808,
-      "livingSqm": 18.432,
+      "kitchenSqm": 11.3208,
+      "livingSqm": 22.52868,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.6496344488755361
+      "carpetRatio": 0.7206915068016514
     },
     {
       "label": "50x50 6x4BHK",
       "concepts": 0,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 3000,
-      "maxStairH": 4500,
+      "maxStairW": 4500,
+      "maxStairH": 3000,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.784,
-      "livingSqm": 21.462,
+      "kitchenSqm": 14.04,
+      "livingSqm": 33.21,
       "bathsNoVent": 0,
       "bathsTotal": 18,
-      "carpetRatio": 0.5461272727272727
+      "carpetRatio": 0.7063555555555555
     },
     {
       "label": "50x50 6xMIXED",
@@ -4055,10 +4055,10 @@
       "maxStairH": 3000,
       "floorStairsEmpty": false,
       "kitchenSqm": 14.04,
-      "livingSqm": 40.651,
-      "bathsNoVent": 0,
+      "livingSqm": 39.884,
+      "bathsNoVent": 2,
       "bathsTotal": 16,
-      "carpetRatio": 0.7061291205201085
+      "carpetRatio": 0.711005341566206
     }
   ]
 }

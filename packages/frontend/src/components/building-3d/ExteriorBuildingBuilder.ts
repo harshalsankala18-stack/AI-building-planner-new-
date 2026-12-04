@@ -1,5 +1,5 @@
 import { basementRampEntry, canonicalParkingBays, roofAmenityPads } from '@ai-floor-planner/core';
-import { clipPlateSegment, occupiedFloorPlate, plateRings, plateContains, isOpenVoid } from '@ai-floor-planner/projection-3d';
+import { clipPlateSegment, alignFacadeSegment, occupiedFloorPlate, plateRings, plateContains, isOpenVoid } from '@ai-floor-planner/projection-3d';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
@@ -62,6 +62,7 @@ export const DEFAULT_EXTERIOR_LAYERS: ExteriorLayerVisibility = {
 };
 
 export interface ExteriorBuildingStats {
+  readonly inspectFacade: () => { probes:number; missed:number };
   readonly inspectCourtyards: () => {probes:number; blocked:number};
   readonly carvedBalconyCount: number;
   readonly recessedWindowCount: number;
@@ -516,6 +517,7 @@ export function buildExteriorBuildingGroup(
   addBox(tagGroups.stilt, plinthGeo, plinthMat, [0, 0, 0], undefined, true, true);
 
   let currentBaseYM = 0.25;
+  const facadeProbes: {origin:THREE.Vector3;direction:THREE.Vector3}[]=[];
   let carvedBalconyCount = 0;
   let recessedWindowCount = 0;
   let cornerWindowCount = 0;
@@ -806,9 +808,24 @@ export function buildExteriorBuildingGroup(
       );
     }
 
+    // Probe source edges before clipping. A lost wall still produces a probe.
+    if (floor.floorUse==='RESIDENTIAL') for(const wall of floor.walls){
+      if(wall.boundaryRole!=='FULL_HEIGHT_WALL' || wall.wallUse!=='EXTERNAL')continue;
+      const a=wall.startPoint,b=wall.endPoint,dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+      if(len<350)continue;
+      const normal=new THREE.Vector3(-dy/len,0,dx/len);
+      for(const t of [.15,.5,.85]){
+        const center=new THREE.Vector3((a.x+t*dx-cx)/1000,currentBaseYM+slabThickM+clearWallH-.075,(a.y+t*dy-cy)/1000);
+        facadeProbes.push({origin:center.clone().addScaledVector(normal,.4),direction:normal.clone().negate()});
+      }
+    }
     const physical = floor.walls.filter(w => w.boundaryRole !== 'OPEN_BOUNDARY' &&
       (!w.roomIds.length || w.roomIds.some(id => { const r = roomById.get(id); return r && !isOpenVoid(r); })))
-      .flatMap(w=>clipPlateSegment(plate,w.startPoint,w.endPoint).map(segment=>({...w,...segment})));
+      .flatMap(w => {
+        const facade = w.wallUse === 'EXTERNAL' || w.type === WallType.External || w.roomIds.length === 1;
+        const host = facade ? alignFacadeSegment(plate, w.startPoint, w.endPoint) : w;
+        return clipPlateSegment(plate, host.startPoint, host.endPoint).map(segment => ({...w,...segment}));
+      });
     const extWalls = physical.filter(w => w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
     const intWalls = physical.filter(w => !extWalls.includes(w) && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET');
 
@@ -1355,6 +1372,20 @@ export function buildExteriorBuildingGroup(
       floorLevels,
     },
     stats: {
+      inspectFacade:()=>{
+        root.updateMatrixWorld(true);
+        const surfaces:THREE.Mesh[]=[];
+        for(const group of [root,tagGroups.windows])for(const obj of group.children){
+          if(obj instanceof THREE.Mesh && obj.visible)surfaces.push(obj);
+        }
+        const ray=new THREE.Raycaster();ray.far=.8;
+        let missed=0;
+        for(const p of facadeProbes){
+          ray.set(p.origin,p.direction);
+          if(!ray.intersectObjects(surfaces,false).length)missed++;
+        }
+        return {probes:facadeProbes.length,missed};
+      },
       inspectCourtyards: () => {
         const meshes: THREE.Object3D[]=[];
         root.updateMatrixWorld(true);

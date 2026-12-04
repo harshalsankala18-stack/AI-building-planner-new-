@@ -929,6 +929,7 @@ function resolveArchetypeSlicingParams(archetype?: RoomSlicingArchetypeId): Arch
 export function sliceFlatRooms(params: {
   includeStudyRoom?: boolean;
   minimumUtilityDepthMm?: number;
+  minimumKitchenPortalMm?: number;
   adaptRoomWidths?: boolean;
   flatId: string;
   flatLabel: string;
@@ -1098,6 +1099,15 @@ export function sliceFlatRooms(params: {
     }
   }
 
+  if (params.minimumKitchenPortalMm && box.h >= 10400 && livingZoneW < 3550) {
+    // Reserving the service frontage first keeps the kitchen/dining opening
+    // buildable even when a three-bedroom wing is short in its radial axis.
+    const frontage = Math.min(box.w - 3500, Math.max(livingZoneW, params.minimumKitchenPortalMm + 1680));
+    if (frontage > livingZoneW) {
+      livingZoneW = frontage;
+      bedZoneW = box.w - frontage;
+    }
+  }
   // If corridorIsEast is true: Living zone is East, Bed zone is West
   const livingZoneX = corridorIsEast ? box.x + bedZoneW : box.x;
   const bedZoneX = corridorIsEast ? box.x : box.x + livingZoneW;
@@ -1120,7 +1130,7 @@ export function sliceFlatRooms(params: {
   if (useStackedPublicZone) {
     // Stacked Public Zone: keeps >= 1450mm gross balcony (>= 1200 clear), Kitchen >= 2100, Dining >= 9m², Living >= 12m², Utility >= 3.0m²
     const useFullWidthBalconyBand =
-      livingZoneW >= 3350 &&
+      livingZoneW >= (params.minimumKitchenPortalMm ? 3200 : 3350) &&
       livingZoneW < 3550 &&
       box.h >= 10400 &&
       placement?.bedroomBalconies !== 'ALL_BEDROOMS';

@@ -8,11 +8,14 @@
 
 import {
   aiLayoutAuditRepair,
+  planSpaceStrategy,
   generateArchitecturalProposal,
   type BaseAIProvider,
   synthesizeCanonicalBuilding,
 } from '@ai-floor-planner/ai-orchestration';
 import {
+  evaluatePlotShapeFeasibility,
+  DEFAULT_GEMINI_MODEL,
   mapBuildingShapeToMassingShape,
   mapMassingShapeToBuildingShape,
   type BuildingMassingShape,
@@ -20,6 +23,7 @@ import {
   type MultiSheetApartmentConfig,
 } from '@ai-floor-planner/core';
 import {
+  auditWingPlan,
   CRUCIFORM_VARIANT,
   evaluateArchitecturalComplianceScore,
   executeAuditedPlanningPipeline,
@@ -54,7 +58,7 @@ function parseGenerationRequest(body: unknown): {
     !Number.isFinite(plotDepthMm) ||
     plotDepthMm <= 0 ||
     !Number.isFinite(flatsPerFloor) ||
-    flatsPerFloor < 1
+    !Number.isInteger(flatsPerFloor) || flatsPerFloor > 6 || flatsPerFloor < 1
   ) {
     return null;
   }
@@ -84,6 +88,10 @@ function parseGenerationRequest(body: unknown): {
 
   const config: MultiSheetApartmentConfig = {
     ...(rawConfig as unknown as MultiSheetApartmentConfig),
+    spaceBlueprint: undefined,
+    areaMode: (rawConfig.areaMode ?? (rawConfig.targetAreaSqFt ? undefined : 'auto_built_up')) as MultiSheetApartmentConfig['areaMode'],
+    includeStudyRoom: rawConfig.includeStudyRoom === true,
+    interFlatOtsMode: rawConfig.interFlatOtsMode === 'none' || (rawConfig.interFlatOtsMode===undefined && /\bno\s+ots\b/i.test(String(rawConfig.aiPrompt??''))) ? 'none' : 'compact_ots',
     ...(resolvedBuildingShape ? { buildingShape: resolvedBuildingShape } : {}),
     ...(resolvedMassingShape ? { buildingMassingShape: resolvedMassingShape } : {}),
   };
@@ -115,7 +123,19 @@ export async function handleProjectGeneration(
     };
   }
 
+  let feasibility;
+  try {
+    feasibility = evaluatePlotShapeFeasibility(parsed.config);
+  } catch {
+    return { status: 400, json: { error: { code: 'INVALID_REQUEST', message: 'Check the building shape, unit mix and setback dimensions.' } } };
+  }
+  if (!feasibility.feasible) {
+    const { code, reason, mathBreakdown, suggestedFixes } = feasibility;
+    return { status: 422, json: { error: { code: 'FEASIBILITY_ERROR', message: reason, cause: code, mathBreakdown, suggestedFixes } } };
+  }
+
   const proposalParams = {
+    model: DEFAULT_GEMINI_MODEL,
     config: parsed.config,
     seed: parsed.seed,
     rejectedTopologyHashes: parsed.rejectedTopologyHashes,
@@ -134,7 +154,11 @@ export async function handleProjectGeneration(
       })
     : await generateArchitecturalProposal(null, proposalParams);
 
+  let allocatingSpace = true;
   try {
+    let strategy = deps.gemini ? await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig) : undefined;
+    allocatingSpace = false;
+    if (strategy) proposalResult = { ...proposalResult, enrichedConfig: {...proposalResult.enrichedConfig, spaceBlueprint: strategy.blueprint} };
     let pipelineResult = await executeAuditedPlanningPipeline(proposalResult.enrichedConfig);
     let complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, {
       config: proposalResult.enrichedConfig,
@@ -175,7 +199,7 @@ export async function handleProjectGeneration(
     const repairResult = await aiLayoutAuditRepair(
       pipelineResult.building,
       proposalResult.enrichedConfig,
-      deps.gemini,
+      null,
     );
     if (repairResult.repaired) {
       pipelineResult = {
@@ -187,11 +211,30 @@ export async function handleProjectGeneration(
       });
     }
 
-    const synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
-    const qualityScore = scoreArchitecturalPlan(synthesizedBase);
+    let synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
+    let qualityScore = scoreArchitecturalPlan(synthesizedBase);
+    let audit = auditWingPlan(synthesizedBase, qualityScore.totalScore, complianceReport.redConflictCount);
+    let repairPasses = 0;
+    if (audit.violations.length) {
+      repairPasses++;
+      if (deps.gemini) {
+        allocatingSpace = true;
+        strategy = await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig, audit.violations);
+        allocatingSpace = false;
+      }
+      const repairedConfig = { ...proposalResult.enrichedConfig, generationSeed: parsed.seed + 1, spaceBlueprint: strategy?.blueprint };
+      pipelineResult = await executeAuditedPlanningPipeline(repairedConfig);
+      complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, {config: repairedConfig});
+      synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
+      qualityScore = scoreArchitecturalPlan(synthesizedBase);
+      audit = auditWingPlan(synthesizedBase, qualityScore.totalScore, complianceReport.redConflictCount);
+      if (audit.violations.length) return {status:422,json:{error:{code:'PLAN_QUALITY_ERROR',message:audit.violations.join(' '),audit,conflicts:complianceReport.violations.filter(v=>v.hardReject),repairPasses}}};
+    }
     const synthesizedBuilding = {
-      ...synthesizedBase,
-      qualityScore,
+      ...synthesizedBase, qualityScore, metadata:{...synthesizedBase.metadata,spaceStrategy:{
+        audit,aiGuided:Boolean(strategy),model:strategy?.model,latencyMs:strategy?.latencyMs,repairPasses,
+        strategySummary:strategy?.blueprint.designNotes ?? 'Deterministic room allocation.',blueprint:strategy?.blueprint,
+      }},
     };
     return {
       status: 200,
@@ -205,6 +248,10 @@ export async function handleProjectGeneration(
       },
     };
   } catch (error) {
+    if (allocatingSpace) {
+      return { status: 503, json: { error: { code: 'SPACE_STRATEGY_UNAVAILABLE',
+        message: 'The planning provider could not return a valid space allocation. Retry generation.' } } };
+    }
     const outcome = generateApartmentOutcome(proposalResult.enrichedConfig);
     const reason =
       outcome.status === 'PLAN'
