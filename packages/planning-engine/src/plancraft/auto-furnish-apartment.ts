@@ -16,6 +16,8 @@
 
 import {
   RoomType,
+  isIndianFloorPlate,
+  inscribedFurnishingBox,
   type Building,
   type CanonicalFurnitureItem,
   type DynamicApartmentManifest,
@@ -86,10 +88,13 @@ export function furnishRoom(
 ): CanonicalFurnitureItem[] {
   const items: CanonicalFurnitureItem[] = [];
   const flatId = getRoomFlatId(room);
-  const rx = room.x;
-  const ry = room.y;
-  const rw = room.width;
-  const rh = room.height;
+  const polygonal = room.unitId && isIndianFloorPlate(floor.buildingShape);
+  const clear = polygonal ? inscribedFurnishingBox(room.boundary) : undefined;
+  if (polygonal && !clear) return items;
+  const rx = clear?.minX ?? room.x;
+  const ry = clear?.minY ?? room.y;
+  const rw = clear ? clear.maxX - clear.minX : room.width;
+  const rh = clear ? clear.maxY - clear.minY : room.height;
   const rName = (room.name || '').toUpperCase();
   // Keep utility yards and circulation corridors/passages free of indoor fixtures.
   if (

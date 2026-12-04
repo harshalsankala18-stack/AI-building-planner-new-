@@ -18,6 +18,8 @@ import {
   DoorType,
   RoomType,
   INTERIOR_CATALOG,
+  isIndianFloorPlate,
+  inscribedFurnishingBox,
   createFurnitureItem,
 } from '@ai-floor-planner/core';
 
@@ -187,7 +189,10 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       continue;
     }
 
-    const bbox = getRoomBbox(room);
+    const bbox = room.unitId && isIndianFloorPlate(floor.buildingShape)
+      ? inscribedFurnishingBox(room.boundary)
+      : getRoomBbox(room);
+    if (!bbox) continue;
     const roomW = bbox.maxX - bbox.minX;
     const roomD = bbox.maxY - bbox.minY;
     const roomAreaM2 = (roomW * roomD) / 1_000_000;

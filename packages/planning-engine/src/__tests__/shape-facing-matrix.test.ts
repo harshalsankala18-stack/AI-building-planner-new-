@@ -15,7 +15,7 @@ import {
 import { interpretArchitecturalPlacement } from '../interpretation/architectural-placement';
 import { executeAuditedPlanningPipeline } from '../pipeline/stage-progress-emitter';
 
-const SHAPES: readonly BuildingShape[] = [
+const SHAPES = [
   'rectangular',
   'cruciform_plus',
   'h_shape',
@@ -23,7 +23,7 @@ const SHAPES: readonly BuildingShape[] = [
   'u_shape',
   'l_shape',
   'curved_arc',
-];
+] as const satisfies readonly BuildingShape[];
 
 const FACINGS: readonly { key: 'N' | 'E' | 'S' | 'W'; label: string; dir: Direction }[] = [
   { key: 'N', label: 'North', dir: Direction.North },
@@ -32,7 +32,7 @@ const FACINGS: readonly { key: 'N' | 'E' | 'S' | 'W'; label: string; dir: Direct
   { key: 'W', label: 'West', dir: Direction.West },
 ];
 
-const SHAPE_DESCRIPTIONS: Record<BuildingShape, string> = {
+const SHAPE_DESCRIPTIONS: Record<typeof SHAPES[number], string> = {
   rectangular:
     'Massing & Shape: Compact Block double-loaded rectangular floor plate maximizing net carpet efficiency with clean perimeter circulation.',
   cruciform_plus:
@@ -49,7 +49,7 @@ const SHAPE_DESCRIPTIONS: Record<BuildingShape, string> = {
     'Massing & Shape: Curved / Arc swept crescent floor plate with panoramic glazing along the convex arc and radial unit bays.',
 };
 
-function composeStep4WizardBrief(shape: BuildingShape, facingLabel: string): string {
+function composeStep4WizardBrief(shape: typeof SHAPES[number], facingLabel: string): string {
   const coreAndMassingLine =
     shape === 'cruciform_plus'
       ? 'Use a + shape cruciform with a 5–6 ft inter-flat OTS gap.\nPlace the shared lift and stair lobby at the center.'

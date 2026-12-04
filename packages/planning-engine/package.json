@@ -15,9 +15,10 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
+    "@ai-floor-planner/constraint-engine": "workspace:*",
     "@ai-floor-planner/core": "workspace:*",
     "@ai-floor-planner/geometry-engine": "workspace:*",
-    "@ai-floor-planner/constraint-engine": "workspace:*"
+    "polygon-clipping": "0.15.7"
   },
   "devDependencies": {
     "typescript": "5.5.4",

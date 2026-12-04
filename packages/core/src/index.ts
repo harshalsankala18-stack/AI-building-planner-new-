@@ -32,3 +32,5 @@ export * from './building-archetypes';
 export * from './staircase-styles';
 
 export * from './models/parking-bays';
+export * from './models/setback-envelope';
+export * from './models/indian-floor-plates';

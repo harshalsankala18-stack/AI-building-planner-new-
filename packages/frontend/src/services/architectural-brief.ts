@@ -1,4 +1,5 @@
-import type { BuildingShape } from '@ai-floor-planner/core';
+import { resolveIntakePlot } from './intake-plot';
+import { INDIAN_FLOOR_PLATES, type BuildingShape } from '@ai-floor-planner/core';
 import type { WizardState } from '../stores/useStudioStore';
 
 export const ARCHITECTURAL_CLAUSES = [
@@ -10,6 +11,7 @@ export const ARCHITECTURAL_CLAUSES = [
 ] as const;
 
 export const BUILDING_SHAPE_BRIEF_LINES: Record<BuildingShape, string> = {
+  ...INDIAN_FLOOR_PLATES,
   rectangular:
     'Massing & Shape: Compact Block double-loaded rectangular floor plate maximizing net carpet efficiency with clean perimeter circulation.',
   cruciform_plus:
@@ -26,15 +28,7 @@ export const BUILDING_SHAPE_BRIEF_LINES: Record<BuildingShape, string> = {
     'Massing & Shape: Curved / Arc swept crescent floor plate with panoramic glazing along the convex arc and radial unit bays.',
 };
 
-const VALID_BUILDING_SHAPES = new Set<BuildingShape>([
-  'rectangular',
-  'cruciform_plus',
-  'h_shape',
-  't_shape',
-  'u_shape',
-  'l_shape',
-  'curved_arc',
-]);
+const VALID_BUILDING_SHAPES = new Set(Object.keys(BUILDING_SHAPE_BRIEF_LINES));
 
 export function normalizeBuildingShape(shape: unknown): BuildingShape {
   return typeof shape === 'string' && VALID_BUILDING_SHAPES.has(shape as BuildingShape)
@@ -51,8 +45,9 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
   const plotDepthFt = Math.round(wizard.plotDepthM * 3.28084);
   const grossAreaM2 = Math.round(wizard.plotWidthM * wizard.plotDepthM * 100) / 100;
   const grossAreaSqFt = Math.round(grossAreaM2 * 10.7639);
-  const buildableW = Math.max(0, Math.round((wizard.plotWidthM - wizard.sideSetbackM * 2) * 10) / 10);
-  const buildableD = Math.max(0, Math.round((wizard.plotDepthM - wizard.frontSetbackM - wizard.rearSetbackM) * 10) / 10);
+  const { envelope, setbacksMm } = resolveIntakePlot(wizard);
+  const buildableW = envelope.w / 1000;
+  const buildableD = envelope.h / 1000;
 
   const authority = wizard.authorityType === 'MUNICIPAL_CORPORATION' ? 'Municipal Corporation'
     : wizard.authorityType === 'MUNICIPAL_COUNCIL' ? 'Municipal Council' : 'planning authority to be confirmed';
@@ -78,8 +73,11 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
       : 'Arrange a compact shared lift and stair lobby with short routes to each flat.';
 
   return [
-    `Design a residential building on a ${wizard.plotWidthM} × ${wizard.plotDepthM} m (${plotWidthFt} × ${plotDepthFt} ft, ${grossAreaM2} m² / ${grossAreaSqFt} ft² gross plot) with a ${wizard.roadWidthM} m ${wizard.roadFacing} facing road. Apply statutory setbacks of ${wizard.frontSetbackM} m front, ${wizard.rearSetbackM} m rear and ${wizard.sideSetbackM} m each side (buildable envelope ${buildableW} × ${buildableD} m; ${authority}, ${areaType}).`,
-    `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. Size the footprint cleanly to the unit program and retain usable open space.`,
+    `Design a residential building on a ${wizard.plotWidthM} × ${wizard.plotDepthM} m (${plotWidthFt} × ${plotDepthFt} ft, ${grossAreaM2} m² / ${grossAreaSqFt} ft² gross plot) with a ${wizard.roadWidthM} m ${wizard.roadFacing} facing road. Apply statutory setbacks of ${setbacksMm.front / 1000} m front, ${setbacksMm.rear / 1000} m rear, ${setbacksMm.left / 1000} m left and ${setbacksMm.right / 1000} m right (buildable envelope ${buildableW} × ${buildableD} m; ${authority}, ${areaType}).`,
+    `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. ${wizard.areaMode === 'custom_rera' ? 'Size the footprint to the custom carpet target.' : 'Center the footprint within the four setbacks and use 97% of the available span.'}`,
+    wizard.includeStudyRoom ? 'Provide a study with independent access.' : 'Allocate spare study area to bedrooms and living.',
+    wizard.includeSeparateDining === undefined ? 'Use a combined living and dining hall for 1BHK and 2BHK flats, and dedicated dining for larger units.'
+      : wizard.includeSeparateDining ? 'Provide a dedicated dining hall with open portals.' : 'Combine living and dining into one hall beside the open kitchen.',
     shapeLine,
     coreAndMassingLine,
     'Plan natural cross-ventilation for living, dining, kitchen and bedrooms with direct exterior or OTS openings. '

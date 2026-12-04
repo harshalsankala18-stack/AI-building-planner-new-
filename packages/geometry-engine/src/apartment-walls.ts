@@ -1,4 +1,4 @@
-import { architecturalBoundaryRole, architecturalSpaceRole, WallType, type Room, type Wall, type Polygon } from '@ai-floor-planner/core';
+import { architecturalBoundaryRole, architecturalSpaceRole, WallType, type Room, type Wall, type Polygon, type Point } from '@ai-floor-planner/core';
 import { polygonSignedArea, containsPolygon } from './polygon';
 
 /** Millimetres. Numerical coincidence is separate from opening corner clearance. */
@@ -12,30 +12,46 @@ export const ARCHITECTURAL_STANDARDS_PROFILE = {
 /** Room polygons denote wall centreline cells, NOT finished-face carpet polygons.
  * Partition all collinear edges at every endpoint. A shared interval is emitted once.
  * IDs depend on coordinates/owners, not randomness. T/L/X joins share exact endpoints.
- * Unsupported diagonal geometry is rejected; it is never projected onto axes.
+ * An inclined edge uses its primitive integer direction and line determinant.
  */
 export function generateApartmentWalls(rooms: readonly Room[], floorId: string, _boundary: Polygon, semantic = rooms.some(r => r.architecturalRole !== undefined), guardHeightMm = 1100): Wall[] {
-  type Edge = {axis:'x'|'y'; line:number; lo:number; hi:number; room:Room; side:'left'|'right'};
+  type Edge = {lo:number; hi:number; room:Room; side:'left'|'right'};
+  const endpoints = new Map<string, Map<number, Point>>();
   const groups = new Map<string,Edge[]>();
   for (const room of rooms) {
     const p = room.boundary.points;
+    const ccw = polygonSignedArea(room.boundary) > 0;
     for(let i=0;i<p.length;i++) {
       const a=p[i]!, b=p[(i+1)%p.length]!;
-      const axis = Math.abs(a.y-b.y)<=1 ? 'x' : Math.abs(a.x-b.x)<=1 ? 'y' : null;
-      if(!axis) throw new Error('WALL_TOPOLOGY_INVALID: apartment walls require orthogonal room boundaries');
-      const line=Math.round(axis==='x'?a.y:a.x);
-      const lo=Math.round(Math.min(axis==='x'?a.x:a.y,axis==='x'?b.x:b.y));
-      const hi=Math.round(Math.max(axis==='x'?a.x:a.y,axis==='x'?b.x:b.y));
-      if(hi<=lo) continue;
-      const center=axis==='x'?room.y+room.height/2:room.x+room.width/2;
-      const side = (axis==='x'?center>line:center<line) ? 'left' : 'right';
-      const key=`${axis}:${line}`;
-      groups.set(key,[...(groups.get(key)??[]),{axis,line,lo,hi,room,side}]);
+      const ax = Math.round(a.x), ay = Math.round(a.y), bx = Math.round(b.x), by = Math.round(b.y);
+      const dx = bx - ax, dy = by - ay;
+      if (!dx && !dy) continue;
+      let key: string, start: number, end: number;
+      let startPoint: Point = { x: ax, y: ay }, endPoint: Point = { x: bx, y: by };
+      if (Math.abs(dy) <= 1 && dx) {
+        key = `x:${ay}`; start = ax; end = bx; endPoint = { x: bx, y: ay };
+      } else if (Math.abs(dx) <= 1 && dy) {
+        key = `y:${ax}`; start = ay; end = by; endPoint = { x: ax, y: by };
+      } else {
+        let u = Math.abs(dx), v = Math.abs(dy);
+        while (v) [u, v] = [v, u % v];
+        const ux = Math.abs(dx) / u, uy = dy * Math.sign(dx) / u;
+        key = `d:${ux}:${uy}:${ux * ay - uy * ax}`;
+        start = ax; end = bx;
+      }
+      const points = endpoints.get(key) ?? new Map<number, Point>();
+      points.set(start, startPoint);
+      points.set(end, endPoint);
+      endpoints.set(key, points);
+      const side = (end > start) === ccw ? 'left' : 'right';
+      const edges = groups.get(key) ?? [];
+      edges.push({ lo: Math.min(start, end), hi: Math.max(start, end), room, side });
+      groups.set(key, edges);
     }
   }
   const walls:Wall[]=[];
   for(const [key,edges] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
-    const { axis, line } = edges[0]!;
+    const points = endpoints.get(key)!;
     const cuts=[...new Set(edges.flatMap(e=>[e.lo,e.hi]))].sort((a,b)=>a-b);
     for(let i=1;i<cuts.length;i++) {
       const lo=cuts[i-1]!,hi=cuts[i]!;
@@ -63,19 +79,20 @@ export function generateApartmentWalls(rooms: readonly Room[], floorId: string, 
         use === 'SHAFT' ? 100 :
         use === 'BALCONY' ? (external ? 230 : 115) :
         115;
-      walls.push({id:`${floorId}::apt-wall:${key}:${lo}:${hi}`,floorId,startPoint:axis==='x'?{x:lo,y:line}:{x:line,y:lo},endPoint:axis==='x'?{x:hi,y:line}:{x:line,y:hi},thickness,type:external?WallType.External:WallType.Internal,roomIds:ids,unitIds,wallUse: boundaryRole === 'PARAPET' ? 'PARAPET' : use, boundaryRole, ...(boundaryRole === 'OPEN_BOUNDARY' ? { heightMm: 0 } : boundaryRole === 'PARAPET' ? { heightMm: guardHeightMm } : {}), leftRoomId:owners.find(o=>o.side==='left')?.room.id,rightRoomId:owners.find(o=>o.side==='right')?.room.id,hasOpening:false,loadBearing:false,provenance:'PROVISIONAL_HEURISTIC'});
+      walls.push({id:`${floorId}::apt-wall:${key}:${lo}:${hi}`,floorId,startPoint:points.get(lo)!,endPoint:points.get(hi)!,thickness,type:external?WallType.External:WallType.Internal,roomIds:ids,unitIds,wallUse: boundaryRole === 'PARAPET' ? 'PARAPET' : use, boundaryRole, ...(boundaryRole === 'OPEN_BOUNDARY' ? { heightMm: 0 } : boundaryRole === 'PARAPET' ? { heightMm: guardHeightMm } : {}), leftRoomId:owners.find(o=>o.side==='left')?.room.id,rightRoomId:owners.find(o=>o.side==='right')?.room.id,hasOpening:false,loadBearing:false,provenance:'PROVISIONAL_HEURISTIC'});
     }
   }
   return walls;
 }
 
 export function openingFitsApartmentWall(wall: Wall, position: { x: number; y: number }, width: number): boolean {
-  const horizontal = Math.abs(wall.startPoint.y - wall.endPoint.y) <= 1;
-  const on = Math.abs(horizontal ? position.y - wall.startPoint.y : position.x - wall.startPoint.x) <= 25;
-  const s = horizontal ? wall.startPoint.x : wall.startPoint.y;
-  const e = horizontal ? wall.endPoint.x : wall.endPoint.y;
-  const p = horizontal ? position.x : position.y;
-  return on && width > 0 && p - width / 2 >= Math.min(s, e) + 100 && p + width / 2 <= Math.max(s, e) - 100;
+  const dx = wall.endPoint.x - wall.startPoint.x, dy = wall.endPoint.y - wall.startPoint.y;
+  const length = Math.hypot(dx, dy);
+  if (!length || width <= 0) return false;
+  const x = position.x - wall.startPoint.x, y = position.y - wall.startPoint.y;
+  const along = (x * dx + y * dy) / length;
+  return Math.abs(x * dy - y * dx) / length <= 25
+    && along - width / 2 >= 100 - 1e-6 && along + width / 2 <= length - 100 + 1e-6;
 }
 
 /** Exterior of an orthogonal, connected partition, retaining actual recesses.

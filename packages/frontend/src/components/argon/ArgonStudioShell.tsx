@@ -611,6 +611,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
 
         {/* 1. 2D ENGINEERING PLAN */}
         {workspaceMode === 'studio' && activeTab === '2d-plan' && (
+          <>
           <ArchitecturalCADWorkspace
             editor={editor}
             onRegeneratePlan={handleRegenerateVariant}
@@ -623,6 +624,15 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             activeDiscipline={activeDiscipline}
             onDisciplineChange={setActiveDiscipline}
           />
+            {editor.activeFloor.openingAudit && <output data-testid="plan-ventilation-summary"
+              className="pointer-events-none absolute bottom-14 left-3 z-20 rounded-md border border-argon-border bg-argon-card px-2 py-1 text-xs text-argon-text">
+              NBC 2016 ventilation {editor.activeFloor.openingAudit.meetsVentilationTargets ? 'PASS' : 'REVIEW'}
+              {' · Living WFR '}{editor.activeFloor.openingAudit.livingWfrPct.toFixed(1)}%
+              {' · Operable '}{editor.activeFloor.openingAudit.livingOperablePct.toFixed(1)}%
+              {' · Passage '}{(editor.activeFloor.openingAudit.passageAreaRatio * 100).toFixed(1)}%
+              {' · Corner doors '}{editor.activeFloor.openingAudit.cornerBackedDoorsPct.toFixed(0)}%
+            </output>}
+          </>
         )}
 
         {hasActivatedCad && workspaceMode === 'studio' && (

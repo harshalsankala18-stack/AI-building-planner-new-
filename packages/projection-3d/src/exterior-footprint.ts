@@ -11,26 +11,47 @@ export function isOpenVoid(room: Room): boolean {
     /courtyard|setback.recess/i.test(room.type)
   );
 }
-const ring = (p: Polygon): Ring => p.points.map(({ x, y }) => [x, y]);
+const ring = (p: Polygon): Ring => p.points.map(({x,y})=>[x,y]);
+
+/** Register the same vertex on both sides of a T-junction. Independently
+ * intersected diagonal polygons can otherwise differ by floating-point noise. */
+function alignWingRings(rings:Ring[]):Ring[] {
+  const vertices=new Map<string,[number,number]>();
+  const rounded=rings.map(r=>r.map(([x,y])=>{
+    const point:[number,number]=[Math.round(x*100)/100,Math.round(y*100)/100];
+    vertices.set(point.join(','),point);
+    return point;
+  }));
+  const sorted=[...vertices.values()].sort((a,b)=>a[0]-b[0]);
+  return rounded.map(r=>r.flatMap(([x,y],i)=>{
+    const [x1,y1]=r[(i+1)%r.length]!;
+    const dx=x1-x, dy=y1-y, len=Math.hypot(dx,dy);
+    if(len<.001) return [];
+    const minX=Math.min(x,x1)-.02, maxX=Math.max(x,x1)+.02;
+    const joints:Array<{t:number;p:[number,number]}>=[];
+    for(const p of sorted){
+      if(p[0]<minX) continue;
+      if(p[0]>maxX) break;
+      const ax=p[0]-x, ay=p[1]-y, t=(ax*dx+ay*dy)/(len*len);
+      if(t*len>.02 && (1-t)*len>.02 && Math.abs(ax*dy-ay*dx)/len<=.015) joints.push({t,p});
+    }
+    return [[x,y] as [number,number],...joints.sort((a,b)=>a.t-b.t).map(j=>j.p)];
+  }));
+}
 export function occupiedFloorPlate(floor: Floor, support?: MultiPolygon): MultiPolygon {
   const rooms = floor.rooms.filter(
     (r) => !isOpenVoid(r) && r.boundary.points.length >= 3,
   );
-  const outline =
-    floor.boundary.points.length >= 3 ? [ring(floor.boundary)] : [];
-  const cells = rooms.map((r) => [ring(r.boundary)]);
-  let plate: MultiPolygon = cells.length
-    ? clip.union(cells[0]!, ...cells.slice(1))
-    : [];
-  if (outline.length)
-    plate = !floor.rooms.length ? [outline] : clip.intersection(plate, outline);
-  if (support) plate = clip.intersection(plate, support);
-  const holes = [
-    ...(floor.voidBoundaries ?? []),
-    ...floor.rooms.filter(isOpenVoid).map((r) => r.boundary),
-  ]
-    .filter((p) => p.points.length >= 3)
-    .map((p) => [ring(p)]);
+  const cutouts=[...(floor.voidBoundaries??[]),...floor.rooms.filter(isOpenVoid).map(r=>r.boundary)].filter(p=>p.points.length>=3);
+  const source=[floor.boundary,...rooms.map(r=>r.boundary),...cutouts].map(ring);
+  const angular = ['triangle_wedge','y_shape_triwing','butterfly_pinwheel','s_shape_serpentine'].includes(floor.buildingShape??'');
+  const rings=angular?alignWingRings(source):source;
+  const outline = rings[0]!.length>=3 ? [rings[0]!] : [];
+  const cells = rings.slice(1,1+rooms.length).map(r=>[r]);
+  const holes = rings.slice(1+rooms.length).map(r=>[r]);
+  let plate: MultiPolygon = cells.length ? clip.union(cells[0]!,...cells.slice(1)) : [];
+  if (outline.length) plate = !floor.rooms.length ? [outline] : clip.intersection(plate,outline);
+  if (support) plate=clip.intersection(plate,support);
   return holes.length ? clip.difference(plate, ...holes) : plate;
 }
 export function plateContains(

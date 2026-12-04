@@ -1,3 +1,12 @@
+import { fitRadialApartments } from './radial-apartment-floor';
+import { butterflyWingPlate } from '@ai-floor-planner/core';
+import { recessLivingBalconies } from './recess-living-balcony';
+import { insertInterflatCourt } from './interflat-court';
+import { curveBalconies } from './balcony-curves';
+import { mapWingFloor } from './map-wing-floor';
+import { sizeResidentialOpenings, squarePrivateEntrances } from './residential-openings';
+import { applyRoomProgram } from './room-program';
+import { setbackEnvelope } from '@ai-floor-planner/core';
 import { interpretArchitecturalPlacement } from '../interpretation/architectural-placement.js';
 import { coordinateArchitecturalStairs } from '../pipeline/architectural-connections.js';
 import { withMepEngineering } from '../mep/mep-synthesizer.js';
@@ -73,7 +82,7 @@ import { populateCanonicalFurniture } from '../plancraft/auto-furnish-apartment.
 import {
   generateApartmentWalls,
   openingFitsApartmentWall,
-  measureApartmentAreaLedger,
+  measureApartmentAreaLedger, measureOccupiedFootprint,
   polygonArea,
   columnFootprint,
   wallToPolygon,
@@ -92,7 +101,7 @@ import {
   type RoomSlicingArchetypeId,
 } from '../interpretation/space-filling-snapper';
 import { selectProductionTopology, type SelectedTopology } from '../topology/production-bridge';
-import { BUILDING_MASSING_SHAPES } from '../topology/topology-families';
+import { BUILDING_MASSING_SHAPES, BHK_BAY_WEIGHTS, FLAT_BOUNDS, requiredCoreBandWidth } from '../topology/topology-families';
 import { allowsCruciformArms, sizeCruciformPlate } from '../topology/cruciform-partition';
 import { assembleStructureFromPartition } from '../topology/plan-assembler';
 import type { ApartmentPlanStructure } from '../interpretation/apartment-plan';
@@ -1802,6 +1811,7 @@ function applyCurvedArcPerimeter(floor: Floor, envelope: Box2D): Floor {
 }
 
 export interface TypicalFloorSheetResult {
+  readonly alignedCoreCenter?: {x:number;y:number};
   readonly floor: Floor;
   readonly structure: ApartmentPlanStructure;
   readonly audit: SheetLedgerAudit;
@@ -1818,7 +1828,7 @@ export function solveTypicalFloorSheet(
    * which then get the historical single central-core partition.
    */
   topology?: SelectedTopology,
-  options?: { floorVariant?: 'ODD' | 'EVEN' },
+  options?: { floorVariant?: 'ODD' | 'EVEN'; permissibleEnvelope?: Box2D; macro?: MacroPartition },
 ): TypicalFloorSheetResult {
   const floorId = floorLevel === 1 ? 'floor_typical_01' : `floor_level_${String(floorLevel).padStart(2, '0')}`;
   const floorName = floorLevel === 0 ? 'GROUND_FLOOR_PLAN' : floorLevel === 1 ? '1ST_FLOOR_PLAN'
@@ -1849,6 +1859,7 @@ export function solveTypicalFloorSheet(
         floorVariant: options?.floorVariant,
       }).structure
     : solveOrthogonalSpaceFillingApartment({
+        macro: options?.macro,
         aiPrompt: config.aiPrompt,
         plan: { flats: [], rooms: [] } as never,
         site: {
@@ -1875,15 +1886,16 @@ export function solveTypicalFloorSheet(
   ) => {
     const rType = (r.type === 'common_toilet' ? RoomType.Bathroom : r.type ?? defaultType) as RoomType;
     const isServiceShaft = rType === RoomType.ServiceShaft;
+    const outdoorUtility = config.areaMode && rType === RoomType.Utility && r.planningZone === 'OUTDOOR';
     const resolvedUnitId = isServiceShaft ? undefined : unitId;
     const extraTags = isServiceShaft && unitId ? ['shaft:plumbing', 'shaft:interflat'] : [];
     rooms.push(
       createBoxRoom({
         id: `apt-room:${r.id}`,
-        architecturalRole: r.architecturalRole ?? (isServiceShaft ? 'SERVICE_SHAFT' : undefined),
+        architecturalRole: outdoorUtility ? 'BALCONY_SLAB' : r.architecturalRole ?? (isServiceShaft ? 'SERVICE_SHAFT' : undefined),
         name: r.name,
         type: rType,
-        spaceUse: isServiceShaft ? 'SERVICE' : rType === RoomType.Balcony ? 'OUTDOOR' : resolvedUnitId ? 'UNIT' : (rType === RoomType.Lift || rType === RoomType.Staircase) ? 'CORE' : 'COMMON',
+        spaceUse: isServiceShaft ? 'SERVICE' : outdoorUtility || rType === RoomType.Balcony ? 'OUTDOOR' : resolvedUnitId ? 'UNIT' : (rType === RoomType.Lift || rType === RoomType.Staircase) ? 'CORE' : 'COMMON',
         planningZone: r.planningZone,
         box: { x: r.rect.x, y: r.rect.y, w: r.rect.width, h: r.rect.height },
         floorId,
@@ -2041,7 +2053,7 @@ export function solveTypicalFloorSheet(
       })
     : manifest;
   const baseRepairedFloor = repairApartmentPlan({ id: 'typical', projectId: 'typical', name: floorName, site: { plotWidth: config.plotWidthMm, plotDepth: config.plotDepthMm } as Site, floors: [floor], metadata: { projectId: 'typical' }, version: 1, createdAt: '', updatedAt: '' }, repairManifest).building.floors[0]!;
-  let repairedFloor = healFloorGeometryForCompliance(baseRepairedFloor).floor;
+  let repairedFloor = applyRoomProgram(healFloorGeometryForCompliance(baseRepairedFloor).floor, config);
 
   const resolvedMassing =
     topology?.chosen.partition.massingShape ??
@@ -2056,7 +2068,24 @@ export function solveTypicalFloorSheet(
   if (resolvedBuildingShape === 'curved_arc') {
     repairedFloor = applyCurvedArcPerimeter(repairedFloor, envelope);
   }
-  repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape };
+  const nativeWing = topology && (resolvedBuildingShape === 'triangle_wedge' || resolvedBuildingShape === 'y_shape_triwing')
+    ? fitRadialApartments(repairedFloor,resolvedBuildingShape,envelope,topology.macro.coreBox,config) : undefined;
+  if (nativeWing) repairedFloor = nativeWing.floor;
+  else if (!(resolvedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor===4)) {
+    repairedFloor = mapWingFloor(repairedFloor, resolvedBuildingShape, envelope, topology?.macro.coreBox);
+  }
+  if (config.interFlatOtsMode === 'compact_ots') repairedFloor = insertInterflatCourt(repairedFloor);
+  repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
+  if (config.areaMode || config.includeStudyRoom !== undefined || config.includeSeparateDining !== undefined) {
+    if (['triangle_wedge','y_shape_triwing','butterfly_pinwheel','s_shape_serpentine'].includes(resolvedBuildingShape)) {
+      repairedFloor = squarePrivateEntrances(repairedFloor);
+    }
+    repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none');
+    const daylightFloor = recessLivingBalconies(repairedFloor);
+    if (daylightFloor !== repairedFloor) repairedFloor = sizeResidentialOpenings(daylightFloor, config.interFlatOtsMode === 'none');
+  }
+  repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape,
+    ...(config.areaMode && options?.permissibleEnvelope ? {footprintMetrics:measureOccupiedFootprint(repairedFloor,options.permissibleEnvelope)} : {}) };
 
   const ledger = measureApartmentAreaLedger(repairedFloor);
   const audit: SheetLedgerAudit = {
@@ -2069,7 +2098,7 @@ export function solveTypicalFloorSheet(
     isPlanarConserved: Math.abs(ledger.delta) < 0.001 && ledger.unassigned === 0,
   };
 
-  return { floor: repairedFloor, structure, audit };
+  return { floor: repairedFloor, structure, audit, alignedCoreCenter:nativeWing?.center };
 }
 
 // ─── Sheet 4 Solver: COLUMN_SCHEDULE_PLAN (Structural Grid & Schedule) ───────
@@ -2500,7 +2529,7 @@ export function generateApartmentProjectSchedule(params: {
   const plotAreaSqFt = plotAreaM2 * 10.7639;
 
   const typicalFloor = typicalSheet.floor;
-  const groundCoverageM2 = polygonArea(typicalFloor.boundary) / 1e6;
+  const groundCoverageM2 = typicalFloor.footprintMetrics?.occupiedAreaM2 ?? polygonArea(typicalFloor.boundary) / 1e6;
   const groundCoveragePercent = (groundCoverageM2 / plotAreaM2) * 100;
   const setbackAreaM2 = Math.max(0, plotAreaM2 - groundCoverageM2);
 
@@ -2625,7 +2654,7 @@ export function generateApartmentProjectSchedule(params: {
       return undefined;
     }
   })();
-  const targetSqFt = config.targetAreaSqFt ?? promptIntentForDiag?.mandatory.targetAreaSqFt;
+  const targetSqFt = config.areaMode === 'auto_built_up' ? undefined : config.targetAreaSqFt ?? promptIntentForDiag?.mandatory.targetAreaSqFt;
   if (targetSqFt !== undefined && targetSqFt > 0) {
     const scope: AreaTargetScope =
       config.areaTargetScope ?? promptIntentForDiag?.mandatory.areaTargetScope ?? 'PER_APARTMENT_CARPET';
@@ -2783,21 +2812,30 @@ function sizeOversizedApartmentEnvelope(
   const hasLargeUnit = unitTypes.some(t => t === '3BHK' || t === '4BHK');
   // Four-flat T plans place two dwellings beside the core in the stem.
   const fourFlatT = massingShape === 'T_SHAPE_WING' && config.flatsPerFloor === 4;
+  // Two two-bedroom flats beside a shared core need two public zones wide
+  // enough to accommodate kitchen worktops, the dining portal and the sit-out.
+  const pairedTwoBedroom = config.flatsPerFloor === 4 && unitTypes.every(t => t === '2BHK');
   const minShapeW =
     fourFlatT ? 34000 :
     massingShape === 'T_SHAPE_WING' || massingShape === 'L_SHAPE_CORNER' ? 29000 :
     massingShape !== 'COMPACT_DOUBLE_LOADED' ? 25500 :
     hasLargeUnit && config.flatsPerFloor >= 4 ? 29000 :
-    18500;
+    pairedTwoBedroom ? 28500 : 18500;
   const minShapeH =
     fourFlatT ? 28500 :
     massingShape === 'T_SHAPE_WING' || massingShape === 'L_SHAPE_CORNER' ? 25000 :
     massingShape !== 'COMPACT_DOUBLE_LOADED' ? 23500 :
     hasLargeUnit && config.flatsPerFloor >= 4 ? 23500 :
-    15500;
+    pairedTwoBedroom ? 23800 : 15500;
 
-  let targetWidth = Math.min(envelope.w, maxWidthCap, Math.max(Math.min(envelope.w, minShapeW), snap10(Math.sqrt(targetArea * aspectHint))));
-  let targetDepth = Math.min(envelope.h, maxDepthCap, Math.max(Math.min(envelope.h, minShapeH), snap10(targetArea / Math.max(1, targetWidth))));
+  const westCount=Math.floor(config.flatsPerFloor/2);
+  const wingWeight=(types:readonly string[])=>types.reduce((sum,t)=>sum+(BHK_BAY_WEIGHTS[t]??1),0);
+  const west=wingWeight(unitTypes.slice(0,westCount)),east=wingWeight(unitTypes.slice(westCount));
+  const mixedSpan = config.flatsPerFloor === 5 && new Set(unitTypes).size>1 && west>0 && east>0 && massingShape==='COMPACT_DOUBLE_LOADED'
+    ? requiredCoreBandWidth({compact:false,corridorSides:'BOTH'}) + FLAT_BOUNDS.balconySpanMm*(west+east)/Math.min(west,east)
+    : 0;
+  let targetWidth = Math.min(envelope.w, maxWidthCap, Math.max(Math.min(envelope.w, Math.max(minShapeW,snap10(mixedSpan))), snap10(Math.sqrt(targetArea * aspectHint))));
+  let targetDepth = Math.min(envelope.h, maxDepthCap, Math.max(Math.min(envelope.h, Math.max(minShapeH, snap10(mixedSpan))), snap10(targetArea / Math.max(1, targetWidth))));
 
   // Preserve residential plots up to 46m x 42m permissible envelope at 88-98% utilization;
   // only compact truly oversized estates (e.g. >= 50x65.5m) so rooms remain proportional.
@@ -2807,7 +2845,7 @@ function sizeOversizedApartmentEnvelope(
     config.flatsPerFloor >= 5
       ? (envelope.w >= 44000 || envelope.h >= 34000)
       : (envelope.w > 46000 || envelope.h > 34000);
-  if (!isEstateOversized) {
+  if (!isEstateOversized || (mixedSpan > 0 && Math.min(envelope.w,envelope.h) <= mixedSpan)) {
     return envelope;
   }
   if (
@@ -2960,12 +2998,7 @@ export function solveMultiSheetApartmentProject(
     const rear = customSb?.rear ?? baseSetbacks.rear;
     const right = customSb?.right ?? baseSetbacks.right;
     const front = customSb?.front ?? baseSetbacks.front;
-    permissibleEnvelope = {
-      x: left,
-      y: rear,
-      w: Math.max(8000, config.plotWidthMm - left - right),
-      h: Math.max(8000, config.plotDepthMm - rear - front),
-    };
+    permissibleEnvelope = setbackEnvelope(config.plotWidthMm, config.plotDepthMm, { left, rear, right, front });
   }
 
   let envelope: Box2D = permissibleEnvelope;
@@ -3006,7 +3039,7 @@ export function solveMultiSheetApartmentProject(
       ? config.customAreaConfig.targetCarpetAreaSqft
       : undefined;
   const effectiveTargetSqFt =
-    config.targetAreaSqFt ?? customReraCarpetTarget ?? promptIntent?.mandatory.targetAreaSqFt;
+    config.areaMode === 'auto_built_up' ? undefined : config.targetAreaSqFt ?? customReraCarpetTarget ?? promptIntent?.mandatory.targetAreaSqFt;
   const effectiveAreaScope: AreaTargetScope | undefined =
     config.areaTargetScope ??
     (customReraCarpetTarget !== undefined ? 'PER_APARTMENT_CARPET' : undefined) ??
@@ -3022,7 +3055,14 @@ export function solveMultiSheetApartmentProject(
       config.aiPrompt ?? '',
     ) && effectiveMassingShape === 'COMPACT_DOUBLE_LOADED';
 
-  if (cruciformPlate) {
+  if (config.areaMode === 'auto_built_up' && !effectiveTargetSqFt && config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT') {
+    const insetX = Math.round(permissibleEnvelope.w * 0.015);
+    const insetY = Math.round(permissibleEnvelope.h * 0.015);
+    envelope = {
+      x: permissibleEnvelope.x + insetX, y: permissibleEnvelope.y + insetY,
+      w: permissibleEnvelope.w - 2 * insetX, h: permissibleEnvelope.h - 2 * insetY,
+    };
+  } else if (cruciformPlate) {
     envelope = cruciformPlate;
   } else if (effectiveTargetSqFt !== undefined && effectiveTargetSqFt > 0 && effectiveAreaScope) {
     const coreW = 7800;
@@ -3084,6 +3124,15 @@ export function solveMultiSheetApartmentProject(
         ? 'T_SHAPE_WING'
         : effectiveMassingShape;
     envelope = sizeOversizedApartmentEnvelope(permissibleEnvelope, config, sizingShape);
+    const coreSide=promptIntent?.mandatory.corePlacement;
+    if(coreSide==='EAST' || coreSide==='WEST' || coreSide==='NORTH' || coreSide==='SOUTH') {
+      // A side core serves one row of flats. Reserve the whole run needed by
+      // that row, even when the compact double-loaded footprint would be shorter.
+      const vertical=coreSide==='EAST' || coreSide==='WEST';
+      const run=Math.min(vertical?permissibleEnvelope.h:permissibleEnvelope.w,config.flatsPerFloor*8000);
+      if(vertical && run>envelope.h) envelope={...envelope,h:run,y:permissibleEnvelope.y+Math.round((permissibleEnvelope.h-run)/2)};
+      if(!vertical && run>envelope.w) envelope={...envelope,w:run,x:permissibleEnvelope.x+Math.round((permissibleEnvelope.w-run)/2)};
+    }
   }
 
   const minSpanReq = (config.flatsPerFloor as number) === 1 ? 7000 : 8500;
@@ -3118,6 +3167,7 @@ export function solveMultiSheetApartmentProject(
 
   let topologyEvidence: GenerateConceptsResult | undefined;
   const topology = recovery?.legacyOnly ? undefined : selectProductionTopology({
+    fillSetbackEnvelope: config.areaMode === 'auto_built_up',
     allowBestEffort: !recovery?.legacyOnly,
     onEvaluated: result => { topologyEvidence = result; },
     envelope,
@@ -3125,6 +3175,8 @@ export function solveMultiSheetApartmentProject(
     unitTypes: (config.units ?? []).map(unit => unit.bhkType),
     aiPrompt: effectiveAiPrompt,
     seed: config.generationSeed,
+    includeStudyRoom: config.includeStudyRoom ?? (config.areaMode ? false : undefined),
+    flatOrientationMode: config.flatOrientationMode, interFlatOtsMode: config.interFlatOtsMode,
     preferredArchetype: config.preferredArchetype as RoomSlicingArchetypeId | undefined,
     buildingShape: requestedBuildingShape,
     preferredMassingShape: cruciformPlate
@@ -3141,23 +3193,18 @@ export function solveMultiSheetApartmentProject(
     }
   })();
 
+  const corePlacement = promptIntent?.preferences.corePreference;
   const macro = topology
     ? topology.macro
-    : partitionMacroFootprint(envelope, config.flatsPerFloor, safePlacement);
+    : partitionMacroFootprint(envelope, config.flatsPerFloor, safePlacement,
+        corePlacement === 'EAST' || corePlacement === 'WEST' ? corePlacement : undefined);
 
+  const wingOutline = requestedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor === 4
+    ? butterflyWingPlate(envelope,macro.coreBox,config.flatOrientationMode === 'anticlockwise_rotation').outline
+    : undefined;
   onStage?.('WALL_AND_OPENING_TOPOLOGY');
   // 3. Solve Sheet 1: SITE_PLAN
   const siteSheet = solveSitePlanSheet(config, envelope);
-
-  // 4. Solve Sheet 2: STILT_PARKING_PLAN (+ optional Underground Basement B1/B2 Sheets)
-  const stiltSheet = solveStiltParkingSheet(config, envelope, macro, stackParams);
-  const basementCount = stackParams.hasBasement
-    ? Math.max(1, Math.min(2, config.parkingConfig?.basementLevels ?? (config.verticalStackType === 'BASEMENT_STILT_PLUS_N' ? 1 : 0)))
-    : 0;
-  const basementSheets: BasementParkingSheetResult[] = [];
-  for (let b = 1; b <= basementCount; b++) {
-    basementSheets.push(solveBasementParkingSheet(config, envelope, macro, stackParams, b as 1 | 2));
-  }
 
   // 5. Solve Residential Floor Sheets (1st Floor to Nth Floor)
   const numFloors = Math.max(1, config.numTypicalFloors ?? 4);
@@ -3169,11 +3216,23 @@ export function solveMultiSheetApartmentProject(
         envelope,
         config.verticalStackType === 'G_PLUS_N' ? fl - 1 : fl,
         topology,
-        { floorVariant: fl % 2 === 1 ? 'ODD' : 'EVEN' },
+        { floorVariant: fl % 2 === 1 ? 'ODD' : 'EVEN', permissibleEnvelope, macro },
       ),
     );
   }
   const typicalSheet = residentialSheets[0]!;
+
+  // 4. Solve Sheet 2: STILT_PARKING_PLAN (+ optional Underground Basement B1/B2 Sheets)
+  const stilt = solveStiltParkingSheet(config, envelope, macro, stackParams);
+  const stiltSheet = { ...stilt, floor: mapWingFloor(stilt.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) };
+  const basementCount = stackParams.hasBasement
+    ? Math.max(1, Math.min(2, config.parkingConfig?.basementLevels ?? (config.verticalStackType === 'BASEMENT_STILT_PLUS_N' ? 1 : 0)))
+    : 0;
+  const basementSheets: BasementParkingSheetResult[] = [];
+  for (let b = 1; b <= basementCount; b++) {
+    const basement = solveBasementParkingSheet(config, envelope, macro, stackParams, b as 1 | 2);
+    basementSheets.push({ ...basement, floor: mapWingFloor(basement.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) });
+  }
 
   onStage?.('COLUMN_AND_BEAM_GRID');
   // 6. Solve Sheet 4: COLUMN_SCHEDULE_PLAN
@@ -3188,7 +3247,8 @@ export function solveMultiSheetApartmentProject(
 
   // 8. Solve Sheet 6: TERRACE_PLAN
   const terraceLevel = config.numTypicalFloors + (config.verticalStackType === 'G_PLUS_N' ? 0 : 1);
-  const terraceSheet = solveTerraceSheet(config, envelope, macro, terraceLevel);
+  const terrace = solveTerraceSheet(config, envelope, macro, terraceLevel);
+  const terraceSheet = { ...terrace, floor: mapWingFloor(terrace.floor, requestedBuildingShape ?? 'rectangular', envelope, macro.coreBox, wingOutline, typicalSheet.alignedCoreCenter) };
 
   // 9. Solve Sheet 7: AREA_SCHEDULE_SHEET
   const schedule = generateApartmentProjectSchedule({
@@ -3681,7 +3741,8 @@ export function solveMultiSheetApartmentProject(
     }
   }
 
-  if (topology && !topology.chosen.score.feasible && !recovery?.legacyOnly) {
+  const preserveRequestedFootprint = config.areaMode && requestedBuildingShape && requestedBuildingShape !== 'rectangular';
+  if (topology && !topology.chosen.score.feasible && !recovery?.legacyOnly && !preserveRequestedFootprint) {
     // One bounded comparison after repair. Never replace a previously conserved
     // solution with an unassigned/overlapping candidate solely to avoid fallback.
     try {
@@ -3693,8 +3754,10 @@ export function solveMultiSheetApartmentProject(
       ];
       const candidateQuality = quality(finalResult), legacyQuality = quality(legacy);
       const differing = candidateQuality.findIndex((v, i) => v !== legacyQuality[i]);
+      // The brief requests a usable utility balcony per flat. Extra outdoor
+      // square metres in a different plan do not compensate for losing its requested core location.
       const balconyRegression = finalResult.schedule.flatSchedule.some((flat, i) =>
-        config.units?.[i]?.hasUtilityBalcony && flat.balconyAreaM2 < (legacy.schedule.flatSchedule[i]?.balconyAreaM2 ?? 0));
+        config.units?.[i]?.hasUtilityBalcony && flat.balconyAreaM2 === 0 && (legacy.schedule.flatSchedule[i]?.balconyAreaM2 ?? 0)>0);
       const legacyCompliance = evaluateArchitecturalComplianceScore(legacy.building, { config: rawConfig });
       const legacyMeetsComplianceFloor =
         legacyCompliance.score >= 85 &&

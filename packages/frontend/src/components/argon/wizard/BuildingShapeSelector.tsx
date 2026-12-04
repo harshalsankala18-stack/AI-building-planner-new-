@@ -1,6 +1,6 @@
 import React from 'react';
 import { Check, Shapes } from 'lucide-react';
-import type { BuildingShape } from '@ai-floor-planner/core';
+import { INDIAN_FLOOR_PLATES, indianFloorPlate, isIndianFloorPlate, type BuildingShape } from '@ai-floor-planner/core';
 import { useStudioStore } from '../../../stores/useStudioStore';
 import { ArgonBadge, ArgonCard } from '../ui';
 
@@ -54,6 +54,9 @@ export const BUILDING_SHAPE_OPTIONS: readonly BuildingShapeOption[] = [
     subtitle: 'Swept Crescent',
     tooltip: 'Swept architectural crescent footprint offering panoramic arc frontage and radial unit bays.',
   },
+  ...Object.entries(INDIAN_FLOOR_PLATES).map(([shape, label]) => ({
+    shape: shape as BuildingShape, label, subtitle: '', tooltip: label,
+  })),
 ] as const;
 
 const ShapeThumbnail: React.FC<{ shape: BuildingShape; active: boolean }> = ({ shape, active }) => {
@@ -61,6 +64,13 @@ const ShapeThumbnail: React.FC<{ shape: BuildingShape; active: boolean }> = ({ s
   const wingFill = active ? 'rgba(180, 83, 9, 0.16)' : 'rgba(111, 98, 87, 0.10)';
   const coreFill = active ? '#B45309' : '#8C7D70';
 
+  if (isIndianFloorPlate(shape)) {
+    const {outline,courts} = indianFloorPlate(shape,{x:0,y:0,w:28000,h:20000});
+    const d = [outline,...courts].map(p => 'M'+p.points.map(q => q.x+','+q.y).join(' L')+' Z').join(' ');
+    return <svg viewBox="-2000 -2000 32000 24000" aria-hidden="true" className="w-14 h-10 shrink-0">
+      <path d={d} fill={wingFill} fillRule="evenodd" stroke={wallStroke} strokeWidth={750} />
+    </svg>;
+  }
   return (
     <svg
       viewBox="0 0 64 44"
@@ -183,7 +193,7 @@ export const BuildingShapeSelector: React.FC = () => {
           </h3>
         </div>
         <ArgonBadge variant="leather" size="sm">
-          7 Floor Plate Silhouettes
+          {BUILDING_SHAPE_OPTIONS.length} Floor Plate Silhouettes
         </ArgonBadge>
       </div>
 
@@ -212,7 +222,7 @@ export const BuildingShapeSelector: React.FC = () => {
                   : 'bg-argon-surface/40 border border-argon-border text-argon-text hover:bg-argon-surface/80 hover:border-argon-muted'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
+              <div data-testid={`shape-card-${option.shape}`} className="flex items-start justify-between gap-2">
                 <ShapeThumbnail shape={option.shape} active={isSelected} />
                 {isSelected && (
                   <span className="w-5 h-5 rounded-full bg-[#B45309] text-white flex items-center justify-center shrink-0 shadow-2xs">

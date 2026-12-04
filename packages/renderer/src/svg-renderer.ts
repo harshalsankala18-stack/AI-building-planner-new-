@@ -348,7 +348,7 @@ function renderRooms(
     if (!frame || !interval) return [];
     const radius = door.type === DoorType.Double ? door.width / 2 : door.width;
     const sign = door.swingDirection === SwingDirection.Outward ? -1 : 1;
-    const leaves = door.type === DoorType.Double ? [1,-1] : [1];
+    const leaves = door.type === DoorType.Double ? [1,-1] : [door.hingeJamb === 'end' ? -1 : 1];
     return leaves.flatMap(direction => {
       const hinge = direction === 1 ? interval[0] : interval[1];
       const at = (along: number, normal: number) => ({
@@ -413,6 +413,15 @@ function renderRooms(
     if (!labelsOnly) elements.push(
       `<polygon points="${points}" fill="${color}" fill-opacity="0.72" stroke="none" data-entity-type="room" data-entity-id="${room.id}" data-architectural-role="${architecturalSpaceRole(room)}"><title>${escapeXml(room.name)} (${areaSqM} sq m)</title></polygon>`,
     );
+    if (!labelsOnly && room.balconyCurve) {
+      for (const arc of room.balconyCurve.arcs) {
+        const a=worldToScreen(arc.start,transform), b=worldToScreen(arc.end,transform), mid=worldToScreen(arc.mid,transform);
+        const radius=scaleToScreen(arc.radius,transform);
+        const sweep=(mid.x-a.x)*(b.y-mid.y)-(mid.y-a.y)*(b.x-mid.x)>0?1:0;
+        const path=`M ${a.x} ${a.y} A ${radius} ${radius} 0 0 ${sweep} ${b.x} ${b.y}`;
+        elements.push(`<path data-balcony-curve="${room.balconyCurve.geometry}" d="${path}" fill="none" stroke="#427878" stroke-width="2.4"/><path d="${path}" fill="none" stroke="#d1e9e4" stroke-width="1"/>`);
+      }
+    }
     if (!labelsOnly && room.type === RoomType.Bathroom) {
       elements.push(`<polygon points="${points}" fill="url(#wet-hatch)" opacity="0.28" pointer-events="none"/>`);
     }
@@ -950,7 +959,7 @@ function renderDoors(floor: Floor, transform: ViewTransform): string {
     } else {
       // DoorType.Single
       elements.push(
-        `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="${door.type}" data-door-tag="${tag}" transform="${tr}" class="door-group" style="--hinge-x: ${(-halfW).toFixed(1)}px; --hinge-y: 0px; --swing-sign: ${swingSign}; cursor: pointer;">
+        `<g data-entity-type="door" data-entity-id="${door.id}" data-door-type="${door.type}" data-door-tag="${tag}" transform="${tr}${door.hingeJamb === 'end' ? ' scale(-1 1)' : ''}" class="door-group" style="--hinge-x: ${(-halfW).toFixed(1)}px; --hinge-y: 0px; --swing-sign: ${swingSign}; cursor: pointer;">
   <title>Single Door ${door.id} (${tag})</title>
   <path class="door-leaf" d="M ${(-halfW).toFixed(0)} 0 L ${(-halfW).toFixed(0)} ${(swingSign * scaledWidth).toFixed(0)}" stroke="${stroke}" stroke-width="1.0"/>
   <path class="door-swing-arc" d="M ${(-halfW).toFixed(1)} ${(swingSign * scaledWidth).toFixed(1)} A ${scaledWidth.toFixed(1)} ${scaledWidth.toFixed(1)} 0 0 ${swingSign > 0 ? 0 : 1} ${halfW.toFixed(1)} 0" fill="none" stroke="${stroke}" stroke-width="0.55" stroke-dasharray="2,2"/>

@@ -1,3 +1,4 @@
+import { butterflyWingPlate } from '@ai-floor-planner/core';
 /**
  * Pluggable architectural topology families.
  *
@@ -1412,7 +1413,12 @@ const centralCoreSpine: FamilyBuilder = ctx => {
     const variantId = `central:lifts=${liftsAtLowSide ? 'west' : 'east'}`;
     const label = 'Central circulation core';
 
-    const leftW = balancedLeftW;
+    // An eccentric double-loaded core retains corridor access on both sides.
+    // Use the nearest feasible bay to the requested side of the building.
+    const coreSide=program.mandatory.corePlacement;
+    const minimumBay=FLAT_BOUNDS.minSpanMm;
+    const leftW=coreSide==='EAST' ? Math.max(balancedLeftW,availW-minimumBay) :
+      coreSide==='WEST' ? Math.min(balancedLeftW,minimumBay) : balancedLeftW;
     if (leftW < FLAT_BOUNDS.minSpanMm || availW - leftW < FLAT_BOUNDS.minSpanMm) {
       attempts.push({
         variantId, label, rationale: '',
@@ -1439,7 +1445,9 @@ const centralCoreSpine: FamilyBuilder = ctx => {
 
     // Fill wings cleanly when space utilization or OTS shafts are requested or
     // wing dimensions remain within oversize sanity limits (eliminates giant side voids).
-    const { fillWings, targetAreaSqFt } = resolveWingFillMode(program);
+    const fillMode = resolveWingFillMode(program);
+    const targetAreaSqFt = fillMode.targetAreaSqFt;
+    const fillWings = fillMode.fillWings || (isMixed && westCount !== eastCount && !hasAreaTarget);
     const westTarget = flatFootprintTarget(westTypes, leftW, targetAreaSqFt, Math.ceil(left.h / westCount));
     const eastTarget = flatFootprintTarget(eastTypes, right.w, targetAreaSqFt, Math.ceil(right.h / eastCount));
     let spanCapW = fillWings
@@ -1939,7 +1947,11 @@ const centralCourtyard: FamilyBuilder = ctx => {
     const variantId = `courtyard:lifts=${liftsAtLowSide ? 'outer' : 'inner'}`;
     const label = 'Central open-to-sky courtyard';
 
-    const coreSpan = requiredCoreBandWidth({ compact, corridorSides: 'NONE' });
+    const shortSide = requiredCoreBandWidth({ compact, corridorSides: 'NONE' });
+    const longSide = requiredCoreBandLength({ compact, stairCount: 1 });
+    const horizontalCores = (program.centralCourtyard ||
+      (program.preferences.ventilatedCentralOtsShafts && program.preferences.properSpaceUtilization)) && env.w >= 2*longSide+2*corrW+4500;
+    const coreSpan = horizontalCores ? longSide : shortSide;
     const courtW = env.w - 2 * coreSpan - 2 * corrW;
     if (courtW < CORE_BOUNDS.otsMinSpan) {
       attempts.push({
@@ -1951,7 +1963,7 @@ const centralCourtyard: FamilyBuilder = ctx => {
 
     // The court row must be deep enough for a full core stack beside it.
     const coreRun = requiredCoreBandLength({ compact, stairCount: 1 });
-    const courtRun = Math.max(coreRun, snap10(env.h * 0.18));
+    const courtRun = Math.max(horizontalCores ? Math.max(4500,shortSide) : coreRun, snap10(env.h * 0.18));
     // Total middle band = north corridor + court row + south corridor.
     const bandDepth = courtRun + 2 * corrW;
     const availWingH = env.h - bandDepth;
@@ -2786,6 +2798,44 @@ const cruciformPlus: FamilyBuilder = ctx => {
 /**
  * PINWHEEL_CLUSTER — diagonally staggered wing blades with north-west and south-east open corner cutouts.
  */
+const rotationalPlate: FamilyBuilder = ({ envelope:env, flatsPerFloor, program }) => {
+  if (flatsPerFloor !== 4) return [];
+  const stairCount = program.mandatory.stairCount >= 2 ? 2 : 1;
+  const stackWidth = requiredCoreBandWidth({ compact:true, corridorSides:'BOTH' });
+  const stackLength = requiredCoreBandLength({compact:true,stairCount,corridorSides:'BOTH'});
+  const innerW = env.w >= env.h ? stackLength : stackWidth;
+  const innerH = env.w >= env.h ? stackWidth : stackLength;
+  const cx = env.x+env.w/2, cy = env.y+env.h/2, gallery = 1500;
+  const x = Math.round(cx-innerW/2), y = Math.round(cy-innerH/2);
+  const core = { x, y, w:innerW, h:innerH };
+  const band = dissectCoreBand(core,{compact:true,stairCount,liftsAtLowSide:true,preferOts:false,
+    noOts:program.interFlatOtsMode === 'none', corridorSides:'BOTH'});
+  if (band.reasons.length) return [];
+  const top = y-gallery, bottom = y+innerH+gallery, left = x-gallery, right = x+innerW+gallery;
+  const x1=env.x+env.w, y1=env.y+env.h;
+  const mirror = program.flatOrientationMode === 'anticlockwise_rotation';
+  const flatBoxes = [
+    {x:env.x,y:env.y,w:right-env.x,h:top-env.y},
+    {x:right,y:env.y,w:x1-right,h:bottom-env.y},
+    {x:left,y:bottom,w:x1-left,h:y1-bottom},
+    {x:env.x,y:top,w:left-env.x,h:y1-top},
+  ].map(b=>mirror ? {...b,x:env.x+x1-b.x-b.w} : b);
+  const stepped = program.steppedButterflyWings ? butterflyWingPlate(env,core,mirror) : undefined;
+  const notches = stepped?.recesses ?? [];
+  const edges:AccessEdge[]=['SOUTH',mirror?'EAST':'WEST','NORTH',mirror?'WEST':'EAST'];
+  const partition:TopologyPartition = {
+    variantId:mirror?'radial-counterclockwise':'radial-clockwise', familyId:'CENTRAL_CORE_SPINE', massingShape:'COMPACT_DOUBLE_LOADED',
+    envelope:env,builtOutline:env,flatBoxes:stepped?.flats ?? flatBoxes,accessEdgeForFlat:edges,
+    corridorBoxes:[...band.corridorBoxes,{x:left,y:top,w:right-left,h:gallery},{x:left,y:y+innerH,w:right-left,h:gallery},
+      {x:left,y,w:gallery,h:innerH},{x:x+innerW,y,w:gallery,h:innerH}],
+    lobbyBoxes:band.lobbyBoxes,liftBoxes:band.liftBoxes,stairBoxes:band.stairBoxes,coreBoxes:[core],
+    shaftBoxes:[...band.shaftBoxes,...notches],
+    shaftRoles:[...band.shaftRoles,...notches.map(()=>'OPEN_TO_SKY_VOID' as const)],
+    shaftTags:[...band.shaftTags,...notches.map(()=>['recess:perimeter'])],
+  };
+  return [{variantId:partition.variantId,label:'Four corner flats around a central gallery',rationale:'Each flat shares an entrance wall with a different side of the lift and stair gallery.',partition}];
+};
+
 const pinwheelCluster: FamilyBuilder = ctx => {
   const { envelope: env, flatsPerFloor, program } = ctx;
   const variantId = 'massing:pinwheel';
@@ -3189,6 +3239,31 @@ export interface TopologyGenerationResult {
  * checks. Rejections are returned with their reasons so infeasibility can be
  * reported honestly rather than papered over.
  */
+/** Rotate the macro layout before slicing rooms, preserving metric widths
+ * for doors, bedrooms and balcony returns on a non-square plot. */
+const sideCourtyard: FamilyBuilder = ctx => {
+  const env = ctx.envelope;
+  const source = { ...env, w: env.h, h: env.w };
+  const rotate = (b: Box2D): Box2D => ({
+    x: env.x + env.w - (b.y - source.y) - b.h,
+    y: env.y + (b.x - source.x),
+    w: b.h, h: b.w,
+  });
+  const edges = { NORTH: 'EAST', EAST: 'SOUTH', SOUTH: 'WEST', WEST: 'NORTH' } as const;
+  return uShapeCourtyard({ ...ctx, envelope: source }).map(attempt => {
+    const p = attempt.partition;
+    if (!p) return attempt;
+    return { ...attempt, label: 'C-shaped side courtyard', partition: {
+      ...p, envelope: env, builtOutline: rotate(p.builtOutline),
+      flatBoxes: p.flatBoxes.map(rotate), flatRegions: p.flatRegions?.map(region => region.map(rotate)),
+      accessEdgeForFlat: p.accessEdgeForFlat.map(edge => edges[edge]),
+      corridorBoxes: p.corridorBoxes.map(rotate), lobbyBoxes: p.lobbyBoxes.map(rotate),
+      liftBoxes: p.liftBoxes.map(rotate), stairBoxes: p.stairBoxes.map(rotate),
+      shaftBoxes: p.shaftBoxes.map(rotate), coreBoxes: p.coreBoxes.map(rotate),
+    } };
+  });
+};
+
 export function generateTopologyCandidates(ctx: TopologyContext): TopologyGenerationResult {
   const candidates: TopologyCandidate[] = [];
   const rejections: TopologyRejection[] = [];
@@ -3219,7 +3294,9 @@ export function generateTopologyCandidates(ctx: TopologyContext): TopologyGenera
     ctx.program.preferences.preferredMassingShape ||
     ctx.program.preferences.requestsDifferentShape,
   );
-  const activeFamilies = includeMacroShapes
+  const pinwheelRequested = ctx.flatsPerFloor === 4 && (ctx.program.flatOrientationMode === 'clockwise_rotation'
+    || ctx.program.flatOrientationMode === 'anticlockwise_rotation' || ctx.program.radialWings);
+  const activeFamilies = ctx.program.sideCourtyard ? [{id:'DUAL_WING' as const,build:sideCourtyard}] : pinwheelRequested ? [{id:'CENTRAL_CORE_SPINE' as const,build:rotationalPlate}] : includeMacroShapes
     ? [...TOPOLOGY_FAMILIES, ...MACRO_SHAPE_BUILDERS]
     : TOPOLOGY_FAMILIES;
   for (const family of activeFamilies) {

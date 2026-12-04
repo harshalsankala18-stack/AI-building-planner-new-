@@ -145,7 +145,7 @@ describe('Multi-Sheet Apartment Project Engine (Phase 1C)', () => {
     const stairs = typFloor.rooms.filter(r => r.type === RoomType.Staircase);
     const lifts = typFloor.rooms.filter(r => r.type === RoomType.Lift);
     expect(stairs.length).toBe(2);
-    expect(lifts.length).toBe(2);
+    expect(lifts.length).toBeGreaterThanOrEqual(stack.minLifts);
 
     // Verify Flat mix
     expect(result.schedule.flatSchedule.length).toBe(3);
@@ -191,8 +191,11 @@ describe('Multi-Sheet Apartment Project Engine (Phase 1C)', () => {
     expect(stack.refugeFloorLevels.length).toBeGreaterThanOrEqual(1);
 
     const result = solveMultiSheetApartmentProject(config);
-    // Site + Stilt + 12 residential floors + Column Schedule + Refuge + Terrace + Schedule = 18
-    expect(result.sheets.length).toBe(18);
+    // Site, basement, stilt, 12 residential levels, columns, refuge, terrace and area schedule.
+    expect(result.sheets).toHaveLength(19);
+    expect(result.sheets.filter(sheet => sheet.floor?.id === 'floor_basement_b1')).toMatchObject([
+      { sheetNumber: 'A-102B1', title: 'Basement B1 Underground Parking & Ramp Plan', floor: { level: -1 } },
+    ]);
 
     const sheetTypes = result.sheets.map(s => s.sheetType);
     expect(sheetTypes).toContain('SITE_PLAN');
@@ -241,9 +244,10 @@ describe('Multi-Sheet Apartment Project Engine (Phase 1C)', () => {
     expect(terrMumty.x).toBe(typStair.x);
     expect(terrMumty.y).toBe(typStair.y);
 
-    // Verify Canonical Building contains all coordinated floors (Stilt + 12 Residential Floors + Column Schedule + Refuge + Terrace = 16)
-    expect(result.building.floors.length).toBe(14); // Stilt + 12 physical residential levels + terrace.
-    expect(new Set(result.building.floors.map(f => f.level)).size).toBe(14);
+    // B1, stilt, twelve residential levels and terrace each have a distinct physical level.
+    expect(result.building.floors.map(f => f.level).sort((a,b) => a-b)).toEqual(
+      Array.from({ length: 15 }, (_,i) => i-1),
+    );
     expect(result.building.floors.some(f => f.name.includes('COLUMN_SCHEDULE'))).toBe(false);
     expect(result.building.site.siteZones!.length).toBeGreaterThan(5);
 

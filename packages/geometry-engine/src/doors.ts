@@ -112,8 +112,9 @@ export function computeDoorSwingPolygon(
   segments: number = 8,
 ): Polygon {
   const opening = computeDoorOpeningSegment(door, hostWall);
-  const hinge = opening.start;
-  const strike = opening.end;
+  const endHinge = door.hingeJamb === 'end';
+  const hinge = endHinge ? opening.end : opening.start;
+  const strike = endHinge ? opening.start : opening.end;
 
   if (door.type === DoorType.Sliding || door.type === DoorType.Folding) {
     // Sliding and folding doors stay within wall thickness corridor
@@ -125,7 +126,7 @@ export function computeDoorSwingPolygon(
 
   // Determine rotation direction and sweep angle
   const isClockwise = door.swingDirection === SwingDirection.Right || door.swingDirection === SwingDirection.Inward;
-  const sweepAngle = isClockwise ? 90 : -90;
+  const sweepAngle = isClockwise !== endHinge ? 90 : -90;
 
   const points: Point[] = [hinge];
   for (let i = 0; i <= segments; i++) {

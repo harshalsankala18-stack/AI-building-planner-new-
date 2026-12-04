@@ -10,7 +10,7 @@ import {
 } from '@ai-floor-planner/core';
 import { computeParkingEngineeringSummary } from '@ai-floor-planner/planning-engine';
 import { useStudioStore } from '../../../stores/useStudioStore';
-import { ArgonCard, ArgonBadge } from '../ui';
+import { ArgonCard, ArgonBadge, ArgonSelect } from '../ui';
 
 const AMENITY_ITEMS: ReadonlyArray<{
   readonly key: keyof SocietyAmenitiesConfig;
@@ -102,6 +102,34 @@ export const Stage2FloorsAndParking: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fadeIn">
+      <ArgonCard className="flex flex-wrap gap-5">
+        <label className="flex items-center gap-2"><input type="checkbox" data-testid="toggle-include-study"
+          checked={wizard.includeStudyRoom ?? false}
+          onChange={e => updateWizard({ includeStudyRoom: e.target.checked })} />Include Study / Home Office</label>
+        <label className="flex items-center gap-2"><input type="checkbox" data-testid="toggle-include-dining"
+          ref={el => { if (el) el.indeterminate = wizard.includeSeparateDining === undefined
+            && wizard.bhkCounts['1BHK'] + wizard.bhkCounts['2BHK'] > 0
+            && wizard.bhkCounts['3BHK'] + wizard.bhkCounts['4BHK'] > 0; }}
+          checked={wizard.includeSeparateDining ?? (wizard.bhkCounts['3BHK'] + wizard.bhkCounts['4BHK'] > 0)}
+          onChange={e => updateWizard({ includeSeparateDining: e.target.checked })} />Include Dedicated Dining Hall</label>
+        {wizard.includeSeparateDining === undefined
+          ? <span className="text-xs text-argon-muted">Dedicated dining by default in 3BHK and 4BHK flats</span>
+          : <button type="button" className="text-xs underline" onClick={() => updateWizard({ includeSeparateDining: undefined })}>Use BHK defaults</button>}
+        <ArgonSelect label="Inter-flat ventilation" data-testid="select-inter-flat-ots"
+          value={wizard.interFlatOtsMode ?? 'compact_ots'} onChange={e => updateWizard({interFlatOtsMode:e.target.value as typeof wizard.interFlatOtsMode})}>
+          <option value="compact_ots">Compact OTS Between Flats</option><option value="none">No OTS — Full Party Wall</option>
+        </ArgonSelect>
+        <ArgonSelect label="Flat orientation" data-testid="select-flat-orientation"
+          value={wizard.flatOrientationMode ?? 'opposite_mirror'} onChange={e => updateWizard({flatOrientationMode:e.target.value as typeof wizard.flatOrientationMode})}>
+          <option value="opposite_mirror">Opposite Mirror</option><option value="clockwise_rotation">Clockwise Rotation</option>
+          <option value="anticlockwise_rotation">Anti-Clockwise Rotation</option>
+        </ArgonSelect>
+        <ArgonSelect label="Balcony geometry" data-testid="select-balcony-geometry"
+          value={wizard.balconyGeometry ?? 'straight'} onChange={e => updateWizard({balconyGeometry:e.target.value as typeof wizard.balconyGeometry})}>
+          <option value="straight">Straight</option><option value="curved_arc">Curved Arc Balconies</option>
+          <option value="wave_ribbon">Wave Ribbon Balconies</option>
+        </ArgonSelect>
+      </ArgonCard>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Residential Floors Count */}
         <ArgonCard className="space-y-4">

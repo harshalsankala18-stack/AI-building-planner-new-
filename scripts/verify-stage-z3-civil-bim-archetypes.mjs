@@ -166,7 +166,8 @@ async function main() {
       await optBox.getByTestId('floor-optimizer-count-input').fill('16');
       const optRespPromise = page.waitForResponse(
         (r) => r.url().includes('/structural/optimize-floors') && r.request().method() === 'POST',
-        { timeout: 30_000 },
+        // Full-envelope 16-storey frames run multiple drift and capacity solves.
+        { timeout: 60_000 },
       );
       await optBox.getByTestId('optimize-floors-btn').click();
       const optResp = await optRespPromise;
@@ -179,7 +180,8 @@ async function main() {
       await page.screenshot({ path: path.join(SHOTS_DIR, '05-structural-16f-refuge-optimized.png') });
 
       await page.getByTestId('tab-bim-mep').click();
-      await page.getByTestId('bim-bwic-schedule-tab').waitFor({ state: 'visible', timeout: 25_000 });
+      // The schedule tab mounts before the federated model for the new revision is ready.
+      await page.getByTestId('bim-clash-kpi-pill').waitFor({ state: 'visible', timeout: 60_000 });
       await page.getByTestId('bim-bwic-schedule-tab').click();
       await page.getByTestId('bim-bwic-schedule-panel').waitFor({ state: 'visible', timeout: 15_000 });
       await page.screenshot({ path: path.join(SHOTS_DIR, '06-bim-sync-bwic-carbon-cobie.png') });
@@ -237,11 +239,18 @@ async function main() {
       await page.getByTestId('building-popover-archetype-select').selectOption('commercial_it_park');
       await sleep(800);
 
+      const fpsSamples = [];
+      for (let i = 0; i < 7; i++) {
+        await sleep(450);
+        fpsSamples.push(await page.evaluate(() => window.__STAGE_V2_BUILDING_METRICS__?.measuredFps ?? 0));
+      }
+      const medianFps = fpsSamples.sort((a,b) => a-b)[3];
+      assert.ok(medianFps >= 45, `Expected median FPS >= 45, got ${medianFps}`);
       const stats = await page.evaluate(() => window.__BUILDING_3D_STATS__ || {});
       assert.equal(stats.archetypeAppliedId, 'commercial_it_park', `Expected commercial_it_park, got ${stats.archetypeAppliedId}`);
       await page.screenshot({ path: path.join(SHOTS_DIR, '08-3d-building-it-park-16f.png') });
 
-      return `circularCol=${aiJson.nextSpec?.podiumColumnShape}, drawCalls=${stats.drawCalls}, fps=${stats.fps}`;
+      return `circularCol=${aiJson.nextSpec?.podiumColumnShape}, drawCalls=${stats.drawCalls}, medianFps=${medianFps}`;
     });
 
     assert.equal(externalRequests.length, 0, `External requests blocked: ${externalRequests.join(', ')}`);

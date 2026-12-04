@@ -1,3 +1,4 @@
+import type { InterFlatOtsMode, FlatOrientationMode, BalconyGeometry } from '@ai-floor-planner/core';
 import React from 'react';
 import type {
   AuthorityType,
@@ -42,6 +43,13 @@ export interface ProjectSetupWizardData {
   frontSetbackM: number;
   rearSetbackM: number;
   sideSetbackM: number;
+  interFlatOtsMode?: InterFlatOtsMode;
+  flatOrientationMode?: FlatOrientationMode;
+  balconyGeometry?: BalconyGeometry;
+  includeStudyRoom?: boolean;
+  includeSeparateDining?: boolean;
+  leftSetbackM?: number;
+  rightSetbackM?: number;
   floorsCount: number;
   hasStiltParking: boolean;
   flatsPerFloor: number;

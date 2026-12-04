@@ -1,3 +1,4 @@
+import type { InterFlatOtsMode, FlatOrientationMode } from '@ai-floor-planner/core';
 /**
  * The generative topology engine's entry point.
  *
@@ -79,6 +80,10 @@ export interface DesignConcept {
 }
 
 export interface GenerateConceptsInput {
+  readonly fillSetbackEnvelope?: boolean;
+  readonly includeStudyRoom?: boolean;
+  readonly interFlatOtsMode?: InterFlatOtsMode;
+  readonly flatOrientationMode?: FlatOrientationMode;
   readonly envelope: Box2D;
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly unitTypes: readonly ApartmentBhkType[];
@@ -155,7 +160,7 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
   const maxCandidates = input.maxCandidates ?? 24;
   const timeBudgetMs = input.timeBudgetMs ?? 20_000;
 
-  const program = interpretArchitecturalIntent({
+  const intent = interpretArchitecturalIntent({
     prompt: input.aiPrompt,
     flatsPerFloor: input.flatsPerFloor,
     unitTypes: input.unitTypes,
@@ -163,6 +168,13 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
     buildingMassingShape: input.preferredMassingShape,
   });
 
+  const program: ArchitecturalProgram = {
+    ...intent, steppedButterflyWings:input.buildingShape === 'butterfly_pinwheel', centralCourtyard: input.buildingShape === 'o_shape_donut' || (!input.buildingShape && intent.preferences.ventilationStrategy === 'CENTRAL_COURTYARD' && !intent.preferences.ventilatedCentralOtsShafts), minimumUtilityDepthMm: input.buildingShape === 's_shape_serpentine' ? Math.ceil(1430 / 0.68) : undefined, sideCourtyard: input.buildingShape === 'c_shape_courtyard', radialWings: ['triangle_wedge','y_shape_triwing','butterfly_pinwheel'].includes(input.buildingShape ?? ''),
+    preferences: input.fillSetbackEnvelope ? {...intent.preferences, properSpaceUtilization:true} : intent.preferences,
+    includeStudyRoom: input.includeStudyRoom,
+    interFlatOtsMode: input.interFlatOtsMode, flatOrientationMode: input.flatOrientationMode,
+    mandatory: input.interFlatOtsMode === 'none' ? {...intent.mandatory, ventilationStrategy:'PERIMETER_ONLY'} : intent.mandatory,
+  };
   const validation = validateProgram(program);
   if (!validation.valid) {
     throw new Error(`INVALID_ARCHITECTURAL_PROGRAM: ${validation.issues.join('; ')}`);
@@ -204,7 +216,13 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
 
   // Explore in an order biased toward the brief's stated priority, with a
   // deterministic tiebreak. Ordering affects only exploration, never validity.
-  const ordered = [...topologies]
+  const eligible = program.centralCourtyard
+    ? topologies.filter(t => t.familyId === 'CENTRAL_COURTYARD' && t.partition.shaftBoxes.some((box,i) =>
+        t.partition.shaftRoles[i] === 'OPEN_TO_SKY_VOID' && Math.min(box.w,box.h) >= 4500))
+    : input.fillSetbackEnvelope && effectiveMassingShape && effectiveMassingShape !== 'COMPACT_DOUBLE_LOADED'
+      ? topologies.filter(t => t.partition.massingShape === effectiveMassingShape)
+      : topologies;
+  const ordered = [...eligible]
     .map(t => ({
       t,
       shapeMatch: effectiveMassingShape && (t.partition.massingShape ?? 'COMPACT_DOUBLE_LOADED') === effectiveMassingShape ? 0 : 1,
@@ -365,8 +383,10 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
 
   // Failed candidates remain failed. Choose the fewest hard violations first,
   // then measured utility, with a stable identity tie-break for review/repair.
+  const briefMismatch = (candidate:typeof failed[number]) => candidate.score.hardConstraints.filter(c=>
+    !c.satisfied && (c.id==='REQUIRED_CORE_PLACEMENT_HONOURED' || c.id==='REQUIRED_VENTILATION_STRATEGY_HONOURED')).length;
   const leastBad = [...failed].sort((a, b) =>
-    a.score.hardConstraints.filter(c => !c.satisfied).length - b.score.hardConstraints.filter(c => !c.satisfied).length
+    briefMismatch(a)-briefMismatch(b) || a.score.hardConstraints.filter(c => !c.satisfied).length - b.score.hardConstraints.filter(c => !c.satisfied).length
     || b.score.weightedTotal - a.score.weightedTotal
     || a.topology.variantId.localeCompare(b.topology.variantId))[0];
   const bestEffort: DesignConcept | undefined = leastBad ? {

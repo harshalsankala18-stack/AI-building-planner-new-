@@ -28,6 +28,20 @@ const room = (x: number, y: number, w: number, h: number, type = 'living') => ({
   tags: [],
 });
 describe('canonical massing', () => {
+  it('keeps two oblique wings that share a computed vertex renderable', () => {
+    // The same junction was interpolated from opposing ends of adjoining walls.
+    const vertices = [
+      [[30040.212079537196,11282.407994986776],[30711.67363154135,12685.890026860281],[12814.82863769471,13023.052811052272]],
+      [[30040.212079537192,11282.40799498678],[30925.979381443296,5212.261832329916],[37090,13283.297987236132]],
+    ];
+    const floor = {buildingShape:'y_shape_triwing', boundary:rect(0,0,40000,20000),
+      rooms:vertices.map(v=>({...room(0,0,40000,20000),boundary:{points:v.map(([x,y])=>({x,y}))}}))} as unknown as Floor;
+    const plate=occupiedFloorPlate(floor);
+    for(const v of vertices) {
+      expect(plateContains(plate,v.reduce((s,p)=>s+p[0]!,0)/3,v.reduce((s,p)=>s+p[1]!,0)/3)).toBe(true);
+    }
+    expect(plateContains(plate,25000,8000)).toBe(false);
+  });
   it.each(['u', 'h'])(
     '%s courtyards remain open under a crossing beam or facade',
     (shape) => {

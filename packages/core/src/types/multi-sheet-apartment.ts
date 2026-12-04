@@ -29,6 +29,9 @@ import type { GeometryValidationReport } from './geometry-validation';
 export type VerticalStackType = 'G_PLUS_N' | 'STILT_PLUS_N' | 'BASEMENT_STILT_PLUS_N';
 export type ParkingMode = 'STILT_AND_SURFACE' | 'STILT_ONLY' | 'MECHANICAL_STACK';
 export type AreaTargetScope = 'GROSS_FLOOR_AREA' | 'FLOOR_TOTAL_CARPET' | 'PER_APARTMENT_CARPET';
+export type InterFlatOtsMode = 'compact_ots' | 'none';
+export type FlatOrientationMode = 'opposite_mirror' | 'clockwise_rotation' | 'anticlockwise_rotation';
+export type BalconyGeometry = 'straight' | 'curved_arc' | 'wave_ribbon';
 export type BuildingShape =
   | 'rectangular'
   | 'cruciform_plus'
@@ -36,7 +39,8 @@ export type BuildingShape =
   | 't_shape'
   | 'u_shape'
   | 'l_shape'
-  | 'curved_arc';
+  | 'curved_arc'
+  | import('../models/indian-floor-plates').IndianFloorPlate;
 
 export type BuildingMassingShape =
   | 'COMPACT_DOUBLE_LOADED'
@@ -60,6 +64,7 @@ export function mapBuildingShapeToMassingShape(shape?: BuildingShape | string): 
     case 't_shape':
     case 'T_SHAPE_WING':
       return 'T_SHAPE_WING';
+    case 'c_shape_courtyard':
     case 'u_shape':
     case 'U_SHAPE_COURTYARD':
       return 'U_SHAPE_COURTYARD';
@@ -146,6 +151,11 @@ export interface TerraceAmenitiesConfig {
 
 /** Comprehensive configuration for a multi-sheet residential apartment project. */
 export interface MultiSheetApartmentConfig {
+  readonly interFlatOtsMode?: InterFlatOtsMode;
+  readonly flatOrientationMode?: FlatOrientationMode;
+  readonly balconyGeometry?: BalconyGeometry;
+  readonly includeStudyRoom?: boolean;
+  readonly includeSeparateDining?: boolean;
   readonly architectureOptions?: ArchitecturalGenerationOptions;
   /** Defaults to DEFERRED. Provisional member sizes require an explicit structural workflow. */
   readonly structuralLayoutMode?: 'DEFERRED' | 'PROVISIONAL_EXISTING_PROFILE';

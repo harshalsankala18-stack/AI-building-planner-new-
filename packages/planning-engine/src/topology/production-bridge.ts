@@ -1,3 +1,4 @@
+import type { InterFlatOtsMode, FlatOrientationMode } from '@ai-floor-planner/core';
 /**
  * Production integration for the generative topology engine.
  *
@@ -89,6 +90,10 @@ export function macroFromTopology(partition: TopologyPartition): MacroPartition 
 }
 
 export interface SelectTopologyInput {
+  readonly fillSetbackEnvelope?: boolean;
+  readonly includeStudyRoom?: boolean;
+  readonly interFlatOtsMode?: InterFlatOtsMode;
+  readonly flatOrientationMode?: FlatOrientationMode;
   readonly allowBestEffort?: boolean;
   readonly onEvaluated?: (result: GenerateConceptsResult) => void;
   readonly envelope: Box2D;
@@ -133,6 +138,10 @@ export function selectProductionTopology(input: SelectTopologyInput): SelectedTo
     seed: input.seed,
     conceptLimit: input.conceptLimit ?? 3,
     preferredArchetype: input.preferredArchetype,
+    fillSetbackEnvelope: input.fillSetbackEnvelope,
+    includeStudyRoom: input.includeStudyRoom,
+    interFlatOtsMode: input.interFlatOtsMode,
+    flatOrientationMode: input.flatOrientationMode,
     buildingShape: input.buildingShape,
     preferredMassingShape: input.preferredMassingShape,
     rejectedTopologyHashes: input.rejectedTopologyHashes,

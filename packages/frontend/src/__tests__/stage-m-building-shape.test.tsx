@@ -68,7 +68,7 @@ describe('STAGE M Track 2: Building Shape Selector, Brief Sync & Request Payload
       root.render(<ProjectSetupWizard onGenerate={() => {}} />);
     });
 
-    expect(BUILDING_SHAPE_OPTIONS).toHaveLength(7);
+    expect(BUILDING_SHAPE_OPTIONS).toHaveLength(13);
 
     // Default active shape is rectangular
     const defaultBtn = host.querySelector<HTMLButtonElement>('[data-testid="shape-option-rectangular"]');

@@ -30,6 +30,21 @@ describe('floor CAD drawing', () => {
       ),
     ).toBe(true);
   });
+  it('exports editable arc glazing at the specified radius for a curved balcony', () => {
+    const floor=building.floors[0]!;
+    const room=floor.rooms[0]!;
+    const r=1500, center={x:5000,y:4800};
+    const arc={center,radius:r,start:{x:center.x+r,y:center.y},end:{x:center.x,y:center.y+r},
+      mid:{x:center.x+r/Math.sqrt(2),y:center.y+r/Math.sqrt(2)}};
+    const curved={...room,balconyCurve:{geometry:'curved_arc' as const,arcBulgeMm:450,arcs:[arc]}};
+    const altered={...building,floors:[{...floor,rooms:[curved,...floor.rooms.slice(1)]}]};
+    const dxf=canonicalToDxf(altered,floor.id);
+    const parsed=DxfReader.readFromStream(new TextEncoder().encode(dxf.dxfText));
+    const entities=[...parsed.entities!];
+    const glass=entities.filter(e=>e.objectName==='ARC' && e.layer.name==='A-GLAZ');
+    expect(glass.some(e=>'radius' in e && e.radius===r)).toBe(true);
+    expect(inspectDxf(dxf.dxfText).entityCount).toBe(entities.length);
+  });
   it('rejects missing floors, malformed sections, truncated and appended drawings', () => {
     expect(() => canonicalToDxf(building, 'missing')).toThrow();
     for (const text of [

@@ -461,6 +461,9 @@ importers:
       '@ai-floor-planner/geometry-engine':
         specifier: workspace:*
         version: link:../geometry-engine
+      polygon-clipping:
+        specifier: 0.15.7
+        version: 0.15.7
     devDependencies:
       typescript:
         specifier: 5.5.4

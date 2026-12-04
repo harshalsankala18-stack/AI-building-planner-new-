@@ -903,7 +903,9 @@ export function optimizeRoomArea(
       const isNeighborWest = Math.abs(neighbor.x + neighbor.width - room.x) < 5;
       if (!isNeighborEast && !isNeighborWest) continue;
 
-      const deltaX = exactDeltaStepMm(deltaAreaMm2, room.height, room.width, targetAreaMm2, toleranceMm2);
+      const preferredStep = exactDeltaStepMm(deltaAreaMm2, room.height, room.width, targetAreaMm2, toleranceMm2);
+      const donorCapacity = neighbor.width - Math.max(neighborMinW, Math.ceil(neighborMinArea / neighbor.height));
+      const deltaX = isExpanding ? Math.min(preferredStep, Math.max(0, donorCapacity)) : preferredStep;
       let newRoomX = room.x;
       let newRoomW = room.width;
       let newNeighborX = neighbor.x;
@@ -979,7 +981,9 @@ export function optimizeRoomArea(
       const isNeighborNorth = Math.abs(neighbor.y + neighbor.height - room.y) < 5;
       if (!isNeighborSouth && !isNeighborNorth) continue;
 
-      const deltaY = exactDeltaStepMm(deltaAreaMm2, room.width, room.height, targetAreaMm2, toleranceMm2);
+      const preferredStep = exactDeltaStepMm(deltaAreaMm2, room.width, room.height, targetAreaMm2, toleranceMm2);
+      const donorCapacity = neighbor.height - Math.max(neighborMinW, Math.ceil(neighborMinArea / neighbor.width));
+      const deltaY = isExpanding ? Math.min(preferredStep, Math.max(0, donorCapacity)) : preferredStep;
       let newRoomY = room.y;
       let newRoomH = room.height;
       let newNeighborY = neighbor.y;

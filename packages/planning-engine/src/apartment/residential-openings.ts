@@ -1,0 +1,554 @@
+import {
+  architecturalSpaceRole,
+  DoorType,
+  SwingDirection,
+  RoomType,
+  WindowType,
+  type Door,
+  type Floor,
+  type Point,
+  type Room,
+  type Wall,
+} from '@ai-floor-planner/core';
+import {
+  computeDoorSwingPolygon,
+  containsPolygon,
+  polygonArea,
+} from '@ai-floor-planner/geometry-engine';
+
+import { partitionRecess, partitionFrame } from './partition-recess';
+
+const unitRooms = new Set([
+  RoomType.Living,
+  RoomType.Bedroom,
+  RoomType.Study,
+  RoomType.Kitchen,
+  RoomType.Bathroom,
+]);
+const cornerRooms = new Set([
+  RoomType.Bedroom,
+  RoomType.Bathroom,
+  RoomType.Study,
+  RoomType.Utility,
+]);
+function axis(w: Wall) {
+  const dx = w.endPoint.x - w.startPoint.x,
+    dy = w.endPoint.y - w.startPoint.y;
+  const length = Math.hypot(dx, dy),
+    ux = dx / length,
+    uy = dy / length;
+  return {
+    length,
+    ux,
+    uy,
+    at: (s: number) => ({
+      x: w.startPoint.x + ux * s,
+      y: w.startPoint.y + uy * s,
+    }),
+    project: (p: Point) =>
+      ux * (p.x - w.startPoint.x) + uy * (p.y - w.startPoint.y),
+  };
+}
+const fraction = {
+  sliding_2track: 0.5,
+  sliding_3track: 0.66,
+  casement: 0.9,
+  louver: 0.8,
+  fixed: 0,
+} as const;
+
+function privateSide(floor: Floor, d: Door) {
+  const pair = d.connectsRooms.map((id) =>
+    floor.rooms.find((r) => r.id === id),
+  );
+  // A dressing-room door branches out of the bedroom. Its leaf belongs to the closet.
+  if (
+    pair.some((r) => r?.type === RoomType.Storage) &&
+    pair.some((r) => r?.type === RoomType.Bedroom)
+  )
+    return undefined;
+  return (
+    pair.find((r) => r?.type === RoomType.Bathroom) ??
+    pair.find((r) => r && cornerRooms.has(r.type))
+  );
+}
+
+function backPrivateDoors(floor: Floor) {
+  const doors: Door[] = [...floor.doors];
+  let eligible = 0,
+    backed = 0;
+  for (const [index, d] of doors.entries()) {
+    if (d.type !== DoorType.Single || d.category?.startsWith('main_entry'))
+      continue;
+    const room = privateSide(floor, d);
+    const wall = floor.walls.find((w) => w.id === d.wallId);
+    if (!room || !wall) continue;
+    const shared = floor.walls.filter(
+      (w) =>
+        d.connectsRooms.every((id) => w.roomIds.includes(id)) &&
+        axis(w).length >= d.width + (d.cornerReturn ? 200 : 600),
+    );
+    if (!shared.length) continue;
+    eligible++;
+    // A shared wall can be split by a column, a change of direction or a court.
+    // Search all straight segments that still connect the same two rooms.
+    const choices: Array<{ door: Door; distance: number }> = [];
+    for (const host of shared) {
+      const { length, at, project, ux, uy } = axis(host);
+      const occupied = [...doors, ...floor.windows].filter(
+        (o) => o.wallId === host.id && o.id !== d.id,
+      );
+      const pts = room.boundary.points;
+      for (const [i, p] of pts.entries()) {
+        const v = project(p);
+        if (Math.hypot(p.x - at(v).x, p.y - at(v).y) > 1) continue;
+        const sides = [
+          pts[(i + 1) % pts.length]!,
+          pts[(i + pts.length - 1) % pts.length]!,
+        ];
+        if (
+          !sides.some(
+            (q) =>
+              Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy) <= 1 &&
+              Math.hypot(q.x - p.x, q.y - p.y) >= d.width,
+          )
+        )
+          continue;
+        for (const hingeJamb of ['start', 'end'] as const) {
+          for (const clearance of [150, 100, 180, 200]) {
+            const center =
+              v + (hingeJamb === 'start' ? 1 : -1) * (clearance + d.width / 2);
+            if (
+              center < 100 + d.width / 2 ||
+              center > length - 100 - d.width / 2 ||
+              occupied.some(
+                (o) =>
+                  Math.abs(center - project(o.position)) <
+                  (d.width + o.width) / 2 + 150,
+              )
+            )
+              continue;
+            for (const swingDirection of [
+              SwingDirection.Inward,
+              SwingDirection.Outward,
+            ]) {
+              const door = {
+                ...d,
+                wallId: host.id,
+                openingGeometryVersion: 1 as const,
+                positionReference: 'CENTER' as const,
+                position: at(center),
+                hingeJamb,
+                swingDirection,
+              };
+              if (
+                !containsPolygon(
+                  room.boundary,
+                  computeDoorSwingPolygon(door, host),
+                )
+              )
+                continue;
+              choices.push({
+                door,
+                distance: Math.hypot(
+                  door.position.x - d.position.x,
+                  door.position.y - d.position.y,
+                ),
+              });
+            }
+          }
+        }
+      }
+    }
+    const best = choices.sort((a, b) => a.distance - b.distance)[0];
+    if (best) {
+      doors[index] = best.door;
+      backed++;
+    }
+  }
+  return { doors, pct: eligible ? (100 * backed) / eligible : 100 };
+}
+
+/** On angled wings a partition can meet the facade obliquely. Give the entry
+ * a square return by borrowing a shallow linen niche for the adjoining room. */
+export function squarePrivateEntrances(floor: Floor): Floor {
+  const initial = backPrivateDoors(floor);
+  let result: Floor = { ...floor, doors: initial.doors };
+  for (const d of initial.doors) {
+    if (
+      d.hingeJamb ||
+      d.type !== DoorType.Single ||
+      d.category?.startsWith('main_entry')
+    )
+      continue;
+    const privateRoom = privateSide(result, d);
+    if (!privateRoom) continue;
+    const adjoining = result.rooms.find(
+      (r) => d.connectsRooms.includes(r.id) && r.id !== privateRoom.id,
+    );
+    if (
+      !adjoining ||
+      !adjoining.unitId ||
+      privateRoom.unitId !== adjoining.unitId
+    )
+      continue;
+    const hosts = result.walls.filter((w) =>
+      d.connectsRooms.every((id) => w.roomIds.includes(id)),
+    );
+    let placed = false;
+    for (const host of hosts) {
+      const frame = partitionFrame(host);
+      if (frame.length < d.width + 600) continue;
+      const minimumArea =
+        privateRoom.type === RoomType.Bathroom
+          ? 2.55e6
+          : privateRoom.type === RoomType.Bedroom
+            ? 9.55e6
+            : 3e6;
+      const nicheDepth = d.width + 100;
+      const nicheWidth = Math.min(600, frame.length - d.width - 425);
+      if (
+        nicheWidth < 300 ||
+        polygonArea(privateRoom.boundary) - nicheWidth * nicheDepth <
+          minimumArea
+      )
+        continue;
+      for (const reverse of [false, true]) {
+        const lo = reverse ? frame.length - 75 - nicheWidth : 75,
+          hi = lo + nicheWidth;
+        const alcove = partitionRecess(
+          result,
+          host,
+          privateRoom,
+          adjoining,
+          lo,
+          hi,
+          nicheDepth,
+          d.id,
+        );
+        if (!alcove) continue;
+        const target = alcove.walls[reverse ? 0 : 4]!;
+        const center = reverse
+          ? lo - 150 - d.width / 2
+          : hi + 150 + d.width / 2;
+        if (
+          center - d.width / 2 < 100 ||
+          center + d.width / 2 > frame.length - 100
+        )
+          continue;
+        if (
+          [...result.doors, ...result.windows].some(
+            (o) =>
+              o.id !== d.id &&
+              o.wallId === host.id &&
+              Math.abs(frame.station(o.position) - center) <
+                (d.width + o.width) / 2 + 150,
+          )
+        )
+          continue;
+        for (const swingDirection of [
+          SwingDirection.Inward,
+          SwingDirection.Outward,
+        ]) {
+          const door: Door = {
+            ...d,
+            wallId: target.id,
+            position: frame.at(center, 0),
+            cornerReturn: true,
+            hingeJamb: reverse ? 'end' : 'start',
+            positionReference: 'CENTER',
+            openingGeometryVersion: 1,
+            swingDirection,
+          };
+          if (
+            !containsPolygon(
+              alcove.given.boundary,
+              computeDoorSwingPolygon(door, target),
+            )
+          )
+            continue;
+          result = {
+            ...alcove.floor,
+            doors: alcove.floor.doors.map((o) => (o.id === d.id ? door : o)),
+          };
+          placed = true;
+          break;
+        }
+        if (placed) break;
+      }
+      if (placed) break;
+    }
+  }
+  return result;
+}
+
+function exposure(w: Wall, r: Room, rooms: Map<string, Room>): boolean {
+  if (
+    !w.roomIds.includes(r.id) ||
+    w.boundaryRole === 'OPEN_BOUNDARY' ||
+    w.boundaryRole === 'PARAPET'
+  )
+    return false;
+  const others = w.roomIds
+    .filter((id) => id !== r.id)
+    .map((id) => rooms.get(id));
+  return (
+    (!others.length && (w.wallUse === 'EXTERNAL' || w.type === 'external')) ||
+    others.some(
+      (other) =>
+        other &&
+        ((other.spaceUse === 'OUTDOOR' &&
+          (!other.unitId || other.unitId === r.unitId)) ||
+          architecturalSpaceRole(other) === 'OPEN_TO_SKY_VOID' ||
+          (r.type === RoomType.Bathroom &&
+            architecturalSpaceRole(other) === 'SERVICE_SHAFT')),
+    )
+  );
+}
+
+export function sizeResidentialOpenings(
+  floor: Floor,
+  noInterflatCourt = false,
+): Floor {
+  const byId = new Map(floor.rooms.map((r) => [r.id, r]));
+  const backed = backPrivateDoors(floor);
+  const pct = backed.pct;
+  const doors = backed.doors.map((d) => {
+    if (
+      d.type !== DoorType.Sliding ||
+      (d.category && d.category !== 'balcony_sliding_glass')
+    )
+      return d;
+    const connectsOutdoor = d.connectsRooms.some(
+      (id) => byId.get(id)?.spaceUse === 'OUTDOOR',
+    );
+    return connectsOutdoor
+      ? {
+          ...d,
+          category: 'balcony_sliding_glass',
+          styleId: 'SLIDING_UPVC' as const,
+          leafCount: 2,
+        }
+      : d;
+  });
+  const windows = floor.windows.filter(
+    (w) =>
+      !unitRooms.has(byId.get(w.roomId)?.type as RoomType) ||
+      w.kind === 'corner_window' ||
+      w.category === 'curved_panoramic_glazing',
+  );
+  const rooms = floor.rooms.map((r) => {
+    if (!r.unitId || !unitRooms.has(r.type)) return r;
+    const area = polygonArea(r.boundary);
+    const bath = r.type === RoomType.Bathroom,
+      living = r.type === RoomType.Living,
+      kitchen = r.type === RoomType.Kitchen;
+    const glazedTarget = bath
+      ? 0
+      : area * (living ? 0.2 : kitchen ? 0.15 : 0.17);
+    const clearTarget = bath
+      ? 370000
+      : living || kitchen
+        ? area * 0.1
+        : Math.max(1e6, area * 0.08);
+    const operabilityType = bath
+      ? 'louver'
+      : living
+        ? 'sliding_3track'
+        : 'casement';
+    const ratio = fraction[operabilityType];
+    const height = bath
+      ? 800
+      : kitchen
+        ? Math.min(1650, floor.floorHeight - 1350)
+        : living
+          ? Math.min(2450, floor.floorHeight - 550)
+          : Math.min(2100, floor.floorHeight - 1000);
+    const hosts = floor.walls
+      .filter((w) => exposure(w, r, byId))
+      .sort((a, b) => {
+        if (living && noInterflatCourt) {
+          const exterior = (w: Wall) =>
+            Number(w.wallUse === 'EXTERNAL' && w.roomIds.length === 1);
+          if (exterior(a) !== exterior(b)) return exterior(b) - exterior(a);
+        }
+        return axis(b).length - axis(a).length;
+      });
+    let glass = 0,
+      open = 0;
+    const aspects: number[] = [];
+    const recordAspect = (host: Wall) => {
+      const frame = axis(host);
+      const outwardSign = host.leftRoomId === r.id ? 1 : -1;
+      aspects.push(Math.atan2(frame.uy * outwardSign, frame.ux * outwardSign));
+    };
+    // A two-track glazed balcony door admits daylight across both leaves
+    // and can open to air across one leaf.
+    for (const d of doors.filter(
+      (d) =>
+        d.category === 'balcony_sliding_glass' &&
+        d.connectsRooms.includes(r.id),
+    )) {
+      const host = hosts.find((h) => h.id === d.wallId);
+      if (!host) continue;
+      glass += d.height * d.width;
+      open += d.height * d.width * fraction.sliding_2track;
+      recordAspect(host);
+    }
+    let hasOperableWindow = false;
+    for (const w of windows.filter((w) => w.roomId === r.id)) {
+      const host = hosts.find((h) => h.id === w.wallId);
+      if (!host) continue;
+      if (w.operabilityType && fraction[w.operabilityType] > 0) {
+        hasOperableWindow = true;
+        recordAspect(host);
+      }
+      glass += w.height * w.width;
+      open +=
+        w.height *
+        w.width *
+        (w.operabilityType ? fraction[w.operabilityType] : 0);
+    }
+    for (const host of hosts) {
+      const required = Math.max(
+        glazedTarget - glass,
+        (clearTarget - open) / ratio,
+      );
+      if (required <= 0 && hasOperableWindow) break;
+      const frame = axis(host);
+      const occupied = [...doors, ...windows]
+        .filter((o) => o.wallId === host.id)
+        .map((o) => ({
+          lo: frame.project(o.position) - o.width / 2 - 150,
+          hi: frame.project(o.position) + o.width / 2 + 150,
+        }))
+        .sort((a, b) => a.lo - b.lo);
+      let previous = 150;
+      const gaps: Array<{ lo: number; hi: number }> = [];
+      for (const o of [
+        ...occupied,
+        { lo: frame.length - 150, hi: frame.length },
+      ]) {
+        if (o.lo > previous) gaps.push({ lo: previous, hi: o.lo });
+        previous = Math.max(previous, o.hi);
+      }
+      let widthBudget = 0.75 * frame.length;
+      for (const gap of gaps.sort((a, b) => b.hi - b.lo - (a.hi - a.lo))) {
+        const residual = Math.max(
+          glazedTarget - glass,
+          (clearTarget - open) / ratio,
+        );
+        if (residual <= 0 && hasOperableWindow) break;
+        const maxWidth =
+          Math.floor(Math.min(gap.hi - gap.lo, widthBudget) / 10) * 10;
+        const width = Math.min(
+          maxWidth,
+          Math.max(600, Math.ceil(residual / height / 10) * 10),
+        );
+        if (width < 600) continue;
+        const id =
+          floor.windows.find(
+            (w) =>
+              w.roomId === r.id &&
+              w.wallId === host.id &&
+              !windows.some((o) => o.id === w.id),
+          )?.id ?? `${r.id}::operable::${host.id}::${Math.round(gap.lo)}`;
+        windows.push({
+          id,
+          roomId: r.id,
+          floorId: floor.id,
+          wallId: host.id,
+          position: frame.at((gap.lo + gap.hi) / 2),
+          openingGeometryVersion: 1,
+          positionReference: 'CENTER',
+          width,
+          height,
+          sillHeight: bath ? 1500 : kitchen ? 1050 : living ? 300 : 750,
+          type: bath
+            ? WindowType.Ventilator
+            : living
+              ? WindowType.Sliding
+              : WindowType.Casement,
+          category: bath
+            ? 'bath_ventilator'
+            : living
+              ? 'sliding_wide'
+              : kitchen
+                ? 'kitchen_casement'
+                : 'casement_double',
+          operabilityType,
+          fixedOnly: false,
+          leafCount: living ? 3 : bath ? 1 : 2,
+        });
+        glass += width * height;
+        open += width * height * ratio;
+        widthBudget -= width;
+        hasOperableWindow = true;
+        recordAspect(host);
+      }
+    }
+    const crossVentilated = aspects.some((a) =>
+      aspects.some((b) => Math.cos(a - b) < 0.75),
+    );
+    const minimumGlass = bath
+      ? 0
+      : area *
+        (living ? (noInterflatCourt ? 0.2 : 0.18) : kitchen ? 0.12 : 0.15);
+    const minimumOpen = bath
+      ? 370000
+      : kitchen || (living && noInterflatCourt)
+        ? area * 0.1
+        : living
+          ? area * 0.08
+          : Math.max(1e6, area * 0.06);
+    const meetsOpeningTargets = hasOperableWindow && glass >= minimumGlass && open >= minimumOpen;
+    return {
+      ...r,
+      ventilation: {
+        wfrPct: (100 * glass) / area,
+        operablePct: (100 * open) / area,
+        operableAreaSqm: open / 1e6,
+        crossVentilated,
+        meetsOpeningTargets,
+        nbc2016Compliant: meetsOpeningTargets,
+      },
+    };
+  });
+  const living = rooms.filter(
+    (r) => r.type === RoomType.Living && r.ventilation,
+  );
+  const passages = (floor.apartmentUnits ?? []).map((u) => {
+    const inside = rooms.filter(
+      (r) => r.unitId === u.id && r.spaceUse !== 'OUTDOOR',
+    );
+    const area = inside.reduce((n, r) => n + polygonArea(r.boundary), 0);
+    return (
+      inside
+        .filter(
+          (r) => r.type === RoomType.Foyer || r.type === RoomType.Corridor,
+        )
+        .reduce((n, r) => n + polygonArea(r.boundary), 0) / Math.max(1, area)
+    );
+  });
+  const used = new Set([...doors, ...windows].map((o) => o.wallId));
+  const meetsVentilationTargets = living.length > 0 && rooms.every(r => !r.ventilation || r.ventilation.meetsOpeningTargets);
+  return {
+    ...floor,
+    rooms,
+    doors,
+    windows,
+    walls: floor.walls.map((w) => ({ ...w, hasOpening: used.has(w.id) })),
+    openingAudit: {
+      livingWfrPct: living.length
+        ? Math.min(...living.map((r) => r.ventilation!.wfrPct))
+        : 0,
+      livingOperablePct: living.length
+        ? Math.min(...living.map((r) => r.ventilation!.operablePct))
+        : 0,
+      passageAreaRatio: Math.max(0, ...passages),
+      cornerBackedDoorsPct: pct,
+      meetsVentilationTargets,
+      nbc2016Compliant: meetsVentilationTargets,
+    },
+  };
+}

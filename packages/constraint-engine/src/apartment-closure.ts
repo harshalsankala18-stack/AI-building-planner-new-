@@ -179,7 +179,12 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
             ? Math.hypot(host.endPoint.x - host.startPoint.x, host.endPoint.y - host.startPoint.y) >= window.width + 180
             : openingFitsApartmentWall(host, window.position, window.width))
         : false;
-      if (!host || !fitsHost || (!isPanoramaArc && !host.roomIds.includes(window.roomId)) || (host.wallUse !== 'EXTERNAL' && host.wallUse !== 'SHAFT')) {
+      const balconyHost = host?.wallUse === 'BALCONY' && host.boundaryRole === 'FULL_HEIGHT_WALL' &&
+        host.roomIds.some(id => {
+          const balcony = rooms.find(r => r.id === id);
+          return balcony?.spaceUse === 'OUTDOOR' && balcony.unitId === rooms.find(r => r.id === window.roomId)?.unitId;
+        });
+      if (!host || !fitsHost || (!isPanoramaArc && !host.roomIds.includes(window.roomId)) || (host.wallUse !== 'EXTERNAL' && host.wallUse !== 'SHAFT' && !balconyHost)) {
         add('WINDOW_HOST_INVALID', window.id);
       }
     }

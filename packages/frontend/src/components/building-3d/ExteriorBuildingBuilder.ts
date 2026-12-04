@@ -849,7 +849,7 @@ export function buildExteriorBuildingGroup(
       for (const bw of balExtWalls) {
         const isInteriorDoorHost = bw.roomIds.some(rid => rid !== bal.id && !isOutdoorRoomType(String(roomById.get(rid)?.type ?? '')));
         const wLenM = Math.hypot(bw.endPoint.x - bw.startPoint.x, bw.endPoint.y - bw.startPoint.y) / 1000;
-        if (wLenM < 0.35) continue;
+        if (wLenM < (bal.balconyCurve && bw.wallCurve === 'arc_chord' ? 0.01 : 0.35)) continue;
         const angY = Math.atan2(-(bw.endPoint.y - bw.startPoint.y), bw.endPoint.x - bw.startPoint.x);
         const mx = ((bw.startPoint.x + bw.endPoint.x) / 2 - cx) / 1000;
         const mz = ((bw.startPoint.y + bw.endPoint.y) / 2 - cy) / 1000;

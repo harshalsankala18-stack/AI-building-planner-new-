@@ -1,3 +1,4 @@
+import { lengthMm, resolveIntakePlot } from '../../../services/intake-plot';
 import React, { useState } from 'react';
 import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { BUILDING_ARCHETYPES, type AuthorityType, type CongestionZone } from '@ai-floor-planner/core';
@@ -31,6 +32,23 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
     groundCoveragePct,
   } = useStudioStore();
   const [showRegionalStyles, setShowRegionalStyles] = useState(false);
+
+  const unit = wizard.plotLengthUnit ?? 'm';
+  const displayLength = (mm: number) => Number((mm / (unit === 'ft' ? 304.8 : 1000)).toFixed(4));
+  const metresFromInput = (raw: string) => lengthMm(Math.max(0, Number(raw)), unit) / 1000;
+  const { plotWidthMm, plotDepthMm, setbacksMm, envelope } = resolveIntakePlot(wizard);
+  const openArea = plotAreaM2 - buildableFootprintM2;
+  const openPct = plotAreaM2 > 0 ? 100 * openArea / plotAreaM2 : 0;
+  const sides = ['front', 'rear', 'left', 'right'] as const;
+  const heightM = (wizard.floorsCount + Number(wizard.hasStiltParking)) * 3.15;
+  const minMargin = Math.min(...Object.values(setbacksMm));
+  const warning = envelope.w <= 0 || envelope.h <= 0 ? 'Setbacks leave no buildable footprint.'
+    : sides.some(side => setbacksMm[side] > 0.4 * (side === 'left' || side === 'right' ? plotWidthMm : plotDepthMm))
+      ? 'A setback exceeds 40% of its plot span.'
+    : minMargin < 1000 ? 'A margin is under 1 m. Check the input units.'
+    : heightM > 15 && minMargin < 6000 ? 'Review 6 m fire access for this building above 15 m.'
+    : minMargin < 3000 ? 'Review margins below the 3 m design guide.'
+    : openPct > 55 ? 'Setbacks occupy over 55% of the plot.' : '';
 
   const orientations: Array<'North' | 'East' | 'South' | 'West'> = [
     'North',
@@ -161,31 +179,30 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
               <Ruler className="w-4 h-4 text-argon-btn" />
               <span>Plot Boundaries & Frontage</span>
             </h3>
-            <ArgonBadge variant="leather" size="sm">
-              Metric Metres
-            </ArgonBadge>
+            <select aria-label="Plot length unit" value={unit}
+              onChange={e => updateWizard({ plotLengthUnit: e.target.value as 'm' | 'ft' })}>
+              <option value="m">Metres (m)</option><option value="ft">Feet (ft)</option>
+            </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3.5">
             <ArgonInput
               label="Frontage (Width W)"
               type="number"
-              min={10}
-              max={250}
+              min={0}
               step="any"
-              suffix="m"
-              value={wizard.plotWidthM}
-              onChange={(e) => updateWizard({ plotWidthM: Math.max(1, Number(e.target.value)) })}
+              suffix={unit}
+              value={displayLength(lengthMm(wizard.plotWidthM, 'm')) || ''}
+              onChange={e => updateWizard({ plotWidthM: metresFromInput(e.target.value) })}
             />
             <ArgonInput
               label="Depth (D)"
               type="number"
-              min={10}
-              max={250}
+              min={0}
               step="any"
-              suffix="m"
-              value={wizard.plotDepthM}
-              onChange={(e) => updateWizard({ plotDepthM: Math.max(1, Number(e.target.value)) })}
+              suffix={unit}
+              value={displayLength(lengthMm(wizard.plotDepthM, 'm')) || ''}
+              onChange={e => updateWizard({ plotDepthM: metresFromInput(e.target.value) })}
             />
           </div>
 
@@ -297,67 +314,40 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
         <div className="flex items-center justify-between pb-3 border-b border-argon-border/70">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-argon-pass" />
-            <h3 className="text-sm font-bold text-argon-text">Statutory Boundary Setbacks (m)</h3>
+            <h3 className="text-sm font-bold text-argon-text">Statutory Boundary Setbacks ({unit})</h3>
           </div>
           <span className="text-xs text-argon-muted font-mono">
             NBC / UDCPR Clearance Buffer
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <ArgonInput
-            label="Front Setback"
-            type="number"
-            step="any"
-            min={1.5}
-            max={20}
-            suffix="m"
-            value={wizard.frontSetbackM}
-            onChange={(e) => updateWizard({ frontSetbackM: Math.max(0, Number(e.target.value)) })}
-            helperText="Clearance to Road Margin"
-          />
-          <ArgonInput
-            label="Rear Setback"
-            type="number"
-            step="any"
-            min={1.5}
-            max={20}
-            suffix="m"
-            value={wizard.rearSetbackM}
-            onChange={(e) => updateWizard({ rearSetbackM: Math.max(0, Number(e.target.value)) })}
-            helperText="Clearance to Rear Boundary"
-          />
-          <ArgonInput
-            label="Side Setbacks (Each Side)"
-            type="number"
-            step="any"
-            min={1.5}
-            max={20}
-            suffix="m"
-            value={wizard.sideSetbackM}
-            onChange={(e) => updateWizard({ sideSetbackM: Math.max(0, Number(e.target.value)) })}
-            helperText="Left & Right Side Clearances"
-          />
-        </div>
-
-        {/* Live Buildable Footprint Calculation Banner */}
-        <div className="mt-3 p-4 bg-argon-card border border-argon-accent/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-argon-text font-semibold">
-            <ShieldCheck className="w-4 h-4 text-argon-pass shrink-0" />
-            <span>Buildable Footprint Envelope:</span>
-            <span className="font-mono text-argon-btn font-bold">
-              {buildableWidthM}m (W) × {buildableDepthM}m (D)
-            </span>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-2 gap-3">
+            {sides.map(side => {
+              const field = { front: 'frontSetbackM', rear: 'rearSetbackM', left: 'leftSetbackM', right: 'rightSetbackM' } as const;
+              return <ArgonInput key={side} label={side[0]!.toUpperCase() + side.slice(1) + ' Setback'}
+                type="number" min={0} step="any" suffix={unit} value={displayLength(setbacksMm[side])}
+                onChange={e => {
+                  const metres = metresFromInput(e.target.value);
+                  if (wizard.areaMode === 'custom_rera' && wizard.customAreaConfig?.setbacksMm) {
+                    updateWizard({ customAreaConfig: { ...wizard.customAreaConfig,
+                      setbacksMm: { ...setbacksMm, [side]: lengthMm(metres, 'm') } } });
+                  } else updateWizard({ [field[side]]: metres });
+                }} />;
+            })}
           </div>
-
-          <div className="flex items-center gap-3 font-mono">
-            <span className="text-argon-muted">Plinth Footprint:</span>
-            <span className="font-bold text-argon-pass bg-argon-pass/10 px-2 py-0.5 rounded border border-argon-pass/20">
-              {buildableFootprintM2} m² ({buildableFootprintSqFt.toLocaleString()} sq ft)
-            </span>
-            <span className="text-argon-muted">
-              ({groundCoveragePct}% ground coverage)
-            </span>
+          <div data-testid="intake-setback-guide" className="rounded-xl border border-argon-border p-3 text-xs">
+            <strong>Buildable Footprint Envelope:</strong>
+            <svg viewBox={`0 0 ${Math.max(1, plotWidthMm)} ${Math.max(1, plotDepthMm)}`}
+              role="img" aria-label="Setbacks and net buildable area, front at top" className="my-2 h-28 w-full">
+              <rect width={plotWidthMm} height={plotDepthMm} fill="#e2d8bd" />
+              <rect x={envelope.x} y={setbacksMm.front} width={Math.max(0, envelope.w)} height={Math.max(0, envelope.h)} fill="#647d70" />
+            </svg>
+            <p>Gross plot {plotAreaM2.toLocaleString()} m² · {plotAreaSqFt.toLocaleString()} sq ft</p>
+            <p>Open margins {openArea.toFixed(2)} m² · {openPct.toFixed(1)}%</p>
+            <p>Net {displayLength(buildableWidthM * 1000)}{unit} (W) × {displayLength(buildableDepthM * 1000)}{unit} (D) · {buildableFootprintM2} m² ({buildableFootprintSqFt.toLocaleString()} sq ft)</p>
+            <p>Maximum ground coverage {groundCoveragePct}%</p>
+            {warning && <p role="status" className="mt-1 text-amber-800">{warning}</p>}
           </div>
         </div>
       </ArgonCard>
@@ -410,14 +400,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           };
           const linked = convertReraMetricsFromCarpet(cfg.targetCarpetAreaSqft, cfg.loadingFactorPct);
           const program = deriveCustomAreaProgram({
-            plotWidthMm: Math.round(wizard.plotWidthM * 1000),
-            plotDepthMm: Math.round(wizard.plotDepthM * 1000),
-            setbacksMm: {
-              front: Math.round(wizard.frontSetbackM * 1000),
-              rear: Math.round(wizard.rearSetbackM * 1000),
-              left: Math.round(wizard.sideSetbackM * 1000),
-              right: Math.round(wizard.sideSetbackM * 1000),
-            },
+            plotWidthMm, plotDepthMm, setbacksMm,
             flatsPerFloor: wizard.flatsPerFloor,
             numTypicalFloors: wizard.floorsCount,
             customAreaConfig: cfg,

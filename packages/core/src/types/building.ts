@@ -169,7 +169,23 @@ export interface AdjacencyRequirement {
 }
 
 /** A room within a floor. */
+export interface RoomVentilation {
+  readonly wfrPct: number;
+  readonly operablePct: number;
+  readonly operableAreaSqm: number;
+  readonly crossVentilated: boolean;
+  /** Result for the room opening targets specified for this project. */
+  /** Compliance with the configured natural-ventilation opening criteria. */
+  readonly nbc2016Compliant?: boolean;
+  readonly meetsOpeningTargets: boolean;
+}
 export interface Room {
+  readonly ventilation?: RoomVentilation;
+  readonly balconyCurve?: {
+    readonly geometry: 'curved_arc' | 'wave_ribbon';
+    readonly arcBulgeMm: number;
+    readonly arcs: readonly { start: Point; end: Point; center: Point; mid: Point; radius: number }[];
+  };
   readonly architecturalRole?: ArchitecturalSpaceRole;
   readonly wetRoomType?: 'BATH_ONLY' | 'WC_ONLY' | 'COMBINED';
   readonly clearHeightMm?: number;
@@ -235,6 +251,9 @@ export interface Wall {
 /** A door placed on a wall. */
 /** V1 positions are world-space centers; direction is host start -> end. */
 export interface Door {
+  readonly hingeJamb?: 'start' | 'end';
+  /** The original shared partition had room for a full corner-backed entrance before adding a return. */
+  readonly cornerReturn?: boolean;
   readonly openingGeometryVersion?: 1;
   readonly positionReference?: 'CENTER';
   readonly id: string;
@@ -436,6 +455,8 @@ export interface BuildingSiteConfig {
 
 /** A window placed on a wall. */
 export interface Window {
+  readonly operabilityType?: 'sliding_2track' | 'sliding_3track' | 'casement' | 'louver' | 'fixed';
+  readonly fixedOnly?: boolean;
   readonly openingGeometryVersion?: 1;
   readonly positionReference?: 'CENTER';
   readonly id: string;
@@ -517,6 +538,20 @@ export interface Column {
 
 /** A single floor/level in the building. */
 export interface Floor {
+  readonly footprintMetrics?: {
+    readonly spanWidthPct: number;
+    readonly spanDepthPct: number;
+    readonly occupiedAreaM2: number;
+    readonly occupiedAreaPct: number;
+  };
+  readonly openingAudit?: {
+    readonly livingWfrPct: number;
+    readonly livingOperablePct: number;
+    readonly cornerBackedDoorsPct: number;
+    readonly passageAreaRatio: number;
+    readonly nbc2016Compliant?: boolean;
+    readonly meetsVentilationTargets: boolean;
+  };
   readonly architecture?: ArchitecturalFloorModel;
   readonly parkingClearHeightMm?: number;
   readonly elevationMm?: number;

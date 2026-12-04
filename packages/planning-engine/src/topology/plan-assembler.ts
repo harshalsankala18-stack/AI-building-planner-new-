@@ -166,9 +166,12 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     // So the local envelope is extended past whichever local end is NOT
     // exterior in world terms. That makes the slicer see the flat as sitting
     // against the exterior end, and the band goes where the facade is.
-    const localEnvelope = serviceBandEnvelope(frame, worldBox, localFlat, builtFace, perimeterRecesses);
+    const localEnvelope = serviceBandEnvelope(frame, worldBox, localFlat, builtFace, perimeterRecesses, program.steppedButterflyWings);
 
     const sliced = sliceFlatRooms({
+      minimumUtilityDepthMm: program.minimumUtilityDepthMm,
+      includeStudyRoom: (program.radialWings && !program.steppedButterflyWings) || program.sideCourtyard ? undefined : program.includeStudyRoom,
+      adaptRoomWidths: Boolean(program.interFlatOtsMode || program.flatOrientationMode),
       flatId,
       flatLabel,
       unitType,
@@ -217,11 +220,13 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     // Balcony so natural light and cross-air reach both adjacent flats and
     // the Sit-out remains an open-air balcony instead of an enclosed room.
     const droppedRaw = worldRooms.filter(r => !keptRooms.includes(r));
-    const carvedInterflat = carveInterflatOtsForDroppedSitout(
+    const carvedInterflat = program.interFlatOtsMode === 'none'
+      ? { keptRooms, droppedRemaining:droppedRaw, otsShaft:undefined }
+      : carveInterflatOtsForDroppedSitout(
       flatId,
       i,
       keptRooms,
-      droppedRaw,
+      droppedRaw, program.interFlatOtsMode === 'compact_ots',
     );
     if (carvedInterflat.otsShaft) {
       interflatOtsShafts.push(carvedInterflat.otsShaft);
@@ -309,10 +314,11 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
   );
   if (
     flats.length >= 2 &&
-    interflatOtsShafts.length === 0 &&
+    !(program.radialWings && program.interFlatOtsMode === 'compact_ots') &&
+    (program.interFlatOtsMode ? !interflatOtsShafts.some(s => s.architecturalRole === 'OPEN_TO_SKY_VOID') : interflatOtsShafts.length === 0) &&
     !hasExistingInternalOts &&
     !program.mandatory.targetAreaSqFt &&
-    (!partition.massingShape || partition.massingShape === 'COMPACT_DOUBLE_LOADED') &&
+    (program.interFlatOtsMode === 'compact_ots' || !partition.massingShape || partition.massingShape === 'COMPACT_DOUBLE_LOADED') &&
     program.mandatory.ventilationStrategy !== 'PERIMETER_ONLY'
   ) {
     const extraPartyShafts: ApartmentCoreElement[] = [];
@@ -336,8 +342,8 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
         const partyKey = `${Math.round(Math.max(fA.rect.x, fB.rect.x))}:${Math.round(yParty)}`;
         if (seenEdges.has(partyKey)) continue;
 
-        const carveH = 1300;
-        const halfCarve = 650;
+        const carveH = program.interFlatOtsMode === 'compact_ots' ? 1800 : 1300;
+        const halfCarve = carveH/2;
         const canTrim = (room: ApartmentPlanRoom, stripY: number, stripH: number): boolean => {
           if (room.type !== 'bedroom') return false;
           if (room.rect.height - stripH < 3000 || room.rect.width < 2600) return false;
@@ -629,14 +635,19 @@ function serviceBandEnvelope(
   localFlat: Box2D,
   builtFace: Box2D,
   perimeterRecesses: readonly Box2D[] = [],
+  requireExposedBand = false,
 ): Box2D {
   // Local y = 0 and local y = localH map to two opposite world faces of the
   // flat. Work out which of them is on the outside of the building.
-  const lowStrip = frame.toWorld({ x: 0, y: 0, w: frame.localW, h: 10 });
-  const highStrip = frame.toWorld({ x: 0, y: frame.localH - 10, w: frame.localW, h: 10 });
+  const inset = requireExposedBand ? 10 : 0;
+  const lowStrip = frame.toWorld({ x: inset, y: 0, w: frame.localW-2*inset, h: 10 });
+  const highStrip = frame.toWorld({ x: inset, y: frame.localH - 10, w: frame.localW-2*inset, h: 10 });
 
-  const lowIsExterior = onEnvelopeEdge(lowStrip, builtFace, perimeterRecesses);
-  const highIsExterior = onEnvelopeEdge(highStrip, builtFace, perimeterRecesses);
+  const bandExposed = (strip: Box2D) => requireExposedBand
+    ? projectsToOutsideFace(strip,worldFlat,builtFace,perimeterRecesses)
+    : onEnvelopeEdge(strip,builtFace,perimeterRecesses);
+  const lowIsExterior = bandExposed(lowStrip);
+  const highIsExterior = bandExposed(highStrip);
 
   // Flats in the middle of a row have neither end on the outside: both their
   // short faces are party walls with the next flat. The service band cannot
@@ -770,6 +781,7 @@ function carveInterflatOtsForDroppedSitout(
   flatIndex: number,
   keptRooms: readonly ApartmentPlanRoom[],
   dropped: readonly ApartmentPlanRoom[],
+  compact = false,
 ): {
   keptRooms: ApartmentPlanRoom[];
   droppedRemaining: ApartmentPlanRoom[];
@@ -809,7 +821,7 @@ function carveInterflatOtsForDroppedSitout(
     return { keptRooms: [...keptRooms], droppedRemaining: [...dropped] };
   }
 
-  const otsLen = Math.min(1800, Math.max(1550, Math.min(1600, bandLen - 2550)));
+  const otsLen = compact ? 1800 : Math.min(1800, Math.max(1550, Math.min(1600, bandLen - 2550)));
   const uLen = utilAdjacent && uBox ? (horiz ? uBox.w : uBox.h) : 0;
   const utilRemLen = utilAdjacent && uLen >= otsLen + 100 ? uLen - otsLen : 0;
   const sitoutLen = bandLen - utilRemLen - otsLen;

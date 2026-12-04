@@ -52,6 +52,7 @@ import type {
 } from './apartment-plan';
 
 export interface SpaceFillingSnapperParams {
+  readonly macro?: MacroPartition;
   readonly aiPrompt?: string;
   readonly plan: ExtractedPlan;
   readonly site: {
@@ -281,7 +282,7 @@ export function solveOrthogonalSpaceFillingApartment(
   // 3. Macro Partition: Core & Flat Envelopes (§2)
   const placement = interpretArchitecturalPlacement(params.aiPrompt);
   const { flatBoxes, corridorBox, lobbyBox, liftBoxes, stairBoxes, shaftBoxes, corridorIsEastForFlat } =
-    partitionMacroFootprint(envelope, flatCount, placement);
+    params.macro ?? partitionMacroFootprint(envelope, flatCount, placement);
 
   // 4. Micro Orthogonal Slicing: Per-Flat Room Tiling & Elastic Snapper (§2, §4)
   const flats: ApartmentPlanFlat[] = [];
@@ -531,6 +532,7 @@ export function partitionMacroFootprint(
     entranceStyle: 'LIVING_FIRST',
     bedroomBalconies: 'STANDARD',
   },
+  corePlacement?: 'EAST' | 'WEST',
 ): MacroPartition {
   const flatBoxes: Box2D[] = [];
   const corridorIsEastForFlat: boolean[] = [];
@@ -541,7 +543,10 @@ export function partitionMacroFootprint(
   const coreW = placement.coreCompactness === 'COMPACT'
     ? (env.w < 20000 ? snap10(Math.max(3200, Math.min(3800, env.w * 0.18))) : snap10(Math.max(3800, Math.min(4800, env.w * 0.16))))
     : (env.w < 20000 ? snap10(Math.max(3600, Math.min(4500, env.w * 0.24))) : snap10(Math.max(4500, Math.min(6500, env.w * 0.20))));
-  const coreXTemp = snap10(env.x + (env.w - coreW) / 2);
+  const centeredWing = (env.w - coreW) / 2;
+  // Keep both apartment wings usable when a requested side core needs a double-loaded fallback.
+  const offset = Math.min(env.w * 0.12, Math.max(0, centeredWing - 8500));
+  const coreXTemp = snap10(env.x + centeredWing + (corePlacement === 'EAST' ? offset : corePlacement === 'WEST' ? -offset : 0));
   const leftW = coreXTemp - env.x;
   const rightW = env.x + env.w - (coreXTemp + coreW);
   const coreX = env.x + leftW;
@@ -863,7 +868,7 @@ function resolveArchetypeSlicingParams(archetype?: RoomSlicingArchetypeId): Arch
         livingZoneRatio: 0.56,
         compactLivingRatio: 0.56,
         kitchRatioOffset: -0.05,
-        swapKitchenLiving: false,
+        swapKitchenLiving: true,
         extraBalconyDepth: 0,
         forceOpenKitchen: false,
         masterBedRatio: 0.48,
@@ -922,6 +927,9 @@ function resolveArchetypeSlicingParams(archetype?: RoomSlicingArchetypeId): Arch
 }
 
 export function sliceFlatRooms(params: {
+  includeStudyRoom?: boolean;
+  minimumUtilityDepthMm?: number;
+  adaptRoomWidths?: boolean;
   flatId: string;
   flatLabel: string;
   unitType: ApartmentBhkType;
@@ -1051,7 +1059,10 @@ export function sliceFlatRooms(params: {
   } else {
     livingZoneW = snap10(Math.min(Math.max(6500, box.w - 4500), Math.max(3600, box.w * arch.livingZoneRatio)));
     bedZoneW = box.w - livingZoneW;
-    const maxSingleColBedW = snap10(Math.max(3550, Math.min(4500, box.w >= 7100 ? Math.min(box.w - 3600, box.h * 0.65) : box.h * 0.65)));
+    const bedroomWidthLimit = params.adaptRoomWidths
+      ? Math.max(4500,Math.min(box.h*0.55,box.w*0.55))
+      : 4500;
+    const maxSingleColBedW = snap10(Math.max(3550, Math.min(bedroomWidthLimit, box.w >= 7100 ? Math.min(box.w - 3600, box.h * 0.65) : box.h * 0.65)));
     if ((unitType === '1BHK' || unitType === '2BHK') && bedZoneW > maxSingleColBedW && box.w - maxSingleColBedW >= 3600) {
       bedZoneW = maxSingleColBedW;
       livingZoneW = box.w - bedZoneW;
@@ -1130,7 +1141,7 @@ export function sliceFlatRooms(params: {
     const kitchW = useFullWidthBalconyBand ? livingZoneW - fullBandUtilW : livingZoneW - balcW;
     const utilBandH = useFullWidthBalconyBand
       ? 0
-      : (box.h >= 9750 ? Math.min(1650, Math.max(1250, Math.ceil(3_050_000 / Math.max(1900, kitchW) / 10) * 10)) : 0);
+      : (box.h >= 9750 ? Math.min(1650, Math.max(params.adaptRoomWidths ? 1430 : 1250, Math.ceil(3_050_000 / Math.max(1900, kitchW) / 10) * 10)) : 0);
     const fullBandBalcH = useFullWidthBalconyBand
       ? Math.max(1450, Math.ceil(3_650_000 / Math.max(1450, livingZoneW) / 10) * 10)
       : 0;
@@ -1347,7 +1358,7 @@ export function sliceFlatRooms(params: {
     const livW = livingZoneW - kitchW;
 
     // Keep Living/Dining on the corridor/entry side unless shallow box.h (<8600) needs Dining adjacent to bed-wing passage
-    const placeDiningAdjacentToBedWing = box.h < 8600 && livingZoneW >= 4600 && bedZoneW >= 4000;
+    const placeDiningAdjacentToBedWing = (arch.swapKitchenLiving || box.h < 8600 || (unitType === '2BHK' && box.h >= 15000)) && livingZoneW >= 4600 && bedZoneW >= 4000;
     const livX = placeDiningAdjacentToBedWing
       ? (corridorIsEast ? livingZoneX : livingZoneX + kitchW)
       : (corridorIsEast ? livingZoneX + kitchW : livingZoneX);
@@ -1356,11 +1367,12 @@ export function sliceFlatRooms(params: {
       : (corridorIsEast ? livingZoneX : livingZoneX + livW);
 
     const minUtilForArea = Math.ceil(3_050_000 / Math.max(2100, kitchW) / 10) * 10;
-    const utilDepth = box.h < 7000
+    const requestedUtilityDepth = box.h < 7000
       ? 1200
       : box.h < 8600
         ? Math.min(1500, Math.max(1250, minUtilForArea))
         : Math.min(1650, Math.max(1430, minUtilForArea));
+    const utilDepth = Math.max(params.minimumUtilityDepthMm ?? 0, params.adaptRoomWidths ? 1430 : 0, requestedUtilityDepth);
     const estBalcW = Math.min(livW, placement?.sitoutSize === 'COMPACT' ? 2400 : 3000);
     const minStatutoryBalcDepth = placement?.sitoutSize !== 'COMPACT'
       ? Math.max(1500, Math.min(2200, Math.ceil(3_650_000 / Math.max(1500, estBalcW) / 10) * 10))
@@ -1807,7 +1819,7 @@ export function sliceFlatRooms(params: {
     let studyH = 0;
     let poojaH = 0;
 
-    const hasStudyRequested = rawRooms.some(r => r.type === 'study' || r.type === 'office' || r.name.toLowerCase().includes('study'));
+    const hasStudyRequested = params.includeStudyRoom !== false && rawRooms.some(r => r.type === 'study' || r.type === 'office' || r.name.toLowerCase().includes('study'));
     const hasPoojaRequested = rawRooms.some(r => r.type === 'pooja' || r.name.toLowerCase().includes('pooja') || r.name.toLowerCase().includes('mandir'));
 
     if (hasStudyRequested && hasPoojaRequested && availBedH >= 7600) {
@@ -1826,12 +1838,12 @@ export function sliceFlatRooms(params: {
       poojaH = availBedH - (masterBedH + bed2H);
     } else {
       const maxSingleBedH2 = Math.min(4800, snap10(bedZoneW * 1.52));
-      if (availBedH > maxSingleBedH2 * 2 + 2200) {
+      if (params.includeStudyRoom !== false && availBedH > maxSingleBedH2 * 2 + 2200) {
         masterBedH = maxSingleBedH2;
         bed2H = Math.min(maxSingleBedH2, snap10(bedZoneW * 1.45));
         studyH = availBedH - masterBedH - bed2H;
       } else {
-        masterBedH = snap10(availBedH * arch.masterBedRatio);
+        masterBedH = snap10(availBedH * (params.includeStudyRoom === false && availBedH > 4 * bedZoneW ? 0.5 : arch.masterBedRatio));
         bed2H = availBedH - masterBedH;
         const minBedAreaH = Math.max(3000, Math.ceil(9_550_000 / Math.max(2700, bedZoneW) / 10) * 10);
         const minRequiredBedH = availBedH >= minBedAreaH * 2
@@ -1865,11 +1877,12 @@ export function sliceFlatRooms(params: {
       if (overlap < 1100) {
         const minBedAreaRun = Math.max(3000, Math.ceil(9_550_000 / Math.max(2700, bedZoneW) / 10) * 10);
         const minBedRun = Math.min(minBedAreaRun, snap10(availBedH / 2));
-        const maxBedRun = availBedH - minBedRun;
+        const longestBedroom = params.includeStudyRoom === false ? Math.max(Math.ceil(availBedH/2), Math.floor(bedZoneW*2.35)) : availBedH;
+        const maxBedRun = Math.min(availBedH - minBedRun, longestBedroom);
         const targetTopH = isSouth
           ? snap10(livEnd - 1100 - box.y)
           : snap10(livStart + 1100 - bathBlockH - box.y);
-        const clampedTopH = Math.max(minBedRun, Math.min(maxBedRun, targetTopH));
+        const clampedTopH = Math.max(minBedRun, availBedH-longestBedroom, Math.min(maxBedRun, targetTopH));
         if (arch.invertBedroomOrder) {
           bed2H = clampedTopH;
           masterBedH = availBedH - bed2H;
@@ -1901,11 +1914,18 @@ export function sliceFlatRooms(params: {
         const minCommonForRatio = Math.max(1400, Math.ceil(bathBlockH / 1.80 / 10) * 10);
         const minDuctForSide = bathW >= 3450 ? 700 : 0;
         const maxMasterForSide = Math.min(maxSideBathW, bathW - minDuctForSide - minCommonForRatio);
-        const bathUnitW = maxMasterForSide >= 1400
+        let bathUnitW = maxMasterForSide >= 1400
           ? snap10(Math.min(maxMasterForSide, Math.max(minCommonForRatio, (bathW - minDuctForSide) * 0.52)))
           : snap10(Math.min(maxSideBathW, Math.max(minCommonForRatio, 1400, (bathW - minDuctForSide) * 0.5)));
-        const commonUnitW = snap10(Math.min(maxSideBathW, Math.max(minCommonForRatio, 1400, bathW - minDuctForSide - bathUnitW)));
-        const ductUnitW = bathW - bathUnitW - commonUnitW;
+        let commonUnitW = snap10(Math.min(maxSideBathW, Math.max(minCommonForRatio, 1400, bathW - minDuctForSide - bathUnitW)));
+        let ductUnitW = bathW - bathUnitW - commonUnitW;
+        if (ductUnitW > 0 && ductUnitW < 600) {
+          // A narrow remainder cannot form a service shaft. Share its width
+          // between the two bathrooms so their common partition stays continuous.
+          bathUnitW += Math.floor(ductUnitW / 2);
+          commonUnitW = bathW - bathUnitW;
+          ductUnitW = 0;
+        }
         if (ductUnitW >= 0 && Math.max(bathUnitW, bathBlockH) / Math.min(bathUnitW, bathBlockH) <= 1.85 && Math.max(commonUnitW, bathBlockH) / Math.min(commonUnitW, bathBlockH) <= 1.85) {
           const mBathX = corridorIsEast ? bathX : bathX + commonUnitW + ductUnitW;
           const ductX = corridorIsEast ? bathX + bathUnitW : bathX + commonUnitW;
@@ -1941,12 +1961,13 @@ export function sliceFlatRooms(params: {
       const maxStackedForRatio = Math.min(2550, snap10(Math.min(bath1H, bath2H) * 1.80));
       const minStackedForArea = Math.ceil(2_550_000 / Math.max(1350, Math.min(bath1H, bath2H)) / 10) * 10;
       const desiredStackedW = Math.max(1400, Math.min(maxStackedForRatio, minStackedForArea));
-      const stackedBathW = bathW >= desiredStackedW + 650
+      const proposedBathWidth = bathW >= desiredStackedW + 650
         ? snap10(Math.min(maxStackedForRatio, Math.max(desiredStackedW, bathW - 650)))
         : Math.min(maxStackedForRatio, bathW);
+      const stackedBathW = bathW - proposedBathWidth >= 600 ? proposedBathWidth : bathW;
       const sidePocketW = bathW - stackedBathW;
       const stackedBathX = corridorIsEast
-        ? (sidePocketW >= 650 ? bathX + sidePocketW : bathX)
+        ? (sidePocketW >= 600 ? bathX + sidePocketW : bathX)
         : bathX;
       const stackedCommonY = arch.invertBedroomOrder ? wetY : wetY + bath1H;
       const stackedMasterY = arch.invertBedroomOrder ? wetY + bath1H : wetY;
@@ -2116,7 +2137,7 @@ export function sliceFlatRooms(params: {
     const dMaster = createConnectingDoor(`${flatId}__door_master_bed`, passage, masterBed, 900);
     if (dMaster) flatOpenings.push(dMaster);
   } else if (unitType === '3BHK') {
-    const hasStudyRequested = rawRooms.some(r => r.type === 'study' || r.type === 'office' || r.name.toLowerCase().includes('study'));
+    const hasStudyRequested = params.includeStudyRoom !== false && rawRooms.some(r => r.type === 'study' || r.type === 'office' || r.name.toLowerCase().includes('study'));
     const hasPoojaRequested = rawRooms.some(r => r.type === 'pooja' || r.name.toLowerCase().includes('pooja') || r.name.toLowerCase().includes('mandir'));
 
     if (bedZoneW >= 5800 && (isCompactHousePlate ? box.h >= 7200 : box.h >= 8000)) {

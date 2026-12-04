@@ -1,25 +1,8 @@
 import { isPhysicalBoundary } from '@ai-floor-planner/core';
-import { partitionPlanarCells } from "./planar-cells";
-import type { Floor, Room, Point, Polygon } from "@ai-floor-planner/core";
+import { visitPlanarCells } from "./planar-cells";
+import type { Floor, Room } from "@ai-floor-planner/core";
 import { polygonArea, polygonBoundingBox } from "./polygon";
 import { wallToPolygon } from "./walls";
-
-/** Cell interiors need exact ownership; the editor's 1 mm hit-test tolerance
- * would incorrectly fill thin gaps and double-count narrow neighbouring cells. */
-function pointInPolygon(point: Point, polygon: Polygon): boolean {
-  let inside = false;
-  const pts = polygon.points;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i]!,
-      b = pts[j]!;
-    if (
-      a.y > point.y !== b.y > point.y &&
-      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
-    )
-      inside = !inside;
-  }
-  return inside;
-}
 
 /** Disjoint, clipped planar cells measure the union of walls exactly once.
  * Orthogonal cells retain their historical accounting; skewed simple polygons use an exact straight-edge arrangement.
@@ -52,14 +35,6 @@ export function measureApartmentAreaLedger(floor: Floor) {
         );
       }),
   );
-  const xs = [
-    ...new Set(polys.flatMap((p) => p.points.map((pt) => pt.x))),
-  ].sort((a, b) => a - b);
-  const ys = [
-    ...new Set(polys.flatMap((p) => p.points.map((pt) => pt.y))),
-  ].sort((a, b) => a - b);
-  const partition = orthogonal ? null : partitionPlanarCells(polys);
-  const supported = orthogonal || partition?.supported === true;
   const roomUsable: Record<string, number> = {};
   const totals = {
     unitUsable: 0,
@@ -73,41 +48,32 @@ export function measureApartmentAreaLedger(floor: Floor) {
     overlap: 0,
     roomVoidOverlap: 0,
   };
-  const cells =
-    partition?.cells ??
-    (function* () {
-      for (let i = 1; i < xs.length; i++)
-        for (let j = 1; j < ys.length; j++)
-          yield {
-            area: (xs[i]! - xs[i - 1]!) * (ys[j]! - ys[j - 1]!),
-            point: {
-              x: (xs[i]! + xs[i - 1]!) / 2,
-              y: (ys[j]! + ys[j - 1]!) / 2,
-            },
-          };
-    })();
-  for (const { area: a, point: pt } of cells) {
-    if (a <= 0) continue;
-    if (!pointInPolygon(pt, floor.boundary)) continue;
-    const owners = floor.rooms.filter((r) => pointInPolygon(pt, r.boundary));
-    if (
-      owners.length &&
-      floor.voidBoundaries?.some((p) => pointInPolygon(pt, p))
-    )
-      totals.roomVoidOverlap += a;
-    if (owners.length > 1) totals.overlap += a;
-    if (wallPolygons.some((p) => pointInPolygon(pt, p))) {
+  const firstRoom = 1 + (floor.voidBoundaries?.length ?? 0);
+  const firstWall = firstRoom + floor.rooms.length;
+  const supported = visitPlanarCells(polys, (_x, _y, a, inside) => {
+    if (!inside.has(0)) return;
+    let wall = false, hole = false, ownerCount = 0, firstOwner = Infinity;
+    for (const index of inside) {
+      if (index >= firstWall) wall = true;
+      else if (index >= firstRoom) {
+        ownerCount++;
+        firstOwner = Math.min(firstOwner, index - firstRoom);
+      } else if (index !== 0) hole = true;
+    }
+    if (ownerCount && hole) totals.roomVoidOverlap += a;
+    if (ownerCount > 1) totals.overlap += a;
+    if (wall) {
       totals.wall += a;
-      continue;
+      return;
     }
-    if (floor.voidBoundaries?.some((p) => pointInPolygon(pt, p))) {
+    if (hole) {
       totals.void += a;
-      continue;
+      return;
     }
-    const r = owners[0];
+    const r = floor.rooms[firstOwner];
     if (!r) {
       totals.unassigned += a;
-      continue;
+      return;
     }
     roomUsable[r.id] = (roomUsable[r.id] ?? 0) + a;
     const use = r.spaceUse ?? roomSpaceUse(r);
@@ -126,7 +92,7 @@ export function measureApartmentAreaLedger(floor: Floor) {
                 ? "unitUsable"
                 : "unassigned";
     totals[category] += a;
-  }
+  }, orthogonal);
   const gross = polygonArea(floor.boundary);
   const accounted =
     totals.unitUsable +
@@ -168,6 +134,25 @@ export function measureApartmentAreaLedger(floor: Floor) {
     roomUsable,
     unitBuiltUp,
     balconies,
+  };
+}
+
+/** Measure projected occupied area once even when invalid input overlaps. */
+export function measureOccupiedFootprint(floor: Floor, envelope: {w:number;h:number}): Floor['footprintMetrics'] {
+  const polygons = floor.rooms.filter(r=>!r.openToSky && r.spaceUse !== 'VOID' &&
+    r.architecturalRole !== 'OPEN_TO_SKY_VOID').map(r=>r.boundary);
+  if (!polygons.length || envelope.w<=0 || envelope.h<=0) return undefined;
+  let area = 0;
+  const supported = visitPlanarCells(polygons,(_x,_y,cell,inside)=>{
+    if (inside.size) area+=cell;
+  });
+  if (!supported) return undefined;
+  const box = polygonBoundingBox({points:polygons.flatMap(p=>p.points)});
+  return {
+    spanWidthPct:100*box.width/envelope.w,
+    spanDepthPct:100*box.height/envelope.h,
+    occupiedAreaM2:area/1e6,
+    occupiedAreaPct:100*area/(envelope.w*envelope.h),
   };
 }
 

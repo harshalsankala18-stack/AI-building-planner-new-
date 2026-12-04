@@ -1,3 +1,4 @@
+import { resolveIntakePlot } from './intake-plot';
 import {
   Direction, DEFAULT_SITE_AMENITIES, DEFAULT_STILT_AMENITIES, DEFAULT_TERRACE_AMENITIES,
   mapBuildingShapeToMassingShape,
@@ -10,6 +11,8 @@ import type { ProjectSetupWizardData } from '../components/argon/ProjectSetupWiz
 export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApartmentConfig {
   const mm = (value: number) => Math.round(value * 1000);
   if (![1, 2, 3, 4, 5, 6].includes(data.flatsPerFloor)) throw new Error('Choose between 1 and 6 flats per floor.');
+  const site = resolveIntakePlot(data);
+  if (site.envelope.w <= 0 || site.envelope.h <= 0) throw new Error('Setbacks leave no buildable footprint.');
   const units = data.bhkMix.flatMap(group => Array.from({ length: group.count }, () => ({
     unitIndex: 0, bhkType: group.unitType, targetCarpetSqFt: group.carpetAreaSqFt, hasUtilityBalcony: true,
   }))).map((unit, index) => ({ ...unit, unitIndex: index + 1 }));
@@ -40,14 +43,9 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
     projectId: crypto.randomUUID(), projectName: data.projectName.trim(), aiPrompt: data.aiPrompt, referenceImage: data.referenceImage,
     buildingShape,
     buildingMassingShape,
-    plotWidthMm: mm(data.plotWidthM), plotDepthMm: mm(data.plotDepthM), roadWidthMm: mm(data.roadWidthM),
+    plotWidthMm: site.plotWidthMm, plotDepthMm: site.plotDepthMm, roadWidthMm: mm(data.roadWidthM),
     roadAccessSides: [facing[data.roadFacing]],
-    setbacksMm: {
-      front: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.front !== undefined ? data.customAreaConfig.setbacksMm.front / 1000 : data.frontSetbackM),
-      rear: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.rear !== undefined ? data.customAreaConfig.setbacksMm.rear / 1000 : data.rearSetbackM),
-      left: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.left !== undefined ? data.customAreaConfig.setbacksMm.left / 1000 : data.sideSetbackM),
-      right: mm(data.areaMode === 'custom_rera' && data.customAreaConfig?.setbacksMm?.right !== undefined ? data.customAreaConfig.setbacksMm.right / 1000 : data.sideSetbackM),
-    },
+    setbacksMm: site.setbacksMm,
     flatsPerFloor: data.flatsPerFloor as 1 | 2 | 3 | 4 | 5 | 6, units, numTypicalFloors: data.floorsCount,
     floorToFloorHeightMm: 3150, stiltHeightMm, basementHeightMm: 3300,
     verticalStackType,
@@ -57,6 +55,11 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
     ...(data.buildingStyleId ? { buildingStyleId: data.buildingStyleId } : {}),
     ...(data.siteConfig ? { siteConfig: data.siteConfig } : {}),
     ...(parkingConfig ? { parkingConfig } : {}),
+    interFlatOtsMode: data.interFlatOtsMode ?? 'compact_ots',
+    flatOrientationMode: data.flatOrientationMode ?? 'opposite_mirror',
+    balconyGeometry: data.balconyGeometry ?? 'straight',
+    includeStudyRoom: data.includeStudyRoom ?? false,
+    includeSeparateDining: data.includeSeparateDining,
     includeWindowChajjas: data.includeWindowChajjas ?? true,
     staggeredBalconies: data.staggeredBalconies ?? false,
     areaMode: data.areaMode ?? 'auto_built_up',

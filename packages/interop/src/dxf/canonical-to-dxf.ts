@@ -97,7 +97,8 @@ function drawWall(
         d.line(layer, at(hinge), opened);
         d.arc(layer, at(hinge), at(shut), opened);
       };
-      leaf(start, double ? mid : end);
+      if (!double && o.hingeJamb === 'end') leaf(end, start);
+      else leaf(start, double ? mid : end);
       if (double) leaf(end, mid);
     } else {
       for (const offset of [-30, 30]) {
@@ -298,6 +299,9 @@ export function canonicalToDxf(building: Building, floorId: string) {
   }
   for (const wall of floor.walls)
     drawWall(d, wall, openings.get(wall.id) ?? []);
+  for (const room of floor.rooms) {
+    for (const arc of room.balconyCurve?.arcs ?? []) d.arc('A-GLAZ',arc.center,arc.start,arc.end);
+  }
   drawAnnotations(d, floor, building.site.orientation ?? 0);
   const stairs =
     floor.canonicalStaircases ??

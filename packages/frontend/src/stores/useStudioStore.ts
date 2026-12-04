@@ -1,3 +1,5 @@
+import type { InterFlatOtsMode, FlatOrientationMode, BalconyGeometry } from '@ai-floor-planner/core';
+import { resolveIntakePlot } from '../services/intake-plot';
 import { useSyncExternalStore } from 'react';
 import {
   DEFAULT_PARKING_CONFIG,
@@ -46,6 +48,14 @@ export interface WizardState {
   frontSetbackM: number;
   rearSetbackM: number;
   sideSetbackM: number;
+  interFlatOtsMode?: InterFlatOtsMode;
+  flatOrientationMode?: FlatOrientationMode;
+  balconyGeometry?: BalconyGeometry;
+  includeStudyRoom?: boolean;
+  includeSeparateDining?: boolean;
+  leftSetbackM?: number;
+  rightSetbackM?: number;
+  plotLengthUnit?: 'm' | 'ft';
   floorsCount: number;
   hasStiltParking: boolean;
   flatsPerFloor: 2 | 3 | 4;
@@ -113,6 +123,7 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   },
   includeWindowChajjas: true,
   staggeredBalconies: false,
+  includeStudyRoom: false,
   areaMode: 'auto_built_up',
   customAreaConfig: {
     targetCarpetAreaSqft: 1050,
@@ -467,6 +478,8 @@ export const studioStoreActions = {
       frontSetbackM: wizard.frontSetbackM,
       rearSetbackM: wizard.rearSetbackM,
       sideSetbackM: wizard.sideSetbackM,
+      leftSetbackM: wizard.leftSetbackM,
+      rightSetbackM: wizard.rightSetbackM,
       floorsCount: wizard.floorsCount,
       hasStiltParking: wizard.hasStiltParking,
       flatsPerFloor: wizard.flatsPerFloor,
@@ -474,6 +487,11 @@ export const studioStoreActions = {
       bhkMix: bhkMixArray,
       includeWindowChajjas: wizard.includeWindowChajjas ?? true,
       staggeredBalconies: wizard.staggeredBalconies ?? false,
+      interFlatOtsMode: wizard.interFlatOtsMode ?? 'compact_ots',
+      flatOrientationMode: wizard.flatOrientationMode ?? 'opposite_mirror',
+      balconyGeometry: wizard.balconyGeometry ?? 'straight',
+      includeStudyRoom: wizard.includeStudyRoom ?? false,
+      includeSeparateDining: wizard.includeSeparateDining,
       areaMode: wizard.areaMode ?? 'auto_built_up',
       customAreaConfig: wizard.customAreaConfig ?? DEFAULT_WIZARD_STATE.customAreaConfig,
       cornerWindowStyle: wizard.cornerWindowStyle ?? 'none',
@@ -513,10 +531,11 @@ export function useStudioStore() {
   const { wizard } = state;
 
   // Computed metrics
-  const plotAreaM2 = Math.round(wizard.plotWidthM * wizard.plotDepthM * 100) / 100;
-  const plotAreaSqFt = Math.round(plotAreaM2 * 10.7639);
-  const buildableWidthM = Math.max(0, Math.round((wizard.plotWidthM - wizard.sideSetbackM * 2) * 10) / 10);
-  const buildableDepthM = Math.max(0, Math.round((wizard.plotDepthM - wizard.frontSetbackM - wizard.rearSetbackM) * 10) / 10);
+  const { envelope, plotWidthMm, plotDepthMm } = resolveIntakePlot(wizard);
+  const plotAreaM2 = plotWidthMm * plotDepthMm / 1e6;
+  const plotAreaSqFt = Math.round(plotAreaM2 / 0.09290304);
+  const buildableWidthM = Math.max(0, envelope.w) / 1000;
+  const buildableDepthM = Math.max(0, envelope.h) / 1000;
   const buildableFootprintM2 = Math.round(buildableWidthM * buildableDepthM * 100) / 100;
   const buildableFootprintSqFt = Math.round(buildableFootprintM2 * 10.7639);
   const groundCoveragePct = plotAreaM2 > 0 ? Math.round((buildableFootprintM2 / plotAreaM2) * 100) : 0;

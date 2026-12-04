@@ -1,3 +1,4 @@
+import type { InterFlatOtsMode, FlatOrientationMode } from '@ai-floor-planner/core';
 /**
  * Architectural intent interpretation.
  *
@@ -103,6 +104,14 @@ export interface SoftPreferences {
 }
 
 export interface ArchitecturalProgram {
+  readonly radialWings?: boolean;
+  readonly steppedButterflyWings?: boolean;
+  readonly sideCourtyard?: boolean;
+  readonly centralCourtyard?: boolean;
+  readonly minimumUtilityDepthMm?: number;
+  readonly includeStudyRoom?: boolean;
+  readonly interFlatOtsMode?: InterFlatOtsMode;
+  readonly flatOrientationMode?: FlatOrientationMode;
   readonly mandatory: MandatoryRequirements;
   readonly preferences: SoftPreferences;
   readonly clauses: readonly IntentClause[];
