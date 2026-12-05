@@ -110,6 +110,32 @@ export async function handleProjectGeneration(
   body: unknown,
   deps: GenerationRouteDeps,
 ): Promise<RouteResponse> {
+  const requestStartMs = Date.now();
+  const structuralPreSolveMs = 0;
+  let feasibilityMs = 0;
+  let aiStrategistMs = 0;
+  let solverMs = 0;
+  let auditAndRepairMs = 0;
+  let aiFallbackReason: string | undefined;
+
+  const logTimings = (outcomeStatus: number, extra?: Record<string, unknown>) => {
+    const totalMs = Date.now() - requestStartMs;
+    console.log(
+      '[generate]',
+      JSON.stringify({
+        status: outcomeStatus,
+        feasibilityMs,
+        aiStrategistMs,
+        solverMs,
+        auditAndRepairMs,
+        structuralPreSolveMs,
+        totalMs,
+        ...(aiFallbackReason ? { aiFallbackReason } : {}),
+        ...(extra ?? {}),
+      }),
+    );
+  };
+
   const parsed = parseGenerationRequest(body);
   if (!parsed) {
     return {
@@ -123,48 +149,128 @@ export async function handleProjectGeneration(
     };
   }
 
+  const feasStartMs = Date.now();
   let feasibility;
   try {
     feasibility = evaluatePlotShapeFeasibility(parsed.config);
   } catch {
+    feasibilityMs = Date.now() - feasStartMs;
+    logTimings(400);
     return { status: 400, json: { error: { code: 'INVALID_REQUEST', message: 'Check the building shape, unit mix and setback dimensions.' } } };
   }
+  feasibilityMs = Date.now() - feasStartMs;
   if (!feasibility.feasible) {
     const { code, reason, mathBreakdown, suggestedFixes } = feasibility;
+    logTimings(422, { code });
     return { status: 422, json: { error: { code: 'FEASIBILITY_ERROR', message: reason, cause: code, mathBreakdown, suggestedFixes } } };
   }
 
+  const AI_STRATEGIST_BUDGET_MS = 10_000;
+  const aiStartMs = Date.now();
   const proposalParams = {
     model: DEFAULT_GEMINI_MODEL,
     config: parsed.config,
     seed: parsed.seed,
     rejectedTopologyHashes: parsed.rejectedTopologyHashes,
   };
-  let routeTimeoutId: ReturnType<typeof setTimeout> | undefined;
-  let proposalResult = deps.gemini
-    ? await Promise.race([
-        generateArchitecturalProposal(deps.gemini, proposalParams),
-        new Promise<Awaited<ReturnType<typeof generateArchitecturalProposal>>>((resolve) => {
-          routeTimeoutId = setTimeout(() => {
-            void generateArchitecturalProposal(null, proposalParams).then(resolve);
-          }, 8_000);
-        }),
-      ]).finally(() => {
-        if (routeTimeoutId) clearTimeout(routeTimeoutId);
-      })
-    : await generateArchitecturalProposal(null, proposalParams);
+  let proposalResult: Awaited<ReturnType<typeof generateArchitecturalProposal>>;
+  let strategy: Awaited<ReturnType<typeof planSpaceStrategy>> | undefined;
 
-  let allocatingSpace = true;
+  const needsProposalAi = Boolean(parsed.config.referenceImage) || !parsed.config.buildingShape;
+  if (deps.gemini) {
+    const sharedAiController = new AbortController();
+    const sharedAiTimer = setTimeout(() => sharedAiController.abort(), AI_STRATEGIST_BUDGET_MS);
+    try {
+      if (needsProposalAi) {
+        try {
+          proposalResult = await generateArchitecturalProposal(deps.gemini, {
+            ...proposalParams,
+            timeoutMs: AI_STRATEGIST_BUDGET_MS,
+            signal: sharedAiController.signal,
+          });
+          if (proposalResult.telemetry.fallbackTriggered && proposalResult.telemetry.fallbackReason) {
+            aiFallbackReason = proposalResult.telemetry.fallbackReason;
+          }
+        } catch (err) {
+          aiFallbackReason = err instanceof Error ? err.message : 'Proposal AI call failed; deterministic proposal used.';
+          proposalResult = await generateArchitecturalProposal(null, proposalParams);
+        }
+        const remainingMs = AI_STRATEGIST_BUDGET_MS - (Date.now() - aiStartMs);
+        if (!aiFallbackReason && remainingMs >= 2000) {
+          try {
+            strategy = await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig, [], {
+              timeoutMs: remainingMs,
+              signal: sharedAiController.signal,
+            });
+          } catch (err) {
+            const stratReason = err instanceof Error ? err.message : 'AI space strategist fell back to deterministic Wing-Frame blueprint.';
+            aiFallbackReason = stratReason;
+            console.warn('[generate] AI strategist fallback triggered:', stratReason);
+          }
+        }
+      } else {
+        // Explicit building shape without reference sketch: run a single fast LOW-thinking space strategist
+        // call within the 10s AbortController budget to avoid competing concurrent Gemini requests.
+        proposalResult = await generateArchitecturalProposal(null, proposalParams);
+        try {
+          strategy = await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig, [], {
+            timeoutMs: AI_STRATEGIST_BUDGET_MS,
+            signal: sharedAiController.signal,
+          });
+          proposalResult = {
+            ...proposalResult,
+            telemetry: {
+              ...proposalResult.telemetry,
+              geminiInvoked: true,
+              provider: 'google-genai',
+              modelUsed: strategy.model,
+              latencyMs: strategy.latencyMs,
+              fallbackTriggered: false,
+              fallbackReason: undefined,
+            },
+            enrichedConfig: {
+              ...proposalResult.enrichedConfig,
+              aiTelemetryOverride: {
+                geminiInvoked: true,
+                provider: 'google-genai',
+                modelUsed: strategy.model,
+                referenceImageUsedForGeometry: false,
+              },
+            },
+          };
+        } catch (err) {
+          aiFallbackReason = err instanceof Error ? err.message : 'AI space strategist fell back to deterministic Wing-Frame blueprint.';
+          console.warn('[generate] AI strategist fallback triggered:', aiFallbackReason);
+        }
+      }
+    } finally {
+      clearTimeout(sharedAiTimer);
+      sharedAiController.abort();
+    }
+  } else {
+    aiFallbackReason = 'Gemini provider not configured; deterministic blueprint used.';
+    proposalResult = await generateArchitecturalProposal(null, proposalParams);
+  }
+  aiStrategistMs = Date.now() - aiStartMs;
+
   try {
-    let strategy = deps.gemini ? await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig) : undefined;
-    allocatingSpace = false;
-    if (strategy) proposalResult = { ...proposalResult, enrichedConfig: {...proposalResult.enrichedConfig, spaceBlueprint: strategy.blueprint} };
+    if (strategy) {
+      proposalResult = {
+        ...proposalResult,
+        enrichedConfig: { ...proposalResult.enrichedConfig, spaceBlueprint: strategy.blueprint },
+      };
+    }
+
+    const solverStartMs = Date.now();
     let pipelineResult = await executeAuditedPlanningPipeline(proposalResult.enrichedConfig);
     let complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, {
       config: proposalResult.enrichedConfig,
     });
 
-    const initialTelemetry = proposalResult.telemetry;
+    const initialTelemetry = {
+      ...proposalResult.telemetry,
+      ...(aiFallbackReason ? { aiFallbackReason } : {}),
+    };
     // If compliance < 85 after deterministic solver loop, escalate deterministically without extra Gemini calls (1-call rule)
     const fixedCruciform = pipelineResult.building.metadata.generationReport?.selectedVariant === CRUCIFORM_VARIANT;
     for (let retryIdx = 1; !fixedCruciform && !complianceReport.passed && retryIdx <= 1; retryIdx++) {
@@ -195,7 +301,9 @@ export async function handleProjectGeneration(
         complianceReport = retryCompliance;
       }
     }
+    solverMs = Date.now() - solverStartMs;
 
+    const auditStartMs = Date.now();
     const repairResult = await aiLayoutAuditRepair(
       pipelineResult.building,
       proposalResult.enrichedConfig,
@@ -215,29 +323,56 @@ export async function handleProjectGeneration(
     let qualityScore = scoreArchitecturalPlan(synthesizedBase);
     let audit = auditWingPlan(synthesizedBase, qualityScore.totalScore, complianceReport.redConflictCount);
     let repairPasses = 0;
-    if (audit.violations.length) {
-      repairPasses++;
-      if (deps.gemini) {
-        allocatingSpace = true;
-        strategy = await planSpaceStrategy(deps.gemini, proposalResult.enrichedConfig, audit.violations);
-        allocatingSpace = false;
-      }
+    const maxRepairPasses = 1;
+    if (audit.blocking.length && repairPasses < maxRepairPasses) {
+      repairPasses += 1;
       const repairedConfig = { ...proposalResult.enrichedConfig, generationSeed: parsed.seed + 1, spaceBlueprint: strategy?.blueprint };
       pipelineResult = await executeAuditedPlanningPipeline(repairedConfig);
-      complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, {config: repairedConfig});
+      complianceReport = evaluateArchitecturalComplianceScore(pipelineResult.building, { config: repairedConfig });
       synthesizedBase = synthesizeCanonicalBuilding(pipelineResult.building);
       qualityScore = scoreArchitecturalPlan(synthesizedBase);
       audit = auditWingPlan(synthesizedBase, qualityScore.totalScore, complianceReport.redConflictCount);
       // Only plans that are not buildable as drawn are rejected; proportion
       // and quality advisories are returned with the plan as warnings.
-      if (audit.blocking.length) return {status:422,json:{error:{code:'PLAN_QUALITY_ERROR',message:audit.blocking.join(' '),audit,conflicts:complianceReport.violations.filter(v=>v.hardReject),repairPasses}}};
+      if (audit.blocking.length) {
+        auditAndRepairMs = Date.now() - auditStartMs;
+        logTimings(422, { code: 'PLAN_QUALITY_ERROR', repairPasses, buildingShape: parsed.config.buildingShape, flatsPerFloor: parsed.config.flatsPerFloor });
+        return {
+          status: 422,
+          json: {
+            error: {
+              code: 'PLAN_QUALITY_ERROR',
+              message: audit.blocking.join(' '),
+              audit,
+              conflicts: complianceReport.violations.filter(v => v.hardReject),
+              repairPasses,
+            },
+          },
+        };
+      }
     }
+    auditAndRepairMs = Date.now() - auditStartMs;
+    const totalMs = Date.now() - requestStartMs;
+    logTimings(200, { repairPasses, buildingShape: parsed.config.buildingShape, flatsPerFloor: parsed.config.flatsPerFloor });
+
     const warnings = [...feasibility.advisories, ...audit.warnings];
     const synthesizedBuilding = {
-      ...synthesizedBase, qualityScore, metadata:{...synthesizedBase.metadata,spaceStrategy:{
-        audit,aiGuided:Boolean(strategy),model:strategy?.model,latencyMs:strategy?.latencyMs,repairPasses,
-        strategySummary:strategy?.blueprint.designNotes ?? 'Deterministic room allocation.',blueprint:strategy?.blueprint,
-      }},
+      ...synthesizedBase,
+      qualityScore,
+      metadata: {
+        ...synthesizedBase.metadata,
+        spaceStrategy: {
+          audit,
+          aiGuided: Boolean(strategy),
+          model: strategy?.model,
+          latencyMs: strategy?.latencyMs ?? aiStrategistMs,
+          repairPasses,
+          ...(aiFallbackReason ? { aiFallbackReason } : {}),
+          timings: { feasibilityMs, aiStrategistMs, solverMs, auditAndRepairMs, structuralPreSolveMs, totalMs },
+          strategySummary: strategy?.blueprint.designNotes ?? 'Deterministic Wing-Frame blueprint.',
+          blueprint: strategy?.blueprint,
+        },
+      },
     };
     return {
       status: 200,
@@ -247,20 +382,20 @@ export async function handleProjectGeneration(
         complianceReport,
         qualityScore,
         proposal: proposalResult.proposal,
-        telemetry: initialTelemetry,
+        telemetry: {
+          ...initialTelemetry,
+          timings: { feasibilityMs, aiStrategistMs, solverMs, auditAndRepairMs, structuralPreSolveMs, totalMs },
+        },
         warnings,
       },
     };
   } catch (error) {
-    if (allocatingSpace) {
-      return { status: 503, json: { error: { code: 'SPACE_STRATEGY_UNAVAILABLE',
-        message: 'The planning provider could not return a valid space allocation. Retry generation.' } } };
-    }
     const outcome = generateApartmentOutcome(proposalResult.enrichedConfig);
     const reason =
       outcome.status === 'PLAN'
         ? (error instanceof Error ? error.message : 'Pipeline verification failed.')
         : outcome.reason;
+    logTimings(422, { code: outcome.status === 'PLAN' ? 'PIPELINE_FAILED' : outcome.status });
     return {
       status: 422,
       json: {

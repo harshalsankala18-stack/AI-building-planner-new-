@@ -1,5 +1,7 @@
 import {
+  pairedThreeBedroomWingBay,
   pairedWingBay,
+  singleThreeBedroomWingBay,
   threeBedroomEdgeBay,
   twoBedroomEdgeBay,
 } from "./paired-wing-bay";
@@ -125,7 +127,33 @@ export function frameApartment(
             depth,
             width,
           )
-        : paired && unitType === "2BHK" && !config.includeStudyRoom
+        : config.buildingShape === "y_shape_triwing" &&
+            paired &&
+            (unitType === "3BHK" || unitType === "4BHK") &&
+            depth >= 10000 &&
+            width >= 6000 &&
+            !config.includeStudyRoom
+          ? pairedThreeBedroomWingBay(
+              unitId,
+              "Flat " + (100 * Math.max(1, floor.level) + index + 1),
+              depth,
+              width,
+            )
+          : config.buildingShape === "y_shape_triwing" &&
+              !paired &&
+              ((unitType === "3BHK" || unitType === "4BHK") && depth >= 10200 ||
+               (unitType === "2BHK" && config.flatsPerFloor !== 3 && depth >= 8000)) &&
+              width >= 9200 &&
+              !config.includeStudyRoom
+            ? singleThreeBedroomWingBay(
+                unitId,
+                "Flat " + (100 * Math.max(1, floor.level) + index + 1),
+                depth,
+                width,
+                config.includeSeparateDining ?? false,
+                unitType === "2BHK" ? 2 : 3,
+              )
+            : paired && unitType === "2BHK" && !config.includeStudyRoom
           ? pairedWingBay(
               unitId,
               "Flat " + (100 * Math.max(1, floor.level) + index + 1),
@@ -248,7 +276,7 @@ export function solveTriwingFloor(
   config: MultiSheetApartmentConfig,
 ) {
   const n = config.flatsPerFloor;
-  if (n < 3) throw new Error("Three wings require at least three flats.");
+  if (n < 2) throw new Error("Three wings require at least two flats.");
   const heading =
     ["north", "east", "south", "west"].indexOf(
       config.roadAccessSides[0] ?? "north",
@@ -357,6 +385,19 @@ export function solveTriwingFloor(
     link(lobby, passage, DoorType.OpenPassage, 1800);
     link(lobby, stair, DoorType.Single, 1000);
     link(lobby, lift, DoorType.Sliding, 900);
+    if (flats === 0) {
+      const loungeId = add(
+        "lounge",
+        RoomType.Corridor,
+        "Residents Sky Lounge",
+        pocket + gallery,
+        0,
+        wing.length - pocket - gallery,
+        wing.width,
+      );
+      link(passage, loungeId, DoorType.OpenPassage, 1800);
+      continue;
+    }
     for (let s = 0; s < flats; s++) {
       const available = bySize.filter((i) => !assigned.has(i));
       const index =

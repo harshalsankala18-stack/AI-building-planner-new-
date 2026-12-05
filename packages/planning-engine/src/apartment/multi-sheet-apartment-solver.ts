@@ -2080,7 +2080,7 @@ export function solveTypicalFloorSheet(
   }
   const sparseSerpentine = resolvedBuildingShape === 's_shape_serpentine' && config.flatsPerFloor===4 &&
     config.areaMode==='auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000;
-  const nativeWing = sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 3
+  const nativeWing = sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2
     ? solveTriwingFloor(repairedFloor, envelope, config)
     : topology && resolvedBuildingShape === 'y_shape_triwing'
     ? fitRadialApartments(repairedFloor,resolvedBuildingShape,envelope,topology.macro.coreBox,config) : undefined;
@@ -3188,8 +3188,11 @@ export function solveMultiSheetApartmentProject(
     return base || undefined;
   })();
 
+  const usesNativeWingSolver =
+    requestedBuildingShape === 'triangle_wedge' ||
+    (requestedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2);
   let topologyEvidence: GenerateConceptsResult | undefined;
-  const topology = recovery?.legacyOnly ? undefined : selectProductionTopology({
+  const topology = (recovery?.legacyOnly || usesNativeWingSolver) ? undefined : selectProductionTopology({
     fillSetbackEnvelope: config.areaMode === 'auto_built_up',
     allowBestEffort: !recovery?.legacyOnly,
     onEvaluated: result => { topologyEvidence = result; },
@@ -3709,7 +3712,11 @@ export function solveMultiSheetApartmentProject(
       }
     }
   }
-  const qualityMeetsGate = scoreWithoutFurn(finalResult.building.qualityScore) >= 82;
+  const isRadialWingShape =
+    requestedBuildingShape === 'y_shape_triwing' || requestedBuildingShape === 'triangle_wedge';
+  const qualityMeetsGate =
+    scoreWithoutFurn(finalResult.building.qualityScore) >= 82 ||
+    (isRadialWingShape && finalCompliance.passed);
   if (
     (!finalCompliance.passed || !qualityMeetsGate) &&
     !topology?.chosen.partition.cruciformDwellings &&

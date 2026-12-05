@@ -515,6 +515,8 @@ export interface GenerateArchitecturalProposalOptions {
   readonly config: MultiSheetApartmentConfig;
   readonly seed?: number;
   readonly rejectedTopologyHashes?: readonly string[];
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export async function generateArchitecturalProposal(
@@ -671,8 +673,14 @@ export async function generateArchitecturalProposal(
     }
   }
 
+  const step1BudgetMs = Math.max(500, Math.min(10_000, input.timeoutMs ?? 10_000));
   const step1Controller = new AbortController();
   let step1Timeout: ReturnType<typeof setTimeout> | undefined;
+  const onParentAbort = () => step1Controller.abort();
+  if (input.signal) {
+    if (input.signal.aborted) step1Controller.abort();
+    else input.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
   try {
     const response = await Promise.race([
       provider.complete({
@@ -688,15 +696,16 @@ export async function generateArchitecturalProposal(
         responseSchemaName: 'architectural_proposal',
         model: input.model,
         maxTokens: 16384,
-        thinkingLevel: 'MEDIUM',
-        timeoutMs: 7_500,
+        thinkingLevel: 'LOW',
+        maxRetries: 0,
+        timeoutMs: step1BudgetMs,
         signal: step1Controller.signal,
       }),
       new Promise<never>((_, reject) => {
         step1Timeout = setTimeout(() => {
           step1Controller.abort();
-          reject(new Error('Step 01 brief interpretation exceeded 8000ms budget.'));
-        }, 7_800);
+          reject(new Error(`Step 01 brief interpretation exceeded ${step1BudgetMs}ms budget.`));
+        }, step1BudgetMs);
       }),
     ]);
 
@@ -729,6 +738,7 @@ export async function generateArchitecturalProposal(
     });
   } finally {
     if (step1Timeout) clearTimeout(step1Timeout);
+    if (input.signal) input.signal.removeEventListener('abort', onParentAbort);
     step1Controller.abort();
   }
 }

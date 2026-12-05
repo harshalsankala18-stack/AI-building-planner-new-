@@ -272,9 +272,13 @@ export class GeminiProvider extends BaseAIProvider {
             ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}),
           };
       const hasNextFallback = mIdx < modelsToExecute.length - 1;
+      const requestMaxRetries =
+        typeof request.maxRetries === 'number'
+          ? Math.max(0, Math.floor(request.maxRetries))
+          : this.retryPolicy.maxRetries;
       let nextDelayMs: number | undefined;
 
-      for (let attempt = 0; attempt <= this.retryPolicy.maxRetries; attempt++) {
+      for (let attempt = 0; attempt <= requestMaxRetries; attempt++) {
         if (request.signal?.aborted) {
           lastError = new Error('Provider request aborted.');
           break;
@@ -288,7 +292,7 @@ export class GeminiProvider extends BaseAIProvider {
             break;
           }
           console.warn(
-            `[GeminiProvider] Transient error on model "${currentModel}" (attempt ${attempt}/${this.retryPolicy.maxRetries}). Retrying in ${delayMs}ms...`,
+            `[GeminiProvider] Transient error on model "${currentModel}" (attempt ${attempt}/${requestMaxRetries}). Retrying in ${delayMs}ms...`,
           );
           await this.sleepAbortable(delayMs, request.signal);
           nextDelayMs = undefined;
@@ -358,13 +362,15 @@ export class GeminiProvider extends BaseAIProvider {
 
           const isRateLimited = status === 429;
           const isServiceUnavailable = status === 503 || (err instanceof Error && /503|UNAVAILABLE|high demand|overloaded/i.test(err.message));
-          const maxRetriesForError = (isTimeout || isSafetyOrParseError || (isRateLimited && callerDeadlineAt !== undefined)) && hasNextFallback
+          const maxRetriesForError = requestMaxRetries === 0
             ? 0
-            : isRateLimited && callerDeadlineAt !== undefined
+            : (isTimeout || isSafetyOrParseError || (isRateLimited && callerDeadlineAt !== undefined)) && hasNextFallback
               ? 0
-              : isServiceUnavailable && hasNextFallback
-                ? Math.min(this.retryPolicy.maxRetries, this.options.maxRetriesOn503 ?? 1)
-                : this.retryPolicy.maxRetries;
+              : isRateLimited && callerDeadlineAt !== undefined
+                ? 0
+                : isServiceUnavailable && hasNextFallback
+                  ? Math.min(requestMaxRetries, this.options.maxRetriesOn503 ?? 1)
+                  : requestMaxRetries;
 
           if (attempt >= maxRetriesForError) {
             console.warn(

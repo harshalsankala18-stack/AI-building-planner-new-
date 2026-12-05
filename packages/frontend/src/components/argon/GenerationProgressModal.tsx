@@ -190,8 +190,13 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
           </div>
 
           {hasError && (
-            <div className="p-4 rounded-xl bg-argon-error/15 border border-argon-error/30 text-argon-error text-xs font-medium">
-              {error || progress?.errors?.at(-1)?.description || 'Generation failed. Review the plot and room program.'}
+            <div data-testid="generation-error-banner" className="p-4 rounded-xl bg-argon-error/15 border border-argon-error/30 text-argon-error text-xs font-medium">
+              <div className="font-bold uppercase tracking-wider text-[11px] mb-1">
+                Failed at: {STAGE_LABELS[currentStage]}
+              </div>
+              <div>
+                {error || progress?.errors?.at(-1)?.description || 'Generation failed. Review the plot and room program.'}
+              </div>
             </div>
           )}
         </div>

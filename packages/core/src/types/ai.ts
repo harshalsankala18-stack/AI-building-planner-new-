@@ -60,6 +60,8 @@ export interface AIRequest {
   readonly maxTokens?: number;
   /** Optional caller total timeout budget (ms) enforced across retries and model fallbacks. */
   readonly timeoutMs?: number;
+  /** Optional per-request override for retry count (set 0 to disable transient retry backoff delays). */
+  readonly maxRetries?: number;
   /** Optional external AbortSignal to cancel in-flight HTTP calls and retry waits immediately. */
   readonly signal?: AbortSignal;
 }

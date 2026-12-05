@@ -109,10 +109,13 @@ export function planningTriwingFrame(
   strategy?: { depthM: number; lengthM: number },
   mixedLargeUnits = false,
 ) {
-  if (flats === 4 && !mixedLargeUnits) return triwingFrame(box, heading);
+  if (flats === 4 && !mixedLargeUnits) {
+    const d4 = Math.min(13.8, Math.max(11.5, Math.min(box.w, box.h) * 0.00038));
+    return triwingFrame(box, heading + 90, { depthM: d4, lengthM: 22 });
+  }
   // Fit the range of dimensions that can actually host the requested local room bays.
   // An AI room budget remains a target within that feasible range.
-  const minimumDepth = flats === 6 ? 14.5 : flats === 3 ? 10.5 : 11.5;
+  const minimumDepth = flats === 6 ? 14.5 : flats >= 4 ? (mixedLargeUnits ? 12.6 : 12.2) : 10.5;
   const maximumDepth = flats === 6 ? 15 : flats === 3 ? 11.4 : 14.5;
   const depthM = Math.min(
     maximumDepth,
@@ -127,6 +130,10 @@ export function planningTriwingFrame(
     ),
   );
   const lengthM =
-    flats === 3 ? Math.max(12, Math.min(14.7, strategy?.lengthM ?? 14.7)) : 22;
+    flats === 3
+      ? Math.max(12, Math.min(14.7, strategy?.lengthM ?? 14.7))
+      : mixedLargeUnits
+        ? Math.max(15.5, strategy?.lengthM ?? 22)
+        : 22;
   return triwingFrame(box, heading + 90, { depthM, lengthM });
 }

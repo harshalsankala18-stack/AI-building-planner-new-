@@ -120,6 +120,7 @@ export async function planSpaceStrategy(
   provider: BaseAIProvider,
   config: MultiSheetApartmentConfig,
   violations: readonly string[] = [],
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ) {
   const {
     plotWidthMm,
@@ -158,55 +159,67 @@ export async function planSpaceStrategy(
     },
   };
   const started = Date.now();
-  let feedback = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await provider.complete({
-      taskType: AITaskType.RequirementExtraction,
-      model: DEFAULT_GEMINI_MODEL,
-      thinkingLevel: "MEDIUM",
-      maxTokens: 16384,
-      timeoutMs: 30000,
-      responseFormat: "json",
-      responseSchema: requestSchema,
-      responseSchemaName: "architectural_space_strategy",
-      systemPrompt:
-        "Prepare the space allocation for a deterministic residential floor-plan solver. Dimensions are millimetres on input, wing lengths are metres, room budgets are square metres. Return exactly one budget per apartment. Use three balanced wings for a 3- or 6-unit Y. Living rooms must be 16–48 square metres unless 4BHK. Preserve the requested ventilation and balcony options. Explain the design in one short sentence.",
-      userPrompt: JSON.stringify({
-        plotWidthMm,
-        plotDepthMm,
-        setbacksMm,
-        buildingShape,
-        roadAccessSides,
-        flatsPerFloor,
-        flatsPerWingConstraint:
-          "Each wing entry is an integer >=1; the sum MUST equal " +
-          flatsPerFloor +
-          ". Depth in metres 9.5–15, length 10.5–22, clearance 1.8–25.",
-        suggestedFlatsPerWing: allocation ?? [flatsPerFloor],
-        previousStrategyError: feedback || undefined,
-        units: units?.map((u) => u.bhkType),
-        includeStudyRoom: includeStudyRoom ?? false,
-        includeSeparateDining: includeSeparateDining ?? "by BHK",
-        flatOrientationMode,
-        interFlatOtsMode: config.interFlatOtsMode ?? "compact_ots",
-        balconyGeometry: config.balconyGeometry ?? "straight",
-        violations,
+  const budgetMs = Math.max(500, Math.min(10_000, options?.timeoutMs ?? 10_000));
+  const controller = new AbortController();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const onParentAbort = () => controller.abort();
+  if (options?.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  try {
+    const response = await Promise.race([
+      provider.complete({
+        taskType: AITaskType.RequirementExtraction,
+        model: DEFAULT_GEMINI_MODEL,
+        thinkingLevel: "LOW",
+        maxRetries: 0,
+        maxTokens: 16384,
+        timeoutMs: budgetMs,
+        signal: controller.signal,
+        responseFormat: "json",
+        responseSchema: requestSchema,
+        responseSchemaName: "architectural_space_strategy",
+        systemPrompt:
+          "Prepare the space allocation for a deterministic residential floor-plan solver. Dimensions are millimetres on input, wing lengths are metres, room budgets are square metres. Return exactly one budget per apartment. Use three balanced wings for a 3- or 6-unit Y. Living rooms must be 16–48 square metres unless 4BHK. Preserve the requested ventilation and balcony options. Explain the design in one short sentence.",
+        userPrompt: JSON.stringify({
+          plotWidthMm,
+          plotDepthMm,
+          setbacksMm,
+          buildingShape,
+          roadAccessSides,
+          flatsPerFloor,
+          flatsPerWingConstraint:
+            "Each wing entry is an integer >=1; the sum MUST equal " +
+            flatsPerFloor +
+            ". Depth in metres 9.5–15, length 10.5–22, clearance 1.8–25.",
+          suggestedFlatsPerWing: allocation ?? [flatsPerFloor],
+          units: units?.map((u) => u.bhkType),
+          includeStudyRoom: includeStudyRoom ?? false,
+          includeSeparateDining: includeSeparateDining ?? "by BHK",
+          flatOrientationMode,
+          interFlatOtsMode: config.interFlatOtsMode ?? "compact_ots",
+          balconyGeometry: config.balconyGeometry ?? "straight",
+          violations,
+        }),
       }),
-    });
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Space strategist exceeded ${budgetMs}ms budget.`));
+        }, budgetMs);
+      }),
+    ]);
     if (response.model !== DEFAULT_GEMINI_MODEL)
       throw new Error("Unexpected space strategist model.");
-    try {
-      return {
-        blueprint: validateSpaceBlueprint(response.parsed, config),
-        model: response.model,
-        latencyMs: Date.now() - started,
-      };
-    } catch (error) {
-      feedback =
-        error instanceof Error
-          ? error.message
-          : "Invalid architectural blueprint.";
-    }
+    return {
+      blueprint: validateSpaceBlueprint(response.parsed, config),
+      model: response.model,
+      latencyMs: Date.now() - started,
+    };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (options?.signal) options.signal.removeEventListener("abort", onParentAbort);
+    controller.abort();
   }
-  throw new Error("Invalid space strategy after correction: " + feedback);
 }

@@ -23,7 +23,8 @@ class PlanRejected extends Error {}
 async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
   if (typeof fetch !== 'function') return null;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), 120_000) : null;
+  let timedOut = false;
+  const timeout = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, 30_000) : null;
   const emitter = new PipelineProgressEmitter();
   emitter.subscribe(progress => self.postMessage({ type: 'progress', progress }));
   let stageIdx = 0;
@@ -50,7 +51,11 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       const rejection = await response.json().catch(() => ({}));
       throw new PlanRejected(rejection.error?.message ?? 'The requested plan cannot be generated.');
     }
-    if (!response.ok && response.status !== 404) throw new PlanRejected('The generation service returned HTTP '+response.status+'.');
+    if (!response.ok && response.status !== 404) {
+      const errBody = await response.json().catch(() => ({}));
+      const detail = (errBody as { error?: { message?: string } })?.error?.message;
+      throw new PlanRejected(detail ? `Generation failed (HTTP ${response.status}): ${detail}` : `The generation service returned HTTP ${response.status}.`);
+    }
     if (!response.ok) return null;
     const payload = (await response.json()) as {
       building?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['building'];
@@ -60,7 +65,7 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       warnings?: unknown;
     };
     if (!payload || !payload.building || !Array.isArray(payload.building.floors)) {
-      return null;
+      throw new PlanRejected('Generation response did not include a valid building payload.');
     }
     while (stageIdx < LIVE_STAGES.length) {
       emitter.completeStage(LIVE_STAGES[stageIdx]!);
@@ -80,6 +85,18 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
     };
   } catch (error) {
     if (error instanceof PlanRejected) throw error;
+    const isAbort = timedOut || (error instanceof Error && (error.name === 'AbortError' || /abort|canceled|cancelled/i.test(error.message)));
+    if (isAbort) {
+      emitter.failStage(
+        LIVE_STAGES[stageIdx] ?? 'PLOT_BOUNDARY_SOLVE',
+        new Error('POST /api/v1/projects/generate exceeded 30s timeout or was canceled.'),
+      );
+      throw new PlanRejected('Project generation request timed out or was canceled after 30s. Click Retry Generation to try again.');
+    }
+    if (typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new PlanRejected(`Network error calling generation service: ${detail}`);
+    }
     return null;
   } finally {
     clearInterval(stageTicker);

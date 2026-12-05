@@ -66,6 +66,7 @@ export function pairedWingBay(
         Math.min(
           (livingTarget * 1e6) / livingWidth,
           depth - 7100 - diningDepth,
+          livingWidth * 2.05,
         ),
       ) / 10,
     ) * 10;
@@ -537,5 +538,213 @@ export function twoBedroomEdgeBay(
   connect(living, master, 850, "single");
   connect(living, bedroom, 850, "single");
   connect(master, ensuite, 750, "single");
+  return { rooms, flatOpenings };
+}
+
+/** Paired three-bedroom apartment bay for radial wing floors (depth >= 11.1 m, width >= 6.0 m).
+ * Guarantees >= 2860 mm bedroom clear spans, zero unassigned area, and full exterior daylight. */
+export function pairedThreeBedroomWingBay(
+  id: string,
+  label: string,
+  depth: number,
+  width: number,
+) {
+  const rooms: ApartmentPlanRoom[] = [],
+    flatOpenings: ApartmentPlanOpening[] = [];
+  const add = (
+    key: string,
+    type: RoomType,
+    name: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): ApartmentPlanRoom => {
+    const r = {
+      id: id + "__" + key,
+      type,
+      name: label + " " + name,
+      rect: { x: depth - x - w, y, width: w, height: h },
+    };
+    rooms.push(r);
+    return r;
+  };
+  const connect = (
+    a: ApartmentPlanRoom,
+    b: ApartmentPlanRoom,
+    w: number,
+    doorType = "single",
+  ) => {
+    const d = createConnectingDoor(a.id + "--" + b.id, a, b, w, { doorType });
+    if (d) flatOpenings.push(d);
+    return !!d;
+  };
+
+  const crossD = 880;
+  const extra = Math.max(0, depth - 10000);
+  const backD = Math.min(3500, 2860 + Math.round((extra * 0.28) / 10) * 10);
+  const bed3D = Math.min(3400, 2860 + Math.round((extra * 0.22) / 10) * 10);
+  const frontHalf = depth - crossD - backD - bed3D;
+
+  const duct = 550;
+  const split = Math.round(width / 2);
+  const bed3W = Math.min(3050, Math.max(2860, Math.round((width * 0.42) / 10) * 10));
+  const passEnd = Math.min(width - duct - 1350, Math.max(bed3W + 1000, split + 1200));
+  const balcW = 1480; // >= 1200mm clear depth inside walls
+  const kEnd = Math.min(passEnd - 1050, Math.max(balcW + 1650, bed3W + 100));
+  const svcX = Math.min(2200, Math.max(1850, Math.round((frontHalf * 0.48) / 10) * 10));
+  const kStartX = frontHalf - svcX;
+
+  // Front social + kitchen zone (x = 0..frontHalf, Living stays >= 16m2 and <= 2.0:1)
+  const balcony = add("balcony", RoomType.Balcony, "Sit-out Balcony", 0, 0, kStartX, balcW);
+  const utility = add("utility", RoomType.Utility, "Utility Balcony", kStartX, 0, svcX, balcW);
+  const dining = add("dining", RoomType.Dining, "Dining & Family Hall", 0, balcW, kStartX, kEnd - balcW);
+  const kitchen = add("kitchen", RoomType.Kitchen, "Open Kitchen", kStartX, balcW, svcX, kEnd - balcW);
+  const living = add("living", RoomType.Living, "Living Hall", 0, kEnd, frontHalf, width - kEnd);
+
+  // Row 3 + Cross-landing (x = frontHalf..frontHalf + bed3D + crossD)
+  const a = frontHalf;
+  const commonBathD = Math.max(1500, Math.round((bed3D * 0.56) / 10) * 10);
+  const bed3 = add("bed_3", RoomType.Bedroom, "Bedroom 03", a, 0, bed3D, bed3W);
+  const bed3Pass = add("bed_3_passage", RoomType.Corridor, "Bedroom Passage", a, bed3W, bed3D, passEnd - bed3W);
+  const bath = add("common_bath", RoomType.Bathroom, "Common Bathroom", a, passEnd, commonBathD, width - passEnd - duct);
+  const ensuite = add("master_bath", RoomType.Bathroom, "Attached Bathroom", a + commonBathD, passEnd, bed3D + crossD - commonBathD, width - passEnd - duct);
+  add("ensuite_duct", RoomType.ServiceShaft, "Ventilation Shaft", a, width - duct, bed3D + crossD, duct);
+
+  const landing = add("landing", RoomType.Corridor, "Bedroom Landing", a + bed3D, 0, crossD, passEnd);
+
+  // Row 4 (outer wing tip x = a + bed3D + crossD .. depth)
+  const end = a + bed3D + crossD;
+  const bed2 = add("bed_2", RoomType.Bedroom, "Bedroom 02", end, 0, depth - end, split);
+  const master = add("master_bed", RoomType.Bedroom, "Master Bedroom", end, split, depth - end, width - split);
+
+  connect(dining, balcony, 1200, "sliding");
+  connect(living, dining, 1800, "open_passage");
+  connect(dining, kitchen, 1500, "open_passage");
+  connect(kitchen, utility, 900, "sliding");
+  connect(living, bed3Pass, 950, "open_passage");
+  connect(bed3Pass, bath, 750);
+  connect(bed3Pass, bed3, 850);
+  connect(bed3Pass, landing, 950, "open_passage");
+  connect(landing, bed2, 850);
+  connect(landing, master, 850);
+  connect(master, ensuite, 750);
+  return { rooms, flatOpenings };
+}
+
+/** Single-unit wide three-bedroom wing bay (width >= 9.2 m, depth >= 10.5 m) for Y/radial wings.
+ * Places 3 exterior-daylit bedrooms cleanly across the wing tip with zero unassigned area. */
+export function singleThreeBedroomWingBay(
+  id: string,
+  label: string,
+  depth: number,
+  width: number,
+  separateDining = false,
+  bedroomsCount: 2 | 3 = 3,
+) {
+  const rooms: ApartmentPlanRoom[] = [],
+    flatOpenings: ApartmentPlanOpening[] = [];
+  const add = (
+    key: string,
+    type: RoomType,
+    name: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): ApartmentPlanRoom => {
+    const r = {
+      id: id + "__" + key,
+      type,
+      name: label + " " + name,
+      rect: { x: depth - x - w, y, width: w, height: h },
+    };
+    rooms.push(r);
+    return r;
+  };
+  const connect = (
+    a: ApartmentPlanRoom,
+    b: ApartmentPlanRoom,
+    w: number,
+    doorType = "single",
+  ) => {
+    const d = createConnectingDoor(a.id + "--" + b.id, a, b, w, { doorType });
+    if (d) flatOpenings.push(d);
+    return !!d;
+  };
+
+  const corD = depth < 9600 ? 850 : 1000;
+  const backD = depth < 9000 ? 2880 : Math.min(3800, Math.max(2880, Math.round((depth * 0.31) / 10) * 10));
+  const remFront = depth - corD - backD;
+  const frontD = depth < 9000
+    ? Math.max(2820, remFront - 1550)
+    : Math.min(4000, Math.max(2850, Math.round((remFront * (bedroomsCount === 2 ? 0.6 : 0.54)) / 10) * 10));
+  const svcD = remFront - frontD;
+
+  const w1 = Math.round((width / (bedroomsCount === 2 ? 2 : 3)) / 10) * 10;
+  const w2 = bedroomsCount === 2 ? width - w1 : Math.round(((width - w1) / 2) / 10) * 10;
+  const w3 = bedroomsCount === 2 ? 0 : width - w1 - w2;
+
+  const duct = 550;
+  const ensuiteW = 1650;
+  const landEnd = width - ensuiteW - duct;
+  const balcW = 1500;
+  const maxLivW = Math.min(width - balcW, Math.round((frontD * 2.05) / 10) * 10);
+  const needsFoyerTail = width - (balcW + maxLivW) >= 1200;
+  const livEnd = needsFoyerTail ? balcW + maxLivW : width;
+
+  // Row 0: gallery entry edge (keep Living <= 1.9:1 and <= 44 m2 regardless of separateDining)
+  const balcony = add("balcony", RoomType.Balcony, "Sit-out Balcony", 0, 0, frontD, balcW);
+  const living = add("living", RoomType.Living, separateDining ? "Living Room" : "Living & Dining Hall", 0, balcW, frontD, livEnd - balcW);
+  const foyer = needsFoyerTail
+    ? add(
+        "foyer",
+        separateDining ? RoomType.Dining : RoomType.Corridor,
+        separateDining ? "Dining & Family Hall" : "Reception Foyer",
+        0,
+        livEnd,
+        frontD,
+        width - livEnd,
+      )
+    : living;
+
+  // Row 1: kitchen + utility + passage + Common Bath -> shared Duct <- Attached Bath
+  const utilSplit = balcW + Math.min(3000, Math.max(2200, Math.round((width * 0.27) / 10) * 10));
+  const bathStart = Math.min(landEnd - 1350, utilSplit + 1150);
+  const utility = add("utility", RoomType.Utility, "Utility Balcony", frontD, 0, svcD, balcW);
+  const kitchen = add("kitchen", RoomType.Kitchen, "Open Kitchen", frontD, balcW, svcD, utilSplit - balcW);
+  const pass = add("internal_passage", RoomType.Corridor, "Passage", frontD, utilSplit, svcD, bathStart - utilSplit);
+  const bath = add("common_bath", RoomType.Bathroom, "Common Bathroom", frontD, bathStart, svcD, landEnd - bathStart);
+
+  // Row 2: cross-corridor + shared ventilation shaft (touching BOTH Common & Attached Bath!) + Attached Bath
+  const landing = add("landing", RoomType.Corridor, "Bedroom Landing", frontD + svcD, 0, corD, landEnd);
+  add("bath_duct", RoomType.ServiceShaft, "Ventilation Shaft", frontD, landEnd, svcD + corD, duct);
+  const ensuite = add("master_bath", RoomType.Bathroom, "Attached Bathroom", frontD, landEnd + duct, svcD + corD, ensuiteW);
+
+  // Row 3: 2 or 3 exterior bedrooms at outer wing tip
+  const backStart = depth - backD;
+  if (bedroomsCount === 2) {
+    const bed2 = add("bed_2", RoomType.Bedroom, "Bedroom 02", backStart, 0, backD, w1);
+    const master = add("master_bed", RoomType.Bedroom, "Master Bedroom", backStart, w1, backD, w2);
+    connect(landing, bed2, 850);
+    connect(landing, master, 850);
+    connect(master, ensuite, 750);
+  } else {
+    const bed3 = add("bed_3", RoomType.Bedroom, "Bedroom 03", backStart, 0, backD, w1);
+    const bed2 = add("bed_2", RoomType.Bedroom, "Bedroom 02", backStart, w1, backD, w2);
+    const master = add("master_bed", RoomType.Bedroom, "Master Bedroom", backStart, w1 + w2, backD, w3);
+    connect(landing, bed3, 850);
+    connect(landing, bed2, 850);
+    connect(landing, master, 850);
+    connect(master, ensuite, 750);
+  }
+
+  connect(living, balcony, 1500, "sliding");
+  if (needsFoyerTail) connect(living, foyer, 1800, "open_passage");
+  connect(living, kitchen, 1800, "open_passage");
+  connect(kitchen, utility, 900, "sliding");
+  connect(living, pass, 1050, "open_passage");
+  connect(pass, bath, 750);
+  connect(pass, landing, 1050, "open_passage");
   return { rooms, flatOpenings };
 }

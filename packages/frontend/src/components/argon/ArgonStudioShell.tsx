@@ -282,7 +282,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         if (workerRef.current !== worker) return;
         if (event.data.progress) setPipelineProgress(event.data.progress);
         if (event.data.type === 'error') {
-          setIsGenerating(false);
+          // Keep the progress modal open so the failed stage, exact error detail,
+          // and Retry Generation remain visible until the user retries or closes.
           setGenerationError(event.data.message ?? 'Generation failed. Review the plot and program.');
           worker.terminate();
         }
@@ -387,6 +388,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     workerRef.current?.terminate();
     workerRef.current = null;
     setIsGenerating(false);
+    setGenerationError('');
   };
 
   const flushCanonicalToBackend = async (buildingToSave = editor.building) => {
