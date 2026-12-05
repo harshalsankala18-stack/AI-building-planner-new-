@@ -17,10 +17,14 @@ const scratch=await mkdtemp(path.join(tmpdir(),'vanto-r25-'));
 const frameRows = [];
 const browser=await chromium.launch({headless:true,args:['--enable-gpu','--use-gl=angle',...(process.platform==='win32'?['--use-angle=d3d11']:[])]});
 const ctx=await browser.newContext({baseURL,viewport:{width:1920,height:1080}});
-const page=await ctx.newPage(),errors=[],external=[],failures=[];
-page.on('pageerror',e=>errors.push(e.message));
-page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
-page.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==new URL(baseURL).origin)external.push(new URL(r.url()).origin);});
+const errors=[],external=[],failures=[];
+let page=await ctx.newPage();
+const attachPageHooks = p => {
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
+  p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==new URL(baseURL).origin)external.push(new URL(r.url()).origin);});
+};
+attachPageHooks(page);
 const test=id=>page.getByTestId(id);
 const checks=(label,ok)=>{if(!ok)failures.push(label);};
 const capture=async (file,valid)=>{await mkdir(shots,{recursive:true});await page.screenshot({path:path.join(valid?shots:scratch,file)});};
@@ -30,7 +34,10 @@ try {
   await page.waitForURL('**/projects');
   const token=await page.evaluate(()=>JSON.parse(localStorage.getItem('argon_auth_session')).token);
   const headers={Authorization:'Bearer '+token};
+  await page.close();
   for(const [shape,flats,w,h] of fixtures) {
+    page=await ctx.newPage();
+    attachPageHooks(page);
     try {
       const config={projectId:'r25-'+shape+'-'+flats+'-'+Date.now(),projectName:'R2.5 '+shape+' '+flats,plotWidthMm:w*1000,plotDepthMm:h*1000,buildingShape:shape,
         setbacksMm:{left:2000,right:2000,front:2000,rear:2000},roadWidthMm:12000,roadAccessSides:['north'],
@@ -99,6 +106,7 @@ try {
       await test('structural-view-iso').click();
       if(shape==='l_shape'||shape==='y_shape_triwing') await capture(shape==='l_shape'?'04-structural-l-shape-iso-visible-foundations-and-score-85plus.png':'06-structural-y-shape-true-triwing-frame.png',clipped&&proof.structuralScore>=85);
     }catch(e){failures.push(shape+' '+flats+': '+e.message);console.error(shape,e.message);}
+    finally{await page.close().catch(()=>{});}
   }
   checks('browser errors '+errors.length,errors.length===0);checks('external requests '+external.length,external.length===0);
   if(fullAudit)checks('13 distinct structural results',new Set(frameRows.map(row=>row.shape)).size===13);
