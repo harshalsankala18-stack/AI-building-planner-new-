@@ -4,6 +4,7 @@ import type {
   FrameShearWallMeta,
   FrameSlabPanelMeta,
 } from './building-to-frame.js';
+import { synthesizePanelSlabDesign } from './beam-slab-designers.js';
 import {
   synthesizeBeamDetailing,
   synthesizeColumnDetailing,
@@ -153,14 +154,6 @@ function parseCountDia(spec: string): { count: number; dia: number } {
   return m ? { count: Number(m[1]), dia: Number(m[2]) } : { count: 4, dia: 16 };
 }
 
-function twoWayAlphaIS456(ratio: number): { alphaX: number; alphaY: number } {
-  // IS 456:2000 Annex D Table 26 (adjacent edges discontinuous / continuous interior average)
-  const r = Math.min(2.0, Math.max(1.0, ratio));
-  const alphaX = 0.032 + (r - 1.0) * 0.028;
-  const alphaY = 0.032 / Math.pow(r, 0.35);
-  return { alphaX: r3(alphaX), alphaY: r3(alphaY) };
-}
-
 export function evaluateSlabPanels(
   derived: DerivedBuildingFrame,
   panelMetas: readonly FrameSlabPanelMeta[],
@@ -173,26 +166,35 @@ export function evaluateSlabPanels(
 
   return panelMetas.map(panel => {
     const aspect = r2(panel.lyM / Math.max(0.5, panel.lxM));
-    const isTwoWay = aspect < 2.0;
-    const { alphaX, alphaY } = isTwoWay
-      ? twoWayAlphaIS456(aspect)
-      : { alphaX: 0.125, alphaY: 0.025 };
+    const spanXMm = Math.max(400, panel.xMaxMm - panel.xMinMm);
+    const spanYMm = Math.max(400, panel.yMaxMm - panel.yMinMm);
+    const panelDesign = synthesizePanelSlabDesign({
+      lxM: panel.lxM,
+      lyM: panel.lyM,
+      spanXMm,
+      spanYMm,
+      thicknessMm: panel.thicknessMm,
+      autoThickness: false,
+      floorFinishKnM2: panel.floorFinishKnM2,
+      liveLoadKnM2: panel.liveLoadKnM2,
+      fckMpa: fck,
+      fyMpa: fy,
+      coverMm: coverSlab,
+      continuousEdges: panel.continuousEdges,
+      framingSystem: derived.framingSystem,
+    });
+    const isTwoWay = panelDesign.panelRole === 'TWO_WAY';
+    const alphaX = Math.max(panelDesign.table26.alphaXPos, panelDesign.table26.alphaXNeg);
+    const alphaY = Math.max(panelDesign.table26.alphaYPos, panelDesign.table26.alphaYNeg);
 
     const lxMm = panel.lxM * 1000;
     const mux = r2(alphaX * panel.factoredUdlKnM2 * panel.lxM * panel.lxM);
     const muy = r2((isTwoWay ? alphaY : 0.025) * panel.factoredUdlKnM2 * panel.lxM * panel.lxM);
-    const dEff = Math.max(90, panel.thicknessMm - coverSlab - 5);
-
-    // IS 456 Annex G / quadratic Ast per 1000mm strip
-    const calcAst = (muKnM: number, dMm: number) => {
-      const k = Math.min(0.18, (muKnM * 1_000_000) / Math.max(1, fck * 1000 * dMm * dMm));
-      const z = dMm * Math.max(0.75, 0.5 + Math.sqrt(Math.max(0.05, 0.25 - k / 1.13)));
-      return (muKnM * 1_000_000) / (0.87 * fy * z);
-    };
+    const dEff = panelDesign.dxMm;
 
     const astMin = 0.0012 * 1000 * panel.thicknessMm; // HYSD Fe415/Fe500 IS 456 Cl. 26.5.2.1
-    const astReqX = Math.max(astMin, calcAst(mux, dEff));
-    const astReqY = Math.max(astMin, calcAst(muy, Math.max(80, dEff - 10)));
+    const astReqX = Math.max(astMin, panelDesign.astReqXPosMm2, panelDesign.astReqXNegMm2);
+    const astReqY = Math.max(astMin, panelDesign.astReqYPosMm2, panelDesign.astReqYNegMm2);
 
     const barArea12 = 113.1;
     const barArea10 = 78.54;
@@ -211,8 +213,6 @@ export function evaluateSlabPanels(
         raw >= 85 ? 85 : 75;
       return { dia, spacing, astProv: (1000 * area) / spacing };
     };
-    // Select the installed pitch for the same 0.90 working utilisation as the
-    // member sizing pass. Capacity below is still measured from the installed bars.
     const mainPick = pickBarAndSpacing(astReqX / 0.90);
     const distPick = pickBarAndSpacing(astReqY / 0.90);
     const mainDia = mainPick.dia;
@@ -224,10 +224,8 @@ export function evaluateSlabPanels(
 
     const flexureDc = Math.max(astReqX / Math.max(1, astProvX), astReqY / Math.max(1, astProvY));
 
-    // IS 456 Cl. 23.2.1 & Cl. 24.1 L/d check (continuous two-way beam-supported panel basic = 32)
-    const pt = (astProvX / (1000 * dEff)) * 100;
-    const mf = pt <= 0.35 ? 1.35 : pt <= 0.6 ? 1.15 : 1.05;
-    const allowableLd = r1((isTwoWay ? 32 : 26) * mf);
+    // IS 456 Cl. 23.2.1 & Fig. 4 L/d check
+    const allowableLd = panelDesign.allowableLdRatio;
     const deflectionRatioLd = r1(lxMm / dEff);
     const deflectionDc = deflectionRatioLd / allowableLd;
 
@@ -261,12 +259,19 @@ export function evaluateSlabPanels(
     const slabDetailing = synthesizeSlabDetailing({
       lxM: panel.lxM,
       lyM: panel.lyM,
+      spanXMm,
+      spanYMm,
       thicknessMm: panel.thicknessMm,
       coverMm: coverSlab,
       mainDiaXMm: mainDia,
       spacingXMm: spacingX,
       distDiaYMm: distDia,
       spacingYMm: spacingY,
+      fckMpa: fck,
+      fyMpa: fy,
+      floorFinishKnM2: panel.floorFinishKnM2,
+      liveLoadKnM2: panel.liveLoadKnM2,
+      continuousEdges: panel.continuousEdges,
       discontinuousEdges:
         (panel.xMinMm <= derived.boundsMm.minX + 500 || panel.xMaxMm >= derived.boundsMm.maxX - 500 ? 1 : 0) +
         (panel.yMinMm <= derived.boundsMm.minY + 500 || panel.yMaxMm >= derived.boundsMm.maxY - 500 ? 1 : 0) as 0 | 1 | 2,
@@ -370,6 +375,8 @@ export function buildBeamInspectionData(
     fckMpa?: number;
     fyMpa?: number;
     framingSystem?: FramingSystemId;
+    beamRoleTag?: string;
+    tuKnM?: number;
     isCantilever?: boolean;
     isStairZBeam?: boolean;
   },
@@ -400,12 +407,14 @@ export function buildBeamInspectionData(
     fyMpa: beam.fyMpa ?? 500,
     muKnM: beam.muKnM,
     vuKn: beam.vuKn,
+    tuKnM: beam.tuKnM,
     serviceDlKnPerM: beam.serviceDlKnPerM ?? 14,
     serviceLlKnPerM: beam.serviceLlKnPerM ?? 4,
     topBotSpec: beam.topBottomBars,
     stirrupDiaMm: stirrupDia,
     midspanStirrupSpacingMm: Number(midSpacingMatch?.[1] ?? 150),
     framingSystem: beam.framingSystem,
+    beamRoleTag: beam.beamRoleTag,
     isCantilever: beam.isCantilever,
     isStairZBeam: beam.isStairZBeam,
   });

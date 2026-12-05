@@ -54,6 +54,8 @@ export interface BuildingToFrameOptions {
   readonly shearWallThicknessOverrideMm?: Readonly<Record<string, number>>;
   /** Multiplier on shear wall flexural/shear demand during scenario-based seismic upgrade sizing (default 1). */
   readonly shearWallDemandFactor?: number;
+  /** Optional column structural efficiency tier preference for detailing and footprint sizing. */
+  readonly columnCoreTier?: 'confined_multilink_rcc' | 'double_layer_inner_core_rcc' | 'composite_central_steel_core';
 }
 
 export interface FrameSlabPanelMeta {
@@ -76,6 +78,12 @@ export interface FrameSlabPanelMeta {
   readonly liveLoadKnM2: number;
   readonly factoredUdlKnM2: number;
   readonly supportingColumnIds: readonly string[];
+  readonly continuousEdges?: {
+    readonly left: boolean;
+    readonly right: boolean;
+    readonly bottom: boolean;
+    readonly top: boolean;
+  };
 }
 
 export interface FrameColumnMeta {
@@ -95,6 +103,11 @@ export interface FrameColumnMeta {
   readonly baseNodeId: string;
   readonly columnGridIndex: number;
   readonly tributaryAreaM2: number;
+  readonly columnGroupId?: 'CG1' | 'CG2' | 'CG3';
+  readonly flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
+  readonly stepFromBelowMm?: number;
+  readonly offsetTerminationMode?: 'CRANK_1_IN_6' | 'L_HOOK_AND_DOWEL' | 'STRAIGHT';
+  readonly crankSlopeOk?: boolean;
 }
 
 export interface FrameBeamMeta {
@@ -113,6 +126,7 @@ export interface FrameBeamMeta {
   readonly factoredUdlKnPerM: number;
   readonly serviceDlKnPerM: number;
   readonly serviceLlKnPerM: number;
+  readonly beamRole?: 'PRIMARY_FRAME' | 'SECONDARY_PARTITION_PLINTH' | 'TRANSFER_GIRDER' | 'PT_BAND' | 'CANTILEVER' | 'INVERTED_BEAM' | 'DROP_BEAM';
 }
 
 export interface FrameShearWallMeta {
@@ -822,6 +836,7 @@ export function buildingToFrame(
   const beamMetas: FrameBeamMeta[] = [];
   const slabMetas: FrameSlabPanelMeta[] = [];
   const shearWalls: FrameShearWallMeta[] = [];
+  const prevColDimsByGrid = new Map<number, { widthMm: number; depthMm: number }>();
 
   // Nodal load accumulators per level/col
   const dlLoads = new Map<string, [number, number, number, number, number, number]>();
@@ -865,7 +880,6 @@ export function buildingToFrame(
     const hMm = zMm - baseZMm;
     const hM = hMm / 1000;
     const isRoof = (floor.floorUse === 'ROOF' || s === sortedFloors.length - 1) && sortedFloors.length > 1;
-    const isLowerHalf = s < Math.ceil(sortedFloors.length / 2);
 
     const plate = plates[s]!;
     const floorAreaM2 = plateMeasure(plate.slab).areaM2;
@@ -888,23 +902,54 @@ export function buildingToFrame(
       const colId = `C${c + 1}_L${l}`;
       const baseWidth = floor.columnWidthMm ?? col.widthMm;
       const baseDepth = floor.columnDepthMm ?? col.depthMm;
-      const isInteriorHeavy = tribAreas[c]! >= avgTrib * 0.95;
-      const defaultW = floor.columnWidthMm
-        ? baseWidth
-        : sortedFloors.length >= 4
-          ? (isInteriorHeavy ? Math.max(350, baseWidth) : Math.max(300, baseWidth))
-          : Math.max(300, baseWidth);
-      const defaultD = floor.columnDepthMm
-        ? baseDepth
-        : sortedFloors.length >= 4
-          ? (isInteriorHeavy ? Math.max(600, baseDepth) : isLowerHalf ? Math.max(550, baseDepth) : Math.max(500, baseDepth))
-          : (isInteriorHeavy ? Math.max(400, baseDepth) : Math.max(350, baseDepth));
-      const override = upsized[colId];
-      const rawWidthMm = override ? override.widthMm : defaultW;
-      const rawDepthMm = override ? override.depthMm : defaultD;
+      const tribC = tribAreas[c]!;
+      const columnGroupId: 'CG1' | 'CG2' | 'CG3' =
+        tribC < avgTrib * 0.78 ? 'CG1' : tribC <= avgTrib * 1.15 ? 'CG2' : 'CG3';
+      const isInteriorHeavy = columnGroupId === 'CG3';
       const isCornerCol =
         (Math.abs(col.x - boundsMm.minX) < 600 || Math.abs(col.x - boundsMm.maxX) < 600) &&
         (Math.abs(col.y - boundsMm.minY) < 600 || Math.abs(col.y - boundsMm.maxY) < 600);
+      const flushFace: 'N' | 'S' | 'E' | 'W' | 'CENTER' =
+        Math.abs(col.x - boundsMm.minX) < 600
+          ? 'W'
+          : Math.abs(col.x - boundsMm.maxX) < 600
+            ? 'E'
+            : Math.abs(col.y - boundsMm.minY) < 600
+              ? 'S'
+              : Math.abs(col.y - boundsMm.maxY) < 600
+                ? 'N'
+                : 'CENTER';
+
+      // Downward story tapering every 2-3 floors (never exceeding <= 100 mm step per story)
+      const bandSpan = Math.max(2, Math.ceil(sortedFloors.length / 3));
+      const taperTier = sortedFloors.length >= 4 ? Math.min(2, Math.floor(s / bandSpan)) : 0;
+      const baseStartW = sortedFloors.length >= 6
+        ? (columnGroupId === 'CG3' ? Math.max(400, baseWidth) : columnGroupId === 'CG2' ? Math.max(350, baseWidth) : Math.max(350, baseWidth))
+        : sortedFloors.length >= 4
+          ? (isInteriorHeavy ? Math.max(350, baseWidth) : Math.max(350, baseWidth))
+          : Math.max(300, baseWidth);
+      const baseStartD = sortedFloors.length >= 6
+        ? (columnGroupId === 'CG3' ? Math.max(650, baseDepth) : columnGroupId === 'CG2' ? Math.max(600, baseDepth) : Math.max(550, baseDepth))
+        : sortedFloors.length >= 4
+          ? (isInteriorHeavy ? Math.max(600, baseDepth) : Math.max(550, baseDepth))
+          : (isInteriorHeavy ? Math.max(400, baseDepth) : Math.max(350, baseDepth));
+
+      const defaultW = floor.columnWidthMm
+        ? baseWidth
+        : Math.max(300, baseStartW - taperTier * 50);
+      const defaultD = floor.columnDepthMm
+        ? baseDepth
+        : Math.max(sortedFloors.length >= 4 ? 450 : 350, baseStartD - taperTier * 50);
+
+      const override = upsized[colId];
+      let rawWidthMm = override ? override.widthMm : defaultW;
+      let rawDepthMm = override ? override.depthMm : defaultD;
+      const prevDims = prevColDimsByGrid.get(c);
+      if (prevDims && !override && !floor.columnWidthMm) {
+        // Clamp taper step <= 100 mm and never grow going upward
+        rawWidthMm = Math.min(prevDims.widthMm, Math.max(prevDims.widthMm - 100, rawWidthMm));
+        rawDepthMm = Math.min(prevDims.depthMm, Math.max(prevDims.depthMm - 100, rawDepthMm));
+      }
       const flushVariant = isCornerCol ? 'l_flush_rc' : 't_flush_rc';
       const isPebPortal = framingSystem === 'peb_portal_frame';
       const pebColProps = isPebPortal
@@ -921,6 +966,13 @@ export function buildingToFrame(
       const colSecProps = computeColumnSectionProperties(columnType, rawWidthMm, rawDepthMm, fckMpa, flushVariant);
       const widthMm = pebColProps ? pebColProps.widthMm : colSecProps.effectiveWidthMm;
       const depthMm = pebColProps ? pebColProps.depthMm : colSecProps.effectiveDepthMm;
+      const stepFromBelowMm = prevDims
+        ? Math.max(0, Math.max(prevDims.widthMm - widthMm, prevDims.depthMm - depthMm))
+        : 0;
+      prevColDimsByGrid.set(c, { widthMm, depthMm });
+      const offsetTerminationMode: 'CRANK_1_IN_6' | 'L_HOOK_AND_DOWEL' | 'STRAIGHT' =
+        stepFromBelowMm <= 0 ? 'STRAIGHT' : stepFromBelowMm <= 75 ? 'CRANK_1_IN_6' : 'L_HOOK_AND_DOWEL';
+      const crankSlopeOk = stepFromBelowMm <= 100;
       const colEMpa = pebColProps ? pebColProps.steelEMpa : Math.round(colSecProps.ecEffectiveMpa);
       const colIx = pebColProps ? pebColProps.ixxMm4 : colSecProps.ixxMm4;
       const colIy = pebColProps ? pebColProps.iyyMm4 : colSecProps.iyyMm4;
@@ -942,6 +994,7 @@ export function buildingToFrame(
         depthMm,
         elasticModulusMpa: colEMpa,
         poissonRatio: pebColProps ? pebColProps.sectionGeometry.poissonRatio : 0.2,
+        memberRole: 'COLUMN',
         sectionType: pebColProps ? 'peb_tapered_i' : columnType,
         sectionGeometry: pebColProps ? pebColProps.sectionGeometry : colSecProps.sectionGeometry,
         areaOverrideMm2: pebColProps ? pebColProps.agMm2 : (colSecProps.transformedAreaMm2 ?? colSecProps.agMm2),
@@ -968,6 +1021,11 @@ export function buildingToFrame(
         baseNodeId,
         columnGridIndex: c,
         tributaryAreaM2: tribAreas[c]!,
+        columnGroupId,
+        flushFace,
+        stepFromBelowMm,
+        offsetTerminationMode,
+        crankSlopeOk,
       });
 
       const trib = tribAreas[c]!;
@@ -1028,17 +1086,31 @@ export function buildingToFrame(
       const spanM = spanMm / 1000;
       const beamId = `B${b + 1}_L${l}`;
       const isPtBandBeam = framingSystem === 'pt_long_span';
+      const isOuterEdgeBeam =
+        (Math.abs(p1.x - boundsMm.minX) < 500 && Math.abs(p2.x - boundsMm.minX) < 500) ||
+        (Math.abs(p1.x - boundsMm.maxX) < 500 && Math.abs(p2.x - boundsMm.maxX) < 500) ||
+        (Math.abs(p1.y - boundsMm.minY) < 500 && Math.abs(p2.y - boundsMm.minY) < 500) ||
+        (Math.abs(p1.y - boundsMm.maxY) < 500 && Math.abs(p2.y - boundsMm.maxY) < 500);
+      const isSecondaryPlinthTie =
+        s === 0 && !isPtBandBeam && framingSystem !== 'peb_portal_frame' && !isOuterEdgeBeam && spanMm <= 3400 && sortedFloors.length <= 4;
       const override = upsized[beamId];
       const widthMm = override
         ? override.widthMm
-        : floor.beamWidthMm ?? (isPtBandBeam ? (spanMm >= 5500 ? 450 : 350) : sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
+        : floor.beamWidthMm ?? (isPtBandBeam ? (spanMm >= 5500 ? 450 : 350) : isSecondaryPlinthTie ? 150 : sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
       const depthMm = override
         ? override.depthMm
         : floor.beamDepthMm ?? (isPtBandBeam
           ? Math.max(280, Math.min(450, Math.round((spanMm / 20) / 25) * 25))
-          : sortedFloors.length >= 4
-            ? (spanMm >= 7500 ? 650 : spanMm >= 4800 ? 550 : 500)
-            : (spanMm >= 7500 ? 550 : spanMm >= 4500 ? 450 : 400));
+          : isSecondaryPlinthTie
+            ? 300
+            : sortedFloors.length >= 4
+              ? (spanMm >= 7500 ? 650 : spanMm >= 4800 ? 550 : 500)
+              : (spanMm >= 7500 ? 550 : spanMm >= 4500 ? 450 : 400));
+      const beamRole: FrameBeamMeta['beamRole'] = isPtBandBeam
+        ? 'PT_BAND'
+        : isSecondaryPlinthTie && widthMm <= 180
+          ? 'SECONDARY_PARTITION_PLINTH'
+          : 'PRIMARY_FRAME';
 
       const startN = nodeId(l, c1);
       const endN = nodeId(l, c2);
@@ -1064,6 +1136,7 @@ export function buildingToFrame(
         depthMm: pebRafterProps ? pebRafterProps.depthMm : depthMm,
         elasticModulusMpa: pebRafterProps ? pebRafterProps.steelEMpa : elasticModulusMpa,
         poissonRatio: pebRafterProps ? pebRafterProps.sectionGeometry.poissonRatio : 0.2,
+        memberRole: 'BEAM',
         ...(pebRafterProps
           ? {
               sectionType: 'peb_tapered_i',
@@ -1121,6 +1194,7 @@ export function buildingToFrame(
         factoredUdlKnPerM,
         serviceDlKnPerM,
         serviceLlKnPerM,
+        beamRole,
       });
     }
 
@@ -1133,24 +1207,35 @@ export function buildingToFrame(
     };
     const bayXAxes = slabAxes(cols.map(c => c.x), 0);
     const bayYAxes = slabAxes(cols.map(c => c.y), 1);
-    let panelIdx = 0;
-    const fName = floor.name || `Level ${l}`;
-    for (let ix = 0; ix < bayXAxes.length - 1; ix++) {
-      const x1 = bayXAxes[ix]!;
-      const x2 = bayXAxes[ix + 1]!;
-
-      for (let iy = 0; iy < bayYAxes.length - 1; iy++) {
-        const y1 = bayYAxes[iy]!;
-        const y2 = bayYAxes[iy + 1]!;
-
+    const nxBays = Math.max(0, bayXAxes.length - 1);
+    const nyBays = Math.max(0, bayYAxes.length - 1);
+    const bayGrid = Array.from({ length: nxBays }, (_, ix) =>
+      Array.from({ length: nyBays }, (__, iy) => {
+        const x1 = bayXAxes[ix]!, x2 = bayXAxes[ix + 1]!;
+        const y1 = bayYAxes[iy]!, y2 = bayYAxes[iy + 1]!;
         const footprintMm = clipBay(plate.slab, x1, y1, x2, y2);
         const areaM2 = plateMeasure(footprintMm).areaM2;
+        return { x1, x2, y1, y2, footprintMm, areaM2 };
+      }),
+    );
+    let panelIdx = 0;
+    const fName = floor.name || `Level ${l}`;
+    for (let ix = 0; ix < nxBays; ix++) {
+      for (let iy = 0; iy < nyBays; iy++) {
+        const cell = bayGrid[ix]![iy]!;
+        const { x1, x2, y1, y2, footprintMm, areaM2 } = cell;
         if (!areaM2) continue;
         panelIdx++;
         const wM = (x2 - x1) / 1000;
         const dM = (y2 - y1) / 1000;
         const lxM = Math.round(Math.min(wM, dM) * 100) / 100;
         const lyM = Math.round(Math.max(wM, dM) * 100) / 100;
+        const continuousEdges = {
+          left: ix > 0 && bayGrid[ix - 1]![iy]!.areaM2 > 0.2,
+          right: ix + 1 < nxBays && bayGrid[ix + 1]![iy]!.areaM2 > 0.2,
+          bottom: iy > 0 && bayGrid[ix]![iy - 1]!.areaM2 > 0.2,
+          top: iy + 1 < nyBays && bayGrid[ix]![iy + 1]!.areaM2 > 0.2,
+        };
 
         const factoredUdlKnM2 = Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100;
         const supportingColumnIds = cols
@@ -1182,6 +1267,7 @@ export function buildingToFrame(
           liveLoadKnM2: llIntensityKpa,
           factoredUdlKnM2,
           supportingColumnIds,
+          continuousEdges,
         });
       }
     }
@@ -1318,9 +1404,15 @@ export function buildingToFrame(
   const frame: FrameModel = {
     nodes,
     elements,
+    crackedModifiersEnabled: true,
+    crackedBeamFactor: 0.35,
+    crackedColumnFactor: 0.70,
+    crackedWallFactor: 0.35,
     loadCases: [
       { id: 'DL', nodalLoads: toNodalLoadList(dlLoads) },
       { id: 'LL', nodalLoads: toNodalLoadList(llLoads) },
+      { id: 'EQX_UNCRACKED', nodalLoads: toNodalLoadList(eqxLoads) },
+      { id: 'EQY_UNCRACKED', nodalLoads: toNodalLoadList(eqyLoads) },
       { id: 'EQX', nodalLoads: toNodalLoadList(eqxLoads) },
       { id: 'EQY', nodalLoads: toNodalLoadList(eqyLoads) },
       { id: 'WLX', nodalLoads: toNodalLoadList(wlxLoads) },

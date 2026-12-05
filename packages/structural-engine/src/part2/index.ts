@@ -65,6 +65,7 @@ export function buildPart2Outputs(
       piles: foundation.footings.flatMap(f => f.piles ?? []).map(p => ({ tag: p.tag, xMm: p.xMm, yMm: p.yMm, diameterMm: p.diameterMm, lengthMm: p.lengthMm })),
       tieBeams: foundation.tieBeams.map(t => ({ tag: t.tag, startMm: t.startMm, endMm: t.endMm, widthMm: t.widthMm, depthMm: t.depthMm })),
     },
+    ...(evaluation.consultantDrawingPack ? { consultantDrawingPack: evaluation.consultantDrawingPack as unknown as CanonicalStructuralDesign['consultantDrawingPack'] } : {}),
     professionalReviewRequired: true,
   };
   return { sync, foundation, diagrams: governingMemberDiagrams(derived, analysis, evaluation, options.beamId), joints, jointBbsCsv: jointBbsCsv(joints), seismic, zonePresets: MAHARASHTRA_ZONE_PRESETS, canonical };

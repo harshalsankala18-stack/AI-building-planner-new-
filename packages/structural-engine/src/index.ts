@@ -12,4 +12,8 @@ export * from './column-failure.js';
 export * from './column-pm-engine.js';
 export * from './floor-count-optimizer.js';
 export * from './site-detailing.js';
+export * from './beam-slab-designers.js';
+export * from './special-load-paths.js';
+export * from './pt/post-tensioned-designer.js';
+export * from './consultant-drawing-pack.js';
 export * from './part2/index.js';

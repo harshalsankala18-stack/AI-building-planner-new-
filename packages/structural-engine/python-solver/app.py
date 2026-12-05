@@ -60,6 +60,7 @@ class ElementInput(StrictBase):
     poissonRatio: FiniteFloat = Field(gt=-1, lt=0.5)
     localAxisAngleDeg: FiniteFloat = 0
     sectionType: str | None = None
+    memberRole: Literal["COLUMN", "BEAM", "WALL", "SLAB"] | None = None
     sectionGeometry: SectionSpec | None = None
     areaOverrideMm2: FiniteFloat | None = None
     ixxOverrideMm4: FiniteFloat | None = None
@@ -94,14 +95,41 @@ class FrameInput(StrictBase):
     loadCases: list[LoadCaseInput] = Field(min_length=1, max_length=80)
     shearWalls: list[ShearWallInput] = Field(default_factory=list)
     pDelta: StrictBool = True
+    crackedModifiersEnabled: StrictBool = False
+    crackedBeamFactor: FiniteFloat = 0.35
+    crackedColumnFactor: FiniteFloat = 0.70
+    crackedWallFactor: FiniteFloat = 0.35
     fckMpa: FiniteFloat = 30.0
     fyMpa: FiniteFloat = 500.0
     coverMm: FiniteFloat = 30.0
 
 
+def _is_cracked_case(case_id: str, frame: FrameInput) -> bool:
+    if not frame.crackedModifiersEnabled:
+        return False
+    if case_id in ("DL", "LL", "1.5(DL+LL)", "EQX_UNCRACKED", "EQY_UNCRACKED"):
+        return False
+    return (
+        case_id.startswith(("EQ", "WL", "1.2(", "0.9DL", "1.5(DL+EQ", "1.5(DL-EQ", "1.5(DL+WL", "1.5(DL-WL"))
+    )
+
+
+def _element_cracked_factor(el: ElementInput, frame: FrameInput, cracked: bool) -> float:
+    if not cracked or not frame.crackedModifiersEnabled:
+        return 1.0
+    if el.sectionType == "peb_tapered_i":
+        return 1.0
+    if el.memberRole == "BEAM" or el.id.startswith("B"):
+        return float(frame.crackedBeamFactor)
+    if el.memberRole == "COLUMN" or el.id.startswith("C"):
+        return float(frame.crackedColumnFactor)
+    return 1.0
+
+
 def _init_pynite_model(
     frame: FrameInput,
     sec_props_cache: dict[str, dict[str, Any]],
+    cracked: bool = False,
 ) -> tuple[FEModel3D, dict[str, NodeInput], dict[str, float], dict[str, float]]:
     model = FEModel3D()
     added_mats: set[str] = set()
@@ -153,6 +181,10 @@ def _init_pynite_model(
                 rotation_deg = math.degrees(angle)
                 principal_rotation[el.id] = angle
             Iy, Iz = ix * props["referenceEMpa"] / E, iy * props["referenceEMpa"] / E
+        i_mod = _element_cracked_factor(el, frame, cracked)
+        if i_mod != 1.0:
+            Iy *= i_mod
+            Iz *= i_mod
         sec_key = f"{el.sectionType or 'RECT'}_{A!r}_{Iy!r}_{Iz!r}_{J!r}"
         if sec_key not in added_secs:
             model.add_section(sec_key, A, Iy, Iz, J)
@@ -161,11 +193,14 @@ def _init_pynite_model(
         p1 = node_lookup[el.start].positionMm
         p2 = node_lookup[el.end].positionMm
         lengths[el.id] = math.dist(p1, p2)
-        model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg) + rotation_deg)
+        # Align PyNite Y-up vertical member local axes with Z-up frameLocalBasis (y=+X, z=+Y)
+        z_up_roll = -90.0 if (lengths[el.id] > 1e-6 and (p2[2] - p1[2]) / lengths[el.id] > 0.99) else (90.0 if (lengths[el.id] > 1e-6 and (p2[2] - p1[2]) / lengths[el.id] < -0.99) else 0.0)
+        model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg) + rotation_deg + z_up_roll)
 
     if frame.shearWalls:
-        mat_sw = "RC_SW"
-        E_sw = float(frame.elements[0].elasticModulusMpa)
+        mat_sw = "RC_SW_CR" if (cracked and frame.crackedModifiersEnabled) else "RC_SW"
+        sw_mod = float(frame.crackedWallFactor) if (cracked and frame.crackedModifiersEnabled) else 1.0
+        E_sw = float(frame.elements[0].elasticModulusMpa) * sw_mod
         nu_sw = 0.2
         model.add_material(mat_sw, E_sw, E_sw / (2.0 * (1.0 + nu_sw)), nu_sw, 2.5e-6)
         for sw in frame.shearWalls[:48]:
@@ -271,8 +306,9 @@ def _solve_linear_batch_pynite(
     frame: FrameInput,
     linear_cases: list[LoadCaseInput],
     sec_props_cache: dict[str, dict[str, Any]],
+    cracked: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache)
+    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache, cracked=cracked)
     load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
     totals_map: dict[str, dict[str, list[float]]] = {}
     for case in linear_cases:
@@ -304,11 +340,12 @@ def _solve_pdelta_case_pynite(
     frame: FrameInput,
     case: LoadCaseInput,
     sec_props_cache: dict[str, dict[str, Any]],
+    cracked: bool = False,
 ) -> dict[str, Any]:
     from Pynite import Analysis
     from scipy.sparse.linalg import spsolve
 
-    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache)
+    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache, cracked=cracked)
     load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
     totals_by_node: dict[str, list[float]] = {}
     for nl in case.nodalLoads:
@@ -492,11 +529,15 @@ def solve(frame: FrameInput):
     is_pdelta = lambda cid: frame.pDelta and cid.startswith(("1.2(", "1.5(DL+EQ"))
     linear_cases = [c for c in frame.loadCases if not is_pdelta(c.id)]
     pdelta_cases = [c for c in frame.loadCases if is_pdelta(c.id)]
+    uncracked_linear = [c for c in linear_cases if not _is_cracked_case(c.id, frame)]
+    cracked_linear = [c for c in linear_cases if _is_cracked_case(c.id, frame)]
     by_id: dict[str, dict[str, Any]] = {}
-    if linear_cases:
-        by_id.update(_solve_linear_batch_pynite(frame, linear_cases, sec_props_cache))
+    if uncracked_linear:
+        by_id.update(_solve_linear_batch_pynite(frame, uncracked_linear, sec_props_cache, cracked=False))
+    if cracked_linear:
+        by_id.update(_solve_linear_batch_pynite(frame, cracked_linear, sec_props_cache, cracked=True))
     for c in pdelta_cases:
-        by_id[c.id] = _solve_pdelta_case_pynite(frame, c, sec_props_cache)
+        by_id[c.id] = _solve_pdelta_case_pynite(frame, c, sec_props_cache, cracked=_is_cracked_case(c.id, frame))
     cases = [by_id[c.id] for c in frame.loadCases]
     return {
         "backend": "pynite",

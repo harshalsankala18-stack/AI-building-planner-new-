@@ -188,7 +188,14 @@ function extractWorkbenchOptions(
     concreteGrade: typeof payload?.concreteGrade === 'string' ? payload.concreteGrade : existing?.concreteGrade ?? 'M30',
     steelGrade: typeof payload?.steelGrade === 'string' ? payload.steelGrade : existing?.steelGrade ?? 'Fe500',
     columnType: (typeof payload?.columnType === 'string' ? payload.columnType : existing?.columnType) as ColumnSectionType | undefined,
-    framingSystem: (typeof payload?.framingSystem === 'string' ? payload.framingSystem : existing?.framingSystem) as FramingSystemId | undefined,
+    framingSystem: (
+      typeof payload?.framingSystem === 'string'
+        ? payload.framingSystem
+        : payload?.floorBeamSystem === 'post_tensioned_is1343'
+          ? 'pt_long_span'
+          : existing?.framingSystem
+    ) as FramingSystemId | undefined,
+    columnCoreTier: (typeof payload?.columnCoreTier === 'string' ? payload.columnCoreTier : existing?.columnCoreTier) as BuildingToFrameOptions['columnCoreTier'],
     foundationPreference: (typeof payload?.foundationPreference === 'string' ? payload.foundationPreference : existing?.foundationPreference) as ('auto' | FoundationSystemType) | undefined,
     waterTableDepthM: numOpt(payload?.waterTableDepthM, existing?.waterTableDepthM),
     staircaseStyleId: (typeof payload?.staircaseStyleId === 'string' ? payload.staircaseStyleId : existing?.staircaseStyleId) as StaircaseStyleId | undefined,
@@ -224,14 +231,36 @@ function workbenchFromParts(
   structuralRating: StructuralRatingScorecard,
   p2opts: Part2Options = {},
 ): { result: WorkbenchResult; jointBbsCsv: string } {
-  const { jointBbsCsv, ...part2 } = buildPart2Outputs(building, derived, analysis, evaluation, structuralRating, {
+  const { jointBbsCsv, ...part2Raw } = buildPart2Outputs(building, derived, analysis, evaluation, structuralRating, {
     sbcKnM2: p2opts.sbcKnM2 ?? derived.sbcKnM2,
     foundationType: p2opts.foundationType,
     settlementProfile: p2opts.settlementProfile,
     scenario: p2opts.scenario,
   });
+  // Keep wire HTTP payload under Chromium's 10 MB inspector buffer: drop raw _UNCRACKED FEA duplicates,
+  // omit duplicate canonical pack copy on wire, and compact float64 string bloat after full-precision evaluation.
+  const { consultantDrawingPack: _dupPack, ...canonicalWire } = part2Raw.canonical;
+  const part2 = { ...part2Raw, canonical: canonicalWire };
+  const rDisp = (v: number) => Math.round(v * 10000) / 10000;
+  const rForce = (v: number) => Math.round(v * 10) / 10;
+  const wireCases = analysis.cases
+    .filter(c => !c.id.endsWith('_UNCRACKED'))
+    .map(c => ({
+      ...c,
+      nodes: c.nodes.map(n => ({
+        ...n,
+        displacement: n.displacement.map(rDisp),
+        reactions: n.reactions.map(rForce),
+      })),
+      members: c.members.map(m => ({
+        ...m,
+        startForces: m.startForces.map(rForce),
+        endForces: m.endForces.map(rForce),
+      })),
+    }));
   const result: WorkbenchResult = {
     ...analysis,
+    cases: wireCases,
     ...evaluation,
     revision,
     columnsAnalyzed: evaluation.columns.length,

@@ -1,4 +1,13 @@
 import type { ColumnSectionType, FramingSystemId } from '@ai-floor-planner/core';
+import {
+  computeIs456Cl41Torsion,
+  designMixedBeamSteelZone,
+  synthesizePanelSlabDesign,
+  type Cl41TorsionResult,
+  type DetailedSlabPanelResult,
+  type MixedSteelCombination,
+  type PanelContinuityEdges,
+} from './beam-slab-designers.js';
 
 /**
  * Site-executable structural detailing & IS 1343:2012 Post-Tensioning helpers.
@@ -33,6 +42,7 @@ export interface ColumnSiteDetailing {
   readonly lapTensionMm: number;
   readonly internalTieCount: number;
   readonly is13920ConfinementPass: boolean;
+  readonly hookTailMm: number;
   readonly ashRequiredMm2: number;
   readonly ashProvidedMm2: number;
   readonly barsXY: readonly ColumnBarPoint2D[];
@@ -273,6 +283,7 @@ export function synthesizeColumnDetailing(input: {
     lapTensionMm,
     internalTieCount,
     is13920ConfinementPass,
+    hookTailMm: Math.max(10 * tieDia, 75),
     ashRequiredMm2,
     ashProvidedMm2,
     barsXY: allBars,
@@ -342,17 +353,22 @@ export interface BeamZonedDetailing {
   readonly bottomMidspanExtraLabel: string;
   readonly bottomCutoffRatio: 0.15;
   readonly stirrupDiaMm: number;
+  readonly firstStirrupOffsetMm: 50;
   readonly stirrupSupportSpacingMm: number;
   readonly stirrupMidspanSpacingMm: number;
   readonly stirrupSupportZoneMm: number;
   readonly stirrupSupportLabel: string;
   readonly stirrupMidspanLabel: string;
+  readonly stirrupSupportCounts?: { readonly left: number; readonly mid: number; readonly right: number };
   readonly sideFaceRequired: boolean;
   readonly sideFaceSteelLabel: string;
   readonly sideFaceBarDiaMm: number;
   readonly sideFaceBarsPerFace: number;
   readonly isCantilever: boolean;
   readonly isStairZBeam: boolean;
+  readonly beamRoleTag?: string;
+  readonly mixedSteel?: MixedSteelCombination;
+  readonly torsionCheck?: Cl41TorsionResult;
   readonly ptSpec?: PostTensionedBeamSpec;
 }
 
@@ -365,12 +381,14 @@ export function synthesizeBeamDetailing(input: {
   readonly fyMpa: number;
   readonly muKnM: number;
   readonly vuKn: number;
+  readonly tuKnM?: number;
   readonly serviceDlKnPerM: number;
   readonly serviceLlKnPerM: number;
   readonly topBotSpec: string;
   readonly stirrupDiaMm: number;
   readonly midspanStirrupSpacingMm: number;
   readonly framingSystem?: FramingSystemId;
+  readonly beamRoleTag?: string;
   readonly isCantilever?: boolean;
   readonly isStairZBeam?: boolean;
   readonly hasTorsion?: boolean;
@@ -396,11 +414,46 @@ export function synthesizeBeamDetailing(input: {
   const bottomMidspanExtraCount = Math.max(0, botParsed.n - bottomContinuousCount);
   const bottomMidspanExtraDiaMm = botParsed.dia;
 
-  // IS 13920 Cl. 6.3.5 zoned stirrup spacing over 2d from column face
+  // IS 13920 Cl. 6.3.5 zoned stirrup spacing over 2d from column face (first stirrup @ 50 mm)
   const dEff = Math.max(150, D - cover - input.stirrupDiaMm - botParsed.dia / 2);
   const supportSpacing = Math.max(75, Math.min(100, Math.floor(Math.min(dEff / 4, 8 * Math.min(topContinuousDiaMm, bottomContinuousDiaMm)) / 25) * 25));
   const midSpacing = Math.max(150, Math.min(200, input.midspanStirrupSpacingMm));
   const supportZoneMm = Math.round(2 * dEff);
+  const clearSpanMm = Math.max(600, spanMm - 350);
+  const zoneEachMm = Math.min(supportZoneMm, Math.floor(clearSpanMm / 3));
+  const midZoneMm = Math.max(0, clearSpanMm - 2 * zoneEachMm);
+  const leftCount = Math.max(1, Math.ceil(Math.max(0, zoneEachMm - 50) / supportSpacing) + 1);
+  const rightCount = leftCount;
+  const midCount = Math.max(1, Math.ceil(midZoneMm / midSpacing));
+
+  // Compute mixed-diameter bar combination for governing tension zone & Cl. 41 torsion if present
+  const estAstReq = Math.max(
+    0.002 * b * dEff,
+    (muKnM * 1_000_000) / Math.max(1, 0.87 * input.fyMpa * 0.85 * dEff),
+  );
+  const mixedSteel = designMixedBeamSteelZone({
+    astReqMm2: estAstReq,
+    beamWidthMm: b,
+    beamDepthMm: D,
+    coverMm: cover,
+    stirrupDiaMm: input.stirrupDiaMm,
+    isSecondaryBeam: input.beamRoleTag === 'SECONDARY_PARTITION_PLINTH' || b <= 165,
+  });
+  const torsionVal = input.tuKnM ?? (input.hasTorsion ? Math.max(4, Math.round(muKnM * 0.12 * 10) / 10) : 0);
+  const torsionCheck = torsionVal > 0.2
+    ? computeIs456Cl41Torsion({
+        tuKnM: torsionVal,
+        vuKn: input.vuKn,
+        muKnM,
+        bMm: b,
+        dTotMm: D,
+        dEffMm: mixedSteel.effectiveDepthMm,
+        fckMpa,
+        fyMpa: input.fyMpa,
+        coverMm: cover,
+        stirrupDiaMm: input.stirrupDiaMm,
+      })
+    : undefined;
 
   // IS 456 Cl. 26.5.1.3 Side-Face Web Steel: D > 750 mm (or D > 450 mm with torsion / CHAKARWADI D >= 600mm check)
   const sideFaceRequired = D > 750 || (Boolean(input.hasTorsion) && D > 450) || D >= 600;
@@ -518,17 +571,22 @@ export function synthesizeBeamDetailing(input: {
     bottomMidspanExtraLabel: bottomMidspanExtraCount > 0 ? `${bottomMidspanExtraCount}-T${bottomMidspanExtraDiaMm} Midspan` : 'None',
     bottomCutoffRatio: 0.15,
     stirrupDiaMm: input.stirrupDiaMm,
+    firstStirrupOffsetMm: 50,
     stirrupSupportSpacingMm: supportSpacing,
     stirrupMidspanSpacingMm: midSpacing,
     stirrupSupportZoneMm: supportZoneMm,
     stirrupSupportLabel: `T${input.stirrupDiaMm} 2L @ ${supportSpacing} c/c (2d=${supportZoneMm}mm)`,
     stirrupMidspanLabel: `T${input.stirrupDiaMm} 2L @ ${midSpacing} c/c Midspan`,
+    stirrupSupportCounts: { left: leftCount, mid: midCount, right: rightCount },
     sideFaceRequired,
     sideFaceSteelLabel,
     sideFaceBarDiaMm: sfDia,
     sideFaceBarsPerFace: sfPerFace,
     isCantilever: Boolean(input.isCantilever),
     isStairZBeam: Boolean(input.isStairZBeam),
+    ...(input.beamRoleTag ? { beamRoleTag: input.beamRoleTag } : {}),
+    mixedSteel,
+    ...(torsionCheck ? { torsionCheck } : {}),
     ...(ptSpec ? { ptSpec } : {}),
   };
 }
@@ -558,21 +616,32 @@ export interface SlabSiteDetailing {
   readonly torsionZoneMm: number;
   readonly discontinuousEdgesAtCorner: 0 | 1 | 2;
   readonly torsionMeshLabel: string;
-  readonly cantileverBackAnchorRatio: 1.5;
+  cantileverBackAnchorRatio: 1.5;
   readonly chairSpacingMm: 1000;
+  readonly chairDiaMm?: 10 | 12;
+  readonly chairHeightMm?: number;
+  readonly table26CaseId?: number;
+  readonly panelRole?: DetailedSlabPanelResult['panelRole'];
 }
 
 export function synthesizeSlabDetailing(input: {
   readonly lxM: number;
   readonly lyM: number;
+  readonly spanXMm?: number;
+  readonly spanYMm?: number;
   readonly thicknessMm: number;
   readonly coverMm: number;
   readonly mainDiaXMm: number;
   readonly spacingXMm: number;
   readonly distDiaYMm: number;
   readonly spacingYMm: number;
+  readonly fckMpa?: number;
+  readonly fyMpa?: number;
+  readonly floorFinishKnM2?: number;
+  readonly liveLoadKnM2?: number;
   readonly isCantilever?: boolean;
   readonly discontinuousEdges?: 0 | 1 | 2;
+  readonly continuousEdges?: PanelContinuityEdges;
 }): SlabSiteDetailing {
   const aspectRatio = Math.round((input.lyM / Math.max(0.5, input.lxM)) * 100) / 100;
   const classification: SlabSiteDetailing['classification'] = input.isCantilever
@@ -584,8 +653,22 @@ export function synthesizeSlabDetailing(input: {
   const lyMm = Math.round(input.lyM * 1000);
   const dx = Math.round(input.thicknessMm - input.coverMm - input.mainDiaXMm / 2);
   const dy = Math.round(dx - (input.mainDiaXMm + input.distDiaYMm) / 2);
-  const torsionZoneMm = Math.round(lxMm / 5);
-  const discont = input.discontinuousEdges ?? 1;
+  const panelDetail = synthesizePanelSlabDesign({
+    lxM: input.lxM,
+    lyM: input.lyM,
+    spanXMm: input.spanXMm ?? lxMm,
+    spanYMm: input.spanYMm ?? lyMm,
+    thicknessMm: input.thicknessMm,
+    floorFinishKnM2: input.floorFinishKnM2 ?? 1.5,
+    liveLoadKnM2: input.liveLoadKnM2 ?? 2.0,
+    fckMpa: input.fckMpa ?? 25,
+    fyMpa: input.fyMpa ?? 500,
+    coverMm: input.coverMm,
+    continuousEdges: input.continuousEdges,
+    panelRoleOverride: input.isCantilever ? 'CANTILEVER_AT_BEAM_BOTTOM' : undefined,
+  });
+  const torsionZoneMm = panelDetail.torsionZoneMm;
+  const discont = input.discontinuousEdges ?? Math.min(2, panelDetail.table26.discontinuousEdges) as 0 | 1 | 2;
   const torsionFactor = discont === 2 ? '0.75 Ast (2 Discontinuous Edges)' : discont === 1 ? '0.375 Ast (1 Discontinuous Edge)' : '0 (Interior Continuous Corner)';
 
   return {
@@ -621,5 +704,9 @@ export function synthesizeSlabDetailing(input: {
       : 'Not required (One-Way / Cantilever slab)',
     cantileverBackAnchorRatio: 1.5,
     chairSpacingMm: 1000,
+    chairDiaMm: panelDetail.chairDiaMm,
+    chairHeightMm: panelDetail.chairHeightMm,
+    table26CaseId: panelDetail.table26.caseId,
+    panelRole: panelDetail.panelRole,
   };
 }

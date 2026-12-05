@@ -56,6 +56,19 @@ export interface Part2FootingDesign {
   readonly bottomMesh: FoundationRebarMesh;
   readonly topMesh?: FoundationRebarMesh;
   readonly pedestalDropMm?: number;
+  readonly pedestalWidthMm?: number;
+  readonly pedestalLengthMm?: number;
+  readonly overhangXMm?: number;
+  readonly overhangYMm?: number;
+  readonly overhangDiffMm?: number;
+  readonly pccThicknessMm?: number;
+  readonly pccMix?: string;
+  readonly pccProjectionMm?: number;
+  readonly foundingDepthMm?: number;
+  readonly edgeHookMm?: number;
+  readonly starterDowelLengthMm?: number;
+  readonly concreteSavedVsFlatPct?: number;
+  readonly septicClearanceMinMm?: number;
   readonly piles?: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
   readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
 }
@@ -214,29 +227,34 @@ function punching(pu: number, qu: number, colW: number, colD: number, dMm: numbe
 }
 
 function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: string, soil?: SettlementProfile): Part2FootingDesign {
-  // Plan: A >= 1.1 P / SBC (10 % self weight / backfill), proportional to the column.
+  // Equal-overhang plan: solve (colW + 2c)(colD + 2c) >= 1.1*P/SBC so both projections match closely
   const area = (1.1 * d.serviceKn) / sbc;
-  const ratio = Math.max(1, Math.min(1.5, d.colD / Math.max(230, d.colW)));
-  let B = Math.max(1200, ceilTo(Math.sqrt(area / ratio) * 1000, 100));
-  let L = Math.max(B, ceilTo(B * ratio, 100));
+  const colSum = d.colW + d.colD;
+  const disc = Math.max(0, colSum * colSum - 4 * (d.colW * d.colD - area * 1e6));
+  const overhangInit = Math.max(400, (-colSum + Math.sqrt(disc)) / 4);
+  let B = Math.max(1200, ceilTo(d.colW + 2 * overhangInit, 50));
+  let L = Math.max(1200, ceilTo(d.colD + 2 * overhangInit, 50));
   const pressures = () => {
     const a = (B * L) / 1e6;
     const p = (1.1 * d.serviceKn) / a;
     const m = (6 * d.mServiceKnM) / ((B / 1000) * (L / 1000) ** 2);
     return { max: p + m, min: p - m };
   };
-  // IS 1904 Cl. 5.1: permissible bearing raised by 25 % only for load cases including EQ.
-  for (let i = 0; i < 40 && (pressures().max > 1.25 * sbc || pressures().min < 0 || (1.1 * d.serviceKn) / ((B * L) / 1e6) > sbc); i++) {
+  // IS 1904 Cl. 5.1: increment equal overhang when bearing or IS 8009-1 settlement exceeds limits
+  const settleOf = () => shallowSettlement((1.1 * d.serviceKn) / ((B * L) / 1e6), B / 1000, soil)?.totalMm ?? null;
+  for (let i = 0; i < 40 && (pressures().max > 1.25 * sbc || pressures().min < 0 || (1.1 * d.serviceKn) / ((B * L) / 1e6) > sbc || (settleOf() ?? 0) > 50); i++) {
     B += 100;
     L += 100;
   }
   const qu = d.factoredKn / ((B * L) / 1e6); // kPa, net upward factored pressure
-  let D = 450;
+
+  // Find minimum flat total thickness D_total >= 450 satisfying column-face punching & one-way shear
+  let dTotal = 450;
   let one = { tauV: 0, tauC: 0 }, pun = { tauV: 0, cap: 0 };
   let ast = 0;
-  for (; D <= 2000; D += 50) {
-    const dEff = D - 50 - 8;
-    const a = (L - d.colD) / 2; // cantilever projection along L
+  for (; dTotal <= 2000; dTotal += 50) {
+    const dEff = dTotal - 50 - 8;
+    const a = (L - d.colD) / 2;
     const mu = (qu * (B / 1000) * (a / 1000) ** 2) / 2;
     ast = astRequired(mu, B, dEff, fck, fy);
     const pt = (100 * ast) / (B * dEff);
@@ -245,12 +263,57 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
     pun = punching(d.factoredKn, qu, d.colW, d.colD, dEff, fck);
     if (one.tauV <= one.tauC && pun.tauV <= pun.cap) break;
   }
+
+  // Two-stage stepped pedestal (base thickness >= 300 mm + pedestal drop >= 150 mm)
+  let pedDropMm = Math.max(150, Math.min(dTotal - 300, Math.floor((dTotal * 0.42) / 50) * 50));
+  let baseD = Math.max(300, dTotal - pedDropMm);
+  const stepOut = Math.max(150, Math.min(Math.floor((B - d.colW) / 4), Math.round(pedDropMm * 0.85 / 50) * 50));
+  const pedWidthMm = Math.min(B - 200, d.colW + 2 * stepOut);
+  const pedLengthMm = Math.min(L - 200, d.colD + 2 * stepOut);
+
+  // Verify pedestal-edge one-way shear & pedestal-face punching against baseD; bump baseD if needed
+  for (; baseD + pedDropMm <= 2000; baseD += 50) {
+    const dEffBase = baseD - 50 - 8;
+    const aPed = Math.max(0, (L - pedLengthMm) / 2);
+    const vuEdge = (qu * (B / 1000) * Math.max(0, aPed - dEffBase)) / 1000;
+    const tauEdge = (vuEdge * 1000) / (B * dEffBase);
+    const ptBase = Math.max(0.12, (100 * ast) / (B * dEffBase));
+    const tauCBase = tauCIs456(ptBase, fck);
+    const punEdge = punching(d.factoredKn, qu, pedWidthMm, pedLengthMm, dEffBase, fck);
+    if (tauEdge <= tauCBase && punEdge.tauV <= punEdge.cap) break;
+  }
+  // Re-evaluate column-face punching using total center depth = baseD + pedDropMm (exact M1 parity)
+  const dEffCenter = baseD + pedDropMm - 58;
+  pun = punching(d.factoredKn, qu, d.colW, d.colD, dEffCenter, fck);
+  const vFlat = L * B * (baseD + pedDropMm);
+  const vStepped = L * B * baseD + pedLengthMm * pedWidthMm * pedDropMm;
+  const concreteSavedVsFlatPct = round(Math.max(0, (1 - vStepped / Math.max(1, vFlat)) * 100), 1);
+
   const mesh = chooseMesh((ast / B) * 1000);
   const p = pressures();
   const settle = shallowSettlement((1.1 * d.serviceKn) / ((B * L) / 1e6), B / 1000, soil)?.totalMm ?? null;
-  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap ;
+  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap;
+  const overhangXMm = Math.round((B - d.colW) / 2);
+  const overhangYMm = Math.round((L - d.colD) / 2);
+  const overhangDiffMm = Math.abs((L - d.colD) - (B - d.colW));
+  const barDiaEst = d.factoredKn > 1400 ? 20 : 16;
+
   return {
-    tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: D,
+    tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: baseD,
+    pedestalDropMm: pedDropMm,
+    pedestalWidthMm: pedWidthMm,
+    pedestalLengthMm: pedLengthMm,
+    overhangXMm,
+    overhangYMm,
+    overhangDiffMm,
+    pccThicknessMm: 125,
+    pccMix: '1:2:4',
+    pccProjectionMm: 100,
+    foundingDepthMm: 1500,
+    edgeHookMm: 150,
+    starterDowelLengthMm: 46 * barDiaEst + 300,
+    concreteSavedVsFlatPct,
+    septicClearanceMinMm: 500,
     topElevationMm: 0, serviceLoadKn: round(d.serviceKn, 1), factoredLoadKn: round(d.factoredKn, 1),
     sigmaMaxKpa: round(p.max, 1), sigmaMinKpa: round(p.min, 1), sbcKnM2: sbc,
     bearingOk: p.max <= 1.25 * sbc && (1.1 * d.serviceKn) / ((B * L) / 1e6) <= sbc, upliftFree: p.min >= 0,

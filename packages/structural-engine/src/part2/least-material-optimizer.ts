@@ -218,7 +218,7 @@ function resize(
     }
     set(st.cols, col.id, w, d);
   }
-  // Taper: a column never grows going up the stack (IS 13920 load path continuity).
+  // Taper: a column never grows going up the stack and tapers at most 100 mm per floor (IS 13920 load path continuity).
   const stacks = new Map<number, string[]>();
   for (const c of derived.columns) stacks.set(c.columnGridIndex, [...(stacks.get(c.columnGridIndex) ?? []), c.id]);
   for (const ids of stacks.values()) {
@@ -229,19 +229,30 @@ function resize(
       const w = Math.max(lower.widthMm, upper.widthMm), d = Math.max(lower.depthMm, upper.depthMm);
       if (w !== lower.widthMm || d !== lower.depthMm) set(st.cols, ordered[i]!, w, d);
     }
+    // Second pass bottom -> top: clamp any step > 100 mm
+    for (let i = ordered.length - 2; i >= 0; i--) {
+      const upper = st.cols[ordered[i]!]!, lower = st.cols[ordered[i + 1]!]!;
+      if (!upper || !lower) continue;
+      const uw = Math.max(upper.widthMm, lower.widthMm - 100);
+      const ud = Math.max(upper.depthMm, lower.depthMm - 100);
+      if (uw !== upper.widthMm || ud !== upper.depthMm) set(st.cols, ordered[i]!, uw, ud);
+    }
   }
 
   for (const beam of e.beams) {
     let w = beam.widthMm, d = beam.depthMm;
+    const isSecondaryPlinth = beam.beamRole === 'SECONDARY_PARTITION_PLINTH';
     const dc = Math.max(beam.dcRatio, extra.ratios[beam.id] ?? 0, extra.failingIds.has(beam.id) ? limits.maxDc + 0.1 : 0);
     if (dc > limits.target) {
       if (beam.shearDc > beam.flexureDc && beam.shearDc > limits.target) w = Math.min(450, w + 50);
       else if (d >= 900) w = Math.min(450, w + 50);
       else d = Math.min(900, Math.max(d + 50, up50(d * Math.sqrt(dc / (limits.target - 0.05)))));
-    } else if (dc < limits.minDc && beam.deflectionDc < 0.6) {
+    } else if (dc < limits.minDc && beam.deflectionDc < 0.6 && !isSecondaryPlinth) {
       d = Math.max(350, Math.ceil((beam.spanM * 1000) / 15 / 50) * 50, d - 50);
     }
-    w = Math.max(200, w, Math.ceil((0.3 * d) / 10) * 10); // IS 13920 Cl. 6.1: b >= 200, b/D >= 0.3
+    if (!isSecondaryPlinth || dc > limits.target) {
+      w = Math.max(200, w, Math.ceil((0.3 * d) / 10) * 10); // IS 13920 Cl. 6.1: b >= 200, b/D >= 0.3
+    }
     set(st.beams, beam.id, w, d);
   }
 

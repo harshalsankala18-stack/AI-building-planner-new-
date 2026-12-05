@@ -652,6 +652,45 @@ export interface ArchitecturalQualityScorecard {
 }
 
 /** The root building entity — source of truth for all plan data. */
+export interface CanonicalConsultantDrawingPack {
+  readonly schemaVersion: '1.0';
+  readonly generatedStandard: 'IS_456_2000_IS_13920_2016_IS_1893_2016';
+  readonly seismicSummary: {
+    readonly seismicZone: string;
+    readonly minConcreteGrade: string;
+    readonly ductileSteelGrade: string;
+    readonly minStirrupDiaMm: number;
+    readonly hookAngleDeg: 135;
+  };
+  readonly centerlineAndFootingSheet: {
+    readonly xGridMm: readonly number[];
+    readonly yGridMm: readonly number[];
+    readonly sbcKnM2: number;
+    readonly septicOrWaterTankMinClearanceMm: 500;
+    readonly rows: readonly Record<string, unknown>[];
+  };
+  readonly plinthAndFloorBeamSheet: {
+    readonly totalBeams: number;
+    readonly secondaryPlinthCount: number;
+    readonly ptBeamCount: number;
+    readonly ptSummary?: Record<string, unknown>;
+    readonly rows: readonly Record<string, unknown>[];
+  };
+  readonly slabAndStaircaseSheet: {
+    readonly totalPanels: number;
+    readonly staircaseZBeam: Record<string, unknown>;
+    readonly foldedStaircase: Record<string, unknown>;
+    readonly floatingColumns: readonly Record<string, unknown>[];
+    readonly rows: readonly Record<string, unknown>[];
+  };
+  readonly jointsAndGeneralNotesSheet: {
+    readonly coverTable: readonly Record<string, unknown>[];
+    readonly deshutteringSchedule: readonly Record<string, unknown>[];
+    readonly lapAndDevelopmentLengths: Record<string, unknown>;
+    readonly generalNotes: readonly string[];
+  };
+}
+
 /**
  * Structural design synced 1:1 to the architecture (Part 2). Exposed for BIM,
  * MEP and visualisation consumers; regenerated whenever
@@ -680,6 +719,7 @@ export interface CanonicalStructuralDesign {
     readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
     readonly tieBeams: readonly { readonly tag: string; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number }[];
   };
+  readonly consultantDrawingPack?: CanonicalConsultantDrawingPack;
   readonly professionalReviewRequired: true;
 }
 

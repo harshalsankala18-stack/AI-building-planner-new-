@@ -23,6 +23,7 @@ export interface FrameElement {
   readonly ixxOverrideMm4?: number;
   readonly iyyOverrideMm4?: number;
   readonly jOverrideMm4?: number;
+  readonly memberRole?: 'COLUMN' | 'BEAM' | 'WALL' | 'SLAB';
 }
 
 export interface FrameModel {
@@ -32,6 +33,10 @@ export interface FrameModel {
     readonly id: string;
     readonly nodalLoads: readonly { readonly nodeId: string; readonly components: Vector6 }[];
   }[];
+  readonly crackedModifiersEnabled?: boolean;
+  readonly crackedBeamFactor?: number;
+  readonly crackedColumnFactor?: number;
+  readonly crackedWallFactor?: number;
 }
 
 type Matrix = Float64Array[];
@@ -56,7 +61,39 @@ export function frameLocalBasis(from: Vector3, to: Vector3, angleDeg: number) {
   return [x, yRot, zRot] as const;
 }
 
-function elementStiffness(element: FrameElement, from: Vector3, to: Vector3) {
+function isCrackedLoadCase(caseId: string, model: FrameModel): boolean {
+  if (!model.crackedModifiersEnabled) return false;
+  if (caseId === 'DL' || caseId === 'LL' || caseId === '1.5(DL+LL)' || caseId === 'EQX_UNCRACKED' || caseId === 'EQY_UNCRACKED') {
+    return false;
+  }
+  return (
+    caseId.startsWith('EQ')
+    || caseId.startsWith('WL')
+    || caseId.startsWith('1.2(')
+    || caseId.startsWith('0.9DL')
+    || caseId.startsWith('1.5(DL+EQ')
+    || caseId.startsWith('1.5(DL-EQ')
+    || caseId.startsWith('1.5(DL+WL')
+    || caseId.startsWith('1.5(DL-WL')
+  );
+}
+
+function elementCrackedFactor(element: FrameElement, model: FrameModel, cracked: boolean): number {
+  if (!cracked || !model.crackedModifiersEnabled) return 1;
+  if (element.sectionType === 'peb_tapered_i') return 1;
+  if (element.memberRole === 'BEAM' || element.id.startsWith('B')) {
+    return model.crackedBeamFactor ?? 0.35;
+  }
+  if (element.memberRole === 'COLUMN' || element.id.startsWith('C')) {
+    return model.crackedColumnFactor ?? 0.70;
+  }
+  if (element.memberRole === 'WALL') {
+    return model.crackedWallFactor ?? 0.35;
+  }
+  return 1;
+}
+
+function elementStiffness(element: FrameElement, from: Vector3, to: Vector3, inertiaFactor = 1) {
   const axis: Vector3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   const length = Math.hypot(...axis);
   const { widthMm: width, depthMm: depth, elasticModulusMpa: young, poissonRatio: poisson } = element;
@@ -92,8 +129,8 @@ function elementStiffness(element: FrameElement, from: Vector3, to: Vector3) {
   const ratio = shortSide / longSide;
   const torsionConstant = element.jOverrideMm4 ?? longSide * shortSide ** 3 * (1 / 3 - 0.21 * ratio * (1 - ratio ** 4 / 12));
   const areaMm2 = element.areaOverrideMm2 ?? width * depth;
-  const iyy = element.iyyOverrideMm4 ?? (depth * width ** 3) / 12;
-  const ixx = element.ixxOverrideMm4 ?? (width * depth ** 3) / 12;
+  const iyy = (element.iyyOverrideMm4 ?? (depth * width ** 3) / 12) * inertiaFactor;
+  const ixx = (element.ixxOverrideMm4 ?? (width * depth ** 3) / 12) * inertiaFactor;
   couple(0, 6, young * areaMm2 / length);
   couple(3, 9, young / (2 * (1 + poisson)) * torsionConstant / length);
   bend([1, 5, 7, 11], iyy, 1);
@@ -424,71 +461,130 @@ export function solveFrame(model: FrameModel) {
     });
   });
 
-  const elementIds = new Set<string>();
-  const connectivity: { startNode: number; endNode: number; global: Matrix }[] = [];
-  const members = model.elements.map(element => {
-    const start = nodeDofs.get(element.start);
-    const end = nodeDofs.get(element.end);
-    if (start === undefined || end === undefined || !element.id || elementIds.has(element.id)) {
-      throw new Error('Invalid frame member connectivity or repeated member ID.');
-    }
-    elementIds.add(element.id);
-    const startNode = start / 6;
-    const endNode = end / 6;
-    const data = elementStiffness(element, model.nodes[startNode]!.positionMm, model.nodes[endNode]!.positionMm);
-    const dofs = Array.from({ length: 12 }, (_, index) => index < 6 ? start + index : end + index - 6);
-    connectivity.push({ startNode, endNode, global: data.global });
-    return { length: data.length, basis: data.basis, local: data.local, id: element.id, dofs };
-  });
+  const assembleSystem = (cracked: boolean) => {
+    const elementIds = new Set<string>();
+    const connectivity: { startNode: number; endNode: number; global: Matrix }[] = [];
+    const members = model.elements.map(element => {
+      const start = nodeDofs.get(element.start);
+      const end = nodeDofs.get(element.end);
+      if (start === undefined || end === undefined || !element.id || elementIds.has(element.id)) {
+        throw new Error('Invalid frame member connectivity or repeated member ID.');
+      }
+      elementIds.add(element.id);
+      const startNode = start / 6;
+      const endNode = end / 6;
+      const factor = elementCrackedFactor(element, model, cracked);
+      const data = elementStiffness(element, model.nodes[startNode]!.positionMm, model.nodes[endNode]!.positionMm, factor);
+      const dofs = Array.from({ length: 12 }, (_, index) => index < 6 ? start + index : end + index - 6);
+      connectivity.push({ startNode, endNode, global: data.global });
+      return { length: data.length, basis: data.basis, local: data.local, id: element.id, dofs };
+    });
 
-  const sparse = buildSparseStiffness(model.nodes.length, connectivity);
-  const solve = factorStiffness(sparse, free);
+    const sparse = buildSparseStiffness(model.nodes.length, connectivity);
+    const solve = factorStiffness(sparse, free);
+    return { members, sparse, solve };
+  };
+
+  let grossSystem: ReturnType<typeof assembleSystem> | null = null;
+  let crackedSystem: ReturnType<typeof assembleSystem> | null = null;
   const caseIds = new Set<string>();
+  const localDispBuf = new Float64Array(12);
   return {
     backend: 'builtin-fea' as const,
     cases: model.loadCases.map(loadCase => {
       if (!loadCase.id || caseIds.has(loadCase.id)) throw new Error('Invalid or repeated load case ID.');
       caseIds.add(loadCase.id);
+      const useCracked = isCrackedLoadCase(loadCase.id, model);
+      const system = useCracked
+        ? (crackedSystem ??= assembleSystem(true))
+        : (grossSystem ??= assembleSystem(false));
+      const { members, sparse, solve } = system;
       const loads = new Float64Array(dofCount);
       for (const load of loadCase.nodalLoads) {
         const offset = nodeDofs.get(load.nodeId);
         if (offset === undefined || load.components.length !== 6 || !load.components.every(Number.isFinite)) {
           throw new Error('Invalid or disconnected nodal load.');
         }
-        load.components.forEach((value, index) => { loads[offset + index] = loads[offset + index]! + value; });
+        for (let i = 0; i < 6; i++) loads[offset + i] = loads[offset + i]! + load.components[i]!;
       }
       const displacement = solve(loads);
-      const residuals = computeResiduals(sparse, displacement, loads);
+      let residuals = computeResiduals(sparse, displacement, loads);
       let forceScale = 1;
       let momentScale = 1000;
-      loads.forEach((load, i) => {
-        if (i % 6 < 3) forceScale = Math.max(forceScale, Math.abs(load));
-        else momentScale = Math.max(momentScale, Math.abs(load));
-      });
-      const normalizedFreeResidual = free.reduce((max, index) => {
-        const scale = index % 6 < 3 ? forceScale : momentScale;
-        return Math.max(max, Math.abs(residuals[index]!) / scale);
-      }, 0);
+      for (let i = 0; i < loads.length; i++) {
+        const av = Math.abs(loads[i]!);
+        if (i % 6 < 3) { if (av > forceScale) forceScale = av; }
+        else { if (av > momentScale) momentScale = av; }
+      }
+      const calcMaxFreeRes = (res: Float64Array) => {
+        let m = 0;
+        for (let k = 0; k < free.length; k++) {
+          const index = free[k]!;
+          const scale = index % 6 < 3 ? forceScale : momentScale;
+          const v = Math.abs(res[index]!) / scale;
+          if (v > m) m = v;
+        }
+        return m;
+      };
+      let normalizedFreeResidual = calcMaxFreeRes(residuals);
+      for (let refIter = 0; refIter < 4 && Number.isFinite(normalizedFreeResidual) && normalizedFreeResidual > 5e-7; refIter++) {
+        const negRes = new Float64Array(dofCount);
+        for (let k = 0; k < free.length; k++) {
+          const idx = free[k]!;
+          negRes[idx] = -residuals[idx]!;
+        }
+        const delta = solve(negRes);
+        for (let k = 0; k < free.length; k++) {
+          const idx = free[k]!;
+          displacement[idx]! += delta[idx]!;
+        }
+        residuals = computeResiduals(sparse, displacement, loads);
+        normalizedFreeResidual = calcMaxFreeRes(residuals);
+      }
       if (!Number.isFinite(normalizedFreeResidual) || normalizedFreeResidual > 1e-6) {
         throw new Error('The frame solution failed the free-degree equilibrium check.');
+      }
+      const outNodes = model.nodes.map((node, index) => {
+        const base = index * 6;
+        const r = node.restraints;
+        return {
+          id: node.id,
+          displacement: [
+            displacement[base]!, displacement[base + 1]!, displacement[base + 2]!,
+            displacement[base + 3]!, displacement[base + 4]!, displacement[base + 5]!,
+          ],
+          reactions: [
+            r[0] ? residuals[base]! : 0, r[1] ? residuals[base + 1]! : 0, r[2] ? residuals[base + 2]! : 0,
+            r[3] ? residuals[base + 3]! : 0, r[4] ? residuals[base + 4]! : 0, r[5] ? residuals[base + 5]! : 0,
+          ],
+        };
+      });
+      const outMembers = new Array<{ id: string; lengthMm: number; startForces: number[]; endForces: number[] }>(members.length);
+      for (let m = 0; m < members.length; m++) {
+        const member = members[m]!;
+        const dofs = member.dofs;
+        const basis = member.basis;
+        for (let blk = 0; blk < 12; blk += 3) {
+          const d0 = displacement[dofs[blk]!]!;
+          const d1 = displacement[dofs[blk + 1]!]!;
+          const d2 = displacement[dofs[blk + 2]!]!;
+          for (let ax = 0; ax < 3; ax++) {
+            const b = basis[ax]!;
+            localDispBuf[blk + ax] = b[0] * d0 + b[1] * d1 + b[2] * d2;
+          }
+        }
+        const loc = member.local;
+        const sf = new Array<number>(6);
+        const ef = new Array<number>(6);
+        for (let r = 0; r < 6; r++) sf[r] = applyRow(loc[r]!, localDispBuf);
+        for (let r = 0; r < 6; r++) ef[r] = applyRow(loc[r + 6]!, localDispBuf);
+        outMembers[m] = { id: member.id, lengthMm: member.length, startForces: sf, endForces: ef };
       }
       return {
         id: loadCase.id,
         normalizedFreeResidual,
-        nodes: model.nodes.map((node, index) => ({
-          id: node.id,
-          displacement: Array.from(displacement.slice(index * 6, index * 6 + 6)),
-          reactions: node.restraints.map((fixed, dof) => fixed ? residuals[index * 6 + dof]! : 0),
-        })),
-        members: members.map(member => {
-          const localDisplacement = Float64Array.from(member.dofs, (_, index) => {
-            const block = index - index % 3;
-            const basis = member.basis[index % 3]!;
-            return basis.reduce((sum, value, i) => sum + value * displacement[member.dofs[block + i]!]!, 0);
-          });
-          const forces = member.local.map(row => applyRow(row, localDisplacement));
-          return { id: member.id, lengthMm: member.length, startForces: forces.slice(0, 6), endForces: forces.slice(6) };
-        }),
+        nodes: outNodes,
+        members: outMembers,
       };
     }),
   };

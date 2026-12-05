@@ -359,20 +359,34 @@ export async function optimizeBuildingForFloorCount(
   let analysis = await analyzeFrame(derived.frame, req.solverBackend ?? 'builtin-fea');
   let evaluation = evaluateStructuralDesign(derived, analysis);
 
-  // Automatic drift / capacity pass iteration for tall 15-40F towers
-  for (let pass = 0; pass < 3 && (evaluation.maxDriftRatio > 0.004 || evaluation.maxDcRatio > 0.95); pass++) {
+  // Automatic drift / capacity pass iteration for tall 15-40F towers (including cracked IS 1893 Cl. 6.4.3 stiffness)
+  let shearWallThickOverride = recommendedOptions.shearWallThicknessMm ?? 230;
+  for (let pass = 0; pass < 5 && (evaluation.maxDriftRatio > 0.004 || evaluation.maxDcRatio > 0.95); pass++) {
     const bumpMap: Record<string, { widthMm: number; depthMm: number }> = { ...upsizedMembers };
     const driftExceeded = evaluation.maxDriftRatio > 0.004;
     for (const c of evaluation.columns) {
-      if (c.dcRatio > 0.92 || (driftExceeded && c.floorIndex <= Math.ceil(targetFloorCount * 0.6))) {
+      if (c.dcRatio > 0.92 || driftExceeded) {
         bumpMap[c.id] = {
-          widthMm: Math.min(1200, Math.round(c.widthMm * 1.18 / 25) * 25),
-          depthMm: Math.min(1400, Math.round(c.depthMm * 1.18 / 25) * 25),
+          widthMm: Math.min(1200, Math.round((c.widthMm * 1.18) / 25) * 25),
+          depthMm: Math.min(1400, Math.round((c.depthMm * 1.18) / 25) * 25),
         };
       }
     }
+    if (driftExceeded) {
+      for (const b of evaluation.beams) {
+        bumpMap[b.id] = {
+          widthMm: Math.min(500, Math.round((b.widthMm * 1.12) / 25) * 25),
+          depthMm: Math.min(850, Math.round((b.depthMm * 1.16) / 25) * 25),
+        };
+      }
+      shearWallThickOverride = Math.min(500, shearWallThickOverride + 50);
+    }
     upsizedMembers = bumpMap;
-    derived = buildingToFrame(updatedBuilding, { ...recommendedOptions, upsizedMembers });
+    derived = buildingToFrame(updatedBuilding, {
+      ...recommendedOptions,
+      shearWallThicknessMm: shearWallThickOverride,
+      upsizedMembers,
+    });
     analysis = await analyzeFrame(derived.frame, req.solverBackend ?? 'builtin-fea');
     evaluation = evaluateStructuralDesign(derived, analysis);
   }

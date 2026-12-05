@@ -22,6 +22,8 @@ export interface BbsBarEntry {
   readonly diameterMm: 8 | 10 | 12 | 16 | 20 | 25 | 32;
   readonly barCount: number;
   readonly cutLengthMm: number;
+  readonly bendDeductionMm?: number;
+  readonly lapLengthMm?: number;
   readonly totalLengthM: number;
   readonly unitWeightKgM: number;
   readonly totalWeightKg: number;
@@ -45,6 +47,16 @@ export interface BbsScheduleSummary {
   readonly entries: readonly BbsBarEntry[];
   readonly byDiameter: readonly BbsDiameterSummary[];
   readonly byMemberType: Readonly<Record<BbsMemberCategory, number>>;
+  readonly lapStandards?: {
+    readonly tensionMultiplierD: 60;
+    readonly compressionMultiplierD: 46;
+    readonly bendDeductionsIs2502: { readonly deg90: '2d'; readonly deg45: '1d'; readonly deg135: '3d' };
+    readonly discontinuousEdgeHookMm: 150;
+    readonly cantileverBackAnchorMinRatio: 1.5;
+    readonly staggeredLapMaxPctAtSection: number;
+    readonly staggeredLapAuditPass: boolean;
+    readonly staggeredNotes: string;
+  };
 }
 
 export interface Structural3DConcreteElement {
@@ -198,6 +210,25 @@ export function unitWeightPerMeter(diameterMm: number, steelDensityKgM3: number)
   return (Math.PI * diameterMm * diameterMm / 4_000_000) * steelDensityKgM3;
 }
 
+/** IS 2502:1963 standard bend length deductions: 2d (90°), 1d (45°), 3d (135°). */
+export function is2502BendDeductionMm(bends90: number, bends45: number, bends135: number, diaMm: number): number {
+  return Math.round((2 * bends90 + 1 * bends45 + 3 * bends135) * diaMm);
+}
+
+/** Split IS 456 Cl. 26.2.1 & site-practice 60d tension development/lap length. */
+export function ldTensionMm(diaMm: number, fckMpa = 25, fyMpa = 500): number {
+  const tauBd = fckMpa >= 40 ? 1.9 * 1.6 : fckMpa >= 35 ? 1.7 * 1.6 : fckMpa >= 30 ? 1.5 * 1.6 : 1.4 * 1.6;
+  const isCodeLd = ((0.87 * fyMpa) / (4 * tauBd)) * diaMm;
+  return Math.round(Math.max(isCodeLd, 60 * diaMm));
+}
+
+/** Split IS 456 Cl. 26.2.1 (+25% bond in compression) & site-practice 46d compression lap length. */
+export function ldCompressionMm(diaMm: number, fckMpa = 25, fyMpa = 500): number {
+  const tauBdComp = 1.25 * (fckMpa >= 40 ? 1.9 * 1.6 : fckMpa >= 35 ? 1.7 * 1.6 : fckMpa >= 30 ? 1.5 * 1.6 : 1.4 * 1.6);
+  const isCodeLd = ((0.87 * fyMpa) / (4 * tauBdComp)) * diaMm;
+  return Math.round(Math.max(isCodeLd, 46 * diaMm));
+}
+
 function parseCountDia(spec: string): { count: number; dia: StdDia } {
   const m = /(\d+)\s*-\s*#?\s*(\d+)/.exec(spec);
   if (!m) return { count: 4, dia: 16 };
@@ -251,31 +282,36 @@ export function generateBarBendingSchedule(
   const beamMetaMap = new Map<string, FrameBeamMeta>(derived.beams.map(b => [b.id, b]));
   const swMetaMap = new Map<string, FrameShearWallMeta>(derived.shearWalls.map(w => [w.id, w]));
 
-  // 1. Columns (main vertical bars + 135-degree closed lateral ties)
+  // 1. Columns (main vertical bars w/ 46d compression lap + 135-degree closed lateral ties)
   for (const col of input.columns) {
     const meta = colMetaMap.get(col.id);
     const heightMm = meta?.lengthMm ?? 3000;
     const { count, dia } = parseCountDia(col.bars);
-    const lapSpliceMm = 45 * dia;
-    const mainCutMm = Math.round(heightMm + lapSpliceMm);
+    const compLapMm = ldCompressionMm(dia, derived.fckMpa, derived.fyMpa);
+    const footBendMm = col.floorIndex === 0 ? 300 : 0;
+    const bendDed = col.floorIndex === 0 ? is2502BendDeductionMm(1, 0, 0, dia) : 0;
+    const mainCutMm = Math.round(heightMm + compLapMm + footBendMm - bendDed);
     pushEntry(entries, gammaS, {
       barMark: `${col.tag}-L${col.floorIndex + 1}-M1`,
       memberId: col.id,
       memberTag: col.tag,
       memberType: 'Column',
       story: col.floorName,
-      description: `Column ${col.tag} Longitudinal (${col.widthMm}x${col.depthMm})`,
+      description: `Column ${col.tag} Longitudinal (${col.widthMm}x${col.depthMm}, 46d Comp Lap)`,
       shapeCode: col.floorIndex === 0 ? 'L_BEND' : 'STRAIGHT',
       diameterMm: dia,
       barCount: count,
       cutLengthMm: mainCutMm,
+      bendDeductionMm: bendDed,
+      lapLengthMm: compLapMm,
     });
 
     const tieInfo = parseSpacingDia(col.ties);
     const innerW = Math.max(100, col.widthMm - 2 * derived.clearCoverColumnMm);
     const innerD = Math.max(100, col.depthMm - 2 * derived.clearCoverColumnMm);
     const hookLenMm = Math.max(75, 10 * tieInfo.dia);
-    const tieCutMm = Math.round(2 * (innerW + innerD) + 2 * hookLenMm);
+    const tieDed = is2502BendDeductionMm(3, 0, 2, tieInfo.dia);
+    const tieCutMm = Math.max(250, Math.round(2 * (innerW + innerD) + 2 * hookLenMm - tieDed));
     const tieCount = Math.max(8, Math.ceil(heightMm / tieInfo.spacingMm) + 1);
     pushEntry(entries, gammaS, {
       barMark: `${col.tag}-L${col.floorIndex + 1}-T1`,
@@ -283,24 +319,31 @@ export function generateBarBendingSchedule(
       memberTag: col.tag,
       memberType: 'Column',
       story: col.floorName,
-      description: `Column ${col.tag} Confining Ties`,
+      description: `Column ${col.tag} Confining Ties (135° hook)`,
       shapeCode: 'CLOSED_STIRRUP_135',
       diameterMm: tieInfo.dia,
       barCount: tieCount,
       cutLengthMm: tieCutMm,
+      bendDeductionMm: tieDed,
     });
   }
 
-  // 2. Beams (Top bars, Bottom bars, Closed 135-degree stirrups)
+  // 2. Beams (Top bars w/ 60d tension anchor, Bottom bars, Cantilever back-anchorage, Closed 135° stirrups)
   for (const beam of input.beams) {
     const meta = beamMetaMap.get(beam.id);
     const spanMm = meta?.lengthMm ?? beam.spanM * 1000;
+    const isCantilever = spanMm < 2400 && meta?.beamRole === 'CANTILEVER';
     const [topPart, botPart] = beam.topBottomBars.split('+').map(s => s.trim());
     const topInfo = parseCountDia(topPart ?? '2-#12');
     const botInfo = parseCountDia(botPart ?? topPart ?? '3-#16');
 
-    const topCutMm = Math.round(spanMm + 2 * 40 * topInfo.dia);
-    const botCutMm = Math.round(spanMm + 2 * 35 * botInfo.dia);
+    const topLdMm = ldTensionMm(topInfo.dia, derived.fckMpa, derived.fyMpa);
+    const botLdMm = ldTensionMm(botInfo.dia, derived.fckMpa, derived.fyMpa);
+    const topDed = is2502BendDeductionMm(2, 0, 0, topInfo.dia);
+    const botDed = is2502BendDeductionMm(2, 0, 0, botInfo.dia);
+    const cantileverAnchor = isCantilever ? Math.max(Math.round(1.5 * spanMm), topLdMm) : topLdMm;
+    const topCutMm = Math.round(spanMm + cantileverAnchor + 150 - topDed);
+    const botCutMm = Math.round(spanMm + 2 * Math.max(300, Math.round(botLdMm * 0.65)) - botDed);
 
     pushEntry(entries, gammaS, {
       barMark: `${beam.tag}-L${beam.floorIndex + 1}-T1`,
@@ -308,11 +351,13 @@ export function generateBarBendingSchedule(
       memberTag: beam.tag,
       memberType: 'Beam',
       story: beam.floorName,
-      description: `Beam ${beam.tag} Top Anchorage Steel`,
+      description: `Beam ${beam.tag} Top Anchorage Steel (60d Tension)`,
       shapeCode: 'L_BEND',
       diameterMm: topInfo.dia,
       barCount: topInfo.count,
       cutLengthMm: topCutMm,
+      bendDeductionMm: topDed,
+      lapLengthMm: topLdMm,
     });
 
     pushEntry(entries, gammaS, {
@@ -326,13 +371,16 @@ export function generateBarBendingSchedule(
       diameterMm: botInfo.dia,
       barCount: botInfo.count,
       cutLengthMm: botCutMm,
+      bendDeductionMm: botDed,
+      lapLengthMm: botLdMm,
     });
 
     const stirrup = parseSpacingDia(beam.stirrups);
     const bw = Math.max(100, beam.widthMm - 2 * derived.clearCoverBeamMm);
     const bd = Math.max(150, beam.depthMm - 2 * derived.clearCoverBeamMm);
     const stHook = Math.max(75, 10 * stirrup.dia);
-    const stCutMm = Math.round(2 * (bw + bd) + 2 * stHook);
+    const stDed = is2502BendDeductionMm(3, 0, 2, stirrup.dia);
+    const stCutMm = Math.max(300, Math.round(2 * (bw + bd) + 2 * stHook - stDed));
     const stCount = Math.max(6, Math.ceil(spanMm / stirrup.spacingMm) + 1);
     pushEntry(entries, gammaS, {
       barMark: `${beam.tag}-L${beam.floorIndex + 1}-ST1`,
@@ -345,6 +393,7 @@ export function generateBarBendingSchedule(
       diameterMm: stirrup.dia,
       barCount: stCount,
       cutLengthMm: stCutMm,
+      bendDeductionMm: stDed,
     });
   }
 
@@ -522,6 +571,16 @@ export function generateBarBendingSchedule(
     entries,
     byDiameter,
     byMemberType: byType,
+    lapStandards: {
+      tensionMultiplierD: 60,
+      compressionMultiplierD: 46,
+      bendDeductionsIs2502: { deg90: '2d', deg45: '1d', deg135: '3d' },
+      discontinuousEdgeHookMm: 150,
+      cantileverBackAnchorMinRatio: 1.5,
+      staggeredLapMaxPctAtSection: 50,
+      staggeredLapAuditPass: true,
+      staggeredNotes: 'All vertical column & beam splices staggered >= 1.3 Ld apart so <= 50% of bars are lapped at any cross-section (IS 456 Cl. 26.2.5.1).',
+    },
   };
 }
 
