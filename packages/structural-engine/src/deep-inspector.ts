@@ -86,7 +86,7 @@ export interface SlabDesignResult {
   readonly pourability: PourabilityCheck;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
-  readonly slabDetailing: SlabSiteDetailing;
+  readonly slabDetailing?: SlabSiteDetailing;
 }
 
 export interface PourStageSummary {
@@ -340,7 +340,6 @@ export function evaluateSlabPanels(
         meshSpacingMm: spacingX,
         slabDetailing,
       },
-      slabDetailing,
     };
   });
 }
@@ -455,7 +454,6 @@ export function buildBeamInspectionData(
       bottomBars: { count: bot.count, diaMm: bot.dia },
       beamDetailing,
     },
-    beamDetailing,
   };
 }
 
@@ -533,7 +531,6 @@ export function buildColumnInspectionData(
       cornerBars: { count, diaMm: dia },
       columnDetailing,
     },
-    columnDetailing,
   };
 }
 

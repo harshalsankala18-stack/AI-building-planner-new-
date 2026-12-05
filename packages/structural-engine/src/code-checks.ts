@@ -1406,7 +1406,7 @@ export function evaluateStructuralDesign(
         ? 'WARN'
         : 'PASS';
 
-  const ptBeams = beams.map(b => b.beamDetailing?.ptSpec).filter((p): p is NonNullable<typeof p> => Boolean(p?.enabled));
+  const ptBeams = beams.map(b => b.crossSection?.beamDetailing?.ptSpec).filter((p): p is NonNullable<typeof p> => Boolean(p?.enabled));
   const avgPtConcreteSaved = ptBeams.length > 0
     ? roundTo(ptBeams.reduce((acc, p) => acc + p.concreteSavedPct, 0) / ptBeams.length, 1)
     : 0;

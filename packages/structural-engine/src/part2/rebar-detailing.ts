@@ -274,7 +274,7 @@ export function buildStoreyRebarCage(derived: DerivedBuildingFrame, evaluation: 
       dsg?.ties ?? '8Ø @ 150',
       c.columnType === 'circular_spiral_rcc',
       derived.clearCoverColumnMm || 40,
-      dsg?.columnDetailing ?? dsg?.crossSection?.columnDetailing,
+      dsg?.crossSection?.columnDetailing ?? dsg?.columnDetailing,
     );
     if (storyIndex === 0) {
       // Starter dowels: 90° L into the foundation (L leg >= 300 mm).

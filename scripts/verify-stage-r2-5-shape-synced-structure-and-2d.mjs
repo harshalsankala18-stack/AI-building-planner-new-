@@ -19,12 +19,16 @@ const browser=await chromium.launch({headless:true,args:['--enable-gpu','--use-g
 const ctx=await browser.newContext({baseURL,viewport:{width:1920,height:1080}});
 const errors=[],external=[],failures=[];
 let page=await ctx.newPage();
-const attachPageHooks = p => {
+const attachPageHooks = async p => {
+  try {
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send('Network.enable', { maxTotalBufferSize: 104857600, maxResourceBufferSize: 52428800 });
+  } catch { /* fallback if non-Chromium */ }
   p.on('pageerror',e=>errors.push(e.message));
   p.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==new URL(baseURL).origin)external.push(new URL(r.url()).origin);});
 };
-attachPageHooks(page);
+await attachPageHooks(page);
 const test=id=>page.getByTestId(id);
 const checks=(label,ok)=>{if(!ok)failures.push(label);};
 const capture=async (file,valid)=>{await mkdir(shots,{recursive:true});await page.screenshot({path:path.join(valid?shots:scratch,file)});};
@@ -37,7 +41,7 @@ try {
   await page.close();
   for(const [shape,flats,w,h] of fixtures) {
     page=await ctx.newPage();
-    attachPageHooks(page);
+    await attachPageHooks(page);
     try {
       const config={projectId:'r25-'+shape+'-'+flats+'-'+Date.now(),projectName:'R2.5 '+shape+' '+flats,plotWidthMm:w*1000,plotDepthMm:h*1000,buildingShape:shape,
         setbacksMm:{left:2000,right:2000,front:2000,rear:2000},roadWidthMm:12000,roadAccessSides:['north'],
