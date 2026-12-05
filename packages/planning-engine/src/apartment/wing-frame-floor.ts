@@ -141,8 +141,7 @@ export function frameApartment(
             )
           : config.buildingShape === "y_shape_triwing" &&
               !paired &&
-              ((unitType === "3BHK" || unitType === "4BHK") && depth >= 8500 ||
-               (unitType === "2BHK" && config.flatsPerFloor !== 3 && depth >= 8000)) &&
+              ((unitType === "3BHK" || unitType === "4BHK") && depth >= 8500) &&
               width >= 9200 &&
               !config.includeStudyRoom
             ? singleThreeBedroomWingBay(
@@ -150,8 +149,8 @@ export function frameApartment(
                 "Flat " + (100 * Math.max(1, floor.level) + index + 1),
                 depth,
                 width,
-                config.includeSeparateDining ?? false,
-                unitType === "2BHK" ? 2 : 3,
+                config.includeSeparateDining ?? (parseInt(unitType) >= 3),
+                3,
               )
             : paired && unitType === "2BHK" && !config.includeStudyRoom
           ? pairedWingBay(
@@ -519,13 +518,15 @@ export function solveTriwingFloor(
 /** Continue each vertical core to parking and roof. Clip the corresponding site
  * amenities to the residential bays so a stair enclosure cannot share a parking stall. */
 export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
-  const ring = (boundary: Polygon, factor = 1e4): Ring =>
-    boundary.points.map((p) => [
-      Math.round(p.x * factor) / factor,
-      Math.round(p.y * factor) / factor,
-    ]);
+
   const cleanMultiPolygon = (poly: MultiPolygon): MultiPolygon =>
-    poly.filter((p) => {
+    poly.map(p => p.map(r => {
+      const points = r.slice(0,-1).filter((v,i,a) => {
+        const prev=a[(i+a.length-1)%a.length]!;
+        return Math.hypot(v[0]-prev[0],v[1]-prev[1])>1e-7;
+      });
+      return points.length ? [...points, points[0]!] : [];
+    })).filter((p) => {
       if (!p[0] || p[0].length < 4) return false;
       const boundary = { points: p[0].slice(0, -1).map(([x, y]) => ({ x, y })) };
       return polygonArea(boundary) >= 1;
@@ -537,8 +538,8 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       return cleanMultiPolygon(op === 'intersection' ? clip.intersection(a, b) : clip.difference(a, b));
     } catch {
       try {
-        const sa = snapMulti(a, 1);
-        const sb = snapMulti(b, 1);
+        const sa = snapMulti(a, 1e6);
+        const sb = snapMulti(b, 1e6);
         return cleanMultiPolygon(op === 'intersection' ? clip.intersection(sa, sb) : clip.difference(sa, sb));
       } catch {
         return op === 'intersection' ? [] : a;
@@ -564,6 +565,18 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   }));
   const rooms: Room[] = [...cores];
   for (const unit of typical.apartmentUnits ?? []) {
+    // Clip in the wing's own frame. Rounding world-space vertices made shared
+    // gallery edges diverge after rotation and created slivers on service floors.
+    const origin = unit.boundary.points[0]!, end = unit.boundary.points[1]!;
+    const length = Math.hypot(end.x-origin.x,end.y-origin.y);
+    const ux=(end.x-origin.x)/length, uy=(end.y-origin.y)/length;
+    const local = (p:Point): [number,number] => {
+      const x=(p.x-origin.x)*ux+(p.y-origin.y)*uy;
+      const y=-(p.x-origin.x)*uy+(p.y-origin.y)*ux;
+      return [Math.abs(x)<1e-7?0:Math.abs(x-length)<1e-7?length:x,Math.abs(y)<1e-7?0:y];
+    };
+    const ring = (boundary:Polygon):Ring => boundary.points.map(local);
+    const world = ([x,y]:number[]):Point => ({x:origin.x+x!*ux-y!*uy,y:origin.y+x!*uy+y!*ux});
     let free: MultiPolygon = [[ring(unit.boundary)]];
     for (const source of mapped.rooms) {
       if (!free.length) break;
@@ -577,7 +590,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       free = safeClip('difference', free, candidate);
       for (const [i, p] of parts.entries()) {
         const boundary = {
-          points: p[0]!.slice(0, -1).map(([x, y]) => ({ x, y })),
+          points: p[0]!.slice(0, -1).map(world),
         };
         const area = polygonArea(boundary);
         if (area < 1) continue;
@@ -601,7 +614,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
     }
     for (const [i, part] of free.entries()) {
       const boundary = {
-        points: part[0]!.slice(0, -1).map(([x, y]) => ({ x, y })),
+        points: part[0]!.slice(0, -1).map(world),
       };
       if (polygonArea(boundary) < 1) continue;
       const access = wingRoom(

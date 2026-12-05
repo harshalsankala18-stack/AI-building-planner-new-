@@ -4,6 +4,14 @@ import type { Floor, Room } from "@ai-floor-planner/core";
 import { polygonArea, polygonBoundingBox } from "./polygon";
 import { wallToPolygon } from "./walls";
 
+// Typical stories share coordinates, but not entity IDs. Cache only the
+// coordinate integration; rebuild ID-bearing ledgers and balcony access below.
+const planarIntegrations = new Map<string, {
+  supported: boolean;
+  totals: Record<string, number>;
+  roomAreas: number[];
+}>();
+
 /** Disjoint, clipped planar cells measure the union of walls exactly once.
  * Orthogonal cells retain their historical accounting; skewed simple polygons use an exact straight-edge arrangement.
  * Areas are mm2; boundaries are centreline cells, usable area excludes wall solids.
@@ -50,7 +58,9 @@ export function measureApartmentAreaLedger(floor: Floor) {
   };
   const firstRoom = 1 + (floor.voidBoundaries?.length ?? 0);
   const firstWall = firstRoom + floor.rooms.length;
-  const supported = visitPlanarCells(polys, (_x, _y, a, inside) => {
+  const integrationKey = JSON.stringify([polys, floor.rooms.map(r => [r.spaceUse ?? roomSpaceUse(r), Boolean(r.unitId)])]);
+  const previous = planarIntegrations.get(integrationKey);
+  const supported = previous?.supported ?? visitPlanarCells(polys, (_x, _y, a, inside) => {
     if (!inside.has(0)) return;
     let wall = false, hole = false, ownerCount = 0, firstOwner = Infinity;
     for (const index of inside) {
@@ -93,6 +103,15 @@ export function measureApartmentAreaLedger(floor: Floor) {
                 : "unassigned";
     totals[category] += a;
   }, orthogonal);
+  if (previous) {
+    Object.assign(totals, previous.totals);
+    floor.rooms.forEach((r,i) => { roomUsable[r.id] = previous.roomAreas[i] ?? 0; });
+  } else if (supported) {
+    if (planarIntegrations.size >= 32) planarIntegrations.delete(planarIntegrations.keys().next().value!);
+    planarIntegrations.set(integrationKey, {
+      supported, totals: {...totals}, roomAreas: floor.rooms.map(r => roomUsable[r.id] ?? 0),
+    });
+  }
   const gross = polygonArea(floor.boundary);
   const accounted =
     totals.unitUsable +

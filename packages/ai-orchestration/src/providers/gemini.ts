@@ -152,6 +152,7 @@ export class GeminiProvider extends BaseAIProvider {
   readonly retryPolicy: GeminiRetryPolicy;
   readonly sleepFn: (ms: number) => Promise<void>;
   private lastRequestAtMs = 0;
+  private quotaCooldownUntil = 0;
   private readonly minRequestIntervalMs: number;
   lastFallbackReason: string | null = null;
 
@@ -191,6 +192,7 @@ export class GeminiProvider extends BaseAIProvider {
   }
 
   async complete(request: AIRequest): Promise<AIResponse> {
+    if (Date.now() < this.quotaCooldownUntil) throw new HttpProviderError(429, 'RESOURCE_EXHAUSTED', 'Gemini quota cooldown active.');
     if (request.signal?.aborted) {
       throw new Error('Provider request aborted.');
     }
@@ -332,6 +334,10 @@ export class GeminiProvider extends BaseAIProvider {
         } catch (err) {
           lastError = err;
           const status = extractHttpStatus(err);
+          if (status === 429) {
+            this.quotaCooldownUntil = Date.now() + 5 * 60_000;
+            throw err;
+          }
 
           // 1. If auth error (401, 403), throw immediately - no retry, no fallback
           if (isAuthHttpError(status)) {

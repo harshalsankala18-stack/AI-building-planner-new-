@@ -33,11 +33,15 @@ export function generateApartmentWalls(rooms: readonly Room[], floorId: string, 
       } else if (Math.abs(dx) <= 1 && dy) {
         key = `y:${ax}`; start = ay; end = by; endPoint = { x: ax, y: by };
       } else {
-        let u = Math.abs(dx), v = Math.abs(dy);
-        while (v) [u, v] = [v, u % v];
-        const ux = Math.abs(dx) / u, uy = dy * Math.sign(dx) / u;
-        key = `d:${ux}:${uy}:${ux * ay - uy * ax}`;
-        start = ax; end = bx;
+        // Preserve transformed endpoints: rounding x/y independently rotates an
+        // angled partition away from its room and pushes door swings outside it.
+        const slope = (b.y - a.y) / (b.x - a.x);
+        const intercept = a.y - slope * a.x;
+        key = `d:${Math.round(slope * 1e8)}:${Math.round(intercept * 1e4)}`;
+        start = Math.round(a.x * 1e6) / 1e6;
+        end = Math.round(b.x * 1e6) / 1e6;
+        startPoint = { x: a.x, y: a.y };
+        endPoint = { x: b.x, y: b.y };
       }
       const points = endpoints.get(key) ?? new Map<number, Point>();
       points.set(start, startPoint);

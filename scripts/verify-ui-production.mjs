@@ -185,7 +185,7 @@ async function main() {
     if (await cancelWizardBtn.isVisible()) {
       await cancelWizardBtn.click();
       auditResults.buttonsTested.push('Wizard: Cancel Setup');
-      await page.waitForURL((url) => url.pathname.includes('/projects'), { timeout: 10000 });
+      await page.waitForURL((url) => url.pathname === '/projects', { timeout: 10000 });
       pass('Returned to /projects after cancelling wizard');
     }
 
@@ -617,6 +617,8 @@ async function main() {
 
     console.log('\nALL 11 UI VERIFICATION AUDITS PASSED CLEANLY WITH ZERO ERRORS!');
   } catch (err) {
+    console.error('Audit stopped at route:', new URL(page.url()).pathname);
+    await page.screenshot({path:path.join(SCREENSHOTS_DIR,'audit-failure.png')}).catch(()=>{});
     console.error('[PLAYWRIGHT AUDIT RUNTIME EXCEPTION]', err);
     process.exit(1);
   } finally {

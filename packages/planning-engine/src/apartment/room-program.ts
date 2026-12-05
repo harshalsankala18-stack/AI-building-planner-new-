@@ -116,7 +116,9 @@ export function applyRoomProgram(
         living.name.replace(/Living.*/i, 'Living & Dining Hall'),
       );
     }
-    const foyer = members().find((r) => r.type === RoomType.Foyer);
+    const foyer = members().find((r) => r.type === RoomType.Foyer) ??
+      members().find((r) => (r.type === RoomType.Corridor) && living &&
+        floor.doors.some(d => d.type === DoorType.OpenPassage && d.connectsRooms.includes(r.id) && d.connectsRooms.includes(living.id)));
     const unitArea = members()
       .filter((r) => r.spaceUse === 'UNIT')
       .reduce((sum, r) => sum + polygonArea(r.boundary), 0);

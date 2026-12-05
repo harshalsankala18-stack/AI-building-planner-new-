@@ -1,0 +1,22 @@
+{
+  "packages/frontend/dist": {
+    "bundlesScanned": 313,
+    "AIzaSyMatches": 0,
+    "activeSecretMatches": 0
+  },
+  "packages/pascal-studio/dist": {
+    "bundlesScanned": 298,
+    "AIzaSyMatches": 0,
+    "activeSecretMatches": 0
+  },
+  "packages/cad-studio/dist": {
+    "bundlesScanned": 12,
+    "AIzaSyMatches": 0,
+    "activeSecretMatches": 0
+  },
+  "packages/backend/dist-server": {
+    "bundlesScanned": 2,
+    "AIzaSyMatches": 0,
+    "activeSecretMatches": 0
+  }
+}

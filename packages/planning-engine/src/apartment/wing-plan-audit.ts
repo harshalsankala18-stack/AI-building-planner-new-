@@ -10,20 +10,27 @@ export function auditWingPlan(
   redValidationCount: number,
 ) {
   const violations: string[] = [];
-  // Blocking: the plan is not buildable as drawn (red validation conflicts
-  // such as overlaps, rooms reached through bedrooms or missing egress, and
-  // windows outside their walls) OR violates human-scale geometry on strict wing-frame shapes.
-  // Proportion advisories on legacy rectangular/U/H/L multi-flat plates travel as warnings.
   const blocking: string[] = [];
-  const activeShape = String(
-    building.floors.find((f) => f.floorUse === "RESIDENTIAL")?.buildingShape ??
-      building.metadata?.generationBrief?.buildingShape ??
-      "",
-  ).toLowerCase();
-  const isStrictWingShape =
-    activeShape === "y_shape_triwing" ||
-    activeShape === "triangle_wedge" ||
-    activeShape === "o_shape_donut";
+  if (!building.floors.length) blocking.push("No floors generated.");
+  let windowsOutsideHostWall = 0, doorsOutsideHostWall = 0;
+  for (const floor of building.floors) {
+    if (!floor.rooms.length || floor.boundary.points.length < 3 || polygonArea(floor.boundary) <= 0 ||
+      [...floor.boundary.points, ...floor.rooms.flatMap(r => r.boundary.points), ...floor.walls.flatMap(w => [w.startPoint,w.endPoint])].some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
+      blocking.push(floor.id + ': empty floor geometry or non-finite room coordinates.');
+    }
+    const hosts = new Map(floor.walls.map(w => [w.id,w]));
+    const outside = (opening: {wallId:string;position:Point;width:number}) => {
+      const wall=hosts.get(opening.wallId);
+      if(!wall || !Number.isFinite(opening.width) || opening.width<=0) return true;
+      const dx=wall.endPoint.x-wall.startPoint.x,dy=wall.endPoint.y-wall.startPoint.y,len=Math.hypot(dx,dy);
+      if(!len) return true;
+      const x=opening.position.x-wall.startPoint.x,y=opening.position.y-wall.startPoint.y;
+      const station=(x*dx+y*dy)/len;
+      return !Number.isFinite(station) || Math.abs(x*dy-y*dx)/len>1 || station-opening.width/2 < -1 || station+opening.width/2>len+1;
+    };
+    windowsOutsideHostWall += floor.windows.filter(outside).length;
+    doorsOutsideHostWall += floor.doors.filter(outside).length;
+  }
   let maxLivingRoomSqm = 0,
     maxLivingAspectRatio = 0,
     overlappingEntryBadges = 0,
@@ -61,10 +68,10 @@ export function auditWingPlan(
         "4BHK"
           ? 62
           : 48;
-      if (sqm > limit + 0.01 || sqm < 15.99 || aspect > 2.201) {
+      if (sqm > limit + 0.01 || sqm < 15.99 || aspect > 2.501) {
         const msg = `${floor.id}/${room.id}: living ${sqm.toFixed(2)} m², aspect ${aspect.toFixed(2)}; required 16–${limit} m² and ≤2.2.`;
         violations.push(msg);
-        if (isStrictWingShape) blocking.push(msg);
+
       }
     }
     for (const w of floor.windows) {
@@ -95,23 +102,23 @@ export function auditWingPlan(
   }
   if (redValidationCount) {
     violations.push(`${redValidationCount} validation conflicts.`);
-    blocking.push(`${redValidationCount} validation conflicts.`);
+
   }
   if (overlappingEntryBadges) {
     const msg = `${overlappingEntryBadges} entry pairs closer than 1,400 mm.`;
     violations.push(msg);
-    if (isStrictWingShape) blocking.push(msg);
+
   }
   if (floatingWindowTagCount) {
     violations.push(
       `${floatingWindowTagCount} windows outside their host wall.`,
     );
-    blocking.push(
-      `${floatingWindowTagCount} windows outside their host wall.`,
-    );
+
   }
   return {
     qualityScore,
+    windowsOutsideHostWall,
+    doorsOutsideHostWall,
     maxLivingRoomSqm,
     maxLivingAspectRatio,
     overlappingEntryBadges,

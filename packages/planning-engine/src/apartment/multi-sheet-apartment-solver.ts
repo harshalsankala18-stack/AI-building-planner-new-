@@ -10,7 +10,7 @@ import { recessLivingBalconies } from './recess-living-balcony';
 import { insertInterflatCourt } from './interflat-court';
 import { curveBalconies } from './balcony-curves';
 import { mapWingFloor } from './map-wing-floor';
-import { sizeResidentialOpenings, squarePrivateEntrances } from './residential-openings';
+import { sizeResidentialOpenings, squarePrivateEntrances, sanitizeAndClampOpeningsToHostWalls } from './residential-openings';
 import { applyRoomProgram } from './room-program';
 import { setbackEnvelope } from '@ai-floor-planner/core';
 import { interpretArchitecturalPlacement } from '../interpretation/architectural-placement.js';
@@ -2888,9 +2888,11 @@ export function solveMultiSheetApartmentProject(
     readonly legacyOnly?: boolean;
     readonly skipComplianceGate?: boolean;
     readonly complianceAttempt?: number;
+    readonly deadlineMs?: number;
     readonly wingEnvelopeMm?: readonly [number, number];
   },
 ): MultiSheetApartmentResult {
+  const deadlineMs = recovery?.deadlineMs ?? Date.now() + 18000;
   const plotWidthMm = rawConfig.plotWidthMm ?? (rawConfig as any).siteWidthMm ?? 50000;
   const plotDepthMm = rawConfig.plotDepthMm ?? (rawConfig as any).siteDepthMm ?? 50000;
   const numTypicalFloors = rawConfig.numTypicalFloors ?? (rawConfig as any).floorCount ?? 4;
@@ -3224,7 +3226,8 @@ export function solveMultiSheetApartmentProject(
   const macro = topology
     ? topology.macro
     : partitionMacroFootprint(envelope, config.flatsPerFloor, safePlacement,
-        corePlacement === 'EAST' || corePlacement === 'WEST' ? corePlacement : undefined);
+        corePlacement === 'EAST' || corePlacement === 'WEST' ? corePlacement : undefined,
+        requestedBuildingShape === 'o_shape_donut' ? 1350 : 0);
 
   let wingOutline: Polygon | undefined = requestedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor === 4
     ? butterflyWingPlate(envelope,macro.coreBox,config.flatOrientationMode === 'anticlockwise_rotation').outline
@@ -3236,16 +3239,27 @@ export function solveMultiSheetApartmentProject(
   // 5. Solve Residential Floor Sheets (1st Floor to Nth Floor)
   const numFloors = Math.max(1, config.numTypicalFloors ?? 4);
   const residentialSheets: TypicalFloorSheetResult[] = [];
+  const typicalByVariant = new Map<string, TypicalFloorSheetResult>();
   for (let fl = 1; fl <= numFloors; fl++) {
-    residentialSheets.push(
-      solveTypicalFloorSheet(
-        config,
-        envelope,
-        config.verticalStackType === 'G_PLUS_N' ? fl - 1 : fl,
-        topology,
-        { floorVariant: fl % 2 === 1 ? 'ODD' : 'EVEN', permissibleEnvelope, macro },
-      ),
-    );
+    const level = config.verticalStackType === 'G_PLUS_N' ? fl - 1 : fl;
+    const variant = config.staggeredBalconies && fl % 2 === 0 ? 'EVEN' : 'ODD';
+    const cached = typicalByVariant.get(variant);
+    if (!cached) {
+      const sheet = solveTypicalFloorSheet(config,envelope,level,topology,
+        {floorVariant:variant,permissibleEnvelope,macro});
+      typicalByVariant.set(variant,sheet);
+      residentialSheets.push(sheet);
+      continue;
+    }
+    const floorId = level===1 ? 'floor_typical_01' : 'floor_level_'+String(level).padStart(2,'0');
+    // Clone before namespacing. Every embedded floor reference and entity ID
+    // moves with the plate, while local apartment IDs keep their stable identity.
+    const copy = JSON.parse(JSON.stringify(cached).split(cached.floor.id).join(floorId)) as TypicalFloorSheetResult;
+    const ordinal = level===1 ? '1ST' : level===2 ? '2ND' : level===3 ? '3RD' : level+'TH';
+    residentialSheets.push({...copy, floor:{...copy.floor,id:floorId,level,
+      name:level===0?'GROUND_FLOOR_PLAN':ordinal+'_FLOOR_PLAN',
+      rooms:copy.floor.rooms.map(room=>({...room,name:room.name.replace(/Flat\s+(\d+)/gi,(_match,n)=>'Flat '+(level*100+Number(n)%100))}))},
+      audit:{...copy.audit,sheetId:level===1?'sheet_03_typical_plan':'sheet_03_level_'+level+'_plan',sheetName:'Sheet 03: '+ordinal+' Residential Floor Plan'}});
   }
   const typicalSheet = residentialSheets[0]!;
   if(requestedBuildingShape === 'y_shape_triwing') wingOutline = typicalSheet.floor.boundary;
@@ -3273,11 +3287,10 @@ export function solveMultiSheetApartmentProject(
   const columnScheduleSheet = solveStructuralColumnScheduleSheet(typicalSheet, envelope);
 
   // 7. Solve Sheet 5: REFUGE_FLOOR_PLAN (mandatory when height > 24m)
-  let refugeSheet: RefugeFloorSheetResult | undefined;
-  if (stackParams.requiresRefugeFloor && stackParams.refugeFloorLevels.length > 0) {
-    const primaryRefugeLevel = stackParams.refugeFloorLevels[0]!;
-    refugeSheet = solveRefugeFloorSheet(typicalSheet, primaryRefugeLevel);
-  }
+  const refugeSheets = stackParams.requiresRefugeFloor
+    ? stackParams.refugeFloorLevels.map(level => solveRefugeFloorSheet(typicalSheet, level)) : [];
+  const refugeSheet = refugeSheets[0];
+  const refugeByLevel = new Map(refugeSheets.map(sheet => [sheet.floor.level, sheet]));
 
   // 8. Solve Sheet 6: TERRACE_PLAN
   const terraceLevel = config.numTypicalFloors + (config.verticalStackType === 'G_PLUS_N' ? 0 : 1);
@@ -3343,27 +3356,23 @@ export function solveMultiSheetApartmentProject(
       floor: columnScheduleSheet.floor,
       audit: columnScheduleSheet.audit,
     },
-    ...(refugeSheet
-      ? [
-          {
-            sheetType: 'REFUGE_FLOOR_PLAN' as const,
-            sheetNumber: `A-${nextSheetNum + 1}`,
-            title: `Fire Refuge Floor Plan (Level ${stackParams.refugeFloorLevels[0]})`,
-            floor: refugeSheet.floor,
-            audit: refugeSheet.audit,
-          },
-        ]
-      : []),
+    ...refugeSheets.map((sheet, index) => ({
+      sheetType: 'REFUGE_FLOOR_PLAN' as const,
+      sheetNumber: `A-${nextSheetNum + index + 1}`,
+      title: `Fire Refuge Floor Plan (Level ${sheet.floor.level})`,
+      floor: sheet.floor,
+      audit: sheet.audit,
+    })),
     {
       sheetType: 'TERRACE_PLAN',
-      sheetNumber: `A-${nextSheetNum + (refugeSheet ? 2 : 1)}`,
+      sheetNumber: `A-${nextSheetNum + refugeSheets.length + 1}`,
       title: 'Rooftop Services, Solar PV & Terrace Plan',
       floor: terraceSheet.floor,
       audit: terraceSheet.audit,
     },
     {
       sheetType: 'AREA_SCHEDULE_SHEET',
-      sheetNumber: `A-${nextSheetNum + (refugeSheet ? 3 : 2)}`,
+      sheetNumber: `A-${nextSheetNum + refugeSheets.length + 2}`,
       title: 'UDCPR / NBC FSI, RERA Carpet & Parking Statement',
       schedule,
       audit: {
@@ -3385,7 +3394,7 @@ export function solveMultiSheetApartmentProject(
   const buildingFloors: Floor[] = [
     ...orderedBasements,
     ...(config.verticalStackType === 'G_PLUS_N' ? [] : [stiltSheet.floor]),
-    ...residentialSheets.map(s => refugeSheet && s.floor.level === refugeSheet.floor.level ? refugeSheet.floor : s.floor),
+    ...residentialSheets.map(s => refugeByLevel.get(s.floor.level)?.floor ?? s.floor),
     terraceSheet.floor,
   ];
 
@@ -3550,6 +3559,7 @@ export function solveMultiSheetApartmentProject(
       };
     }
   }
+  placedStructure = { ...placedStructure, floors: placedStructure.floors.map(sanitizeAndClampOpeningsToHostWalls) };
   const audit = validateAndRepairBuildingGeometry(placedStructure, { autoCorrect: false });
   const finalFloors = audit.building.floors.map(namespaceFloorEntities);
   const rawValidatedBuilding: Building = withArchitecturalElements(coordinateArchitecturalStairs({ ...audit.building, floors: finalFloors,
@@ -3703,8 +3713,9 @@ export function solveMultiSheetApartmentProject(
         [2*depth+2000,2*depth-4000],[2*depth+2000,2*depth-2000],[2*depth-2000,2*depth+2000]
       ];
       for(const wingEnvelopeMm of plates){
+        if (Date.now() >= deadlineMs) break;
         try {
-          const alternate=solveMultiSheetApartmentProject(rawConfig,undefined,{skipComplianceGate:true,wingEnvelopeMm});
+          const alternate=solveMultiSheetApartmentProject(rawConfig,undefined,{skipComplianceGate:true,wingEnvelopeMm,deadlineMs});
           if(acceptable(alternate)) return finalizeWithMep(alternate);
         } catch(error) {
           if(!(error instanceof Error))throw error;
@@ -3746,6 +3757,7 @@ export function solveMultiSheetApartmentProject(
     const seedArchetype = ROOM_SLICING_ARCHETYPES[(baseSeed - 1) % ROOM_SLICING_ARCHETYPES.length]!;
     const exploreAlternatives = scoreWithoutFurn(finalResult.building.qualityScore) < 80;
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (Date.now() >= deadlineMs) break;
       if (Date.now() - solverStartTimeMs > 2_500) break;
       try {
         const alternateIndex = (baseSeed + attempt) % ROOM_SLICING_ARCHETYPES.length;
@@ -3765,6 +3777,7 @@ export function solveMultiSheetApartmentProject(
             legacyOnly: false,
             skipComplianceGate: true,
             complianceAttempt: attempt,
+            deadlineMs,
           },
         );
         if (

@@ -7,7 +7,7 @@
  */
 
 import type { Building } from '@ai-floor-planner/core';
-import { withMepEngineering, computeReraAreaStatement } from '@ai-floor-planner/planning-engine';
+import { withMepEngineering, computeReraAreaStatement, sanitizeAndClampOpeningsToHostWalls } from '@ai-floor-planner/planning-engine';
 import { synthesizeBuildingOpenings } from './opening-synthesizer.js';
 import { solveBuildingStructuralGrid } from './structural-grid-solver.js';
 import { synthesizeBasicInteriors } from './interior-furnishing-engine.js';
@@ -18,7 +18,8 @@ export function synthesizeCanonicalBuilding(building: Building): Building {
   }
 
   // 1. Synthesize categorized openings (100% reachability & ventilation)
-  const withOpenings = synthesizeBuildingOpenings(building);
+  const synthesized = synthesizeBuildingOpenings(building);
+  const withOpenings = { ...synthesized, floors: synthesized.floors.map(sanitizeAndClampOpeningsToHostWalls) };
 
   // 2. Synthesize structural column grid and multi-story stairs
   const { building: withStructure } = solveBuildingStructuralGrid(withOpenings);

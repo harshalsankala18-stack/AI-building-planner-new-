@@ -1,0 +1,82 @@
+{
+  "planning-engine": {
+    "passed": 672,
+    "failed": 0
+  },
+  "constraint-engine": {
+    "passed": 189,
+    "failed": 0
+  },
+  "structural-engine": {
+    "passed": 76,
+    "failed": 0
+  },
+  "geometry-engine": {
+    "passed": 97,
+    "failed": 0
+  },
+  "ai-orchestration": {
+    "passed": 247,
+    "skipped": 2,
+    "failed": 0
+  },
+  "backend": {
+    "passed": 308,
+    "skipped": 16,
+    "failed": 0
+  },
+  "frontend typecheck": {
+    "errors": 0
+  },
+  "build:all": "PASS",
+  "bundle-backend": "PASS",
+  "Part 2": {
+    "passed": 7,
+    "failed": 0
+  },
+  "Part 1": {
+    "passedCases": 3,
+    "failed": 0,
+    "consoleErrors": 0,
+    "externalRequests": 0
+  },
+  "Stage N": "PASS",
+  "Stage A UI": {
+    "passed": 53,
+    "failed": 0,
+    "1366x768": {
+      "topBarPx": 52,
+      "contextBarPx": 40,
+      "horizontalOverflowPx": 0
+    },
+    "1920x1080": {
+      "topBarPx": 52,
+      "contextBarPx": 40,
+      "horizontalOverflowPx": 0
+    }
+  },
+  "e2e:prod": {
+    "passed": 38,
+    "failed": 0
+  },
+  "all-shapes generation": {
+    "passedCases": 16,
+    "failed": 0
+  },
+  "Gemini quota breaker": {
+    "cooldownMs": 300000,
+    "unitTest": "PASS",
+    "liveFallbackObserved": "Provider request timed out."
+  },
+  "Project Hub": {
+    "savedProjects": 288,
+    "coldListMs": 6098,
+    "cachedListMs": 28
+  },
+  "security": {
+    "envTracked": false,
+    "envIgnored": true,
+    "newDependencies": 0
+  },
+  "graphify update": "PASS"
+}

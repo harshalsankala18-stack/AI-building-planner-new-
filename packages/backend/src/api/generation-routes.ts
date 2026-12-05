@@ -9,6 +9,7 @@
 import {
   aiLayoutAuditRepair,
   planSpaceStrategy,
+  isSpaceStrategyQuotaCoolingDown,
   generateArchitecturalProposal,
   type BaseAIProvider,
   synthesizeCanonicalBuilding,
@@ -149,7 +150,7 @@ export async function handleProjectGeneration(
         auditAndRepairMs,
         structuralPreSolveMs,
         totalMs,
-        ...(aiFallbackReason ? { aiFallbackReason } : {}),
+        ...(aiFallbackReason ? { aiFallbackReason, ...(aiFallbackReason === 'quota_exhausted' ? {aiFallback: 'quota_exhausted'} : {}) } : {}),
         ...(extra ?? {}),
       }),
     );
@@ -189,7 +190,7 @@ export async function handleProjectGeneration(
     return { status: 422, json: { error: { code: 'FEASIBILITY_ERROR', message: reason, cause: code, mathBreakdown, suggestedFixes } } };
   }
 
-  const AI_STRATEGIST_BUDGET_MS = 7_500;
+  const AI_STRATEGIST_BUDGET_MS = 1_200;
   const aiStartMs = Date.now();
   const proposalParams = {
     model: DEFAULT_GEMINI_MODEL,
@@ -201,7 +202,7 @@ export async function handleProjectGeneration(
   let strategy: Awaited<ReturnType<typeof planSpaceStrategy>> | undefined;
 
   const needsProposalAi = Boolean(parsed.config.referenceImage) || !parsed.config.buildingShape;
-  if (deps.gemini) {
+  if (deps.gemini && !isSpaceStrategyQuotaCoolingDown(deps.gemini)) {
     const sharedAiController = new AbortController();
     const sharedAiTimer = setTimeout(() => sharedAiController.abort(), AI_STRATEGIST_BUDGET_MS);
     try {
@@ -295,7 +296,7 @@ export async function handleProjectGeneration(
       sharedAiController.abort();
     }
   } else {
-    aiFallbackReason = 'Gemini provider not configured; deterministic blueprint used.';
+    aiFallbackReason = deps.gemini ? 'quota_exhausted' : 'Gemini provider not configured; deterministic blueprint used.';
     proposalResult = await generateArchitecturalProposal(null, proposalParams);
   }
   aiStrategistMs = Date.now() - aiStartMs;
@@ -321,7 +322,7 @@ export async function handleProjectGeneration(
 
     const initialTelemetry = {
       ...proposalResult.telemetry,
-      ...(aiFallbackReason ? { aiFallbackReason } : {}),
+      ...(aiFallbackReason ? { aiFallbackReason, ...(aiFallbackReason === 'quota_exhausted' ? {aiFallback: 'quota_exhausted'} : {}) } : {}),
     };
     const isRadialWingShape =
       parsed.config.buildingShape === 'y_shape_triwing' ||
@@ -333,7 +334,7 @@ export async function handleProjectGeneration(
       !fixedCruciform &&
       !complianceReport.passed &&
       (!isRadialWingShape || Boolean(strategy));
-    for (let retryIdx = 1; shouldRetryCompliance && retryIdx <= 1 && Date.now() - requestStartMs < SERVER_DEADLINE_MS - 3000; retryIdx++) {
+    for (let retryIdx = 1; shouldRetryCompliance && retryIdx <= 1 && Date.now() - requestStartMs < 2500; retryIdx++) {
       const priorHash = (pipelineResult.building.metadata as unknown as Record<string, unknown>)?.topologyHash;
       const updatedRejected = typeof priorHash === 'string' && priorHash.length > 0
         ? [...new Set([...parsed.rejectedTopologyHashes, priorHash])]
@@ -449,7 +450,7 @@ export async function handleProjectGeneration(
           model: strategy?.model,
           latencyMs: strategy?.latencyMs ?? aiStrategistMs,
           repairPasses,
-          ...(aiFallbackReason ? { aiFallbackReason } : {}),
+          ...(aiFallbackReason ? { aiFallbackReason, ...(aiFallbackReason === 'quota_exhausted' ? {aiFallback: 'quota_exhausted'} : {}) } : {}),
           timings: { feasibilityMs, aiStrategistMs, solverMs, auditAndRepairMs, structuralPreSolveMs, totalMs },
           strategySummary: strategy?.blueprint.designNotes ?? 'Deterministic Wing-Frame blueprint.',
           blueprint: strategy?.blueprint,

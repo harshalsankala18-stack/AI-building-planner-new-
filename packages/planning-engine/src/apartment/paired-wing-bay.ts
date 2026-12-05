@@ -72,13 +72,13 @@ export function pairedWingBay(
     ) * 10;
   const a = livingDepth + diningDepth;
   const service = 2380,
-    utilityDepth = 1480,
+    utilityDepth = 1440,
     end = a + service + utilityDepth,
     split = Math.round(width / 2);
-  const left = Math.max(split - 175, balconyWidth + 2020),
+  const left = Math.max(split - 175, balconyWidth + 2150),
     right = left + 950,
-    wideLeft = Math.min(left, split - 1055),
-    wideRight = Math.max(left + 950, split + 1055);
+    wideLeft = Math.min(left, split - 1105),
+    wideRight = Math.max(left + 950, split + 1105);
   // Narrow bays give up duct width first so the common bath keeps a
   // 1300 mm clear width against its 2380 mm depth (<= 1.85:1).
   const duct = Math.max(450, Math.min(650, width - right - 1300));
@@ -221,12 +221,13 @@ export function pairedWingBay(
   door(living, balcony, 1500, "sliding");
   door(social, kitchen, 1800, "open_passage");
   door(kitchen, util, 900, "sliding");
-  door(social, bath, 750);
+  door(pass, bath, 750);
   door(social, pass, 950, "open_passage");
   door(pass, hall, 950, "open_passage");
   door(hall, master, 850);
   door(hall, bed, 850);
-  door(bed, ensuite, 750);
+  if (width - wideRight - duct >= 1050) door(bed, ensuite, 750);
+  else door(hall, ensuite, 750);
   return { rooms, flatOpenings };
 }
 
@@ -695,12 +696,18 @@ export function singleThreeBedroomWingBay(
 
   // Row 0: gallery entry edge (keep Living <= 1.9:1 and <= 44 m2 regardless of separateDining)
   const balcony = add("balcony", RoomType.Balcony, "Sit-out Balcony", 0, 0, frontD, balcW);
-  const living = add("living", RoomType.Living, separateDining ? "Living Room" : "Living & Dining Hall", 0, balcW, frontD, livEnd - balcW);
+  // Keep dedicated dining on the kitchen frontage, never beyond the living
+  // hall at the opposite end of the wing.
+  const diningEnd = separateDining ? balcW + 2100 : balcW;
+  const living = add("living", RoomType.Living, separateDining ? "Living Room" : "Living & Dining Hall", 0, diningEnd, frontD, livEnd - diningEnd);
+  const dining = separateDining
+    ? add("dining", RoomType.Dining, "Dining & Family Hall", 0, balcW, frontD, diningEnd - balcW)
+    : living;
   const foyer = needsFoyerTail
     ? add(
         "foyer",
-        separateDining ? RoomType.Dining : RoomType.Corridor,
-        separateDining ? "Dining & Family Hall" : "Reception Foyer",
+        RoomType.Corridor,
+        "Reception Foyer",
         0,
         livEnd,
         frontD,
@@ -739,9 +746,10 @@ export function singleThreeBedroomWingBay(
     connect(master, ensuite, 750);
   }
 
-  connect(living, balcony, 1500, "sliding");
+  connect(dining, balcony, 1500, "sliding");
+  if (separateDining) connect(living, dining, 2000, "open_passage");
   if (needsFoyerTail) connect(living, foyer, 1800, "open_passage");
-  connect(living, kitchen, 1800, "open_passage");
+  connect(dining, kitchen, 1800, "open_passage");
   connect(kitchen, utility, 900, "sliding");
   connect(living, pass, 1050, "open_passage");
   connect(pass, bath, 750);

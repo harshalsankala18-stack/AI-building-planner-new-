@@ -1,3 +1,4 @@
+import { extractHttpStatus } from '../providers/gemini';
 import {
   AITaskType,
   DEFAULT_GEMINI_MODEL,
@@ -116,12 +117,20 @@ export function validateSpaceBlueprint(
     throw new Error("Orientation or design notes are invalid.");
   return raw as AiArchitecturalBlueprint;
 }
+const quotaCooldowns = new WeakMap<BaseAIProvider, number>();
+export function isSpaceStrategyQuotaCoolingDown(provider: BaseAIProvider) {
+  return Date.now() < (quotaCooldowns.get(provider) ?? 0);
+}
+export function isSpaceStrategyQuotaError(error: unknown) {
+  return extractHttpStatus(error) === 429 || (error instanceof Error && /RESOURCE_EXHAUSTED|quota_exhausted/i.test(error.message));
+}
 export async function planSpaceStrategy(
   provider: BaseAIProvider,
   config: MultiSheetApartmentConfig,
   violations: readonly string[] = [],
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ) {
+  if (isSpaceStrategyQuotaCoolingDown(provider)) throw new Error("quota_exhausted");
   const {
     plotWidthMm,
     plotDepthMm,
@@ -217,6 +226,12 @@ export async function planSpaceStrategy(
       model: response.model,
       latencyMs: Date.now() - started,
     };
+  } catch (error) {
+    if (isSpaceStrategyQuotaError(error)) {
+      quotaCooldowns.set(provider, Date.now() + 5 * 60_000);
+      throw new Error("quota_exhausted");
+    }
+    throw error;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
     if (options?.signal) options.signal.removeEventListener("abort", onParentAbort);

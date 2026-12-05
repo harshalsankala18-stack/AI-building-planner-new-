@@ -270,3 +270,5 @@ export {
 } from './rera-area-engine';
 
 export { auditWingPlan } from './apartment/wing-plan-audit';
+
+export { sanitizeAndClampOpeningsToHostWalls } from './apartment/residential-openings';

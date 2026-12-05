@@ -20,6 +20,9 @@ export interface ProjectSummary {
 }
 
 const CANONICAL_BUILDINGS_DIR = path.resolve('output/canonical-buildings');
+// Keep only card metadata, never full buildings. File signatures invalidate
+// edits made by generation, CAD sync or another server process.
+const projectSummaries = new Map<string, { signature: string; summary: ProjectSummary }>();
 
 function ensureDir(p: string): void {
   if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
@@ -65,17 +68,27 @@ export async function handleProjectListRoute(
     // 2. Read from disk canonical buildings directory
     ensureDir(CANONICAL_BUILDINGS_DIR);
     try {
-      const files = fs.readdirSync(CANONICAL_BUILDINGS_DIR);
+      const files = await fs.promises.readdir(CANONICAL_BUILDINGS_DIR);
+      const existing = new Set(files);
+      for (const cached of projectSummaries.keys()) if (!existing.has(cached)) projectSummaries.delete(cached);
       for (const file of files) {
         if (!file.endsWith('.json')) continue;
         const filePath = path.join(CANONICAL_BUILDINGS_DIR, file);
         try {
-          const raw = fs.readFileSync(filePath, 'utf8');
+          const stat = await fs.promises.stat(filePath);
+          const signature = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+          const cached = projectSummaries.get(file);
+          if (cached?.signature === signature) {
+            projectsMap.set(cached.summary.id, cached.summary);
+            continue;
+          }
+          projectSummaries.delete(file);
+          const raw = await fs.promises.readFile(filePath, 'utf8');
           const parsed = JSON.parse(raw);
           const b: Building = parsed.building || parsed;
           if (b && b.projectId && Array.isArray(b.floors)) {
             const pid = b.projectId;
-            projectsMap.set(pid, {
+            const summary: ProjectSummary = {
               id: pid,
               name: b.name || `Project ${pid}`,
               updatedAt: b.updatedAt || b.createdAt || new Date().toISOString(),
@@ -87,7 +100,9 @@ export async function handleProjectListRoute(
               complianceScore: (b.metadata as any)?.complianceReport?.score ?? 94,
               category: 'residential',
               status: 'APPROVED',
-            });
+            };
+            projectSummaries.set(file, { signature, summary });
+            projectsMap.set(pid, summary);
           }
         } catch {
           // ignore individual bad files

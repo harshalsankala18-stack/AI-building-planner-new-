@@ -11,6 +11,7 @@
 
 import {
   type Building,
+  type Floor,
   type Room,
   type Door,
   type Window,
@@ -59,6 +60,11 @@ export interface AnnotationItem {
  * Mathematical Geometry Audit & Auto-Correction Engine.
  */
 export class GeometryValidator {
+  // Scoped to one validator: identical storeys reuse the expensive polygon
+  // arrangement, while errors retain the receiving floor's entity IDs.
+  private readonly floorGeometryCache = new Map<string, {
+    floor: Floor; errors: GeometryValidationError[]; delta: number;
+  }>();
   private readonly autoCorrect: boolean;
   private readonly columnMergeThresholdMm: number;
   private readonly minOpeningSeparationMm: number;
@@ -128,6 +134,22 @@ export class GeometryValidator {
     let totalPlanarDelta = 0;
 
     const updatedFloors = building.floors.map(floor => {
+      const geometryKey = autoCorrect ? '' : JSON.stringify([
+        floor.boundary, floor.voidBoundaries,
+        floor.rooms.map(r => [r.boundary, r.type, r.spaceUse, r.unitId, r.x, r.y]),
+        floor.walls.map(w => [w.startPoint, w.endPoint, w.thickness, w.boundaryRole]),
+      ]);
+      const cached = geometryKey && this.floorGeometryCache.get(geometryKey);
+      if (cached) {
+        const ids = new Map<string,string>([[cached.floor.id, floor.id], ...cached.floor.rooms.map((r,i) => [r.id, floor.rooms[i]!.id] as const)]);
+        errors.push(...cached.errors.map(e => ({ ...e, floorId: floor.id,
+          elementIds: e.elementIds.map(id => ids.get(id) ?? id),
+          description: cached.floor.rooms.reduce((text,r,i) => text.split(r.name).join(floor.rooms[i]!.name), e.description),
+        })));
+        totalPlanarDelta += cached.delta;
+        return floor;
+      }
+      const errorStart = errors.length;
       const rooms = [...floor.rooms];
 
       // Pairwise room-room overlap check
@@ -212,6 +234,11 @@ export class GeometryValidator {
         locationMm: floor.boundary.points[0] ?? { x: 0, y: 0 },
         description: 'The canonical cell ledger requires finite orthogonal polygons.', autoCorrected: false,
       });
+
+      if (geometryKey) {
+        if (this.floorGeometryCache.size >= 32) this.floorGeometryCache.delete(this.floorGeometryCache.keys().next().value!);
+        this.floorGeometryCache.set(geometryKey, { floor, errors: errors.slice(errorStart), delta: floorDelta });
+      }
 
       return {
         ...floor,

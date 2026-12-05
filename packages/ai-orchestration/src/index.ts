@@ -342,3 +342,5 @@ export {
 
 
 export { planSpaceStrategy, validateSpaceBlueprint } from './orchestration/aiFloorPlanStrategist';
+
+export { isSpaceStrategyQuotaCoolingDown } from './orchestration/aiFloorPlanStrategist';

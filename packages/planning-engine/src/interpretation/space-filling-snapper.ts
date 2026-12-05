@@ -535,6 +535,7 @@ export function partitionMacroFootprint(
     bedroomBalconies: 'STANDARD',
   },
   corePlacement?: 'EAST' | 'WEST',
+  minimumEntryWallMm = 0,
 ): MacroPartition {
   const flatBoxes: Box2D[] = [];
   const corridorIsEastForFlat: boolean[] = [];
@@ -556,7 +557,7 @@ export function partitionMacroFootprint(
 
   const coreBox = { x: coreX, y: env.y, w: coreW, h: env.h };
   // Clamped strictly to 1800 - 2400 mm common corridor clear width
-  const defaultCorrH = placement.coreCompactness === 'COMPACT' ? 1800 : 2400;
+  const defaultCorrH = Math.max(2 * minimumEntryWallMm, placement.coreCompactness === 'COMPACT' ? 1800 : 2400);
   const defaultCorrY = snap10(splitY - defaultCorrH / 2);
 
   if (count === 1) {
@@ -682,7 +683,7 @@ export function partitionCore(
   const stair1W = Math.min(3000, Math.max(2600, snap10(core.w * 0.52)));
 
   // Common corridor clear width strictly clamped to 1800 - 2400 mm
-  const corrH = Math.min(2400, Math.max(1800, snap10(options?.corrH ?? 2400)));
+  const corrH = Math.max(1800, snap10(options?.corrH ?? 2400));
 
   // Minimum required vertical clearance for 2 passenger lifts stacked + lobby is 4000 mm (2000 mm per lift)
   const minLiftBandH = 4000;
@@ -1922,13 +1923,16 @@ export function sliceFlatRooms(params: {
 
     const createTwoBhkWetCluster = (wetY: number, ownerBedId: string) => {
       if (bathW >= 2900 && bathBlockH <= 2900 && (bathW >= 3450 || box.h < 8600)) {
-        const maxSideBathW = Math.min(2450, snap10(bathBlockH * 1.80));
-        const minCommonForRatio = Math.max(1400, Math.ceil(bathBlockH / 1.80 / 10) * 10);
-        const minDuctForSide = bathW >= 3450 ? 700 : 0;
+        // Keep a full 750 mm door plus two 150 mm jamb returns beside the balcony strip.
+        const maxSideBathW = Math.min(2550, snap10(bathBlockH * 1.80));
+        const minCommonForRatio = Math.max(1400, Math.ceil(bathBlockH / 1.85 / 10) * 10);
+        const minDuctForSide = bathW >= 2 * minCommonForRatio + 600
+          ? Math.min(700, Math.floor((bathW - 2 * minCommonForRatio) / 10) * 10) : 0;
         const maxMasterForSide = Math.min(maxSideBathW, bathW - minDuctForSide - minCommonForRatio);
         let bathUnitW = maxMasterForSide >= 1400
           ? snap10(Math.min(maxMasterForSide, Math.max(minCommonForRatio, (bathW - minDuctForSide) * 0.52)))
           : snap10(Math.min(maxSideBathW, Math.max(minCommonForRatio, 1400, (bathW - minDuctForSide) * 0.5)));
+        if (params.includeStudyRoom === false && bathUnitW >= 2400 && bathW - minDuctForSide - 2550 >= minCommonForRatio) bathUnitW = Math.max(bathUnitW, 2550);
         let commonUnitW = snap10(Math.min(maxSideBathW, Math.max(minCommonForRatio, 1400, bathW - minDuctForSide - bathUnitW)));
         let ductUnitW = bathW - bathUnitW - commonUnitW;
         if (ductUnitW > 0 && ductUnitW < 600) {
@@ -2236,7 +2240,7 @@ export function sliceFlatRooms(params: {
         ? Math.min(1100, Math.max(1050, bathBlockH - 1400))
         : Math.min(1200, Math.max(1150, bathBlockH - 1350));
       const commonBathH = bathBlockH - horzCorridorH;
-      const vertPassW = bedZoneW < 6400 ? 1050 : 1200;
+      const vertPassW = bedZoneW < 6400 ? 1100 : 1200;
       const minExtBathW = Math.ceil(2_550_000 / Math.max(1350, Math.min(bath1H, bath2H)) / 10) * 10;
       const maxVertPassOffset = bedZoneW - vertPassW - Math.min(2400, Math.max(1750, minExtBathW));
       const minCommonForArea = Math.ceil(2_550_000 / Math.max(1350, commonBathH) / 10) * 10;

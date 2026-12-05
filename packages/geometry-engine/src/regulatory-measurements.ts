@@ -15,6 +15,7 @@ import {
 } from "./polygon";
 import { wallToPolygon } from "./walls";
 import { measureApartmentAreaLedger } from "./apartment-ledger";
+import { visitPlanarCells } from "./planar-cells";
 
 export function rectangularBounds(p: Polygon) {
   if (
@@ -620,23 +621,6 @@ export function measureUnitCarpetAreas(
     polygon: wallToPolygon(w),
   }));
   const supported = ledger.supported && walls.every((w) => !!w.wall.wallUse);
-  const inside = (p: Point, poly: Polygon) => {
-    let b = false;
-    for (
-      let i = 0, j = poly.points.length - 1;
-      i < poly.points.length;
-      j = i++
-    ) {
-      const a = poly.points[i]!,
-        c = poly.points[j]!;
-      if (
-        a.y > p.y !== c.y > p.y &&
-        p.x < ((c.x - a.x) * (p.y - a.y)) / (c.y - a.y) + a.x
-      )
-        b = !b;
-    }
-    return b;
-  };
   const units = (floor.apartmentUnits ?? []).map((u) => {
     const rooms = floor.rooms.filter(
       (r) =>
@@ -667,33 +651,26 @@ export function measureUnitCarpetAreas(
     );
     let internalWallAreaMm2 = 0;
     const polys = [u.boundary, ...walls.map((w) => w.polygon)];
-    const xs = [
-        ...new Set(polys.flatMap((p) => p.points.map((q) => q.x))),
-      ].sort((a, b) => a - b),
-      ys = [...new Set(polys.flatMap((p) => p.points.map((q) => q.y)))].sort(
-        (a, b) => a - b,
-      );
-    for (let x = 1; x < xs.length; x++)
-      for (let y = 1; y < ys.length; y++) {
-        const pt = {
-          x: (xs[x]! + xs[x - 1]!) / 2,
-          y: (ys[y]! + ys[y - 1]!) / 2,
-        };
-        if (
-          !inside(pt, u.boundary) ||
-          !partitions.some((w) => inside(pt, w.polygon))
-        )
-          continue;
-        if (walls.some((w) => !partitions.includes(w) && inside(pt, w.polygon)))
-          continue;
-        internalWallAreaMm2 += (xs[x]! - xs[x - 1]!) * (ys[y]! - ys[y - 1]!);
+    const partitionIndices = new Set(partitions.map(w => walls.indexOf(w) + 1));
+    // Integrate the clipped union, subtracting non-partition walls once.
+    // The former Cartesian vertex grid was quadratic in both axes, and
+    // midpoint sampling was not exact for angled wall strips.
+    const integrated = visitPlanarCells(polys, (_x, _y, area, inside) => {
+      if (!inside.has(0)) return;
+      let hasPartition = false;
+      for (const index of inside) {
+        if (index === 0) continue;
+        if (!partitionIndices.has(index)) return;
+        hasPartition = true;
       }
+      if (hasPartition) internalWallAreaMm2 += area;
+    });
     return {
       unitId: u.id,
       areaMm2: usable + internalWallAreaMm2,
       usableAreaMm2: usable,
       internalWallAreaMm2,
-      supported: supported && rooms.length > 0,
+      supported: supported && integrated && rooms.length > 0,
     };
   });
   return units;

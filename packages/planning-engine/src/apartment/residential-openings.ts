@@ -110,7 +110,7 @@ function backPrivateDoors(floor: Floor) {
           !sides.some(
             (q) =>
               Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy) <= 1 + .001 * Math.hypot(q.x - p.x, q.y - p.y) &&
-              Math.hypot(q.x - p.x, q.y - p.y) >= d.width,
+              Math.hypot(q.x - p.x, q.y - p.y) >= d.width - 1,
           )
         )
           continue;
@@ -323,9 +323,16 @@ export function sizeResidentialOpenings(
     const connectsOutdoor = d.connectsRooms.some(
       (id) => byId.get(id)?.spaceUse === 'OUTDOOR',
     );
+    const needsCasementBay = d.connectsRooms.some(id => [RoomType.Kitchen, RoomType.Living].includes(byId.get(id)?.type as RoomType));
+    const host = floor.walls.find(w => w.id === d.wallId);
+    // Leave one continuous casement bay alongside the utility door instead
+    // of two unusable half-gaps on either side of a centred sliding leaf.
+    const position = needsCasementBay && host && axis(host).length >= d.width + 1050
+      ? axis(host).at(150 + d.width / 2) : d.position;
     return connectsOutdoor
       ? {
           ...d,
+          position,
           category: 'balcony_sliding_glass',
           styleId: 'SLIDING_UPVC' as const,
           leafCount: 2,
@@ -558,5 +565,67 @@ export function sizeResidentialOpenings(
       meetsVentilationTargets,
       nbc2016Compliant: meetsVentilationTargets,
     },
+  };
+}
+
+/** Rebind and clamp every opening after wall splitting, footprint mapping and
+ * balcony curvature. This is deliberately the final geometric operation so
+ * constraint checks see the same host segment used by the renderer. */
+export function sanitizeAndClampOpeningsToHostWalls(floor: Floor): Floor {
+  const walls = floor.walls;
+  const distanceToLine = (p: Point, wall: Wall) => {
+    const dx = wall.endPoint.x - wall.startPoint.x;
+    const dy = wall.endPoint.y - wall.startPoint.y;
+    const len = Math.hypot(dx, dy);
+    return len ? Math.abs((p.x - wall.startPoint.x) * dy - (p.y - wall.startPoint.y) * dx) / len : Infinity;
+  };
+  type Opening = { roomId?: string; connectsRooms?: readonly string[]; wallId: string; position: Point; width: number };
+  const nearestWall = (opening: Opening) => {
+    const owners = opening.connectsRooms ?? (opening.roomId ? [opening.roomId] : []);
+    const matches = (wall: Wall) => owners.every(id => wall.roomIds.includes(id));
+    const exact = walls.find(wall => wall.id === opening.wallId);
+    if (exact && (axis(exact).length >= opening.width + 300 || (opening.roomId && axis(exact).length >= 750))) return exact;
+    // A short split segment must not reduce a compliant doorway below its
+    // minimum. Prefer a full shared segment before shrinking the opening.
+    const shared = walls.filter(wall => matches(wall) && axis(wall).length >= opening.width + 300)
+      .map(wall => {
+        const frame = axis(wall), station = frame.project(opening.position);
+        return { wall, distance: Math.hypot(distanceToLine(opening.position, wall), Math.max(0, -station, station - frame.length)), parallel: !exact || Math.abs(frame.ux * axis(exact).uy - frame.uy * axis(exact).ux) < .01 };
+      })
+      .filter(item => item.parallel && item.distance <= 250)
+      .sort((a,b) => a.distance-b.distance)[0]?.wall;
+    if (shared) return shared;
+    if (exact && axis(exact).length >= 750) return exact;
+    return walls.filter(wall => matches(wall) && axis(wall).length >= 750)
+      .map(wall => {
+        const frame = axis(wall), station = frame.project(opening.position);
+        const distance = Math.hypot(distanceToLine(opening.position, wall), Math.max(0, -station, station-frame.length));
+        const parallel = !exact || Math.abs(frame.ux*axis(exact).uy-frame.uy*axis(exact).ux)<.01;
+        return {wall, distance, parallel};
+      })
+      .filter(item => item.parallel && item.distance <= 250)
+      .sort((a,b) => a.distance-b.distance)[0]?.wall;
+  };
+  const clampOpening = <T extends Opening>(opening: T) => {
+    if (opening.width <= 0 || ![opening.width, opening.position.x, opening.position.y].every(Number.isFinite)) return undefined;
+    const wall = nearestWall(opening);
+    if (!wall) return undefined;
+    const frame = axis(wall);
+    const usable = frame.length - 300;
+    if (usable < 450) return undefined;
+    const width = Math.min(opening.width, usable);
+    const center = Math.min(frame.length - 150 - width / 2, Math.max(150 + width / 2, frame.project(opening.position)));
+    return { ...opening, wallId: wall.id, width, widthMm: width, position: frame.at(center) };
+  };
+  return {
+    ...floor,
+    windows: floor.windows.flatMap((opening) => {
+      const clamped = clampOpening(opening);
+      return clamped ? [clamped] : [];
+    }),
+    doors: floor.doors.flatMap((opening) => {
+      const clamped = clampOpening(opening);
+      return clamped ? [clamped] : [];
+    }),
   };
 }
