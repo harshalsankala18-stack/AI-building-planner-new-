@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { MemberDiagramPanel } from './MemberDiagramPanel';
 import type { Structural3DConcreteElement } from './Structural3DRebarViewer';
+import {
+  BeamSiteCadSvg,
+  ColumnSiteCadSvg,
+  SlabDualSectionCadSvg,
+  type BeamDetailingUi,
+  type ColumnDetailingUi,
+  type SlabDetailingUi,
+} from './StructuralCadDrawings';
 
 export type InspectorTabId = 'overview' | 'section' | 'forces' | 'knowhow';
 
@@ -30,6 +38,9 @@ export interface CrossSectionSpec {
   cornerBars?: { count: number; diaMm: number };
   meshSpacingMm?: number;
   boundaryBars?: { count: number; diaMm: number };
+  columnDetailing?: ColumnDetailingUi;
+  beamDetailing?: BeamDetailingUi;
+  slabDetailing?: SlabDetailingUi;
 }
 
 export interface ColumnFailureSimulationState {
@@ -82,6 +93,7 @@ export interface InspectorColumnItem {
   crackWidthMm?: number;
   knowHow?: KnowHowInfo;
   crossSection?: CrossSectionSpec;
+  columnDetailing?: ColumnDetailingUi;
 }
 
 export interface InspectorBeamItem {
@@ -108,6 +120,7 @@ export interface InspectorBeamItem {
   crackWidthMm?: number;
   knowHow?: KnowHowInfo;
   crossSection?: CrossSectionSpec;
+  beamDetailing?: BeamDetailingUi;
 }
 
 export interface InspectorSlabItem {
@@ -116,6 +129,10 @@ export interface InspectorSlabItem {
   floorIndex: number;
   floorName: string;
   panelType: 'TWO_WAY' | 'ONE_WAY';
+  xMinMm?: number;
+  xMaxMm?: number;
+  yMinMm?: number;
+  yMaxMm?: number;
   lxM: number;
   lyM: number;
   aspectRatio: number;
@@ -144,6 +161,7 @@ export interface InspectorSlabItem {
   pourability: PourabilityInfo;
   knowHow: KnowHowInfo;
   crossSection: CrossSectionSpec;
+  slabDetailing?: SlabDetailingUi;
 }
 
 export interface InspectorShearWallItem {
@@ -196,38 +214,65 @@ export interface InspectorFootingItem {
 
 interface CrossSectionSvgProps {
   spec: CrossSectionSpec;
+  spanM?: number;
 }
 
-function RebarCrossSectionSvg({ spec }: CrossSectionSvgProps) {
+function RebarCrossSectionSvg({ spec, spanM = 4.2 }: CrossSectionSvgProps) {
   const vbW = 280;
   const vbH = 220;
   const maxDrawW = 176;
   const maxDrawH = 148;
 
-  if (spec.kind === 'SLAB' || spec.kind === 'FOOTING') {
+  if (spec.kind === 'COLUMN') {
+    return (
+      <ColumnSiteCadSvg
+        widthMm={spec.widthMm}
+        depthMm={spec.depthMm}
+        coverMm={spec.coverMm}
+        columnDetailing={spec.columnDetailing}
+      />
+    );
+  }
+
+  if (spec.kind === 'BEAM') {
+    return (
+      <BeamSiteCadSvg
+        widthMm={spec.widthMm}
+        depthMm={spec.depthMm}
+        coverMm={spec.coverMm}
+        spanM={spanM}
+        beamDetailing={spec.beamDetailing}
+      />
+    );
+  }
+
+  if (spec.kind === 'SLAB') {
+    return (
+      <SlabDualSectionCadSvg
+        thicknessMm={spec.depthMm}
+        coverMm={spec.coverMm}
+        slabDetailing={spec.slabDetailing}
+      />
+    );
+  }
+
+  if (spec.kind === 'FOOTING') {
     const drawW = 200;
-    const drawH = spec.kind === 'FOOTING' ? 74 : 58;
+    const drawH = 74;
     const x0 = (vbW - drawW) / 2;
     const y0 = (vbH - drawH) / 2 - 4;
     const botY = y0 + drawH - 12;
-    const topY = y0 + 12;
     const barPositions = [0, 1, 2, 3, 4, 5, 6].map(i => x0 + 16 + (i * (drawW - 32)) / 6);
 
     return (
       <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${vbW} ${vbH}`} className="w-full h-48 rounded-lg border border-slate-200 bg-[#FAF8F5]">
         <rect x={x0} y={y0} width={drawW} height={drawH} rx={3} fill="#E2E8F0" stroke="#334155" strokeWidth={1.8} />
         <line x1={x0 + 10} y1={botY} x2={x0 + drawW - 10} y2={botY} stroke="#059669" strokeWidth={2.5} />
-        {spec.kind === 'SLAB' && (
-          <>
-            <line x1={x0 + 10} y1={topY} x2={x0 + 68} y2={topY} stroke="#2563EB" strokeWidth={2.2} />
-            <line x1={x0 + drawW - 68} y1={topY} x2={x0 + drawW - 10} y2={topY} stroke="#2563EB" strokeWidth={2.2} />
-          </>
-        )}
         {barPositions.map((bx, i) => (
           <circle key={i} cx={bx} cy={botY - 4} r={3.2} fill="#0F172A" stroke="#38BDF8" strokeWidth={1.2} />
         ))}
         <text x={vbW / 2} y={y0 - 10} textAnchor="middle" fontSize={10} fontWeight={700} fill="#1E293B">
-          {spec.kind === 'SLAB' ? `Section Width 1000mm × t=${spec.depthMm}mm` : `${spec.widthMm}mm Pad × D=${spec.depthMm}mm`}
+          {spec.widthMm}mm Pad × D={spec.depthMm}mm
         </text>
         <text x={vbW / 2} y={y0 + drawH + 18} textAnchor="middle" fontSize={9.5} fill="#475569">
           Clear Cover: {spec.coverMm}mm · Mesh Pitch: {spec.meshSpacingMm ?? 150}mm
@@ -333,6 +378,8 @@ export interface StructuralMemberInspectorProps {
   onResetColumnFailure?: () => void;
   diagramEndpoint: string;
   loadCaseId: string;
+  isolateCage?: boolean;
+  onToggleIsolateCage?: () => void;
   onClose: () => void;
 }
 
@@ -349,6 +396,8 @@ export function StructuralMemberInspector({
   onResetColumnFailure,
   diagramEndpoint,
   loadCaseId,
+  isolateCage = false,
+  onToggleIsolateCage,
   onClose,
 }: StructuralMemberInspectorProps) {
   const [tab, setTab] = useState<InspectorTabId>('overview');
@@ -424,15 +473,33 @@ export function StructuralMemberInspector({
             {element.storyName} · {element.summary}
           </p>
         </div>
-        <button
-          type="button"
-          data-testid="structural-inspector-close-btn"
-          onClick={onClose}
-          className="rounded-md px-2 py-1 text-xs font-bold text-[#525866] hover:bg-slate-200/70 hover:text-[#181D23]"
-          title="Close Inspector"
-        >
-          ×
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onToggleIsolateCage && (
+            <button
+              type="button"
+              data-testid="inspector-isolate-cage-btn"
+              aria-pressed={isolateCage}
+              onClick={onToggleIsolateCage}
+              className={`rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                isolateCage
+                  ? 'border-amber-500 bg-amber-500 text-white'
+                  : 'border-[#DDD6CC] bg-white text-[#181D23] hover:bg-amber-50'
+              }`}
+              title="Isolate selected member 3D rebar cage"
+            >
+              {isolateCage ? 'Full Frame' : 'Isolate Cage'}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="structural-inspector-close-btn"
+            onClick={onClose}
+            className="rounded-md px-2 py-1 text-xs font-bold text-[#525866] hover:bg-slate-200/70 hover:text-[#181D23]"
+            title="Close Inspector"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-4 border-b border-[#EAE4DB] bg-[#F7F5F0] text-[10.5px] font-semibold">
@@ -598,7 +665,7 @@ export function StructuralMemberInspector({
 
         {tab === 'section' && (
           <div className="space-y-3">
-            <RebarCrossSectionSvg spec={crossSection} />
+            <RebarCrossSectionSvg spec={crossSection} spanM={beam?.spanM ?? slab?.lxM ?? 4.2} />
             <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F5] p-3 space-y-1.5 text-[11px]">
               <div className="flex justify-between">
                 <span className="text-[#525866]">Dimensions</span>
@@ -639,6 +706,19 @@ export function StructuralMemberInspector({
                   <div className="rounded border border-[#EAE4DB] p-2"><span className="block text-[#525866]">Flexure / Shear D/C</span><strong className="font-mono">{(beam.flexureDc ?? beam.dcRatio).toFixed(2)} / {(beam.shearDc ?? 0.4).toFixed(2)}</strong></div>
                   <div className="rounded border border-[#EAE4DB] p-2"><span className="block text-[#525866]">Crack Width</span><strong className="font-mono">{(beam.crackWidthMm ?? 0.14).toFixed(3)} / 0.30 mm</strong></div>
                 </div>
+                {(beam.beamDetailing?.ptSpec ?? crossSection.beamDetailing?.ptSpec)?.enabled && (() => {
+                  const pt = (beam.beamDetailing?.ptSpec ?? crossSection.beamDetailing?.ptSpec)!;
+                  return (
+                    <div data-testid="inspector-pt-fiber-card" className="rounded-lg border border-purple-200 bg-purple-50/80 p-2.5 text-[10.5px] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-purple-900">
+                        <span>IS 1343:2012 Post-Tensioned Strands</span>
+                        <span className="rounded bg-purple-600 px-1.5 py-0.5 text-[9.5px] text-white">{pt.stressesPass ? 'STRESS PASS' : 'CHECK'}</span>
+                      </div>
+                      <p className="font-mono text-purple-950">{pt.strandCount}-Ø{pt.strandDiaMm}mm ({pt.fpuMpa} MPa) · Pi={pt.jackingForceKn} kN · Balanced {pt.balancedLoadPct}% DL</p>
+                      <p className="font-mono text-purple-800">Transfer σt/σb: {pt.transferStressTopMpa}/{pt.transferStressBotMpa} MPa · Service σt/σb: {pt.serviceStressTopMpa}/{pt.serviceStressBotMpa} MPa</p>
+                    </div>
+                  );
+                })()}
                 <MemberDiagramPanel
                   endpoint={diagramEndpoint}
                   loadCaseId={loadCaseId}

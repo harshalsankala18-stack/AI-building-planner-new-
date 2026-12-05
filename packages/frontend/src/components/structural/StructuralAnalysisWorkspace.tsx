@@ -41,6 +41,7 @@ import {
   FoundationSummary,
   JointDetailPanel,
   LeastMaterialPill,
+  PtSavingsComparisonPill,
   SeismicSimulatorPanel,
   SfdBmdPanel,
   type Part2LeastMaterial,
@@ -256,6 +257,16 @@ type SolveResult = {
     shearDc: number;
     status: CheckStatus;
   };
+  ptFramingSummary?: {
+    enabled: boolean;
+    ptBeamCount: number;
+    totalStrandCount: number;
+    totalTendonForceKn: number;
+    concreteSavedPct: number;
+    steelReductionPct: number;
+    slabReductionMm: number;
+    governingStandard: 'IS_1343_2012';
+  };
   elasticModulusMpa?: number;
   concreteDensityKnM3?: number;
   steelDensityKgM3?: number;
@@ -386,6 +397,7 @@ export function StructuralAnalysisWorkspace({
   const [selectedFloorIdx, setSelectedFloorIdx] = useState(0);
   const [caseIndex, setCaseIndex] = useState(0);
   const [selectedElement, setSelectedElement] = useState<Structural3DConcreteElement | null>(null);
+  const [isolateCage, setIsolateCage] = useState(false);
   const [bbsFilterType, setBbsFilterType] = useState<string>('ALL');
   const [showSavingsCard, setShowSavingsCard] = useState(false);
   const [optimizeNote, setOptimizeNote] = useState('');
@@ -675,8 +687,12 @@ export function StructuralAnalysisWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveProjectId, building?.id, building?.version, geometryHash]);
 
-  // X-ray rebar cage (instanced in the viewer) for the selected storey.
-  const cageStory = typeof storySliceLimit === 'number' ? storySliceLimit : Math.min(1, Math.max(0, (result?.stories?.length ?? 1) - 1));
+  // X-ray rebar cage (instanced in the viewer) for the selected storey or selected member's storey.
+  const cageStory = typeof storySliceLimit === 'number'
+    ? Math.max(0, storySliceLimit)
+    : selectedElement && selectedElement.storyIndex >= 0
+      ? selectedElement.storyIndex
+      : Math.min(1, Math.max(0, (result?.stories?.length ?? 1) - 1));
   useEffect(() => {
     if (!result?.part2 || view3dMode !== 'xray-rebar') return;
     let cancelled = false;
@@ -920,6 +936,7 @@ export function StructuralAnalysisWorkspace({
   const floorOptions = useMemo(() => result?.stories?.map(s => s.storyName) ?? ['Floor 1'], [result]);
   const floorColumns = useMemo(() => (result?.columns ?? []).filter(c => c.floorIndex === selectedFloorIdx), [result, selectedFloorIdx]);
   const floorBeams = useMemo(() => (result?.beams ?? []).filter(b => b.floorIndex === selectedFloorIdx), [result, selectedFloorIdx]);
+  const floorSlabs = useMemo(() => (result?.slabs ?? []).filter(s => s.floorIndex === selectedFloorIdx), [result, selectedFloorIdx]);
   const filteredBbsEntries = useMemo(() => {
     const entries = result?.bbs?.entries ?? [];
     return bbsFilterType === 'ALL' ? entries : entries.filter(e => e.memberType === bbsFilterType);
@@ -1012,6 +1029,15 @@ export function StructuralAnalysisWorkspace({
             viewMode={view3dMode}
             storySliceLimit={storySliceLimit}
             selectedMemberId={selectedElement?.id}
+            isolateSelected={isolateCage}
+            onToggleIsolateSelected={() => {
+              const next = !isolateCage;
+              setIsolateCage(next);
+              if (next) {
+                setSubView('3d-rebar');
+                setView3dMode('xray-rebar');
+              }
+            }}
             onSelectElement={el => setSelectedElement(el)}
             deformationMode={deformationMode}
             deformationVectors={activeDeformationVectors}
@@ -1021,6 +1047,7 @@ export function StructuralAnalysisWorkspace({
             columnFailureSim={columnFailureSim}
             memberDetailsById={memberDetailsById}
             part2Overlay={part2Overlay}
+            hideOverlayHud={subView !== '3d-rebar'}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[#0B1220] text-xs text-slate-300">
@@ -1029,8 +1056,9 @@ export function StructuralAnalysisWorkspace({
         )}
       </div>
 
-      {/* SLIM FLOATING TOP HUD */}
-      <header className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+      {/* SLIM FLOATING TOP HUD + NON-OVERLAPPING SUB-RIBBON */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-col gap-1.5">
+      <header className="pointer-events-none flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
@@ -1102,7 +1130,26 @@ export function StructuralAnalysisWorkspace({
               P-M Chart
             </button>
           ) : null}
-          {result?.leastMaterial ? <LeastMaterialPill lm={result.leastMaterial} /> : null}
+          <button
+            type="button"
+            data-testid="structural-pt-toggle-btn"
+            aria-pressed={framingSystem === 'pt_long_span'}
+            onClick={() => {
+              const nextFraming: FramingSystemId = framingSystem === 'pt_long_span' ? 'smrf' : 'pt_long_span';
+              const nextGrade = nextFraming === 'pt_long_span' && (concreteGrade === 'M20' || concreteGrade === 'M25' || concreteGrade === 'M30') ? 'M35' : concreteGrade;
+              setFramingSystem(nextFraming);
+              if (nextGrade !== concreteGrade) setConcreteGrade(nextGrade);
+              void runAnalysis(false, { framingSystem: nextFraming, concreteGrade: nextGrade });
+            }}
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-lg backdrop-blur-md transition whitespace-nowrap ${
+              framingSystem === 'pt_long_span'
+                ? 'border-purple-400 bg-purple-600/85 text-white'
+                : 'border-slate-700/80 bg-slate-900/85 text-purple-200 hover:bg-slate-800'
+            }`}
+            title="Switch Floor/Beam System between Conventional RCC and Post-Tensioned (PT) IS 1343 Beams & Slabs"
+          >
+            {framingSystem === 'pt_long_span' ? 'PT IS 1343 ON' : 'RCC → PT Mode'}
+          </button>
         </div>
 
         {/* Compact KPI Pill */}
@@ -1201,6 +1248,15 @@ export function StructuralAnalysisWorkspace({
         </div>
       </header>
 
+      {/* FLOATING SUB-RIBBON: LEAST-MATERIAL & IS 1343 PT SAVINGS PILLS (flows cleanly below HUD, never overlaps) */}
+      {!inputsDrawerOpen && (result?.leastMaterial || result?.ptFramingSummary?.enabled) && subView === '3d-rebar' && (
+        <div className="pointer-events-none flex flex-wrap items-center gap-2">
+          {result?.leastMaterial ? <LeastMaterialPill lm={result.leastMaterial} /> : null}
+          {result?.ptFramingSummary?.enabled ? <PtSavingsComparisonPill pt={result.ptFramingSummary} /> : null}
+        </div>
+      )}
+      </div>
+
       {/* COLLAPSIBLE FLOATING LEFT DESIGN INPUTS DRAWER */}
       {inputsDrawerOpen && (
         <aside
@@ -1272,13 +1328,19 @@ export function StructuralAnalysisWorkspace({
                 <select
                   data-testid="structural-framing-selector"
                   value={framingSystem}
-                  onChange={e => setFramingSystem(e.target.value as FramingSystemId)}
+                  onChange={e => {
+                    const nextF = e.target.value as FramingSystemId;
+                    const nextG = nextF === 'pt_long_span' && (concreteGrade === 'M20' || concreteGrade === 'M25') ? 'M35' : concreteGrade;
+                    setFramingSystem(nextF);
+                    if (nextG !== concreteGrade) setConcreteGrade(nextG);
+                    void runAnalysis(false, { framingSystem: nextF, concreteGrade: nextG });
+                  }}
                   className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
                 >
-                  <option value="smrf">SMRF Ductile Frame</option>
+                  <option value="smrf">SMRF Ductile Frame (Conv. RCC)</option>
                   <option value="dual_shear_core">Dual SMRF + Shear Core</option>
                   <option value="flat_slab_drop">Flat Slab + Drop Panels</option>
-                  <option value="pt_long_span">Post-Tensioned (PT) Slab</option>
+                  <option value="pt_long_span">Post-Tensioned (PT) Beams & Slabs (IS 1343)</option>
                   <option value="peb_portal_frame">PEB Steel Portal Frame</option>
                 </select>
               </label>
@@ -1591,14 +1653,26 @@ export function StructuralAnalysisWorkspace({
             onResetColumnFailure={() => setColumnFailureSim(null)}
             diagramEndpoint={endpoint}
             loadCaseId={activeCase?.id ?? 'COMB1'}
-            onClose={() => setSelectedElement(null)}
+            isolateCage={isolateCage}
+            onToggleIsolateCage={() => {
+              const next = !isolateCage;
+              setIsolateCage(next);
+              if (next) {
+                setSubView('3d-rebar');
+                setView3dMode('xray-rebar');
+              }
+            }}
+            onClose={() => {
+              setSelectedElement(null);
+              setIsolateCage(false);
+            }}
           />
         </div>
       )}
 
       {/* OVERLAY SUBVIEWS (2D Heatmap / BMD+Drift / Rebar+BBS / ShearWalls+Footings) */}
       {subView !== '3d-rebar' && result && (
-        <div className="pointer-events-auto absolute inset-x-4 top-16 bottom-20 z-25 flex flex-col rounded-xl border border-[#DDD6CC] bg-white/95 shadow-2xl overflow-hidden text-[#181D23]">
+        <div className="pointer-events-auto absolute inset-x-4 top-14 bottom-20 z-[25] flex flex-col rounded-xl border border-[#DDD6CC] bg-white/95 shadow-2xl overflow-hidden text-[#181D23]">
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#EAE4DB] bg-[#FAF8F4]">
             <div className="flex items-center gap-3">
               <h3 className="text-xs font-bold uppercase tracking-wider">
@@ -1636,6 +1710,29 @@ export function StructuralAnalysisWorkspace({
                   viewBox={`${(result.boundsMm?.minX ?? 0) - 1800} ${(result.boundsMm?.minY ?? 0) - 1800} ${Math.max(2000, (result.boundsMm?.maxX ?? 20000) - (result.boundsMm?.minX ?? 0)) + 3600} ${Math.max(2000, (result.boundsMm?.maxY ?? 16000) - (result.boundsMm?.minY ?? 0)) + 3600}`}
                   className="w-full h-[380px] rounded-lg bg-[#FAF9F6] border border-[#E2DDD5]"
                 >
+                  {floorSlabs.map(sl => (
+                    sl.xMinMm != null && sl.xMaxMm != null && sl.yMinMm != null && sl.yMaxMm != null ? (
+                      <rect
+                        key={sl.id}
+                        data-member-type="SLAB"
+                        data-testid={`heatmap-slab-${sl.id}`}
+                        x={sl.xMinMm + 120}
+                        y={sl.yMinMm + 120}
+                        width={Math.max(200, sl.xMaxMm - sl.xMinMm - 240)}
+                        height={Math.max(200, sl.yMaxMm - sl.yMinMm - 240)}
+                        fill={dcColor(sl.dcRatio)}
+                        fillOpacity={0.14}
+                        stroke={dcColor(sl.dcRatio)}
+                        strokeWidth={45}
+                        strokeDasharray="160 100"
+                        className="cursor-pointer hover:fill-opacity-30"
+                        onClick={() => {
+                          const hit = result.structural3dModel?.concreteElements.find(el => el.id === sl.id);
+                          if (hit) setSelectedElement(hit);
+                        }}
+                      />
+                    ) : null
+                  ))}
                   {floorBeams.map(bm => (
                     <line
                       key={bm.id}
@@ -1672,7 +1769,7 @@ export function StructuralAnalysisWorkspace({
                     />
                   ))}
                 </svg>
-                <p className="text-[11px] text-[#525866]">Click any column or beam in the framing plan to open the Deep X-Ray Member Inspector.</p>
+                <p className="text-[11px] text-[#525866]">Click any column, beam, or slab panel in the framing plan to open the Deep X-Ray Member Inspector.</p>
               </div>
             )}
 
@@ -1751,7 +1848,17 @@ export function StructuralAnalysisWorkspace({
                       </thead>
                       <tbody>
                         {result.slabs.slice(0, 24).map(s => (
-                          <tr key={s.id} className="border-b border-[#F1EDE6] hover:bg-amber-50/40">
+                          <tr
+                            key={s.id}
+                            className="cursor-pointer border-b border-[#F1EDE6] hover:bg-amber-50/60"
+                            onClick={() => {
+                              const hit = result.structural3dModel?.concreteElements.find(el => el.id === s.id);
+                              if (hit) {
+                                setSelectedElement(hit);
+                                setSubView('3d-rebar');
+                              }
+                            }}
+                          >
                             <td className="p-2 font-mono font-bold">{s.id}</td>
                             <td className="p-2">{s.panelType}</td>
                             <td className="p-2 font-mono">{s.lxM}×{s.lyM}</td>

@@ -443,10 +443,14 @@ export function createStructuralAnalysisRoutes() {
       }
       const storyIndex = Math.max(0, Math.min(record.derived!.levels.length - 1, Number(url.searchParams.get('story') ?? 1) || 0));
       const cage = buildStoreyRebarCage(record.derived!, wb, storyIndex);
-      // Compact payload: [ax, ay, az, bx, by, bz, dia] per segment, grouped by kind.
+      // Compact payload: [ax, ay, az, bx, by, bz, dia] per segment, plus parallel memberIds[kind] for per-member Isolate Cage.
       const groups: Record<string, number[]> = {};
-      for (const seg of cage.segments) (groups[seg.kind] ??= []).push(Math.round(seg.a[0]), Math.round(seg.a[1]), Math.round(seg.a[2]), Math.round(seg.b[0]), Math.round(seg.b[1]), Math.round(seg.b[2]), seg.diaMm);
-      sendJson(response, 200, { storyIndex, counts: cage.counts, stirrupSpacing: cage.stirrupSpacing, curtailmentFraction: cage.curtailmentFraction, stride: 7, groups });
+      const memberIds: Record<string, string[]> = {};
+      for (const seg of cage.segments) {
+        (groups[seg.kind] ??= []).push(Math.round(seg.a[0]), Math.round(seg.a[1]), Math.round(seg.a[2]), Math.round(seg.b[0]), Math.round(seg.b[1]), Math.round(seg.b[2]), seg.diaMm);
+        (memberIds[seg.kind] ??= []).push(seg.memberId);
+      }
+      sendJson(response, 200, { storyIndex, counts: cage.counts, stirrupSpacing: cage.stirrupSpacing, curtailmentFraction: cage.curtailmentFraction, stride: 7, groups, memberIds });
       return true;
     }
 

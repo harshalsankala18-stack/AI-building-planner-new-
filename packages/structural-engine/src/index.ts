@@ -11,4 +11,5 @@ export * from './best-structure-optimizer.js';
 export * from './column-failure.js';
 export * from './column-pm-engine.js';
 export * from './floor-count-optimizer.js';
+export * from './site-detailing.js';
 export * from './part2/index.js';

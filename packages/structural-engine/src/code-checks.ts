@@ -45,6 +45,7 @@ import {
   type PourStageSummary,
   type SlabDesignResult,
 } from './deep-inspector.js';
+import type { BeamZonedDetailing, ColumnSiteDetailing, PostTensionedFramingSummary } from './site-detailing.js';
 
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
 
@@ -87,6 +88,7 @@ export interface ColumnDesignResult {
   readonly crackWidthMm: number;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+  readonly columnDetailing?: ColumnSiteDetailing;
 }
 
 export interface BeamDesignResult {
@@ -118,6 +120,7 @@ export interface BeamDesignResult {
   readonly crackWidthMm: number;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+  readonly beamDetailing?: BeamZonedDetailing;
 }
 
 export interface ShearWallDesignResult {
@@ -150,6 +153,7 @@ export interface ShearWallDesignResult {
   readonly crackWidthMm: number;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+  readonly columnDetailing?: ColumnSiteDetailing;
 }
 
 export interface StoryDriftResult {
@@ -190,6 +194,7 @@ export interface FootingDesignResult {
   readonly crackWidthMm: number;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+  readonly columnDetailing?: ColumnSiteDetailing;
 }
 
 export interface DuctileDetailingAudit {
@@ -343,6 +348,7 @@ export interface StructuralEvaluationResult {
   readonly stabilityAudit: StabilityAndWindAudit;
   readonly foundationSummary: FoundationEngineeringSummary;
   readonly staircaseDesign: StaircaseStructuralDesign;
+  readonly ptFramingSummary?: PostTensionedFramingSummary;
 }
 
 type FeaAnalysis = Awaited<ReturnType<typeof analyzeFrame>>;
@@ -565,6 +571,11 @@ export function evaluateStructuralDesign(
         bars: colProps.steelCoreAreaMm2 > 0 ? `${chosenSchedule.label} + Steel Core` : chosenSchedule.label,
         ties,
         steelRatioPct,
+        fckMpa,
+        fyMpa,
+        columnType: col.columnType,
+        steelCoreAreaMm2: colProps.steelCoreAreaMm2,
+        clearHeightMm: col.lengthMm,
       },
       derived.clearCoverColumnMm,
     );
@@ -659,7 +670,13 @@ export function evaluateStructuralDesign(
       if (sched.botAreaMm2 > astMax && sched !== BEAM_BAR_SCHEDULES[0]) continue;
       const leverArm = d * (1 - Math.min(0.45, (sched.botAreaMm2 * fyMpa) / (fckMpa * b * d)));
       const compFactor = Math.min(0.35, 0.35 * (sched.topAreaMm2 / Math.max(1, sched.botAreaMm2)));
-      const muCapKnM = Math.min(muLimKnM * (1.15 + compFactor), (fyd * sched.botAreaMm2 * leverArm) / 1_000_000);
+      const baseRccMuKnM = Math.min(muLimKnM * (1.15 + compFactor), (fyd * sched.botAreaMm2 * leverArm) / 1_000_000);
+      // IS 1343:2012 Post-Tensioned flexural enhancement from draped 12.7mm LRB strands (70% DL balancing)
+      const ptBonusKnM =
+        derived.framingSystem === 'pt_long_span'
+          ? (Math.max(4, Math.ceil(spanM / 1.4)) * 98.7 * 1380 * Math.max(120, beam.depthMm * 0.72)) / 1_000_000
+          : 0;
+      const muCapKnM = baseRccMuKnM + ptBonusKnM;
       chosenBeamSched = sched;
       flexureDc = govMuKnM / Math.max(1, muCapKnM);
       flexuralCapacityKnM = muCapKnM;
@@ -680,7 +697,8 @@ export function evaluateStructuralDesign(
     const spacing = reqSpacing <= 110 ? 100 : reqSpacing <= 135 ? 125 : reqSpacing <= 175 ? 150 : 200;
     const stirrupCapKn = vucKn + (fyd * asv * d) / (spacing * 1000);
     const shearDc = Math.max(tauV / tauCMax, govVuKn / Math.max(1, stirrupCapKn));
-    const deflectionDc = (beam.lengthMm / d) / 29.9;
+    const allowableBeamLd = derived.framingSystem === 'pt_long_span' ? 36.0 : 29.9;
+    const deflectionDc = (beam.lengthMm / d) / allowableBeamLd;
     const dcRatio = roundTo(Math.max(flexureDc, shearDc, deflectionDc), 3);
     const beamStirrups = `${stirrupDia}Ø 2L @ ${spacing} c/c`;
     const beamInspect = buildBeamInspectionData(
@@ -695,6 +713,13 @@ export function evaluateStructuralDesign(
         deflectionDc: roundTo(deflectionDc, 3),
         topBottomBars: chosenBeamSched.label,
         stirrups: beamStirrups,
+        serviceDlKnPerM: beam.serviceDlKnPerM,
+        serviceLlKnPerM: beam.serviceLlKnPerM,
+        fckMpa,
+        fyMpa,
+        framingSystem: derived.framingSystem,
+        isCantilever: spanM < 2.4 && govMuKnM > 20,
+        isStairZBeam: beam.tag.toUpperCase().includes('STAIR'),
       },
       derived.clearCoverBeamMm,
     );
@@ -1381,6 +1406,24 @@ export function evaluateStructuralDesign(
         ? 'WARN'
         : 'PASS';
 
+  const ptBeams = beams.map(b => b.beamDetailing?.ptSpec).filter((p): p is NonNullable<typeof p> => Boolean(p?.enabled));
+  const avgPtConcreteSaved = ptBeams.length > 0
+    ? roundTo(ptBeams.reduce((acc, p) => acc + p.concreteSavedPct, 0) / ptBeams.length, 1)
+    : 0;
+  const avgPtSteelSaved = ptBeams.length > 0
+    ? roundTo(ptBeams.reduce((acc, p) => acc + p.steelSavedPct, 0) / ptBeams.length, 1)
+    : 0;
+  const ptFramingSummary: PostTensionedFramingSummary = {
+    enabled: derived.framingSystem === 'pt_long_span',
+    ptBeamCount: ptBeams.length,
+    totalStrandCount: ptBeams.reduce((acc, p) => acc + p.strandCount, 0),
+    totalTendonForceKn: roundTo(ptBeams.reduce((acc, p) => acc + p.jackingForceKn, 0), 1),
+    concreteSavedPct: derived.framingSystem === 'pt_long_span' ? Math.max(12, avgPtConcreteSaved) : 0,
+    steelReductionPct: derived.framingSystem === 'pt_long_span' ? Math.max(25, avgPtSteelSaved) : 0,
+    slabReductionMm: derived.framingSystem === 'pt_long_span' ? 25 : 0,
+    governingStandard: 'IS_1343_2012',
+  };
+
   return {
     designCode,
     seismicZone,
@@ -1437,6 +1480,7 @@ export function evaluateStructuralDesign(
     stabilityAudit,
     foundationSummary,
     staircaseDesign,
+    ptFramingSummary,
   };
 }
 

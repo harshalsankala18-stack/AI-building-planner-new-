@@ -1,8 +1,17 @@
+import type { ColumnSectionType, FramingSystemId } from '@ai-floor-planner/core';
 import type {
   DerivedBuildingFrame,
   FrameShearWallMeta,
   FrameSlabPanelMeta,
 } from './building-to-frame.js';
+import {
+  synthesizeBeamDetailing,
+  synthesizeColumnDetailing,
+  synthesizeSlabDetailing,
+  type BeamZonedDetailing,
+  type ColumnSiteDetailing,
+  type SlabSiteDetailing,
+} from './site-detailing.js';
 
 type LocalCheckStatus = 'PASS' | 'WARN' | 'FAIL';
 
@@ -32,6 +41,9 @@ export interface CrossSectionSpec {
   readonly cornerBars?: { readonly count: number; readonly diaMm: number };
   readonly meshSpacingMm?: number;
   readonly boundaryBars?: { readonly count: number; readonly diaMm: number };
+  readonly columnDetailing?: ColumnSiteDetailing;
+  readonly beamDetailing?: BeamZonedDetailing;
+  readonly slabDetailing?: SlabSiteDetailing;
 }
 
 export interface SlabDesignResult {
@@ -74,6 +86,7 @@ export interface SlabDesignResult {
   readonly pourability: PourabilityCheck;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
+  readonly slabDetailing: SlabSiteDetailing;
 }
 
 export interface PourStageSummary {
@@ -160,7 +173,7 @@ export function evaluateSlabPanels(
 
   return panelMetas.map(panel => {
     const aspect = r2(panel.lyM / Math.max(0.5, panel.lxM));
-    const isTwoWay = aspect <= 2.0;
+    const isTwoWay = aspect < 2.0;
     const { alphaX, alphaY } = isTwoWay
       ? twoWayAlphaIS456(aspect)
       : { alphaX: 0.125, alphaY: 0.025 };
@@ -245,6 +258,19 @@ export function evaluateSlabPanels(
 
     const clearSpacingMm = spacingX - mainDia;
     const minRequiredMm = Math.max(mainDia, 25);
+    const slabDetailing = synthesizeSlabDetailing({
+      lxM: panel.lxM,
+      lyM: panel.lyM,
+      thicknessMm: panel.thicknessMm,
+      coverMm: coverSlab,
+      mainDiaXMm: mainDia,
+      spacingXMm: spacingX,
+      distDiaYMm: distDia,
+      spacingYMm: spacingY,
+      discontinuousEdges:
+        (panel.xMinMm <= derived.boundsMm.minX + 500 || panel.xMaxMm >= derived.boundsMm.maxX - 500 ? 1 : 0) +
+        (panel.yMinMm <= derived.boundsMm.minY + 500 || panel.yMaxMm >= derived.boundsMm.maxY - 500 ? 1 : 0) as 0 | 1 | 2,
+    });
 
     return {
       id: panel.id,
@@ -312,10 +338,21 @@ export function evaluateSlabPanels(
         bottomBars: { count: Math.max(4, Math.floor(1000 / spacingX)), diaMm: mainDia },
         topBars: { count: 4, diaMm: mainDia },
         meshSpacingMm: spacingX,
+        slabDetailing,
       },
+      slabDetailing,
     };
   });
 }
+
+export type {
+  BeamZonedDetailing,
+  ColumnEfficiencyTier,
+  ColumnInternalLinkSpec,
+  ColumnSiteDetailing,
+  PostTensionedBeamSpec,
+  SlabSiteDetailing,
+} from './site-detailing.js';
 
 export function buildBeamInspectionData(
   beam: {
@@ -329,6 +366,13 @@ export function buildBeamInspectionData(
     deflectionDc: number;
     topBottomBars: string;
     stirrups: string;
+    serviceDlKnPerM?: number;
+    serviceLlKnPerM?: number;
+    fckMpa?: number;
+    fyMpa?: number;
+    framingSystem?: FramingSystemId;
+    isCantilever?: boolean;
+    isStairZBeam?: boolean;
   },
   coverMm: number,
 ) {
@@ -345,8 +389,27 @@ export function buildBeamInspectionData(
   const status: 'PASS' | 'CONGESTED' = clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED';
   const dEff = Math.max(150, beam.depthMm - coverMm - stirrupDia - maxDia / 2);
   const deflectionRatioLd = r1((beam.spanM * 1000) / dEff);
-  const allowableLd = 29.9;
+  const allowableLd = beam.framingSystem === 'pt_long_span' ? 36.0 : 29.9;
   const crackWidthMm = r3(Math.min(0.32, Math.max(0.06, beam.flexureDc * 0.21)));
+  const midSpacingMatch = /@\s*(\d+)/.exec(beam.stirrups);
+  const beamDetailing = synthesizeBeamDetailing({
+    widthMm: beam.widthMm,
+    depthMm: beam.depthMm,
+    spanMm: Math.round(beam.spanM * 1000),
+    coverMm,
+    fckMpa: beam.fckMpa ?? 30,
+    fyMpa: beam.fyMpa ?? 500,
+    muKnM: beam.muKnM,
+    vuKn: beam.vuKn,
+    serviceDlKnPerM: beam.serviceDlKnPerM ?? 14,
+    serviceLlKnPerM: beam.serviceLlKnPerM ?? 4,
+    topBotSpec: beam.topBottomBars,
+    stirrupDiaMm: stirrupDia,
+    midspanStirrupSpacingMm: Number(midSpacingMatch?.[1] ?? 150),
+    framingSystem: beam.framingSystem,
+    isCantilever: beam.isCantilever,
+    isStairZBeam: beam.isStairZBeam,
+  });
 
   return {
     pourability: {
@@ -363,12 +426,20 @@ export function buildBeamInspectionData(
     allowableLd,
     crackWidthMm,
     knowHow: {
-      summary: `Moment frame beam (${beam.widthMm}×${beam.depthMm}mm, L=${beam.spanM}m) resisting Mu=${beam.muKnM} kN·m and Vu=${beam.vuKn} kN.`,
-      governingClause: 'IS 456:2000 Cl. 26.5.1 & IS 13920:2016 Cl. 6.3 (2d confinement)',
+      summary: beamDetailing.ptSpec
+        ? `Post-Tensioned Band Beam (${beam.widthMm}×${beam.depthMm}mm, L=${beam.spanM}m) balancing ${beamDetailing.ptSpec.balancedLoadPct}% DL via ${beamDetailing.ptSpec.strandCount}-Ø${beamDetailing.ptSpec.strandDiaMm}mm strands (IS 1343:2012).`
+        : `Moment frame beam (${beam.widthMm}×${beam.depthMm}mm, L=${beam.spanM}m) resisting Mu=${beam.muKnM} kN·m and Vu=${beam.vuKn} kN.`,
+      governingClause: beamDetailing.ptSpec
+        ? 'IS 1343:2012 (Transfer/Service Fiber Stresses) & IS 456 Cl. 26.5.1'
+        : 'IS 456:2000 Cl. 26.5.1 & IS 13920:2016 Cl. 6.3 (2d confinement)',
       siteCheckpoints: [
-        `Tighten 135° closed seismic stirrups over 2d (${Math.round(2 * dEff)}mm) from column faces.`,
-        `Verify ${coverMm}mm side & soffit mortar/PVC spacers prior to pour.`,
-        `Avoid splicing top bars near midspan or bottom bars inside column joint.`,
+        `Tighten 135° closed seismic stirrups @ ${beamDetailing.stirrupSupportSpacingMm}mm c/c over 2d (${beamDetailing.stirrupSupportZoneMm}mm) from column faces.`,
+        beamDetailing.sideFaceRequired
+          ? `Provide side-face web steel (${beamDetailing.sideFaceSteelLabel}) per IS 456 Cl. 26.5.1.3.`
+          : `Maintain ${coverMm}mm side & soffit mortar/PVC spacers prior to pour.`,
+        beamDetailing.ptSpec
+          ? `Stress ${beamDetailing.ptSpec.strandCount}-Ø${beamDetailing.ptSpec.strandDiaMm}mm strands to Pi=${beamDetailing.ptSpec.jackingForceKn} kN after transfer strength >= 0.75 fck.`
+          : `Curtail top support extra steel at 0.30L (${Math.round(beam.spanM * 300)}mm); avoid splicing top bars near midspan.`,
       ],
     },
     crossSection: {
@@ -376,11 +447,15 @@ export function buildBeamInspectionData(
       widthMm: beam.widthMm,
       depthMm: beam.depthMm,
       coverMm,
-      longitudinalLabel: beam.topBottomBars,
-      transverseLabel: beam.stirrups,
+      longitudinalLabel: beamDetailing.ptSpec
+        ? `${beamDetailing.ptSpec.strandCount}-Ø${beamDetailing.ptSpec.strandDiaMm}mm PT + ${beam.topBottomBars}`
+        : beam.topBottomBars,
+      transverseLabel: `${beamDetailing.stirrupSupportLabel} / ${beamDetailing.stirrupMidspanSpacingMm} mid`,
       topBars: { count: top.count, diaMm: top.dia },
       bottomBars: { count: bot.count, diaMm: bot.dia },
+      beamDetailing,
     },
+    beamDetailing,
   };
 }
 
@@ -395,6 +470,11 @@ export function buildColumnInspectionData(
     bars: string;
     ties: string;
     steelRatioPct: number;
+    fckMpa?: number;
+    fyMpa?: number;
+    columnType?: ColumnSectionType;
+    steelCoreAreaMm2?: number;
+    clearHeightMm?: number;
   },
   coverMm: number,
 ) {
@@ -407,6 +487,20 @@ export function buildColumnInspectionData(
   const minRequiredMm = Math.max(dia, 25);
   const status: 'PASS' | 'CONGESTED' = clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED';
   const crackWidthMm = r3(Math.min(0.24, Math.max(0.05, col.dcRatio * 0.16)));
+  const columnDetailing = synthesizeColumnDetailing({
+    widthMm: col.widthMm,
+    depthMm: col.depthMm,
+    barCount: count,
+    barDiaMm: dia,
+    coverMm,
+    tieDiaMm: tieDia,
+    fckMpa: col.fckMpa ?? 30,
+    fyMpa: col.fyMpa ?? 500,
+    steelRatioPct: col.steelRatioPct,
+    columnType: col.columnType ?? 'rectangular_rcc',
+    steelCoreAreaMm2: col.steelCoreAreaMm2,
+    clearHeightMm: col.clearHeightMm,
+  });
 
   return {
     pourability: {
@@ -417,16 +511,16 @@ export function buildColumnInspectionData(
       note:
         status === 'PASS'
           ? `Column bar gap ${clearSpacingMm} mm >= ${minRequiredMm} mm avoids honeycombing around lapping zones.`
-          : `Dense column cage (${clearSpacingMm} mm gap) — stagger lap splices above mid-height and vibrate in 450mm lifts.`,
+          : `Dense column cage (${clearSpacingMm} mm gap) — ${columnDetailing.doubleLayerCage ? 'split into double-layer inner core' : 'stagger lap splices above mid-height'} and vibrate in 450mm lifts.`,
     },
     crackWidthMm,
     knowHow: {
-      summary: `Biaxially loaded RCC column (${col.widthMm}×${col.depthMm}mm, ρ=${col.steelRatioPct}%) carrying Pu=${col.puKn} kN & biaxial M=(${col.muxKnM}, ${col.muyKnM}) kN·m.`,
-      governingClause: 'IS 456:2000 Cl. 39.6 (Biaxial P-M) & IS 13920:2016 Cl. 7',
+      summary: `Biaxially loaded RCC column (${col.widthMm}×${col.depthMm}mm, ρ=${col.steelRatioPct}%, ${columnDetailing.internalTieCount} internal cross-ties/links) carrying Pu=${col.puKn} kN & biaxial M=(${col.muxKnM}, ${col.muyKnM}) kN·m.`,
+      governingClause: 'IS 456:2000 Cl. 26.5.3.2 & IS 13920:2016 Cl. 7.3 (Special Confining Cross-Ties)',
       siteCheckpoints: [
-        `Restrict 50% staggered lap splices strictly within middle half of clear story height.`,
-        `Continue confining ties (${col.ties}) cleanly through the beam-column joint core.`,
-        `Ensure 135° seismic hooks with 10d extensions on every closed link.`,
+        `Provide ${columnDetailing.internalTieCount} internal closed/135° cross-tie(s) restraining every bar >75mm from corners; Ash=${columnDetailing.ashProvidedMm2} >= ${columnDetailing.ashRequiredMm2} mm².`,
+        `Confine lo=${columnDetailing.confiningZoneLoMm}mm at both ends @ ${columnDetailing.hoopSpacingLoMm}mm c/c; stagger 50% mid-height laps (${columnDetailing.lapCompressionMm}mm comp / ${columnDetailing.lapTensionMm}mm tens).`,
+        `Continue confining ties cleanly through the beam-column joint core with 135° 10d hooks.`,
       ],
     },
     crossSection: {
@@ -437,7 +531,9 @@ export function buildColumnInspectionData(
       longitudinalLabel: col.bars,
       transverseLabel: col.ties,
       cornerBars: { count, diaMm: dia },
+      columnDetailing,
     },
+    columnDetailing,
   };
 }
 

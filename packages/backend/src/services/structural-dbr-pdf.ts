@@ -540,6 +540,11 @@ export async function renderConsultingDbrPdf(
     writeLine(`Foundation: ${p2.foundation.selectedType} | SBC ${p2.foundation.sbcKnM2} kN/m2 | bearing ${p2.foundation.maxBearingRatio} | punching ${p2.foundation.maxPunchingRatio} | settlement ${p2.foundation.maxSettlementMm == null ? 'NOT VERIFIED' : p2.foundation.maxSettlementMm.toFixed(1) + ' mm (limit 50 mm)'}`, { size: 8, header: H });
     writeLine(p2.foundation.selectionReason, { size: 7.6, header: H });
     if (result.leastMaterial) writeLine(`Least-material optimiser: ${result.leastMaterial.comparisonPill}`, { size: 8, font: bold, header: H });
+    if (result.ptFramingSummary?.enabled) {
+      const ptS = result.ptFramingSummary;
+      writeLine(`IS 1343:2012 Post-Tensioned Beams & Slabs: ${ptS.ptBeamCount} beams, ${ptS.totalStrandCount} strands (${ptS.totalTendonForceKn} kN), Concrete -${ptS.concreteSavedPct}%, Steel -${ptS.steelReductionPct}%, Slab -${ptS.slabReductionMm}mm.`, { size: 7.8, font: bold, header: H });
+    }
+    writeLine('Site Detailing Standards: Beam 2d zoned stirrups + 0.30L top extra + Cl. 26.5.1.3 side-face web bars | Column 135-deg cross-ties & lo hoops | SP 34 45-deg dual-dir slab cranks & Lx/5 Annex D torsion mats.', { size: 7.4, header: H });
     writeLine(`Seismic scenario: ${p2.seismic.verdict}`, { size: 8, font: bold, header: H });
     writeLine('Tag      Kind        L x B x D (mm)            sigma(kPa)  tau_v/tau_c  Settle(mm)  Mesh            Status', { font: bold, size: 7.2, header: H });
     for (const ft of p2.foundation.footings.slice(0, 60)) {

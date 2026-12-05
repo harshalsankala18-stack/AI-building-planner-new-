@@ -725,7 +725,8 @@ export function buildingToFrame(
   const designCode = normalizeDesignCode(options.designCode);
   const seismicZone = normalizeSeismicZone(options.seismicZone ?? metaPrefs?.seismicZone);
   const soilType = normalizeSoilType(options.soilType ?? metaPrefs?.soilType);
-  const concreteGrade = normalizeConcreteGrade(options.concreteGrade ?? metaPrefs?.concreteGrade ?? archetypeSpec.defaultConcreteGrade);
+  const defaultGradeForFraming = framingSystem === 'pt_long_span' ? 'M35' : archetypeSpec.defaultConcreteGrade;
+  const concreteGrade = normalizeConcreteGrade(options.concreteGrade ?? metaPrefs?.concreteGrade ?? defaultGradeForFraming);
   const steelGrade = normalizeSteelGrade(options.steelGrade ?? metaPrefs?.steelGrade ?? archetypeSpec.defaultSteelGrade);
 
   const concreteDensityKnM3 = clampNum(options.concreteDensityKnM3, 25.0, 18.0, 28.0);
@@ -1026,15 +1027,18 @@ export function buildingToFrame(
       const spanMm = Math.hypot(dx, dy);
       const spanM = spanMm / 1000;
       const beamId = `B${b + 1}_L${l}`;
+      const isPtBandBeam = framingSystem === 'pt_long_span';
       const override = upsized[beamId];
       const widthMm = override
         ? override.widthMm
-        : floor.beamWidthMm ?? (sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
+        : floor.beamWidthMm ?? (isPtBandBeam ? (spanMm >= 5500 ? 450 : 350) : sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
       const depthMm = override
         ? override.depthMm
-        : floor.beamDepthMm ?? (sortedFloors.length >= 4
-          ? (spanMm >= 7500 ? 650 : spanMm >= 4800 ? 550 : 500)
-          : (spanMm >= 7500 ? 550 : spanMm >= 4500 ? 450 : 400));
+        : floor.beamDepthMm ?? (isPtBandBeam
+          ? Math.max(280, Math.min(450, Math.round((spanMm / 20) / 25) * 25))
+          : sortedFloors.length >= 4
+            ? (spanMm >= 7500 ? 650 : spanMm >= 4800 ? 550 : 500)
+            : (spanMm >= 7500 ? 550 : spanMm >= 4500 ? 450 : 400));
 
       const startN = nodeId(l, c1);
       const endN = nodeId(l, c2);

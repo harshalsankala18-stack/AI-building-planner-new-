@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { JointPlanElevationCadSvg } from './StructuralCadDrawings';
 
 /* Part 2 PE structural panels: SFD/BMD/AFD + P-M, joint detailing, Maharashtra
  * seismic simulator, foundations summary and least-material comparison pill.
@@ -167,8 +168,8 @@ function BendSketch({ bar }: { bar: Part2JointBar }) {
     <svg data-testid={`joint-bend-${bar.mark}`} viewBox="0 0 220 110" className="h-24 w-48 rounded border border-[#E2DDD5] bg-white">
       <polyline points={`${x0},${y0} ${x1},${y1} ${T ? `${x2.toFixed(1)},${y2.toFixed(1)}` : ''}`} fill="none" stroke="#DC2626" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" />
       <text x={x0} y={y0 - 8} fontSize={9} fill="#334155">{bar.straightMm} mm</text>
-      {T ? <text x={x2 + 4} y={y2} fontSize={9} fill="#334155">{Math.round(bar.tailMm)} mm</text> : null}
-      <text x={x1 - 6} y={y1 + 18} fontSize={10} fontWeight={700} fill="#B45309">{bar.bendAngleDeg}°</text>
+      {T ? <text x={x2 + 6} y={y2 + 3} fontSize={9} fill="#334155">{Math.round(bar.tailMm)} mm</text> : null}
+      <text x={x1 + 10} y={y1 + 4} fontSize={10} fontWeight={700} fill="#B45309">{bar.bendAngleDeg}°</text>
       <text x={x0} y={104} fontSize={8} fill="#64748B">{bar.shapeCode} · T{bar.diaMm} × {bar.count}</text>
     </svg>
   );
@@ -192,8 +193,9 @@ export function JointDetailPanel({ joints, onDownloadCsv }: { joints: Part2Joint
         <button type="button" data-testid="joint-bbs-download-btn" onClick={onDownloadCsv} className="ml-auto rounded border border-[#DDD6CC] px-2.5 py-1 text-[11px] font-semibold">IS 2502 Joint BBS CSV</button>
       </div>
       {j && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="text-[11px]"><b>{j.id}</b> · {j.type.replace(/_/g, ' ')} · {j.storyName} · column {j.columnTag} · Ld = {j.ldDb}φ ({j.ldMm} mm)</div>
+          <JointPlanElevationCadSvg jointType={j.type} jointId={j.id} ldMm={j.ldMm} ldDb={j.ldDb} columnTag={j.columnTag} />
           <div className="flex flex-wrap gap-2">{j.bars.map(b => <BendSketch key={b.mark} bar={b} />)}</div>
           <ul data-testid="joint-rules" className="list-disc pl-5 text-[11px] text-slate-700 space-y-0.5">{j.rules.map((r, i) => <li key={i}>{r}</li>)}</ul>
           <table data-testid="joint-schedule-table" className="w-full text-left text-[11px] border-collapse">
@@ -321,6 +323,28 @@ export function LeastMaterialPill({ lm }: { lm: Part2LeastMaterial }) {
     <div data-testid="least-material-comparison-pill" data-score={lm.optimized.score} data-feasible={String(lm.feasible)}
       className="pointer-events-auto rounded-full border border-emerald-400/60 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-200 shadow-lg backdrop-blur-md">
       ⚡ {lm.comparisonPill} · {lm.optimized.concreteGrade}/{lm.optimized.steelGrade}D · SCWB {lm.optimized.scwbPassPct}% · max D/C {lm.optimized.maxMemberDc.toFixed(2)}
+    </div>
+  );
+}
+
+export function PtSavingsComparisonPill({
+  pt,
+}: {
+  pt: {
+    ptBeamCount: number;
+    totalStrandCount: number;
+    totalTendonForceKn: number;
+    concreteSavedPct: number;
+    steelReductionPct: number;
+    slabReductionMm: number;
+  };
+}) {
+  return (
+    <div
+      data-testid="pt-savings-comparison-pill"
+      className="pointer-events-auto rounded-full border border-purple-400/60 bg-purple-600/20 px-2.5 py-1 text-[10.5px] font-bold text-purple-200 shadow-lg backdrop-blur-md whitespace-nowrap"
+    >
+      PT IS 1343 ({pt.ptBeamCount}B·{pt.totalStrandCount}S) · -{pt.concreteSavedPct}% Conc · -{pt.steelReductionPct}% Steel
     </div>
   );
 }
