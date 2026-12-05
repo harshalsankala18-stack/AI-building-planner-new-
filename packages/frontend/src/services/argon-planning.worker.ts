@@ -24,7 +24,7 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
   if (typeof fetch !== 'function') return null;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timedOut = false;
-  const timeout = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, 30_000) : null;
+  const timeout = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, 45_000) : null;
   const emitter = new PipelineProgressEmitter();
   emitter.subscribe(progress => self.postMessage({ type: 'progress', progress }));
   let stageIdx = 0;
@@ -89,9 +89,9 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
     if (isAbort) {
       emitter.failStage(
         LIVE_STAGES[stageIdx] ?? 'PLOT_BOUNDARY_SOLVE',
-        new Error('POST /api/v1/projects/generate exceeded 30s timeout or was canceled.'),
+        new Error('POST /api/v1/projects/generate exceeded 45s timeout or was canceled.'),
       );
-      throw new PlanRejected('Project generation request timed out or was canceled after 30s. Click Retry Generation to try again.');
+      throw new PlanRejected('Project generation request timed out or was canceled after 45s. Click Retry Generation to try again.');
     }
     if (typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)) {
       const detail = error instanceof Error ? error.message : String(error);

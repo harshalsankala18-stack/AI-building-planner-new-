@@ -131,9 +131,11 @@ export function planningTriwingFrame(
   );
   const lengthM =
     flats === 3
-      ? Math.max(12, Math.min(14.7, strategy?.lengthM ?? 14.7))
-      : mixedLargeUnits
-        ? Math.max(15.5, strategy?.lengthM ?? 22)
-        : 22;
+      ? Math.max(14, Math.min(14.7, strategy?.lengthM ?? 14.7))
+      : flats === 6
+        ? Math.max(18.5, strategy?.lengthM ?? 22)
+        : mixedLargeUnits
+          ? Math.max(15.5, strategy?.lengthM ?? 22)
+          : 22;
   return triwingFrame(box, heading + 90, { depthM, lengthM });
 }

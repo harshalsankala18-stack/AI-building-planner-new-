@@ -159,7 +159,7 @@ export async function planSpaceStrategy(
     },
   };
   const started = Date.now();
-  const budgetMs = Math.max(500, Math.min(10_000, options?.timeoutMs ?? 10_000));
+  const budgetMs = Math.max(500, Math.min(7_500, options?.timeoutMs ?? 7_500));
   const controller = new AbortController();
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const onParentAbort = () => controller.abort();

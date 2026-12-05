@@ -141,7 +141,7 @@ export function frameApartment(
             )
           : config.buildingShape === "y_shape_triwing" &&
               !paired &&
-              ((unitType === "3BHK" || unitType === "4BHK") && depth >= 10200 ||
+              ((unitType === "3BHK" || unitType === "4BHK") && depth >= 8500 ||
                (unitType === "2BHK" && config.flatsPerFloor !== 3 && depth >= 8000)) &&
               width >= 9200 &&
               !config.includeStudyRoom
@@ -159,7 +159,7 @@ export function frameApartment(
               "Flat " + (100 * Math.max(1, floor.level) + index + 1),
               depth,
               width,
-              config.spaceBlueprint?.unitRoomBudgets[index]?.living ?? 25,
+              Math.max(18, config.spaceBlueprint?.unitRoomBudgets[index]?.living ?? 25),
               config.includeSeparateDining ?? false,
             )
           : sliceFlatRooms({
@@ -519,11 +519,32 @@ export function solveTriwingFloor(
 /** Continue each vertical core to parking and roof. Clip the corresponding site
  * amenities to the residential bays so a stair enclosure cannot share a parking stall. */
 export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
-  const ring = (boundary: Polygon): Ring =>
+  const ring = (boundary: Polygon, factor = 1e4): Ring =>
     boundary.points.map((p) => [
-      Math.round(p.x * 1e8) / 1e8,
-      Math.round(p.y * 1e8) / 1e8,
+      Math.round(p.x * factor) / factor,
+      Math.round(p.y * factor) / factor,
     ]);
+  const cleanMultiPolygon = (poly: MultiPolygon): MultiPolygon =>
+    poly.filter((p) => {
+      if (!p[0] || p[0].length < 4) return false;
+      const boundary = { points: p[0].slice(0, -1).map(([x, y]) => ({ x, y })) };
+      return polygonArea(boundary) >= 1;
+    });
+  const snapMulti = (poly: MultiPolygon, factor = 1): MultiPolygon =>
+    poly.map((p) => p.map((r) => r.map(([x, y]) => [Math.round(x * factor) / factor, Math.round(y * factor) / factor])));
+  const safeClip = (op: 'intersection' | 'difference', a: MultiPolygon, b: MultiPolygon): MultiPolygon => {
+    try {
+      return cleanMultiPolygon(op === 'intersection' ? clip.intersection(a, b) : clip.difference(a, b));
+    } catch {
+      try {
+        const sa = snapMulti(a, 1);
+        const sb = snapMulti(b, 1);
+        return cleanMultiPolygon(op === 'intersection' ? clip.intersection(sa, sb) : clip.difference(sa, sb));
+      } catch {
+        return op === 'intersection' ? [] : a;
+      }
+    }
+  };
   const common = typical.rooms.filter(
     (r) =>
       r.id === "triwing-hub" ||
@@ -550,10 +571,10 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
         source.type === RoomType.Staircase ||
         source.type === RoomType.Lift ||
         source.spaceUse === "CORE";
-      const candidate = [ring(source.boundary)];
-      const parts = clip.intersection(free, candidate);
+      const candidate: MultiPolygon = [[ring(source.boundary)]];
+      const parts = safeClip('intersection', free, candidate);
       if (!parts.length) continue;
-      free = clip.difference(free, candidate);
+      free = safeClip('difference', free, candidate);
       for (const [i, p] of parts.entries()) {
         const boundary = {
           points: p[0]!.slice(0, -1).map(([x, y]) => ({ x, y })),

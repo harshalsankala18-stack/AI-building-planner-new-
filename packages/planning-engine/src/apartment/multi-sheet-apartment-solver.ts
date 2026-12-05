@@ -3192,6 +3192,7 @@ export function solveMultiSheetApartmentProject(
     requestedBuildingShape === 'triangle_wedge' ||
     (requestedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2);
   let topologyEvidence: GenerateConceptsResult | undefined;
+  const solverStartTimeMs = Date.now();
   const topology = (recovery?.legacyOnly || usesNativeWingSolver) ? undefined : selectProductionTopology({
     fillSetbackEnvelope: config.areaMode === 'auto_built_up',
     allowBestEffort: !recovery?.legacyOnly,
@@ -3719,6 +3720,7 @@ export function solveMultiSheetApartmentProject(
     (isRadialWingShape && finalCompliance.passed);
   if (
     (!finalCompliance.passed || !qualityMeetsGate) &&
+    !usesNativeWingSolver &&
     !topology?.chosen.partition.cruciformDwellings &&
     !recovery?.legacyOnly &&
     !recovery?.skipComplianceGate &&
@@ -3743,7 +3745,8 @@ export function solveMultiSheetApartmentProject(
     const requestedArchetype = rawConfig.preferredArchetype as RoomSlicingArchetypeId | undefined;
     const seedArchetype = ROOM_SLICING_ARCHETYPES[(baseSeed - 1) % ROOM_SLICING_ARCHETYPES.length]!;
     const exploreAlternatives = scoreWithoutFurn(finalResult.building.qualityScore) < 80;
-    for (let attempt = 1; attempt <= 5; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (Date.now() - solverStartTimeMs > 2_500) break;
       try {
         const alternateIndex = (baseSeed + attempt) % ROOM_SLICING_ARCHETYPES.length;
         const altArchetype = requestedArchetype ?? (
