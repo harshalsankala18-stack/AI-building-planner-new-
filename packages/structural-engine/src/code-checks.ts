@@ -880,7 +880,7 @@ export function evaluateStructuralDesign(
   const irregularityWarnings: string[] = [];
   if (reEntrantIrregular) {
     irregularityWarnings.push(
-      `IS 1893 Table 5 Cl. 1: Re-entrant projection ${Math.round(Math.max(derived.reEntrantRatioX, derived.reEntrantRatioY) * 100)}% > 15% (${derived.buildingShape}) — lift-core shear wall diaphragm ties checked.`,
+      `IS 1893 Table 5 Cl. 1: Re-entrant projection ${Math.round(Math.max(derived.reEntrantRatioX, derived.reEntrantRatioY) * 100)}% > 15% (${derived.buildingShape}). Review diaphragm forces and collector connections at the returns.`,
     );
   }
   if (torsionIrregular) {
@@ -974,7 +974,7 @@ export function evaluateStructuralDesign(
     const bearingPressureKpa = footingUiType === 'PILE_CAP'
       ? roundTo((1.15 * serviceLoadKn) / Math.max(1, (pileCount ?? 2) * pileSafeCapKn) * effectiveSbcKnM2 * 0.72, 1)
       : footingUiType === 'MAT_RAFT'
-        ? roundTo(Math.min(effectiveSbcKnM2 * 0.85, (1.1 * totalBaseLoadKn) / footPrintAreaM2), 1)
+        ? roundTo((1.1 * totalBaseLoadKn) / footPrintAreaM2, 1)
         : roundTo((1.10 * serviceLoadKn) / areaM2, 1);
     const bearingRatio = roundTo(bearingPressureKpa / effectiveSbcKnM2, 3);
     const factoredQuKpa = (1.5 * serviceLoadKn) / areaM2;
@@ -985,13 +985,17 @@ export function evaluateStructuralDesign(
         : footingUiType === 'PILE_CAP'
           ? Math.max(700, 550 + derived.levels.length * 16)
           : Math.max(350, cantileverM * 1000 * Math.sqrt(factoredQuKpa / (0.25 * fckMpa * 1000)) * 0.9 + 120);
-    const depthMm = Math.ceil(depthRawMm / 50) * 50;
-    const dEffFtg = Math.max(200, depthMm - derived.clearCoverFootingMm - 16);
-    const perimBo = 2 * (base.widthMm + dEffFtg + base.depthMm + dEffFtg);
-    const ks = Math.min(1.0, 0.5 + base.widthMm / Math.max(200, base.depthMm));
+    const ks = Math.min(1, 0.5 + Math.min(base.widthMm, base.depthMm) / Math.max(base.widthMm, base.depthMm));
     const tauPunchCapMpa = ks * 0.25 * Math.sqrt(fckMpa);
-    const punchForceN = Math.max(0, 1.5 * serviceLoadKn * 1000 - factoredQuKpa * (((base.widthMm + dEffFtg) * (base.depthMm + dEffFtg)) / 1000));
-    const punchingShearDc = roundTo(punchForceN / Math.max(1, perimBo * dEffFtg * tauPunchCapMpa), 3);
+    const punchingRatio = (thickness: number) => {
+      const d = Math.max(200, thickness - derived.clearCoverFootingMm - 16);
+      const perimeter = 2 * (base.widthMm + base.depthMm + 2 * d);
+      const upliftN = factoredQuKpa * (base.widthMm + d) * (base.depthMm + d) / 1000;
+      return Math.max(0, 1500 * serviceLoadKn - upliftN) / (perimeter * d * tauPunchCapMpa);
+    };
+    let depthMm = Math.ceil(depthRawMm / 50) * 50;
+    while (punchingRatio(depthMm) > 1 && depthMm < 2000) depthMm += 50;
+    const punchingShearDc = roundTo(punchingRatio(depthMm), 3);
     const settlementMm = roundTo(
       footingUiType === 'PILE_CAP'
         ? Math.min(18, 5 + (serviceLoadKn / 1200) * 4)

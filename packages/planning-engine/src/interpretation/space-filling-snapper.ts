@@ -933,6 +933,7 @@ export function sliceFlatRooms(params: {
   includeStudyRoom?: boolean;
   minimumUtilityDepthMm?: number;
   minimumKitchenPortalMm?: number;
+  balconyProjectionMm?: number;
   adaptRoomWidths?: boolean;
   flatId: string;
   flatLabel: string;
@@ -1395,9 +1396,9 @@ export function sliceFlatRooms(params: {
       : box.h < 9000 || livingZoneW < 3600
         ? 1550
         : (placement?.sitoutSize === 'COMPACT' ? 1550 : Math.max(1830, minStatutoryBalcDepth));
-    const balconyDepth = arch.extraBalconyDepth > 0 && box.h >= 8000
+    const balconyDepth = params.balconyProjectionMm ?? (arch.extraBalconyDepth > 0 && box.h >= 8000
       ? Math.min(2200, baseBalconyDepth + arch.extraBalconyDepth)
-      : baseBalconyDepth;
+      : baseBalconyDepth);
     const minDinAreaH = livW >= 2700
       ? Math.min(3400, Math.max(2700, Math.ceil(9_050_000 / Math.max(2700, livW) / 10) * 10))
       : 2800;

@@ -417,6 +417,20 @@ export function applyRoomProgram(
           `No independently accessible study fits in ${unit.id}. Increase the plot or adjust the flat mix.`,
         );
     }
+    const circulation = members().filter(r => r.type === RoomType.Corridor || r.type === RoomType.Foyer);
+    // Merge touching passage polygons only across an existing open connection.
+    // Branches remain part of the same foyer and retain all bedroom entrances.
+    for (const passage of circulation) {
+      const a = rooms.get(resolve(passage.id));
+      if (!a || (a.type !== RoomType.Corridor && a.type !== RoomType.Foyer)) continue;
+      for (const link of floor.doors.filter(d=>d.type === DoorType.OpenPassage && d.connectsRooms.includes(passage.id))) {
+        const adjacent = link.connectsRooms.find(id=>id!==passage.id);
+        const b = adjacent && rooms.get(resolve(adjacent));
+        if (!b || a.id===b.id || b.unitId!==unit.id || !circulation.some(r=>r.id===b.id)) continue;
+        const current=rooms.get(a.id);
+        if (current) absorb(current,b,current.name.replace(/(?:Internal Passage|Bedroom Landing|Bedroom Passage|Passage|Foyer).*$/i, 'Entrance Foyer'));
+      }
+    }
     if (living && config.areaMode === 'auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000) {
       const hall = rooms.get(living.id)!;
       const neighbours = floor.doors.flatMap(d => {

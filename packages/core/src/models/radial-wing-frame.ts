@@ -110,7 +110,7 @@ export function planningTriwingFrame(
   mixedLargeUnits = false,
 ) {
   if (flats === 4 && !mixedLargeUnits) {
-    const d4 = Math.min(13.8, Math.max(11.5, Math.min(box.w, box.h) * 0.00038));
+    const d4 = Math.min(13.8, Math.max(12.8, Math.ceil(Math.min(box.w, box.h) * 0.0038) / 10));
     return triwingFrame(box, heading + 90, { depthM: d4, lengthM: 22 });
   }
   // Fit the range of dimensions that can actually host the requested local room bays.

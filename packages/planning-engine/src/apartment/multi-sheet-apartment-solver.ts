@@ -6,6 +6,7 @@ import { solveTriwingFloor, alignWingServiceLevel } from './wing-frame-floor';
 import { resolveDefaultSetbacks } from '@ai-floor-planner/core';
 import { fitRadialApartments } from './radial-apartment-floor';
 import { butterflyWingPlate } from '@ai-floor-planner/core';
+import { alignGalleryProjections } from './aligned-galleries';
 import { recessLivingBalconies } from './recess-living-balcony';
 import { insertInterflatCourt } from './interflat-court';
 import { curveBalconies } from './balcony-curves';
@@ -67,6 +68,7 @@ import {
   type BuildingSiteConfig,
   mapBuildingShapeToMassingShape,
   mapMassingShapeToBuildingShape,
+  rectToPolygon,
   RoomType,
   DoorType,
   SwingDirection,
@@ -90,6 +92,7 @@ import {
   openingFitsApartmentWall,
   measureApartmentAreaLedger, measureOccupiedFootprint,
   polygonArea,
+  polygonBoundingBox,
   columnFootprint,
   wallToPolygon,
   uncoveredResidentialOverlap,
@@ -2073,13 +2076,13 @@ export function solveTypicalFloorSheet(
   // concave/curved 3D slabs and 2D courtyard rendering derive perimeter contours directly from built rooms.
   // The bounded wing refit rebuilds walls from rectangular bays. Curved arcs
   // keep their panoramic crescent facade, so they are not refitted.
-  const refitsWingBays = config.areaMode==='auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000 &&
+  const refitsWingBays = config.areaMode==='auto_built_up' && (Math.max(config.plotWidthMm,config.plotDepthMm)>50000 || resolvedBuildingShape==='c_shape_courtyard' && config.includeSeparateDining === false || ['butterfly_pinwheel','t_shape'].includes(resolvedBuildingShape) && repairedFloor.rooms.some(r=>r.type===RoomType.Living && r.area>55e6) || options?.permissibleEnvelope && envelope.w * envelope.h < 0.85 * options.permissibleEnvelope.w * options.permissibleEnvelope.h && repairedFloor.rooms.some(r=>r.type===RoomType.Living && (r.area>48e6 || Math.max(r.width,r.height)>1.85*Math.min(r.width,r.height)))) &&
     ['h_shape','u_shape','t_shape','l_shape','cruciform_plus','c_shape_courtyard','o_shape_donut','butterfly_pinwheel'].includes(resolvedBuildingShape);
   if (resolvedBuildingShape === 'curved_arc') {
     repairedFloor = applyCurvedArcPerimeter(repairedFloor, envelope);
   }
   const sparseSerpentine = resolvedBuildingShape === 's_shape_serpentine' && config.flatsPerFloor===4 &&
-    config.areaMode==='auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000;
+    config.areaMode==='auto_built_up' && (Math.max(config.plotWidthMm,config.plotDepthMm)>50000 || envelope.w >= 32000 && envelope.h >= 27900);
   const nativeWing = sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2
     ? solveTriwingFloor(repairedFloor, envelope, config)
     : topology && resolvedBuildingShape === 'y_shape_triwing'
@@ -2092,7 +2095,6 @@ export function solveTypicalFloorSheet(
     repairedFloor=refitRectangularWingBays(repairedFloor,config);
   }
   if (config.interFlatOtsMode === 'compact_ots') repairedFloor = insertInterflatCourt(repairedFloor);
-  repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
   if (config.areaMode || config.includeStudyRoom !== undefined || config.includeSeparateDining !== undefined) {
     if (['triangle_wedge','y_shape_triwing','butterfly_pinwheel','s_shape_serpentine'].includes(resolvedBuildingShape)) {
       repairedFloor = squarePrivateEntrances(repairedFloor);
@@ -2100,7 +2102,12 @@ export function solveTypicalFloorSheet(
     repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none');
     const daylightFloor = recessLivingBalconies(repairedFloor);
     if (daylightFloor !== repairedFloor) repairedFloor = sizeResidentialOpenings(daylightFloor, config.interFlatOtsMode === 'none');
+    if (config.areaMode && config.includeSeparateDining === false) {
+      const aligned = alignGalleryProjections(repairedFloor);
+      if (aligned !== repairedFloor) repairedFloor = aligned;
+    }
   }
+  repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
   repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape,
     ...(config.areaMode && options?.permissibleEnvelope ? {footprintMetrics:measureOccupiedFootprint(repairedFloor,options.permissibleEnvelope)} : {}) };
 
@@ -2222,21 +2229,15 @@ export function solveRefugeFloorSheet(
     h: targetBalcony.height,
   } : null;
 
-  // Clone rooms and convert exterior balcony of Flat 01 into Statutory Fire Refuge Terrace (>= 15 m²)
+  // Angled and curved sit-outs keep their actual polygon on refuge levels.
+  // Their axis-aligned extent can cross a living room or the open wing recess.
   const rooms: Room[] = [];
   for (const r of baseFloor.rooms) {
     if (targetBalcony && r.id === targetBalcony.id && refBox) {
-      rooms.push(createBoxRoom({
-        id: `refuge_terrace_${refugeLevel}`,
-        name: 'Statutory Fire Refuge Terrace (>= 15 m²)',
-        type: RoomType.Balcony,
-        spaceUse: 'OUTDOOR',
-        planningZone: 'OUTDOOR',
-        box: refBox,
-        floorId,
-        unitId: 'flat_01',
-        tags: ['refuge:terrace', 'fire_safety'],
-      }));
+      const boundary = shouldMergeDining ? rectToPolygon(refBox.x,refBox.y,refBox.w,refBox.h) : r.boundary;
+      rooms.push({ ...r, floorId, boundary, ...polygonBoundingBox(boundary), area:polygonArea(boundary),
+        id: 'refuge_terrace_' + refugeLevel, name: 'Fire Refuge Terrace', type:RoomType.Balcony, spaceUse:'OUTDOOR',
+        planningZone:'OUTDOOR', tags:[...r.tags, 'refuge:terrace', 'fire_safety'] });
       continue;
     }
     if (shouldMergeDining && origDining && r.id === origDining.id) {
@@ -3150,7 +3151,7 @@ export function solveMultiSheetApartmentProject(
     }
   }
 
-  if(config.areaMode === 'auto_built_up' && Math.max(envelope.w,envelope.h)>48000 &&
+  if(config.areaMode === 'auto_built_up' &&
     !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')){
     envelope=sizeOversizedApartmentEnvelope(envelope,config,effectiveMassingShape);
   }
@@ -3701,9 +3702,9 @@ export function solveMultiSheetApartmentProject(
   // On a sparse estate, compare smaller occupied plates before varying room
   // programs. Each trial keeps the identical plot, shape, setbacks and BHK mix.
   if (!recovery?.skipComplianceGate && !recovery?.legacyOnly && config.areaMode==='auto_built_up' &&
-      Math.max(permissibleEnvelope.w,permissibleEnvelope.h)>48000 &&
+      (permissibleEnvelope.h > 34000 || permissibleEnvelope.w > 46000) &&
       !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')) {
-    const acceptable = (item:MultiSheetApartmentResult) => !auditWingPlan(item.building,
+    const acceptable = (item:MultiSheetApartmentResult) => item.building.qualityScore!.totalScore >= 88 && !auditWingPlan(item.building,
       item.building.qualityScore!.totalScore,item.building.complianceRating!.redConflictCount).violations.length;
     if (!acceptable(finalResult)) {
       const unitPitch=7000;

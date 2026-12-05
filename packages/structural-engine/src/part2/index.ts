@@ -60,7 +60,7 @@ export function buildPart2Outputs(
       sbcKnM2: foundation.sbcKnM2,
       anchorElevationMm: foundation.anchorElevationMm,
       items: foundation.footings.map(f => ({ tag: f.tag, kind: f.kind, centreMm: f.centreMm, lengthMm: f.lengthMm, widthMm: f.widthMm, depthMm: f.depthMm, status: f.status })),
-      raft: foundation.raft ? { tag: foundation.raft.tag, minX: foundation.raft.minX, maxX: foundation.raft.maxX, minY: foundation.raft.minY, maxY: foundation.raft.maxY, thicknessMm: foundation.raft.thicknessMm } : undefined,
+      raft: foundation.raft ? { footprintMm: foundation.raft.footprintMm, tag: foundation.raft.tag, minX: foundation.raft.minX, maxX: foundation.raft.maxX, minY: foundation.raft.minY, maxY: foundation.raft.maxY, thicknessMm: foundation.raft.thicknessMm } : undefined,
       piles: foundation.footings.flatMap(f => f.piles ?? []).map(p => ({ tag: p.tag, xMm: p.xMm, yMm: p.yMm, diameterMm: p.diameterMm, lengthMm: p.lengthMm })),
       tieBeams: foundation.tieBeams.map(t => ({ tag: t.tag, startMm: t.startMm, endMm: t.endMm, widthMm: t.widthMm, depthMm: t.depthMm })),
     },

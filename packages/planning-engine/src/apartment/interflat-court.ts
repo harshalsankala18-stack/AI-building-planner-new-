@@ -1,231 +1,140 @@
 import {
-  createRoom,
-  RoomType,
-  WallType,
-  type Floor,
-  type Point,
-  type Room,
-  type Wall,
+  createRoom, RoomType, type Floor, type Point, type Polygon, type Room, type Wall,
 } from '@ai-floor-planner/core';
 import {
-  containsPolygon,
-  polygonArea,
-  polygonBoundingBox,
-  isValidPolygon,
-  polygonSignedArea,
+  clipResidentialHalfPlane, generateApartmentWalls, openingFitsApartmentWall,
+  orientedDimensions, polygonArea, polygonBoundingBox, polygonSignedArea,
 } from '@ai-floor-planner/geometry-engine';
+import clip, { type Ring } from 'polygon-clipping';
 
-/** Recess both sides of a genuine party wall. The two notches form a single
- * 2.0 m wide court up to 2.4 m long, independent of a building's primary courtyard or setbacks. */
-export function insertInterflatCourt(floor: Floor): Floor {
-  const unitCount = floor.apartmentUnits?.length ?? 0;
-  let next = floor;
-  for (let i = 0; i < unitCount; i++) {
-    const updated = carveCourt(next);
-    if (updated === next) break;
-    next = updated;
-  }
-  return next;
+const ring = (p: Polygon): Ring => p.points.map(v => [v.x,v.y]);
+const length = (wall: Wall) => Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y);
+const wet = (r: Room) => [RoomType.Kitchen,RoomType.Bathroom,RoomType.Utility,RoomType.Balcony].includes(r.type);
+const frontage = (r: Room) => wet(r) || r.type === RoomType.Living;
+const reshape = (room: Room, boundary: Polygon): Room => ({
+  ...room, ...polygonBoundingBox(boundary), boundary, area:polygonArea(boundary),
+});
+function difference(room: Room, cut: Polygon) {
+  const result = clip.difference([ring(room.boundary)], [ring(cut)]);
+  if (result.length !== 1 || result[0]!.length !== 1) return;
+  return reshape(room, {points:result[0]![0]!.slice(0,-1).map(([x,y])=>({x,y}))});
 }
 
-function carveCourt(floor: Floor): Floor {
-  const byId = new Map(floor.rooms.map((r) => [r.id, r]));
-  const courts = floor.rooms.filter(
-    (r) => r.openToSky && r.tags.includes('shaft:interflat'),
-  );
-  const courtIds = new Set(courts.map((r) => r.id));
-  const served = new Set(
-    floor.walls
-      .filter((w) => w.roomIds.some((id) => courtIds.has(id)))
-      .flatMap((w) => w.roomIds.map((id) => byId.get(id)))
-      .filter((r) => r?.type === RoomType.Living)
-      .map((r) => r!.id),
-  );
-  const areaUsed = courts.reduce((sum, r) => sum + polygonArea(r.boundary), 0);
-  const availableArea = polygonArea(floor.boundary) * 0.09 - areaUsed;
-  const hosts = floor.walls.filter(
-    (w) =>
-      w.unitIds?.length === 2 &&
-      w.roomIds.length === 2 &&
-      (!courts.length ||
-        w.roomIds.some(
-          (id) => !served.has(id) && byId.get(id)?.type === RoomType.Living,
-        )),
-  );
-  const priority = (r: Room) =>
-    r.type === RoomType.Living && !served.has(r.id)
-      ? 8
-      : r.type === RoomType.Kitchen
-        ? 3
-        : r.type === RoomType.Bedroom
-          ? 2
-          : 0;
-  const score = (w: Wall) =>
-    w.roomIds.reduce((n, id) => n + priority(byId.get(id)!), 0);
-  for (const snapped of hosts.sort((a, b) => score(b) - score(a))) {
-    // Walls snap their endpoints to millimetres. Cut the notch in the
-    // owner's original coordinate frame so oblique parties conserve area.
-    const owner=byId.get(snapped.roomIds[0]!);
-    const points=owner?.boundary.points??[];
-    const length=Math.hypot(snapped.endPoint.x-snapped.startPoint.x,snapped.endPoint.y-snapped.startPoint.y);
-    if(length<1)continue;
-    let host=snapped;
-    for(const [i,p] of points.entries()){
-      const q=points[(i+1)%points.length]!,run=Math.hypot(q.x-p.x,q.y-p.y);
-      if(run<length-2)continue;
-      const ux=(q.x-p.x)/run,uy=(q.y-p.y)/run;
-      const t=(v:Point)=>(v.x-p.x)*ux+(v.y-p.y)*uy;
-      const normal=(v:Point)=>Math.abs((v.x-p.x)*uy-(v.y-p.y)*ux);
-      if([snapped.startPoint,snapped.endPoint].every(v=>t(v)>=-1 && t(v)<=run+1 && normal(v)<1)){
-        const project=(v:Point)=>({x:p.x+t(v)*ux,y:p.y+t(v)*uy});
-        host={...snapped,startPoint:project(snapped.startPoint),endPoint:project(snapped.endPoint)};
-        break;
-      }
+/** Reconstruct the cut boundary, preserving entrances and open-gallery exterior semantics. */
+function placeCourt(floor: Floor, changes: Room[], boundary: Polygon, removed = new Set<string>()): Floor | undefined {
+  const area = polygonArea(boundary);
+  const courts = floor.rooms.filter(r=>r.openToSky && r.tags.includes('shaft:interflat'));
+  if (area < 3.23e6 || area + courts.reduce((n,r)=>n+r.area,0) > polygonArea(floor.boundary)*0.09) return;
+  const changed = new Map(changes.map(r => [r.id,r]));
+  const delta = floor.rooms.reduce((n,r) => n + (removed.has(r.id) ? polygonArea(r.boundary) : changed.has(r.id) ? polygonArea(r.boundary)-polygonArea(changed.get(r.id)!.boundary) : 0),0);
+  if (Math.abs(delta-area)>10) return;
+  const room = createRoom({floorId:floor.id,type:RoomType.OTS,name:'Inter-flat ventilation court',...polygonBoundingBox(boundary)});
+  const court:Room = {...room,id:floor.id+'::interflat-ots-'+(courts.length+1),area,boundary,openToSky:true,
+    spaceUse:'VOID',architecturalRole:'OPEN_TO_SKY_VOID',tags:['shaft:ots','shaft:interflat']};
+  const rooms = floor.rooms.filter(r=>!removed.has(r.id)).map(r=>changed.get(r.id)??r).concat(court);
+  return refitRoomBoundaries(floor, rooms);
+}
+
+export function refitRoomBoundaries(floor: Floor, rooms: Room[]): Floor | undefined {
+  const previous = new Map(floor.walls.map(w=>[w.id,w]));
+  const walls = generateApartmentWalls(rooms,floor.id,floor.boundary,true).map(w=>{
+    const old = previous.get(w.id);
+    if (old && old.roomIds.join()===w.roomIds.join() && Math.hypot(old.startPoint.x-w.startPoint.x,old.startPoint.y-w.startPoint.y,old.endPoint.x-w.endPoint.x,old.endPoint.y-w.endPoint.y)<0.1) return old;
+    const owners = rooms.filter(r=>w.roomIds.includes(r.id));
+    if (owners.some(r=>r.tags.includes('circulation:open-gallery')) && owners.some(r=>r.spaceUse==='UNIT'))
+      return {...w,wallUse:'EXTERNAL' as const,boundaryRole:'FULL_HEIGHT_WALL' as const};
+    return w;
+  });
+  if (walls.some(w=>w.roomIds.length>2)) return;
+  const doors = [];
+  for (const d of floor.doors) {
+    const owners = d.connectsRooms.filter(id=>rooms.some(r=>r.id===id));
+    const candidates = walls.filter(w=>owners.length && owners.every(id=>w.roomIds.includes(id)));
+    const current = candidates.find(w=>openingFitsApartmentWall(w,d.position,d.width));
+    if (current) {doors.push({...d,wallId:current.id}); continue;}
+    const host = candidates.filter(w=>owners.length===2 && length(w)>=d.width+299).sort((a,b)=>length(b)-length(a))[0];
+    if (!host) return;
+    doors.push({...d,wallId:host.id,position:{x:(host.startPoint.x+host.endPoint.x)/2,y:(host.startPoint.y+host.endPoint.y)/2}});
+  }
+  const windows = floor.windows.flatMap(o=>{
+    const validWall = (w: Wall) => w.wallUse === 'EXTERNAL' || w.wallUse === 'SHAFT' ||
+      w.wallUse === 'BALCONY' && w.boundaryRole === 'FULL_HEIGHT_WALL' &&
+        w.roomIds.some(id => rooms.some(r => r.id === id && r.spaceUse === 'OUTDOOR' && r.unitId === rooms.find(owner => owner.id === o.roomId)?.unitId));
+    const host=walls.find(w=>validWall(w) && w.roomIds.includes(o.roomId) && openingFitsApartmentWall(w,o.position,o.width));
+    return host?[{...o,wallId:host.id}]:[];
+  });
+  return {...floor,rooms,walls,doors,windows};
+}
+
+// Reserve a 1.8 m strip along the entire shared face. Both living rooms retain
+// a continuous facade. Never punch a shaft through the middle of a public room.
+export function insertInterflatCourt(floor: Floor): Floor {
+  const rooms = new Map(floor.rooms.map(r=>[r.id,r]));
+  const courts = floor.rooms.filter(r=>r.openToSky && r.tags.includes('shaft:interflat'));
+  if (courts.length) return floor;
+  // A mirrored pair can share an open lightwell behind its bathrooms. Two
+  // adjacent 900-mm service reservations provide the court without moving a
+  // habitable partition or occupying any part of the living hall.
+  for (const wall of floor.walls) {
+    if (wall.roomIds.length !== 2) continue;
+    const [a,b] = wall.roomIds.map(id => rooms.get(id));
+    if (!a || !b || ![a,b].every(r => r.type === RoomType.ServiceShaft && r.tags.includes('shaft:plumbing'))) continue;
+    const merged = clip.union([ring(a.boundary)], [ring(b.boundary)]);
+    if (merged.length !== 1 || merged[0]!.length !== 1) continue;
+    const boundary = {points:merged[0]![0]!.slice(0,-1).map(([x,y]) => ({x,y}))};
+    const { shortDim } = orientedDimensions(boundary);
+    if (shortDim < 1799 || shortDim > 2600) continue;
+    const court = placeCourt(floor,[],boundary,new Set([a.id,b.id]));
+    if (court) return court;
+  }
+  const seams = floor.walls.filter(w=>w.roomIds.length===2 && w.unitIds?.length===2 && length(w)>=1800)
+    .filter(w=>w.roomIds.every(id=>frontage(rooms.get(id)!)))
+    .sort((a,b)=>b.roomIds.filter(id=>wet(rooms.get(id)!)).length-a.roomIds.filter(id=>wet(rooms.get(id)!)).length);
+  for (const seam of seams) {
+    const [a,b]=seam.roomIds.map(id=>rooms.get(id)!);
+    // Wall generation snaps joints to millimetres. Cut the original room
+    // vertices to avoid creating a second wall around a sub-millimetre sliver.
+    const vertices = [...a!.boundary.points,...b!.boundary.points];
+    const exactJoint = (v:Point) => vertices.find(p=>Math.hypot(p.x-v.x,p.y-v.y)<1) ?? v;
+    const p=exactJoint(seam.startPoint),q=exactJoint(seam.endPoint),l=Math.hypot(q.x-p.x,q.y-p.y),dx=(q.x-p.x)/l,dy=(q.y-p.y)/l;
+    const at=(t:number,n:number)=>({x:p.x+dx*t-dy*n,y:p.y+dy*t+dx*n});
+    const normal=(v:Point)=>(v.y-p.y)*dx-(v.x-p.x)*dy;
+    // Check that both owners terminate on this plane; the cut can then only
+    // take area from an exterior face and cannot split a living space.
+    if ([a!,b!].some(r=>r.boundary.points.some(v=>normal(v)>1) && r.boundary.points.some(v=>normal(v)<-1))) continue;
+    for (const [left,right] of [[900,900],[1800,0],[0,1800]] as const) {
+      const boundary = {points:[at(0,-left),at(l,-left),at(l,right),at(0,right)]};
+      const changes=[a!,b!].map(r=>difference(r,boundary));
+      if (changes.some(r=>!r)) continue;
+      if (changes.some(r=>{
+        const dims=orientedDimensions(r!.boundary);
+        return r!.type===RoomType.Living && (r!.area<16e6 || dims.shortDim<2800) ||
+          wet(r!) && (r!.area<2.55e6 || dims.shortDim<1200) ||
+          r!.type===RoomType.Living && dims.longDim > 1.85*dims.shortDim;
+      })) continue;
+      const result=placeCourt(floor,changes.map(r=>r!),boundary);
+      if (result) return result;
     }
-    const dx = host.endPoint.x - host.startPoint.x,
-      dy = host.endPoint.y - host.startPoint.y;
-    const len = Math.hypot(dx, dy);
-    const halfLength = Math.floor(
-      Math.min(1200, (len - 300) / 2, availableArea / 4000),
-    );
-    if (halfLength < 900) continue;
-    const ux = dx / len,
-      uy = dy / len;
-    const at = (along: number, depth: number): Point => ({
-      x: host.startPoint.x + ux * along - uy * depth,
-      y: host.startPoint.y + uy * along + ux * depth,
-    });
-    const project = (p: Point) =>
-      (p.x - host.startPoint.x) * ux + (p.y - host.startPoint.y) * uy;
-    const side = (p: Point) =>
-      (p.y - host.startPoint.y) * ux - (p.x - host.startPoint.x) * uy;
-    const edgeInset = halfLength + 150;
-    const stations = [len / 2, edgeInset, len - edgeInset];
-    for (let s = edgeInset + 400; s < len - edgeInset; s += 400)
-      stations.push(s);
-    for (const center of new Set(stations)) {
-      const start = center - halfLength,
-        end = center + halfLength;
-      const courtBoundary = {
-        points: [
-          at(start, -1000),
-          at(end, -1000),
-          at(end, 1000),
-          at(start, 1000),
-        ],
-      };
-      const openings = [...floor.doors, ...floor.windows];
-      if (
-        openings.some(
-          (o) =>
-            Math.abs(project(o.position) - center) <
-              halfLength + o.width / 2 + 150 &&
-            Math.abs(side(o.position)) < 1150,
-        )
-      )
-        continue;
-      const id = host.floorId + '::interflat-ots-' + (courts.length + 1);
-      const rooms: Room[] = [],
-        walls: Wall[] = [];
-      for (const roomId of host.roomIds) {
-        const r = byId.get(roomId)!;
-        if (
-          !r.unitId ||
-          r.spaceUse !== 'UNIT' ||
-          polygonArea(r.boundary) < 12000000
-        )
-          break;
-        const pts = r.boundary.points;
-        const i = pts.findIndex((p, i) => {
-          const q = pts[(i + 1) % pts.length]!;
-          return (
-            Math.abs(side(p)) < 1 &&
-            Math.abs(side(q)) < 1 &&
-            Math.min(project(p), project(q)) <= start &&
-            Math.max(project(p), project(q)) >= end
-          );
-        });
-        if (i < 0) break;
-        const forward = project(pts[(i + 1) % pts.length]!) > project(pts[i]!);
-        const depth =
-          (polygonSignedArea(r.boundary) > 0 ? 1 : -1) *
-          (forward ? 1000 : -1000);
-        const a = forward ? start : end,
-          b = forward ? end : start;
-        const notch = [at(a, 0), at(a, depth), at(b, depth), at(b, 0)];
-        if (!containsPolygon(r.boundary, { points: notch })) break;
-        const boundary = {
-          points: [...pts.slice(0, i + 1), ...notch, ...pts.slice(i + 1)],
-        };
-        const area = polygonArea(boundary);
-        if (
-          !isValidPolygon(boundary) ||
-          Math.abs(area + 2000 * halfLength - polygonArea(r.boundary)) > 1
-        )
-          break;
-        rooms.push({ ...r, boundary, ...polygonBoundingBox(boundary), area });
-        for (let j = 0; j < 3; j++)
-          walls.push({
-            ...host,
-            id: id + '-' + rooms.length + '-' + j,
-            startPoint: notch[j]!,
-            endPoint: notch[j + 1]!,
-            wallUse: 'SHAFT',
-            type: WallType.Internal,
-            boundaryRole: 'FULL_HEIGHT_WALL',
-            thickness: 115,
-            roomIds: [id, r.id],
-            unitIds: [r.unitId],
-            leftRoomId: polygonSignedArea(r.boundary) > 0 ? r.id : id,
-            rightRoomId: polygonSignedArea(r.boundary) > 0 ? id : r.id,
-            hasOpening: false,
-          });
-      }
-      if (rooms.length !== 2) continue;
-      const bounds = polygonBoundingBox(courtBoundary);
-      const court: Room = {
-        ...createRoom({
-          floorId: floor.id,
-          type: RoomType.OTS,
-          name: 'Inter-flat ventilation court',
-          ...bounds,
-        }),
-        id,
-        area: polygonArea(courtBoundary),
-        boundary: courtBoundary,
-        openToSky: true,
-        spaceUse: 'VOID',
-        architecturalRole: 'OPEN_TO_SKY_VOID',
-        tags: ['shaft:ots', 'shaft:interflat'],
-      };
-      return {
-        ...floor,
-        rooms: [
-          ...floor.rooms.map(
-            (r) => rooms.find((updated) => updated.id === r.id) ?? r,
-          ),
-          court,
-        ],
-        doors: floor.doors.map((d) =>
-          d.wallId === host.id && project(d.position) > end
-            ? { ...d, wallId: host.id + '-after-court' }
-            : d,
-        ),
-        windows: floor.windows.map((w) =>
-          w.wallId === host.id && project(w.position) > end
-            ? { ...w, wallId: host.id + '-after-court' }
-            : w,
-        ),
-        walls: floor.walls.flatMap((w) =>
-          w.id === host.id
-            ? [
-                { ...w, endPoint: at(start, 0) },
-                { ...w, id: w.id + '-after-court', startPoint: at(end, 0) },
-                ...walls,
-              ]
-            : [w],
-        ),
-      };
+  }
+  // A perimeter recess may already separate the wings. Dedicate only the
+  // 1.8-m-deep strip beside a wet-room or living facade to the lightwell.
+  for (const v of floor.rooms.filter(r=>r.openToSky || r.spaceUse==='VOID')) {
+    for (const w of floor.walls.filter(w=>w.roomIds.includes(v.id) && length(w)>=1800)) {
+      if (!w.roomIds.some(id=>{const r=rooms.get(id);return r?.unitId && frontage(r);})) continue;
+      const edge=v.boundary.points.findIndex((p,i)=>{
+        const q=v.boundary.points[(i+1)%v.boundary.points.length]!, l=Math.hypot(q.x-p.x,q.y-p.y);
+        return l>0 && [w.startPoint,w.endPoint].every(s=>Math.abs((q.x-p.x)*(s.y-p.y)-(q.y-p.y)*(s.x-p.x))<l);
+      });
+      if (edge<0) continue;
+      const p=v.boundary.points[edge]!,q=v.boundary.points[(edge+1)%v.boundary.points.length]!;
+      const sign=Math.sign(polygonSignedArea(v.boundary)), l=Math.hypot(q.x-p.x,q.y-p.y);
+      const n=(s:Point)=>sign*((q.x-p.x)*(s.y-p.y)-(q.y-p.y)*(s.x-p.x))/l;
+      if (v.boundary.points.some(s=>n(s)<-1)) continue;
+      const court=clipResidentialHalfPlane(v.boundary,s=>1800-n(s));
+      const remainder=clipResidentialHalfPlane(v.boundary,s=>n(s)-1800);
+      if (polygonArea(remainder)<1e6 || court.points.length<3 || remainder.points.length<3) continue;
+      const result=placeCourt(floor,[reshape(v,remainder)],court);
+      if (result) return result;
     }
   }
   return floor;

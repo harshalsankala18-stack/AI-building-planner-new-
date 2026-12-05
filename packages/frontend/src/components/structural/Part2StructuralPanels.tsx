@@ -42,7 +42,7 @@ export interface Part2Outputs {
   joints: Part2Joint[];
   seismic: Part2SeismicResult;
   zonePresets: Array<{ zone: SimZone; z: number; places: string; designMagnitude: number }>;
-  canonical: { foundations: { type: string; sbcKnM2: number; anchorElevationMm: number; items: Array<{ tag: string; kind: string; centreMm: [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>; raft?: { tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number }; piles: Array<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>; tieBeams: Array<{ tag: string; startMm: [number, number]; endMm: [number, number]; widthMm: number; depthMm: number }> } };
+  canonical: { foundations: { type: string; sbcKnM2: number; anchorElevationMm: number; items: Array<{ tag: string; kind: string; centreMm: [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>; raft?: { footprintMm?: [number, number][][][]; tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number }; piles: Array<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>; tieBeams: Array<{ tag: string; startMm: [number, number]; endMm: [number, number]; widthMm: number; depthMm: number }> } };
 }
 export interface Part2LeastMaterial {
   comparisonPill: string; feasible: boolean;

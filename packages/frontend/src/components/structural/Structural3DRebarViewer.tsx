@@ -13,11 +13,24 @@ import type { ColumnFailureSimulationState } from './StructuralMemberInspector';
 export type Structural3DViewMode = 'concrete' | 'xray-rebar' | 'utilization';
 export type DeformationModeKey = 'NONE' | 'GRAVITY' | 'EQX' | 'EQY' | 'WIND';
 
+function extrudeFootprint(plate: [number, number][][][], x0: number, y0: number, depth: number) {
+  const local = (ring: [number, number][]) => ring.map(([x, y]) =>
+    new THREE.Vector2(x / 1000 - x0, y0 - y / 1000));
+  const shapes = plate.map(([outer, ...holes]) => {
+    const shape = new THREE.Shape(local(outer!));
+    shape.holes = holes.map(ring => new THREE.Path(local(ring)));
+    return shape;
+  });
+  return new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false })
+    .rotateX(-Math.PI / 2).translate(0, -depth / 2, 0);
+}
+
 export interface Structural3DConcreteElement {
   id: string;
   memberType: 'COLUMN' | 'BEAM' | 'SHEAR_WALL' | 'SLAB' | 'FOOTING';
   storyIndex: number;
   storyName: string;
+  footprintMm?: [number, number][][][];
   minMm: [number, number, number];
   maxMm: [number, number, number];
   dcRatio: number;
@@ -88,7 +101,7 @@ export interface Part2ViewerOverlay {
     type: string;
     anchorElevationMm: number;
     items: ReadonlyArray<{ tag: string; kind: string; centreMm: readonly [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>;
-    raft?: { tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number };
+    raft?: { footprintMm?: [number, number][][][]; tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number };
     piles: ReadonlyArray<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>;
     tieBeams: ReadonlyArray<{ tag: string; startMm: readonly [number, number]; endMm: readonly [number, number]; widthMm: number; depthMm: number }>;
   };
@@ -140,7 +153,7 @@ function utilizationColorHex(dc: number): number {
 
 /** Neutral engineering palette for the normal view. */
 export const NEUTRAL_PALETTE = {
-  SHEAR_WALL: 0x6b7280, // concrete grey / slate
+  SHEAR_WALL: 0x64748b, // concrete grey / slate
   COLUMN: 0x4f7cac, // steel blue
   BEAM: 0xa8b0b8, // silver grey
   FOOTING: 0x8b6f47, // earth
@@ -172,6 +185,7 @@ export const Structural3DRebarViewer = forwardRef<
   },
   ref,
 ) {
+  const aimCamera = useRef<((view: "top" | "iso") => void) | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const [webglError, setWebglError] = useState('');
@@ -276,6 +290,16 @@ export const Structural3DRebarViewer = forwardRef<
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.update();
+    aimCamera.current = view => {
+      controls.target.set(cx, model.boundsMm.maxZ / 2500, cy);
+      if (view === 'top') {
+        camera.position.set(cx, model.boundsMm.maxZ / 1000 + span * 1.6, cy + span * 0.0001);
+      } else {
+        camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    };
 
     scene.add(new THREE.AmbientLight(0xffffff, isDarkBg ? 0.88 : 0.76));
     const sun = new THREE.DirectionalLight(0xffffff, 0.92);
@@ -339,7 +363,9 @@ export const Structural3DRebarViewer = forwardRef<
         (el.memberType === 'COLUMN' &&
           (el.columnShapeProfile === 'CIRCLE' || el.columnShapeProfile === 'CFST')) ||
         el.foundationKind === 'PILE';
-      const geo = isCylindrical
+      const geo = el.footprintMm?.length
+        ? extrudeFootprint(el.footprintMm, cx + mx, cy + my, dz)
+        : isCylindrical
         ? new THREE.CylinderGeometry(Math.max(dx, dy) / 2, Math.max(dx, dy) / 2, dz, 16)
         : new THREE.BoxGeometry(dx, dz, dy);
       disposables.push(geo);
@@ -356,7 +382,7 @@ export const Structural3DRebarViewer = forwardRef<
         seismicActive && simMember
           ? simMember.state === 'FAILED' ? 0xdc2626 : simMember.state === 'HINGE_FORMING' ? 0xf59e0b : concreteBaseColor(el.memberType)
           : viewMode === 'utilization' || Boolean(columnFailureSim)
-          ? utilizationColorHex(effDc)
+          ? el.memberType === 'SHEAR_WALL' && effDc <= 1 ? NEUTRAL_PALETTE.SHEAR_WALL : utilizationColorHex(effDc)
           : isSteelComposite
             ? 0x475569
             : concreteBaseColor(el.memberType);
@@ -476,8 +502,8 @@ export const Structural3DRebarViewer = forwardRef<
       const earthDark = new THREE.MeshStandardMaterial({ color: 0x6f5636, roughness: 0.9, metalness: 0.02 });
       const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
       disposables.push(earth, earthDark, failMat);
-      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string) => {
-        const geo = new THREE.BoxGeometry(lx / 1000, depth / 1000, ly / 1000);
+      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string, footprint?: [number, number][][][]) => {
+        const geo = footprint?.length ? extrudeFootprint(footprint, xMm / 1000, yMm / 1000, depth / 1000) : new THREE.BoxGeometry(lx / 1000, depth / 1000, ly / 1000);
         disposables.push(geo);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.copy(toV(xMm, yMm, baseZ - depth / 2));
@@ -488,7 +514,7 @@ export const Structural3DRebarViewer = forwardRef<
       };
       if (fdn.raft) {
         const r = fdn.raft;
-        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag);
+        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag, r.footprintMm);
       }
       const failingFootings = new Set((part2Overlay?.seismic?.members ?? []).filter(m => m.kind === 'FOOTING' && m.state === 'FAILED').map(m => m.id));
       for (const it of fdn.items) {
@@ -753,6 +779,7 @@ export const Structural3DRebarViewer = forwardRef<
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      aimCamera.current = null;
       controls.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
@@ -786,6 +813,10 @@ export const Structural3DRebarViewer = forwardRef<
         <div ref={mountRef} className="h-full w-full" />
       )}
 
+      {!webglError && <div className="absolute right-3 bottom-20 z-20 flex gap-1 rounded bg-slate-900/90 p-1 text-xs text-slate-100" aria-label="Camera view">
+        <button type="button" data-testid="structural-view-top" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('top')}>Top-down</button>
+        <button type="button" data-testid="structural-view-iso" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('iso')}>Isometric</button>
+      </div>}
       {/* Floating Legend Pill (bottom-left above dock) */}
       <div className="pointer-events-none absolute left-4 bottom-20 hidden sm:flex flex-wrap gap-2.5 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-[10px] text-slate-200 backdrop-blur-md shadow">
         {viewMode === 'xray-rebar' ? (
@@ -798,7 +829,7 @@ export const Structural3DRebarViewer = forwardRef<
           </>
         ) : (
           <>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#6B7280' }} /> Shear core</span>
+            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#64748B' }} /> Shear core</span>
             <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#4F7CAC' }} /> Columns</span>
             <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#A8B0B8' }} /> Beams</span>
             <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#8B6F47' }} /> Foundations</span>

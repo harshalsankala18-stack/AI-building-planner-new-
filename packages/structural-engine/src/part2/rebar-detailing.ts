@@ -1,3 +1,4 @@
+import { clipPlateSegment } from '@ai-floor-planner/geometry-engine';
 import type { DerivedBuildingFrame } from '../building-to-frame.js';
 import type { StructuralEvaluationResult } from '../code-checks.js';
 
@@ -173,16 +174,23 @@ export function buildStoreyRebarCage(derived: DerivedBuildingFrame, evaluation: 
     const t = s.thicknessMm, zb = topZ - t + 20, zt = topZ - 20;
     const sx = Number(/@\s*(\d+)/.exec(s.mainBarX)?.[1] ?? 200), sy = Number(/@\s*(\d+)/.exec(s.distBarY)?.[1] ?? 200);
     const dx = parseDia(s.mainBarX, 8), dy = parseDia(s.distBarY, 8);
-    for (let y = s.yMinMm + sx / 2; y < s.yMaxMm; y += sx) out.push({ kind: 'slab_bottom', memberId: s.id, a: [s.xMinMm, y, zb], b: [s.xMaxMm, y, zb], diaMm: dx });
-    for (let x = s.xMinMm + sy / 2; x < s.xMaxMm; x += sy) out.push({ kind: 'slab_bottom', memberId: s.id, a: [x, s.yMinMm, zb + dx], b: [x, s.yMaxMm, zb + dx], diaMm: dy });
+    const addSlabBar = (bar: RebarSegment) => {
+      if (!s.footprintMm) { out.push(bar); return; }
+      for (const { startPoint, endPoint } of clipPlateSegment(s.footprintMm,
+        { x: bar.a[0], y: bar.a[1] }, { x: bar.b[0], y: bar.b[1] })) {
+        out.push({ ...bar, a: [startPoint.x, startPoint.y, bar.a[2]], b: [endPoint.x, endPoint.y, bar.b[2]] });
+      }
+    };
+    for (let y = s.yMinMm + sx / 2; y < s.yMaxMm; y += sx) addSlabBar({ kind: 'slab_bottom', memberId: s.id, a: [s.xMinMm, y, zb], b: [s.xMaxMm, y, zb], diaMm: dx });
+    for (let x = s.xMinMm + sy / 2; x < s.xMaxMm; x += sy) addSlabBar({ kind: 'slab_bottom', memberId: s.id, a: [x, s.yMinMm, zb + dx], b: [x, s.yMaxMm, zb + dx], diaMm: dy });
     const qx = (s.xMaxMm - s.xMinMm) / 4, qy = (s.yMaxMm - s.yMinMm) / 4;
     for (let y = s.yMinMm + sx / 2; y < s.yMaxMm; y += sx) {
-      out.push({ kind: 'slab_top', memberId: s.id, a: [s.xMinMm, y, zt], b: [s.xMinMm + qx, y, zt], diaMm: dx });
-      out.push({ kind: 'slab_top', memberId: s.id, a: [s.xMaxMm - qx, y, zt], b: [s.xMaxMm, y, zt], diaMm: dx });
+      addSlabBar({ kind: 'slab_top', memberId: s.id, a: [s.xMinMm, y, zt], b: [s.xMinMm + qx, y, zt], diaMm: dx });
+      addSlabBar({ kind: 'slab_top', memberId: s.id, a: [s.xMaxMm - qx, y, zt], b: [s.xMaxMm, y, zt], diaMm: dx });
     }
     for (let x = s.xMinMm + sy / 2; x < s.xMaxMm; x += sy) {
-      out.push({ kind: 'slab_top', memberId: s.id, a: [x, s.yMinMm, zt - dx], b: [x, s.yMinMm + qy, zt - dx], diaMm: dy });
-      out.push({ kind: 'slab_top', memberId: s.id, a: [x, s.yMaxMm - qy, zt - dx], b: [x, s.yMaxMm, zt - dx], diaMm: dy });
+      addSlabBar({ kind: 'slab_top', memberId: s.id, a: [x, s.yMinMm, zt - dx], b: [x, s.yMinMm + qy, zt - dx], diaMm: dy });
+      addSlabBar({ kind: 'slab_top', memberId: s.id, a: [x, s.yMaxMm - qy, zt - dx], b: [x, s.yMaxMm, zt - dx], diaMm: dy });
     }
   }
   // Cantilever (balcony) top bars on the perimeter beams: 90° hook down at the tip, anchored 1.5 Lc back.

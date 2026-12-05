@@ -34,6 +34,7 @@ import {
   pointToSegmentDistance,
   pointInPolygon,
   measureApartmentAreaLedger,
+  roomAnnotation,
   polygonIntersectionArea,
 } from '@ai-floor-planner/geometry-engine';
 
@@ -915,12 +916,7 @@ export class GeometryValidator {
           id: `room-label-${r.id}`,
           text: r.name,
           floorId: floor.id,
-          box: {
-            x: r.x + r.width / 2 - 600,
-            y: r.y + r.height / 2 - 200,
-            width: 1200,
-            height: 400,
-          },
+          box: roomAnnotation(r).box,
         });
       });
 
@@ -947,13 +943,7 @@ export class GeometryValidator {
               autoCorrected: false,
             });
 
-            if (autoCorrect) {
-              // Shift annotation B downward by box height + padding
-              annB.box = {
-                ...annB.box,
-                y: annA.box.y + annA.box.height + 150,
-              };
-            }
+
           }
         }
       }

@@ -1,3 +1,4 @@
+import { plateMeasure, type Plate } from '../structural-plate.js';
 import type { DerivedBuildingFrame } from '../building-to-frame.js';
 import type { AnalyzedFrameResult } from '../analyze-frame.js';
 
@@ -77,6 +78,7 @@ export interface Part2FoundationDesign {
   readonly footings: readonly Part2FootingDesign[];
   readonly tieBeams: readonly Part2TieBeam[];
   readonly raft?: {
+    readonly footprintMm: Plate;
     readonly tag: 'RAFT-1';
     readonly minX: number;
     readonly maxX: number;
@@ -313,7 +315,7 @@ export function designFoundationSystem(
   const fy = options.fyMpa ?? derived.fyMpa;
   const eqScale = options.eqScale ?? 1;
   const demands = baseDemands(derived, analysis, eqScale);
-  const plateAreaMm2 = (derived.boundsMm.maxX - derived.boundsMm.minX) * (derived.boundsMm.maxY - derived.boundsMm.minY);
+  const plateAreaMm2 = plateMeasure(derived.baseFootprintMm).areaM2 * 1e6;
   // Storeys above ground; the terrace roof slab is not a storey.
   const aboveGround = derived.levels.filter(l => l.floorUse !== 'BASEMENT' && l.floorUse !== 'ROOF').length;
   const hasBasement = derived.levels.some(l => l.floorUse === 'BASEMENT');
@@ -397,9 +399,8 @@ export function designFoundationSystem(
     }
   } else if (selected === 'mat_raft') {
     const { minX, maxX, minY, maxY } = derived.boundsMm;
-    const ext = 600; // raft projection beyond the outer column lines
-    const rMinX = minX - ext, rMaxX = maxX + ext, rMinY = minY - ext, rMaxY = maxY + ext;
-    const areaM2 = ((rMaxX - rMinX) * (rMaxY - rMinY)) / 1e6;
+    const rMinX = minX, rMaxX = maxX, rMinY = minY, rMaxY = maxY;
+    const areaM2 = plateAreaMm2 / 1e6;
     const P = demands.reduce((s, d) => s + d.serviceKn, 0);
     const Pu = demands.reduce((s, d) => s + d.factoredKn, 0);
     const q = (1.1 * P) / areaM2, qu = Pu / areaM2;
@@ -419,7 +420,7 @@ export function designFoundationSystem(
     }
     const bottomMesh = chooseMesh(ast), topMesh = chooseMesh(Math.max(0.0012 * 1000 * T / 2, ast * 0.8));
     const avgSettle = settlementMm(q, Math.min(rMaxX - rMinX, rMaxY - rMinY) / 1000, sbc, 0.8);
-    raft = { tag: 'RAFT-1', minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY, thicknessMm: T, bottomMesh, topMesh, averagePressureKpa: round(q, 1) };
+    raft = { footprintMm: derived.baseFootprintMm, tag: 'RAFT-1', minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY, thicknessMm: T, bottomMesh, topMesh, averagePressureKpa: round(q, 1) };
     demands.forEach((d, i) => {
       // Pedestal drop beneath a column whose punching perimeter needs more depth.
       let drop = 0;
@@ -486,7 +487,7 @@ export function designFoundationSystem(
   const shearWallTermination = wallTags.map(tag => ({ wallTag: tag, terminatesOn: wallSupport }));
   const concreteM3 =
     footings.filter(f => f.kind !== 'RAFT_ZONE').reduce((s, f) => s + (f.lengthMm * f.widthMm * f.depthMm) / 1e9, 0) +
-    (raft ? ((raft.maxX - raft.minX) * (raft.maxY - raft.minY) * raft.thicknessMm) / 1e9 : 0) +
+    (raft ? (plateAreaMm2 * raft.thicknessMm) / 1e9 : 0) +
     footings.reduce((s, f) => s + ((f.pedestalDropMm ?? 0) * f.lengthMm * f.widthMm) / 1e9, 0) +
     tieBeams.reduce((s, t) => s + (Math.hypot(t.endMm[0] - t.startMm[0], t.endMm[1] - t.startMm[1]) * t.widthMm * t.depthMm) / 1e9, 0) +
     footings.flatMap(f => f.piles ?? []).reduce((s, p) => s + (Math.PI / 4) * (p.diameterMm / 1000) ** 2 * (p.lengthMm / 1000), 0);

@@ -589,7 +589,7 @@ export interface Floor {
 
 /** Metadata associated with a building. */
 export interface BuildingMetadata {
-  readonly spaceStrategy?: { readonly audit?: { readonly qualityScore:number; readonly maxLivingRoomSqm:number; readonly maxLivingAspectRatio:number; readonly overlappingEntryBadges:number; readonly floatingWindowTagCount:number; readonly redValidationCount:number; readonly violations:readonly string[] }; readonly aiGuided: boolean; readonly model?: string; readonly latencyMs?: number; readonly repairPasses: number; readonly strategySummary: string; readonly blueprint?: import('./space-strategy').AiArchitecturalBlueprint };
+  readonly spaceStrategy?: { readonly audit?: { readonly qualityScore:number; readonly maxLivingRoomSqm:number; readonly maxLivingAspectRatio:number; readonly overlappingEntryBadges:number; readonly floatingWindowTagCount:number; readonly redValidationCount:number; readonly violations:readonly string[] }; readonly aiGuided: boolean; readonly aiModel?: string; readonly aiLatencyMs?: number; readonly aiFallbackReason?: string; readonly model?: string; readonly latencyMs?: number; readonly repairPasses: number; readonly strategySummary: string; readonly blueprint?: import('./space-strategy').AiArchitecturalBlueprint };
   readonly generationReport?: import('./multi-sheet-apartment').ApartmentGenerationReport;
   readonly bedroomBalconySchedule?: readonly {
     flatId: string | null; floorId: string; bedroomId: string; balconyId: string | null;
@@ -676,7 +676,7 @@ export interface CanonicalStructuralDesign {
     readonly sbcKnM2: number;
     readonly anchorElevationMm: number;
     readonly items: readonly { readonly tag: string; readonly kind: string; readonly centreMm: readonly [number, number]; readonly lengthMm: number; readonly widthMm: number; readonly depthMm: number; readonly status: 'PASS' | 'FAIL' }[];
-    readonly raft?: { readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number };
+    readonly raft?: { readonly footprintMm?: [number, number][][][]; readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number };
     readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
     readonly tieBeams: readonly { readonly tag: string; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number }[];
   };

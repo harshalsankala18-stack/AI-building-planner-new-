@@ -1,3 +1,5 @@
+import { clipBay, plateMeasure, supportsBeam, type Plate } from './structural-plate.js';
+import { consolidateStructuralAxes, occupiedColumnGrid, plateContains, type GridColumnPoint } from '@ai-floor-planner/geometry-engine';
 import {
   getBuildingArchetype,
   type Building,
@@ -58,6 +60,7 @@ export interface FrameSlabPanelMeta {
   readonly floorIndex: number;
   readonly floorName: string;
   readonly levelElevationMm: number;
+  readonly footprintMm?: Plate;
   readonly xMinMm: number;
   readonly xMaxMm: number;
   readonly yMinMm: number;
@@ -197,6 +200,7 @@ export interface DerivedBuildingFrame {
   readonly reEntrantRatioY: number;
   readonly centerOfMassMm: readonly [number, number];
   readonly centerOfRigidityMm: readonly [number, number];
+  readonly baseFootprintMm: Plate;
   readonly boundsMm: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
   readonly levels: readonly FrameLevelMeta[];
   readonly columns: readonly FrameColumnMeta[];
@@ -284,167 +288,29 @@ function polygonBounds(points: readonly Point[]) {
   };
 }
 
-function polygonAreaM2(points: readonly Point[]): number {
-  if (points.length < 3) return 0;
-  let sum = 0;
-  for (let i = 0; i < points.length; i++) {
-    const p1 = points[i]!;
-    const p2 = points[(i + 1) % points.length]!;
-    sum += p1.x * p2.y - p2.x * p1.y;
-  }
-  return Math.abs(sum) / 2_000_000;
-}
 
-interface GridColumnPoint {
-  x: number;
-  y: number;
-  widthMm: number;
-  depthMm: number;
-}
-
-function consolidateStructuralAxes(coords: readonly number[], minSpacingMm = 1400): number[] {
-  if (coords.length <= 1) return [...coords];
-  const sorted = [...coords].sort((a, b) => a - b);
-  const out: number[] = [sorted[0]!];
-  for (let i = 1; i < sorted.length; i++) {
-    const c = sorted[i]!;
-    const prev = out[out.length - 1]!;
-    if (c - prev >= minSpacingMm) {
-      out.push(c);
-    } else if (i === sorted.length - 1 && out.length > 1 && c - out[out.length - 2]! >= minSpacingMm) {
-      out[out.length - 1] = c;
-    }
-  }
-  return out;
-}
-
-function extractColumnGrid(
-  floors: readonly Floor[],
-  bounds: { minX: number; maxX: number; minY: number; maxY: number },
-  maxColsPerLevel: number,
-): GridColumnPoint[] {
-  const primaryFloor = floors.find(f => f.columns && f.columns.length > 0) ?? floors[0];
-  const rawCols: GridColumnPoint[] = [];
-
-  if (primaryFloor?.columns && primaryFloor.columns.length > 0) {
-    const structuralOnly = primaryFloor.columns.filter(c => c.isStructural !== false);
-    const sourceCols = structuralOnly.length >= 4 ? structuralOnly : primaryFloor.columns;
-    for (const col of sourceCols) {
-      rawCols.push({
-        x: Math.round(col.position.x),
-        y: Math.round(col.position.y),
-        widthMm: Math.max(230, Math.round(col.width || 300)),
-        depthMm: Math.max(300, Math.round(col.depth || 450)),
-      });
-    }
-  }
-
-  // Consolidate X & Y gridlines strictly >= 1400 mm apart without ever poking mid-grid holes
-  const rawX = Array.from(new Set(rawCols.map(c => Math.round(c.x / 50) * 50))).sort((a, b) => a - b);
-  const rawY = Array.from(new Set(rawCols.map(c => Math.round(c.y / 50) * 50))).sort((a, b) => a - b);
-  const snapAxis = (v: number, axes: number[]) =>
-    axes.reduce((best, a) => (Math.abs(a - v) < Math.abs(best - v) ? a : best), axes[0] ?? v);
-
-  let clustered: GridColumnPoint[] = [];
-  for (const spacingTol of [1400, 1750, 2100, 2500, 3000, 3500]) {
-    const xAxes = consolidateStructuralAxes(rawX, spacingTol);
-    const yAxes = consolidateStructuralAxes(rawY, spacingTol);
-    clustered = [];
-    for (const col of rawCols) {
-      const sx = xAxes.length > 0 ? snapAxis(col.x, xAxes) : col.x;
-      const sy = yAxes.length > 0 ? snapAxis(col.y, yAxes) : col.y;
-      const existing = clustered.find(c => Math.hypot(c.x - sx, c.y - sy) < Math.min(1350, spacingTol - 50));
-      if (!existing) {
-        clustered.push({ ...col, x: sx, y: sy });
-      } else {
-        existing.widthMm = Math.max(existing.widthMm, col.widthMm);
-        existing.depthMm = Math.max(existing.depthMm, col.depthMm);
-      }
-    }
-    if (clustered.length <= maxColsPerLevel) break;
-  }
-
-  if (clustered.length >= 4) {
-    clustered.sort((a, b) => (Math.abs(a.y - b.y) > 700 ? a.y - b.y : a.x - b.x));
-    return clustered.slice(0, maxColsPerLevel);
-  }
-
-  // Fallback for older buildings without columns: derive a practical 3.5m - 5.0m rectangular RCC grid
-  const spanX = Math.max(4000, bounds.maxX - bounds.minX);
-  const spanY = Math.max(4000, bounds.maxY - bounds.minY);
-  let baysX = Math.max(2, Math.min(6, Math.round(spanX / 4000)));
-  let baysY = Math.max(2, Math.min(6, Math.round(spanY / 4000)));
-  while ((baysX + 1) * (baysY + 1) > maxColsPerLevel && (baysX > 2 || baysY > 2)) {
-    if (baysX >= baysY && baysX > 2) baysX--;
-    else if (baysY > 2) baysY--;
-    else break;
-  }
-  const dx = spanX / baysX;
-  const dy = spanY / baysY;
-  const generated: GridColumnPoint[] = [];
-  for (let iy = 0; iy <= baysY; iy++) {
-    for (let ix = 0; ix <= baysX; ix++) {
-      generated.push({
-        x: Math.round(bounds.minX + ix * dx),
-        y: Math.round(bounds.minY + iy * dy),
-        widthMm: 300,
-        depthMm: 450,
-      });
-    }
-  }
-  return generated;
-}
-
-function pointInPolygon(px: number, py: number, poly: readonly Point[]): boolean {
-  if (poly.length < 3) return true;
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function isVoidRoomForSlab(room: { type?: string; name?: string; id?: string }): boolean {
-  if (room.type === 'service_shaft') return true;
-  return /\b(ots|shaft|duct|void)\b|open[-_\s]*to[-_\s]*sky|light\s*and\s*air|plumbing\s*duct/i.test(
-    `${room.name ?? ''} ${room.id ?? ''}`,
-  );
-}
 
 function computeTributaryAreas(
   cols: readonly GridColumnPoint[],
   bounds: { minX: number; maxX: number; minY: number; maxY: number },
-  fallbackTotalAreaM2: number,
-  floors: readonly Floor[] = [],
-  boundaryPoly: readonly Point[] = [],
+  plate: Plate,
+  totalAreaM2: number,
+  active: readonly boolean[],
 ): number[] {
   const counts = new Float64Array(cols.length);
-  const samples = 28;
-  const spanX = Math.max(1000, bounds.maxX - bounds.minX);
-  const spanY = Math.max(1000, bounds.maxY - bounds.minY);
-  const repFloor = floors.find(f => (f.rooms?.length ?? 0) >= 4) ?? floors[0];
-  const solidRooms = (repFloor?.rooms ?? []).filter(r => !isVoidRoomForSlab(r) && r.width > 0 && r.height > 0);
-  const solidRoomAreaM2 = solidRooms.reduce((sum, r) => sum + (r.width * r.height) / 1_000_000, 0);
-  const totalAreaM2 = solidRoomAreaM2 > 40 ? solidRoomAreaM2 : fallbackTotalAreaM2;
-
+  const samples = 40;
+  const spanX = bounds.maxX - bounds.minX;
+  const spanY = bounds.maxY - bounds.minY;
   let activeSamples = 0;
   for (let ix = 0; ix < samples; ix++) {
     const px = bounds.minX + ((ix + 0.5) / samples) * spanX;
     for (let iy = 0; iy < samples; iy++) {
       const py = bounds.minY + ((iy + 0.5) / samples) * spanY;
-      const inSlab = solidRooms.length > 0
-        ? solidRooms.some(r => px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height)
-        : (boundaryPoly.length >= 3 ? pointInPolygon(px, py, boundaryPoly) : true);
-      if (!inSlab) continue;
+      if (!plateContains(plate, px, py)) continue;
       let best = 0;
       let bestDist = Infinity;
       for (let c = 0; c < cols.length; c++) {
+        if (!active[c]) continue;
         const d = (px - cols[c]!.x) ** 2 + (py - cols[c]!.y) ** 2;
         if (d < bestDist) {
           bestDist = d;
@@ -455,18 +321,19 @@ function computeTributaryAreas(
       activeSamples += 1;
     }
   }
-  const denom = Math.max(1, activeSamples);
-  return Array.from(counts, count => Math.min(42, Math.max(4, (count / denom) * totalAreaM2)));
+  return Array.from(counts, count => activeSamples ? count * totalAreaM2 / activeSamples : totalAreaM2 / cols.length);
 }
 
 function buildConnectedBeamPairs(
   cols: readonly GridColumnPoint[],
   floor: Floor,
+  plate: Plate,
+  active: readonly boolean[],
 ): Array<[number, number]> {
   const pairSet = new Set<string>();
   const pairs: Array<[number, number]> = [];
   const addPair = (a: number, b: number) => {
-    if (a === b) return;
+    if (a === b || !active[a] || !active[b]) return;
     const dx = Math.abs(cols[a]!.x - cols[b]!.x);
     const dy = Math.abs(cols[a]!.y - cols[b]!.y);
     const dist = Math.hypot(dx, dy);
@@ -477,9 +344,11 @@ function buildConnectedBeamPairs(
     const hi = Math.max(a, b);
     const key = `${lo}_${hi}`;
     if (!pairSet.has(key)) {
+      if (!supportsBeam(plate, cols[a]!, cols[b]!)) return false;
       pairSet.add(key);
       pairs.push([lo, hi]);
     }
+    return true;
   };
 
   // Map explicit floor beams if available (only along valid grid spans >= 1350mm)
@@ -560,15 +429,17 @@ function buildConnectedBeamPairs(
   allEdges.sort((u, v) => u.dist - v.dist);
   for (const edge of allEdges) {
     if (find(edge.a) !== find(edge.b)) {
-      addPair(edge.a, edge.b);
-      unite(edge.a, edge.b);
+      if (addPair(edge.a, edge.b)) unite(edge.a, edge.b);
     }
   }
 
   return pairs;
 }
 
+type CoreEdge = { p1: [number, number]; p2: [number, number] };
+
 interface CoreBoxCandidate {
+  readonly closedEdges?: readonly CoreEdge[];
   readonly coreId: string;
   readonly coreType: 'LIFT_CORE' | 'STAIR_CORE';
   readonly minX: number;
@@ -639,9 +510,25 @@ function detectCoreBoxes(floors: readonly Floor[]): CoreBoxCandidate[] {
     if (candidates.some(c => Math.hypot((c.minX + c.maxX - minX - maxX) / 2, (c.minY + c.maxY - minY - maxY) / 2) < 900)) {
       continue;
     }
+    // Use the architectural wall runs in world coordinates. An axis-aligned
+    // box around a rotated shaft would place its corners outside the core.
+    const points = r.boundary?.points ?? [];
+    const doors = (refFloor.doors ?? []).filter(d => d.connectsRooms.includes(r.id));
+    const closedEdges = points.flatMap((p, i): CoreEdge[] => {
+      const q = points[(i + 1) % points.length]!;
+      const dx = q.x - p.x, dy = q.y - p.y, length = Math.hypot(dx, dy);
+      if (length < 900) return [];
+      const hasEntry = doors.some(d => {
+        const x = d.position.x - p.x, y = d.position.y - p.y;
+        const along = (x * dx + y * dy) / length;
+        return along >= 0 && along <= length && Math.abs(x * dy - y * dx) / length <= 2;
+      });
+      return hasEntry ? [] : [{ p1: [p.x, p.y], p2: [q.x, q.y] }];
+    });
     candidates.push({
       coreId: isLift ? `LIFT_CORE_${++liftIdx}` : `STAIR_CORE_${++stairIdx}`,
       coreType: isLift ? 'LIFT_CORE' : 'STAIR_CORE',
+      ...(doors.length && closedEdges.length < points.length ? { closedEdges } : {}),
       minX,
       maxX,
       minY,
@@ -674,9 +561,11 @@ function detectCoreBoxes(floors: readonly Floor[]): CoreBoxCandidate[] {
 
 function buildCoreWallSegments(
   cores: readonly CoreBoxCandidate[],
+  plate: Plate,
   shearWallThicknessMm: number,
   shearWallOverrides: Readonly<Record<string, number>>,
   cols: readonly GridColumnPoint[],
+  active: readonly boolean[],
   storyIdx: number,
   levelIdx: number,
   floorName: string,
@@ -691,7 +580,7 @@ function buildCoreWallSegments(
 
   const nearestTwoCols = (mx: number, my: number): [string, string] => {
     const ranked = cols
-      .map((c, idx) => ({ idx, d: Math.hypot(c.x - mx, c.y - my) }))
+      .map((c, idx) => ({ idx, d: Math.hypot(c.x - mx, c.y - my) })).filter(c => active[c.idx])
       .sort((a, b) => a.d - b.d);
     const a = ranked[0]?.idx ?? 0;
     const b = ranked[1]?.idx ?? a;
@@ -706,14 +595,15 @@ function buildCoreWallSegments(
       { side: 'EAST', p1: [core.maxX, core.minY], p2: [core.maxX, core.maxY] },
     ];
     // For stair enclosures leave 2 opposite circulation/access sides open or C-core (3 walls for lift cores)
-    const closedSides = core.coreType === 'LIFT_CORE'
+    const closedSides = core.closedEdges ?? (core.coreType === 'LIFT_CORE'
       ? sides.filter(s => s.side !== core.openingSide)
-      : sides.filter(s => s.side !== core.openingSide).slice(0, 2);
+      : sides.filter(s => s.side !== core.openingSide).slice(0, 2));
 
     const coreShape: FrameShearWallMeta['coreShape'] =
       closedSides.length >= 4 ? 'BOX_CORE' : closedSides.length === 3 ? 'C_CORE' : 'L_CORE';
 
     for (const seg of closedSides) {
+      if (!supportsBeam(plate, {x: seg.p1[0], y: seg.p1[1]}, {x: seg.p2[0], y: seg.p2[1]})) continue;
       swCounter++;
       const tag = `SW${swCounter}`;
       const id = `${tag}_L${levelIdx}`;
@@ -788,22 +678,24 @@ function computeIs1893SaOverG(periodSec: number, soilType: SoilType): number {
   return 0.34;
 }
 
-function computeReEntrantRatios(floor: Floor, boundsMm: { minX: number; maxX: number; minY: number; maxY: number }) {
-  const pts = floor.boundary?.points ?? [];
-  const totalW = Math.max(1000, boundsMm.maxX - boundsMm.minX);
-  const totalD = Math.max(1000, boundsMm.maxY - boundsMm.minY);
-  if (pts.length <= 4) {
-    return { reEntrantRatioX: 0, reEntrantRatioY: 0 };
+// For an exterior reflex vertex measure its two adjoining returns projected
+// onto the plan axes. Interior shaft holes do not constitute perimeter returns.
+function reEntrantCorners(plate: Plate, bounds: {minX: number; maxX: number; minY: number; maxY: number}) {
+  const result: {x: number; y: number; ratioX: number; ratioY: number}[] = [];
+  for (const [outer] of plate) {
+    if (!outer) continue;
+    const n = outer.length - 1;
+    for (let i = 0; i < n; i++) {
+      const [x, y] = outer[i]!;
+      const [ax, ay] = outer[(i + n - 1) % n]!;
+      const [bx, by] = outer[(i + 1) % n]!;
+      if ((x-ax)*(by-y) - (y-ay)*(bx-x) >= -1) continue;
+      result.push({ x, y,
+        ratioX: Math.max(Math.abs(ax-x), Math.abs(bx-x)) / (bounds.maxX-bounds.minX),
+        ratioY: Math.max(Math.abs(ay-y), Math.abs(by-y)) / (bounds.maxY-bounds.minY) });
+    }
   }
-  const polyArea = polygonAreaM2(pts);
-  const rectArea = (totalW * totalD) / 1_000_000;
-  const deficit = Math.max(0, 1 - polyArea / Math.max(1, rectArea));
-  // Estimate maximum projection notch from concave vertices / void ratio
-  const notchFactor = Math.min(0.45, Math.sqrt(deficit) * 0.62);
-  return {
-    reEntrantRatioX: Math.round(notchFactor * 1000) / 1000,
-    reEntrantRatioY: Math.round(notchFactor * 0.92 * 1000) / 1000,
-  };
+  return result;
 }
 
 /**
@@ -889,14 +781,9 @@ export function buildingToFrame(
 
   const boundsMm = polygonBounds(firstBoundary);
   const levelCount = sortedFloors.length + 1; // base + stories
-  const maxColsPerLevel = Math.max(4, Math.floor(680 / levelCount));
-  const cols = extractColumnGrid(sortedFloors, boundsMm, maxColsPerLevel);
-
-  const defaultFloorArea = Math.max(
-    40,
-    polygonAreaM2(firstBoundary) || ((boundsMm.maxX - boundsMm.minX) * (boundsMm.maxY - boundsMm.minY)) / 1_000_000,
-  );
-  const tribAreas = computeTributaryAreas(cols, boundsMm, defaultFloorArea, sortedFloors, firstBoundary);
+  const { cols, plates, topStorey, activeColumns } = occupiedColumnGrid(sortedFloors, firstBoundary);
+  if (activeColumns.some(active => active.filter(Boolean).length < 3))
+    throw new Error('Occupied floor plate has fewer than three continuous column supports.');
   const coreBoxes = detectCoreBoxes(sortedFloors);
 
   const fixedRestraints = [true, true, true, true, true, true] as const;
@@ -916,6 +803,7 @@ export function buildingToFrame(
   for (let l = 0; l < levelCount; l++) {
     const zMm = elevationsMm[l]!;
     for (let c = 0; c < cols.length; c++) {
+      if (l > topStorey[c]!) continue;
       nodes.push({
         id: nodeId(l, c),
         positionMm: [cols[c]!.x, cols[c]!.y, zMm],
@@ -960,7 +848,7 @@ export function buildingToFrame(
   }> = [];
 
   // Build columns, beams & lift-core shear walls per story
-  const beamPairSets = sortedFloors.map(floor => buildConnectedBeamPairs(cols, floor));
+  const beamPairSets = sortedFloors.map((floor, i) => buildConnectedBeamPairs(cols, floor, plates[i]!.frame, activeColumns[i]!));
   let totalElements = 0;
   const masonryRatio = masonryDensityKnM3 / 20.0;
 
@@ -974,10 +862,9 @@ export function buildingToFrame(
     const isRoof = (floor.floorUse === 'ROOF' || s === sortedFloors.length - 1) && sortedFloors.length > 1;
     const isLowerHalf = s < Math.ceil(sortedFloors.length / 2);
 
-    const floorAreaM2 = Math.max(
-      40,
-      polygonAreaM2(floor.boundary?.points ?? []) || defaultFloorArea,
-    );
+    const plate = plates[s]!;
+    const floorAreaM2 = plateMeasure(plate.slab).areaM2;
+    const tribAreas = computeTributaryAreas(cols, boundsMm, plate.slab, floorAreaM2, activeColumns[s]!);
     const slabThicknessMm = options.slabThicknessMm !== undefined ? slabThicknessInputMm : (floor.slabThicknessMm ?? slabThicknessInputMm);
     const slabSelfKnM2 = (slabThicknessMm / 1000) * concreteDensityKnM3;
     const partitionAllowanceKnM2 = isRoof ? 0 : 0.75 * masonryRatio;
@@ -985,12 +872,13 @@ export function buildingToFrame(
     const llIntensityKpa = isRoof ? Math.min(liveLoadKnM2, 1.5) : liveLoadKnM2;
 
     const floorNodeIds: string[] = [];
-    const nodeWeightsKn: number[] = [];
+    const nodeWeightsKn: number[] = Array(cols.length).fill(0);
     const colStiffnessesX: number[] = [];
     const colStiffnessesY: number[] = [];
     const avgTrib = tribAreas.reduce((a, b) => a + b, 0) / Math.max(1, tribAreas.length);
 
     for (let c = 0; c < cols.length; c++) {
+      if (!activeColumns[s]![c]) continue;
       const col = cols[c]!;
       const colId = `C${c + 1}_L${l}`;
       const baseWidth = floor.columnWidthMm ?? col.widthMm;
@@ -1065,15 +953,17 @@ export function buildingToFrame(
       addLoad(llLoads, endNodeId, [0, 0, -llKn * 1000, 0, 0, 0]);
 
       const seismicFactor = isRoof ? 0 : (llIntensityKpa > 3.0 ? 0.50 : 0.25);
-      nodeWeightsKn.push(dlKn + seismicFactor * llKn);
+      nodeWeightsKn[c] = dlKn + seismicFactor * llKn;
     }
 
     // Lift-core & stair-core shear walls for this story
     const storyShearWalls = buildCoreWallSegments(
       coreBoxes,
+      plates[s]!.frame,
       shearWallThicknessMm,
       shearWallOverrides,
       cols,
+      activeColumns[s]!,
       s,
       l,
       floor.name || `Level ${l}`,
@@ -1177,32 +1067,37 @@ export function buildingToFrame(
     }
 
     // Synthesize explicit Slab Panels (bounded by structural column X/Y grid lines)
-    const bayXAxes = consolidateStructuralAxes(cols.map(c => c.x), 1200);
-    const bayYAxes = consolidateStructuralAxes(cols.map(c => c.y), 1200);
-    const polyPts = floor.boundary?.points?.length ? floor.boundary.points : firstBoundary;
+    const edges = plate.slab.flatMap(poly => poly[0] ?? []);
+    const slabAxes = (coords: number[], axis: 0 | 1) => {
+      const lo = Math.min(...edges.map(p => p[axis]));
+      const hi = Math.max(...edges.map(p => p[axis]));
+      return [lo, ...consolidateStructuralAxes(coords, 1200).filter(v => v > lo && v < hi), hi];
+    };
+    const bayXAxes = slabAxes(cols.map(c => c.x), 0);
+    const bayYAxes = slabAxes(cols.map(c => c.y), 1);
     let panelIdx = 0;
     const fName = floor.name || `Level ${l}`;
     for (let ix = 0; ix < bayXAxes.length - 1; ix++) {
       const x1 = bayXAxes[ix]!;
       const x2 = bayXAxes[ix + 1]!;
-      if (x2 - x1 < 900) continue;
+
       for (let iy = 0; iy < bayYAxes.length - 1; iy++) {
         const y1 = bayYAxes[iy]!;
         const y2 = bayYAxes[iy + 1]!;
-        if (y2 - y1 < 900) continue;
-        const midX = (x1 + x2) / 2;
-        const midY = (y1 + y2) / 2;
-        if (polyPts.length >= 6 && !pointInPolygon(midX, midY, polyPts)) continue;
+
+        const footprintMm = clipBay(plate.slab, x1, y1, x2, y2);
+        const areaM2 = plateMeasure(footprintMm).areaM2;
+        if (!areaM2) continue;
         panelIdx++;
         const wM = (x2 - x1) / 1000;
         const dM = (y2 - y1) / 1000;
         const lxM = Math.round(Math.min(wM, dM) * 100) / 100;
         const lyM = Math.round(Math.max(wM, dM) * 100) / 100;
-        const areaM2 = Math.round(wM * dM * 100) / 100;
+
         const factoredUdlKnM2 = Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100;
         const supportingColumnIds = cols
           .map((c, cIdx) => ({ c, cId: `C${cIdx + 1}_L${l}` }))
-          .filter(item =>
+          .filter((item, idx) => activeColumns[s]![idx] &&
             item.c.x >= x1 - 400 && item.c.x <= x2 + 400 &&
             item.c.y >= y1 - 400 && item.c.y <= y2 + 400,
           )
@@ -1215,6 +1110,7 @@ export function buildingToFrame(
           floorIndex: s,
           floorName: fName,
           levelElevationMm: zMm,
+          footprintMm,
           xMinMm: x1,
           xMaxMm: x2,
           yMinMm: y1,
@@ -1231,31 +1127,6 @@ export function buildingToFrame(
         });
       }
     }
-    if (panelIdx === 0) {
-      const wM = Math.max(3, (boundsMm.maxX - boundsMm.minX) / 1000);
-      const dM = Math.max(3, (boundsMm.maxY - boundsMm.minY) / 1000);
-      slabMetas.push({
-        id: `S1_L${l}`,
-        tag: 'S1',
-        floorIndex: s,
-        floorName: fName,
-        levelElevationMm: zMm,
-        xMinMm: boundsMm.minX,
-        xMaxMm: boundsMm.maxX,
-        yMinMm: boundsMm.minY,
-        yMaxMm: boundsMm.maxY,
-        lxM: Math.round(Math.min(wM, dM) * 100) / 100,
-        lyM: Math.round(Math.max(wM, dM) * 100) / 100,
-        thicknessMm: slabThicknessMm,
-        areaM2: Math.round(floorAreaM2 * 100) / 100,
-        selfWeightKnM2: Math.round(slabSelfKnM2 * 100) / 100,
-        floorFinishKnM2,
-        liveLoadKnM2: llIntensityKpa,
-        factoredUdlKnM2: Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100,
-        supportingColumnIds: cols.slice(0, 4).map((_, cIdx) => `C${cIdx + 1}_L${l}`),
-      });
-    }
-
     const levelSeismicWeightKn = nodeWeightsKn.reduce((sum, w) => sum + w, 0);
     levelMetasDraft.push({
       storyIndex: s,
@@ -1267,7 +1138,7 @@ export function buildingToFrame(
       seismicWeightKn: levelSeismicWeightKn,
       floorAreaM2,
       slabThicknessMm,
-      nodeWeightsKn,
+      nodeWeightsKn: nodeWeightsKn.filter((_, i) => activeColumns[s]![i]),
       colStiffnessesX,
       colStiffnessesY,
       swStiffnessXKnMm,
@@ -1429,23 +1300,25 @@ export function buildingToFrame(
     repResFloor.buildingShape ??
     'RECTANGULAR',
   );
-  const { reEntrantRatioX, reEntrantRatioY } = computeReEntrantRatios(repResFloor, boundsMm);
+  const corners = reEntrantCorners(plates[sortedFloors.indexOf(repResFloor)]!.frame, boundsMm);
+  const governing = corners.sort((a, b) => Math.min(b.ratioX, b.ratioY) - Math.min(a.ratioX, a.ratioY))[0];
+  const reEntrantRatioX = governing?.ratioX ?? 0, reEntrantRatioY = governing?.ratioY ?? 0;
 
   // Center of Mass & Center of Rigidity (for 3D torsional twist visualization)
   const level0Cols = columnMetas.filter(c => c.floorIndex === 0);
   const level0Sws = shearWalls.filter(w => w.floorIndex === 0);
-  const massX = level0Cols.reduce((s, c) => s + c.xMm * c.tributaryAreaM2, 0) /
-    Math.max(1, level0Cols.reduce((s, c) => s + c.tributaryAreaM2, 0));
-  const massY = level0Cols.reduce((s, c) => s + c.yMm * c.tributaryAreaM2, 0) /
-    Math.max(1, level0Cols.reduce((s, c) => s + c.tributaryAreaM2, 0));
+  const weights = levelMetasDraft[0]!.nodeWeightsKn;
+  const mass = weights.reduce((a, b) => a + b, 0);
+  const massX = cols.reduce((sum, c, i) => sum + c.x * weights[i]!, 0) / mass;
+  const massY = cols.reduce((sum, c, i) => sum + c.y * weights[i]!, 0) / mass;
 
   let sumKx = 0;
   let sumKy = 0;
   let kxY = 0;
   let kyX = 0;
   for (const c of level0Cols) {
-    const kx = c.widthMm * Math.pow(c.depthMm, 3);
-    const ky = c.depthMm * Math.pow(c.widthMm, 3);
+    const kx = levelMetasDraft[0]!.colStiffnessesX[c.columnGridIndex]!;
+    const ky = levelMetasDraft[0]!.colStiffnessesY[c.columnGridIndex]!;
     sumKx += kx;
     sumKy += ky;
     kxY += kx * c.yMm;
@@ -1454,11 +1327,10 @@ export function buildingToFrame(
   for (const w of level0Sws) {
     const wx = (w.startMm[0] + w.endMm[0]) / 2;
     const wy = (w.startMm[1] + w.endMm[1]) / 2;
-    const kScale = 1e6;
-    sumKx += w.stiffnessXKnMm * kScale;
-    sumKy += w.stiffnessYKnMm * kScale;
-    kxY += w.stiffnessXKnMm * kScale * wy;
-    kyX += w.stiffnessYKnMm * kScale * wx;
+    sumKx += w.stiffnessXKnMm;
+    sumKy += w.stiffnessYKnMm;
+    kxY += w.stiffnessXKnMm * wy;
+    kyX += w.stiffnessYKnMm * wx;
   }
   const centerOfMassMm: readonly [number, number] = [Math.round(massX), Math.round(massY)];
   const centerOfRigidityMm: readonly [number, number] = [
@@ -1512,6 +1384,7 @@ export function buildingToFrame(
     reEntrantRatioY,
     centerOfMassMm,
     centerOfRigidityMm,
+    baseFootprintMm: plates[0]!.frame,
     boundsMm,
     levels,
     columns: columnMetas,

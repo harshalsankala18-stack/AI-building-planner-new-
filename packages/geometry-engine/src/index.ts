@@ -320,3 +320,7 @@ export * from './architectural-validation';
 export * from './wing-map';
 
 export { orientedDimensions } from './oriented-bounds';
+
+export * from './occupied-floor-plate';
+
+export * from './structural-plate';

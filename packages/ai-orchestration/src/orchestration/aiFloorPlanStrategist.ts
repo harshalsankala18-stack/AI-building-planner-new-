@@ -156,19 +156,29 @@ export async function planSpaceStrategy(
             Math.floor(flatsPerFloor / 3) + (i < flatsPerFloor % 3 ? 1 : 0),
         )
       : undefined;
+  // Identical programs can share the same budget; expand the validated
+  // response back into canonical unit order before the solver sees it.
+  const programs = Array.from({ length: flatsPerFloor }, (_, i) => {
+    const unit = units?.[i];
+    return { bhk: unit?.bhkType ?? "2BHK", targetSqFt: unit?.targetCarpetSqFt, utility: unit?.hasUtilityBalcony };
+  });
+  const uniquePrograms = programs.filter((program, i) =>
+    programs.findIndex(other => other.bhk === program.bhk && other.targetSqFt === program.targetSqFt && other.utility === program.utility) === i);
+  const programIndices = programs.map(program => uniquePrograms.findIndex(other =>
+    other.bhk === program.bhk && other.targetSqFt === program.targetSqFt && other.utility === program.utility));
   const requestSchema = {
     ...schema,
     properties: {
       ...schema.properties,
       unitRoomBudgets: {
         ...(schema.properties.unitRoomBudgets as object),
-        minItems: flatsPerFloor,
-        maxItems: flatsPerFloor,
+        minItems: uniquePrograms.length,
+        maxItems: uniquePrograms.length,
       },
     },
   };
   const started = Date.now();
-  const budgetMs = Math.max(500, Math.min(7_500, options?.timeoutMs ?? 7_500));
+  const budgetMs = Math.max(500, Math.min(15_000, options?.timeoutMs ?? 15_000));
   const controller = new AbortController();
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const onParentAbort = () => controller.abort();
@@ -183,14 +193,14 @@ export async function planSpaceStrategy(
         model: DEFAULT_GEMINI_MODEL,
         thinkingLevel: "LOW",
         maxRetries: 0,
-        maxTokens: 16384,
+        maxTokens: 2048,
         timeoutMs: budgetMs,
         signal: controller.signal,
         responseFormat: "json",
         responseSchema: requestSchema,
         responseSchemaName: "architectural_space_strategy",
         systemPrompt:
-          "Prepare the space allocation for a deterministic residential floor-plan solver. Dimensions are millimetres on input, wing lengths are metres, room budgets are square metres. Return exactly one budget per apartment. Use three balanced wings for a 3- or 6-unit Y. Living rooms must be 16–48 square metres unless 4BHK. Preserve the requested ventilation and balcony options. Explain the design in one short sentence.",
+          "Return one budget per distinct program in order. Plot mm. Wing depth 9.5–15 m, length 10.5–22 m, court clearance 1.8–25 m. Copy suggestedFlatsPerWing exactly. Room areas m²: living 16–48 (4BHK up to 62), master 10–26, bedroom 9.5–24, kitchen 6–20, utility 2.5–8, bathroom 2.55–8, balcony 2.5–16. Match OTS and balcony selections. One short design note.",
         userPrompt: JSON.stringify({
           plotWidthMm,
           plotDepthMm,
@@ -198,18 +208,14 @@ export async function planSpaceStrategy(
           buildingShape,
           roadAccessSides,
           flatsPerFloor,
-          flatsPerWingConstraint:
-            "Each wing entry is an integer >=1; the sum MUST equal " +
-            flatsPerFloor +
-            ". Depth in metres 9.5–15, length 10.5–22, clearance 1.8–25.",
           suggestedFlatsPerWing: allocation ?? [flatsPerFloor],
-          units: units?.map((u) => u.bhkType),
+          programs: uniquePrograms,
           includeStudyRoom: includeStudyRoom ?? false,
           includeSeparateDining: includeSeparateDining ?? "by BHK",
           flatOrientationMode,
           interFlatOtsMode: config.interFlatOtsMode ?? "compact_ots",
           balconyGeometry: config.balconyGeometry ?? "straight",
-          violations,
+          violations: violations.slice(0, 3).map(v => v.slice(0, 100)),
         }),
       }),
       new Promise<never>((_, reject) => {
@@ -221,8 +227,12 @@ export async function planSpaceStrategy(
     ]);
     if (response.model !== DEFAULT_GEMINI_MODEL)
       throw new Error("Unexpected space strategist model.");
+    const data = record(response.parsed);
+    const budgets = data.unitRoomBudgets;
+    if (!Array.isArray(budgets) || budgets.length !== uniquePrograms.length)
+      throw new Error("Expected a room budget for each distinct unit program.");
     return {
-      blueprint: validateSpaceBlueprint(response.parsed, config),
+      blueprint: validateSpaceBlueprint({ ...data, unitRoomBudgets: programIndices.map(i => budgets[i]) }, config),
       model: response.model,
       latencyMs: Date.now() - started,
     };

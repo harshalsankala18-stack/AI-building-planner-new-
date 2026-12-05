@@ -15,6 +15,7 @@ export function pairedWingBay(
   width: number,
   livingTarget: number,
   separateDining = false,
+  sharedVentCourt = false,
 ) {
   const rooms: ApartmentPlanRoom[] = [],
     flatOpenings: ApartmentPlanOpening[] = [];
@@ -47,14 +48,14 @@ export function pairedWingBay(
     });
     if (op) flatOpenings.push(op);
   };
-  const balconyWidth = 1450,
+  const balconyWidth = 1500,
     livingWidth = width - balconyWidth;
   const diningDepth = separateDining
     ? Math.max(
         1900,
         Math.min(
           2400,
-          depth - 6900 - Math.max(16000000 / livingWidth, livingWidth / 2.15),
+          depth - 6900 - Math.max(16000000 / livingWidth, livingWidth / 1.83),
         ),
       )
     : 0;
@@ -62,26 +63,28 @@ export function pairedWingBay(
     Math.round(
       Math.max(
         16000000 / livingWidth,
-        livingWidth / 2.15,
+        livingWidth / 1.83,
         Math.min(
           (livingTarget * 1e6) / livingWidth,
           depth - 7100 - diningDepth,
-          livingWidth * 2.05,
+          livingWidth * 1.83,
         ),
       ) / 10,
     ) * 10;
   const a = livingDepth + diningDepth;
-  const service = 2380,
-    utilityDepth = 1440,
-    end = a + service + utilityDepth,
-    split = Math.round(width / 2);
+  const split = Math.round(width / 2);
   const left = Math.max(split - 175, balconyWidth + 2150),
     right = left + 950,
     wideLeft = Math.min(left, split - 1105),
-    wideRight = Math.max(left + 950, split + 1105);
-  // Narrow bays give up duct width first so the common bath keeps a
-  // 1300 mm clear width against its 2380 mm depth (<= 1.85:1).
-  const duct = Math.max(450, Math.min(650, width - right - 1300));
+    wideRight = Math.max(right, split + 1105);
+  const service = Math.max(2380, Math.ceil(left / 1.84 / 10) * 10);
+  const bathMaxWidth = Math.min(3150, Math.floor(8.8e6 / service));
+  const duct = Math.max(sharedVentCourt && width - right >= 2200 ? 900 : 450, Math.min(650, width - right - 1300), width - right - bathMaxWidth);
+  const utilityDepth = 1440;
+  // Back the attached bathroom onto its own service stack. Keeping this
+  // recess separate from the common bath avoids widening the bedroom landing.
+  const ensuiteDuct = Math.max(duct, width - wideRight - utilityDepth * 1.84);
+  const end = a + service + utilityDepth;
   const living = add(
     "living",
     RoomType.Living,
@@ -173,16 +176,16 @@ export function pairedWingBay(
     a + service,
     wideRight,
     utilityDepth,
-    width - wideRight - duct,
+    width - wideRight - ensuiteDuct,
   );
   add(
     "ensuite_duct",
     RoomType.ServiceShaft,
     "Ventilation Shaft",
     a + service,
-    width - duct,
+    width - ensuiteDuct,
     utilityDepth,
-    duct,
+    ensuiteDuct,
   );
   const remaining = depth - end;
   const bedroomDepth =
@@ -416,16 +419,17 @@ export function twoBedroomEdgeBay(
     return r;
   };
   // The utility balcony takes any bay width beyond a 1.84:1 kitchen.
-  const service = 2350,
-    utilityDepth = Math.max(1500, Math.ceil((width - service * 1.84) / 50) * 50),
-    masterStart = length - Math.min(4200, Math.max(2950, length * 0.225));
   const front = Math.max(2900, Math.min(3650, width * 0.44));
+  const masterDepth = Math.min(4700, Math.max(2950, length * 0.26));
+  const masterStart = length - masterDepth;
+  const diningSpan = separate ? Math.min(3000, Math.max(2050, length * 0.17)) : 0;
+  // Give the kitchen the surplus frontage on a long edge. This keeps the
+  // living hall rectangular and avoids a narrow extension alongside the deck.
+  const service = Math.min(4500, Math.max(2350, Math.ceil((masterStart - diningSpan - (width - front) * 1.82) / 10) * 10));
+  const utilityDepth = Math.max(1500, Math.ceil((width - service * 1.84) / 50) * 50);
   // Bedroom 02 keeps at least 9.6 m² (NBC habitable minimum 9.5 m²).
   const bedroomWidth = Math.min(4100, Math.max(2870, length * 0.22, Math.ceil(9.6e6 / front / 10) * 10));
   const bedStart = masterStart - bedroomWidth;
-  const diningSpan = separate
-    ? Math.min(3000, Math.max(2050, length * 0.17))
-    : 0;
   const bedroom = add(
     "bed_2",
     RoomType.Bedroom,
@@ -493,6 +497,7 @@ export function twoBedroomEdgeBay(
       )
     : living;
   const ensuiteDepth = 2000;
+  const shaftWidth = Math.max(650, length - masterStart - 3150);
   const master = add(
     "master_bed",
     RoomType.Bedroom,
@@ -508,16 +513,16 @@ export function twoBedroomEdgeBay(
     "Attached Bathroom",
     masterStart,
     width - ensuiteDepth,
-    length - masterStart - 650,
+    length - masterStart - shaftWidth,
     ensuiteDepth,
   );
   add(
     "bath_duct",
     RoomType.ServiceShaft,
     "Bathroom Shaft",
-    length - 650,
+    length - shaftWidth,
     width - ensuiteDepth,
-    650,
+    shaftWidth,
     ensuiteDepth,
   );
   const connect = (
@@ -690,7 +695,7 @@ export function singleThreeBedroomWingBay(
   const ensuiteW = 1650;
   const landEnd = width - ensuiteW - duct;
   const balcW = 1500;
-  const maxLivW = Math.min(width - balcW, Math.round((frontD * 2.05) / 10) * 10);
+  const maxLivW = Math.min(width - balcW, Math.round((frontD * 1.83) / 10) * 10);
   const needsFoyerTail = width - (balcW + maxLivW) >= 1200;
   const livEnd = needsFoyerTail ? balcW + maxLivW : width;
 

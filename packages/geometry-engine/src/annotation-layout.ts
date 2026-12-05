@@ -1,3 +1,4 @@
+import { inscribedFurnishingBox } from '@ai-floor-planner/core';
 import type { Point, Polygon, Room } from '@ai-floor-planner/core';
 
 export interface TextBox {
@@ -56,7 +57,7 @@ export function polygonCentroid(polygon: Polygon): Point {
   return { x: x / (3 * a), y: y / (3 * a) };
 }
 
-export function roomAnnotation(room: Room): { lines: string[]; height: number; center: Point } {
+export function roomAnnotation(room: Room): { lines: string[]; height: number; center: Point; box:{x:number;y:number;width:number;height:number} } {
   const clearW = Math.max(1, room.width - 230),
     clearD = Math.max(1, room.height - 230);
   let name = room.name
@@ -79,10 +80,42 @@ export function roomAnnotation(room: Room): { lines: string[]; height: number; c
         `${Math.round(room.width)} x ${Math.round(room.height)} mm`,
         `${(room.area / 1e6).toFixed(1)} sq m`,
       ];
-  const height = Math.min(
-    parking ? 80 : 250,
-    (clearW * 0.75) / (Math.max(...lines.map((l) => l.length)) * 0.7),
-    clearD / 6,
-  );
-  return { lines, height, center: polygonCentroid(room.boundary) };
+  let clear = inscribedFurnishingBox(room.boundary);
+  if (!clear) {
+    // A thin diagonal recess can have no axis-aligned furniture slot. Fit
+    // text to a real interior chord, including for concave clipped parking bays.
+    const pts = room.boundary.points;
+    const levels = [...new Set(pts.map(p=>p.y))].sort((a,b)=>a-b);
+    let bestRadius = 0;
+    for (let i=1; i<levels.length; i++) {
+      const y = (levels[i]! + levels[i-1]!) / 2;
+      const xs: number[] = [];
+      for (const [j,a] of pts.entries()) {
+        const b=pts[(j+1)%pts.length]!;
+        if ((a.y>y)!==(b.y>y)) xs.push(a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y));
+      }
+      xs.sort((a,b)=>a-b);
+      for (let j=1;j<xs.length;j+=2) {
+        const x=(xs[j-1]!+xs[j]!)/2;
+        const radius = Math.min(...pts.map((a,k)=>{
+          const b=pts[(k+1)%pts.length]!,dx=b.x-a.x,dy=b.y-a.y;
+          const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy || 1)));
+          return Math.hypot(x-a.x-t*dx,y-a.y-t*dy);
+        })) / Math.SQRT2;
+        if (radius>bestRadius) {
+          bestRadius=radius;
+          clear={minX:x-radius,maxX:x+radius,minY:y-radius,maxY:y+radius};
+        }
+      }
+    }
+  }
+  const center = clear
+    ? {x: (clear.minX + clear.maxX) / 2, y: (clear.minY + clear.maxY) / 2}
+    : polygonCentroid(room.boundary);
+  const glyphs = Math.max(...lines.map(line => line.length)) * 0.7;
+  const availableWidth = clear ? Math.min(clearW, clear.maxX - clear.minX) : clearW;
+  const availableHeight = clear ? Math.min(clearD, clear.maxY - clear.minY) : clearD;
+  const height = Math.min(parking ? 80 : 250, availableWidth * 0.75 / glyphs, availableHeight / 6);
+  const width = glyphs * height, blockHeight = lines.length * height * 1.2;
+  return { lines, height, center, box: {x:center.x-width/2, y:center.y-blockHeight/2, width, height:blockHeight} };
 }

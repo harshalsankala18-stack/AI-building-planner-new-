@@ -1,3 +1,5 @@
+import { clipPlateSegment } from '@ai-floor-planner/geometry-engine';
+import type { Plate } from './structural-plate.js';
 import type { DerivedBuildingFrame, FrameColumnMeta, FrameBeamMeta, FrameShearWallMeta } from './building-to-frame.js';
 
 export type RebarShapeCode =
@@ -55,6 +57,7 @@ export interface Structural3DConcreteElement {
   readonly dcRatio: number;
   readonly status: 'PASS' | 'WARN' | 'FAIL';
   readonly summary: string;
+  readonly footprintMm?: Plate;
   readonly columnShapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
   readonly foundationKind?: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP' | 'PILE';
 }
@@ -159,6 +162,7 @@ export interface BbsMemberDesignInput {
     readonly panelType: 'TWO_WAY' | 'ONE_WAY';
     readonly floorIndex: number;
     readonly floorName: string;
+    readonly footprintMm?: Plate;
     readonly xMinMm: number;
     readonly xMaxMm: number;
     readonly yMinMm: number;
@@ -703,6 +707,7 @@ export function generateStructural3DModel(
       memberType: 'BEAM',
       storyIndex: beam.floorIndex,
       storyName: beam.floorName,
+      footprintMm: [[[[sx + nx, sy + ny], [ex + nx, ey + ny], [ex - nx, ey - ny], [sx - nx, sy - ny], [sx + nx, sy + ny]]]],
       minMm: [minX, minY, zBot],
       maxMm: [maxX, maxY, zTop],
       dcRatio: beam.dcRatio,
@@ -787,6 +792,7 @@ export function generateStructural3DModel(
       memberType: 'SHEAR_WALL',
       storyIndex: sw.floorIndex,
       storyName: sw.floorName,
+      footprintMm: [[[[sx + nx, sy + ny], [ex + nx, ey + ny], [ex - nx, ey - ny], [sx - nx, sy - ny], [sx + nx, sy + ny]]]],
       minMm: [swMinX, swMinY, swBaseZ],
       maxMm: [swMaxX, swMaxY, meta.levelElevationMm],
       dcRatio: sw.dcRatio,
@@ -864,6 +870,7 @@ export function generateStructural3DModel(
     for (const s of input.slabs) {
       concreteElements.push({
         id: s.id,
+        footprintMm: s.footprintMm,
         memberType: 'SLAB',
         storyIndex: s.floorIndex,
         storyName: s.floorName,
@@ -879,8 +886,16 @@ export function generateStructural3DModel(
         const zMat = s.levelElevationMm - s.thicknessMm + 25;
         const stepX = Math.max(400, (s.xMaxMm - s.xMinMm) / 3);
         const stepY = Math.max(400, (s.yMaxMm - s.yMinMm) / 3);
+        const addMat = (bar: Structural3DRebarElement) => {
+          if (!s.footprintMm) { rebarElements.push(bar); return; }
+          const [a, b] = bar.pointsMm;
+          const spans = clipPlateSegment(s.footprintMm, { x: a![0], y: a![1] }, { x: b![0], y: b![1] });
+          spans.forEach(({ startPoint, endPoint }, index) => rebarElements.push({
+            ...bar, id: bar.id + '_' + index, pointsMm: [[startPoint.x, startPoint.y, a![2]], [endPoint.x, endPoint.y, b![2]]],
+          }));
+        };
         for (let px = s.xMinMm + 200; px <= s.xMaxMm - 150; px += stepX) {
-          rebarElements.push({
+          addMat({
             id: `${s.id}_RX_${Math.round(px)}`,
             parentId: s.id,
             memberType: 'SLAB',
@@ -891,7 +906,7 @@ export function generateStructural3DModel(
           });
         }
         for (let py = s.yMinMm + 200; py <= s.yMaxMm - 150; py += stepY) {
-          rebarElements.push({
+          addMat({
             id: `${s.id}_RY_${Math.round(py)}`,
             parentId: s.id,
             memberType: 'SLAB',
@@ -904,19 +919,15 @@ export function generateStructural3DModel(
       }
     }
   } else {
-    derived.levels.forEach((lvl, idx) => {
+    for (const panel of derived.slabs) {
       concreteElements.push({
-        id: `SLAB_L${idx + 1}`,
-        memberType: 'SLAB',
-        storyIndex: idx,
-        storyName: lvl.storyName,
-        minMm: [derived.boundsMm.minX, derived.boundsMm.minY, lvl.levelElevationMm - lvl.slabThicknessMm],
-        maxMm: [derived.boundsMm.maxX, derived.boundsMm.maxY, lvl.levelElevationMm],
-        dcRatio: 0.55,
-        status: 'PASS',
-        summary: `Floor ${idx + 1} Slab (${lvl.slabThicknessMm}mm)`,
+        id: panel.id, memberType: 'SLAB', storyIndex: panel.floorIndex, storyName: panel.floorName,
+        footprintMm: panel.footprintMm,
+        minMm: [panel.xMinMm, panel.yMinMm, panel.levelElevationMm - panel.thicknessMm],
+        maxMm: [panel.xMaxMm, panel.yMaxMm, panel.levelElevationMm],
+        dcRatio: 0, status: 'WARN', summary: 'Slab panel awaiting design check',
       });
-    });
+    }
   }
 
   const maxZ = derived.levels[derived.levels.length - 1]?.levelElevationMm ?? 3000;

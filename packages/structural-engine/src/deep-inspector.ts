@@ -45,6 +45,7 @@ export interface SlabDesignResult {
   readonly aspectRatio: number;
   readonly thicknessMm: number;
   readonly areaM2: number;
+  readonly footprintMm?: FrameSlabPanelMeta['footprintMm'];
   readonly xMinMm: number;
   readonly xMaxMm: number;
   readonly yMinMm: number;
@@ -197,8 +198,10 @@ export function evaluateSlabPanels(
         raw >= 85 ? 85 : 75;
       return { dia, spacing, astProv: (1000 * area) / spacing };
     };
-    const mainPick = pickBarAndSpacing(astReqX);
-    const distPick = pickBarAndSpacing(astReqY);
+    // Select the installed pitch for the same 0.90 working utilisation as the
+    // member sizing pass. Capacity below is still measured from the installed bars.
+    const mainPick = pickBarAndSpacing(astReqX / 0.90);
+    const distPick = pickBarAndSpacing(astReqY / 0.90);
     const mainDia = mainPick.dia;
     const spacingX = mainPick.spacing;
     const astProvX = mainPick.astProv;
@@ -254,6 +257,7 @@ export function evaluateSlabPanels(
       aspectRatio: aspect,
       thicknessMm: panel.thicknessMm,
       areaM2: panel.areaM2,
+      footprintMm: panel.footprintMm,
       xMinMm: panel.xMinMm,
       xMaxMm: panel.xMaxMm,
       yMinMm: panel.yMinMm,

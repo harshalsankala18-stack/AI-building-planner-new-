@@ -87,7 +87,7 @@ export function curveBalconies(
       ux = (b.x - a.x) / len,
       uy = (b.y - a.y) / len;
     const sign = polygonSignedArea(r.boundary) > 0 ? 1 : -1;
-    const bulge = Math.round(Math.max(450, Math.min(750, len * 0.14)));
+    const bulge = 600;
     // Recess the glass edge into the slab so the curved balcony stays inside the plot.
     const at = (t: number, n: number) => ({
       x: a.x + (b.x - a.x) * t - sign * uy * n,

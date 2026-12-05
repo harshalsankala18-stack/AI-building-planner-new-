@@ -190,7 +190,7 @@ export async function handleProjectGeneration(
     return { status: 422, json: { error: { code: 'FEASIBILITY_ERROR', message: reason, cause: code, mathBreakdown, suggestedFixes } } };
   }
 
-  const AI_STRATEGIST_BUDGET_MS = 1_200;
+  const AI_STRATEGIST_BUDGET_MS = 15_000;
   const aiStartMs = Date.now();
   const proposalParams = {
     model: DEFAULT_GEMINI_MODEL,
@@ -249,7 +249,7 @@ export async function handleProjectGeneration(
         }
       } else {
         // Explicit building shape without reference sketch: run a single fast LOW-thinking space strategist
-        // call with hard 6s Promise.race fallback to deterministic Wing-Frame blueprint.
+        // call with a bounded deadline and fallback to deterministic Wing-Frame blueprint.
         trace('before:generateArchitecturalProposal(null)');
         proposalResult = await generateArchitecturalProposal(null, proposalParams);
         trace('after:generateArchitecturalProposal(null)');
@@ -439,6 +439,14 @@ export async function handleProjectGeneration(
     logTimings(200, { repairPasses, buildingShape: parsed.config.buildingShape, flatsPerFloor: parsed.config.flatsPerFloor });
 
     const warnings = [...feasibility.advisories, ...audit.warnings];
+    const fallback = aiFallbackReason ?? '';
+    const reason = strategy ? undefined : !deps.gemini ? 'no_key'
+      : /429|quota_exhausted|RESOURCE_EXHAUSTED/i.test(fallback) ? 'quota_429'
+      : /timeout|timed out|exceeded .*budget|abort/i.test(fallback) || !fallback ? 'timeout'
+      : /blueprint|assignment|budget outside|invalid|JSON|schema|wing dimensions|room budget|orientation/i.test(fallback) ? 'schema_invalid'
+      : /network|fetch failed|ECONN/i.test(fallback) ? 'network_error' : 'provider_error';
+    const aiStatus = { aiGuided: Boolean(strategy), aiModel: DEFAULT_GEMINI_MODEL,
+      aiLatencyMs: strategy?.latencyMs ?? aiStrategistMs, aiFallbackReason: reason };
     const synthesizedBuilding = {
       ...synthesizedBase,
       qualityScore,
@@ -446,12 +454,12 @@ export async function handleProjectGeneration(
         ...synthesizedBase.metadata,
         spaceStrategy: {
           audit,
-          aiGuided: Boolean(strategy),
           model: strategy?.model,
           latencyMs: strategy?.latencyMs ?? aiStrategistMs,
           repairPasses,
           ...(aiFallbackReason ? { aiFallbackReason, ...(aiFallbackReason === 'quota_exhausted' ? {aiFallback: 'quota_exhausted'} : {}) } : {}),
           timings: { feasibilityMs, aiStrategistMs, solverMs, auditAndRepairMs, structuralPreSolveMs, totalMs },
+          ...aiStatus,
           strategySummary: strategy?.blueprint.designNotes ?? 'Deterministic Wing-Frame blueprint.',
           blueprint: strategy?.blueprint,
         },
@@ -461,6 +469,7 @@ export async function handleProjectGeneration(
       status: 200,
       json: {
         ...pipelineResult,
+        ...aiStatus,
         building: synthesizedBuilding,
         complianceReport,
         qualityScore,

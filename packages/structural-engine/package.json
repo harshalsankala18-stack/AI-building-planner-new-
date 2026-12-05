@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-floor-planner/core": "workspace:*"
+    "@ai-floor-planner/core": "workspace:*",
+    "polygon-clipping": "0.15.7",
+    "@ai-floor-planner/geometry-engine": "workspace:*"
   }
 }

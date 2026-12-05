@@ -25,6 +25,8 @@ import {
   simulateColumnFailure,
   type BestStructureCandidateLog,
   type BuildingToFrameOptions,
+  type ConcreteGrade,
+  type SteelGrade,
   type FrameModel,
   type FrameShearWallMeta,
   type GenerateBestStructureResult,
@@ -251,13 +253,41 @@ async function runWorkbenchAnalysis(
   derived: DerivedBuildingFrame;
   analysis: AnalyzedFrameResult;
   jointBbsCsv: string;
+  options: BuildingToFrameOptions & {solverBackend?: SolverBackend};
 }> {
-  const derived = buildingToFrame(building, options);
-  const analysis = await analyzeFrame(derived.frame, options.solverBackend ?? 'auto');
-  const evaluation = evaluateStructuralDesign(derived, analysis);
-  const structuralRating = scoreStructuralDesign(evaluation, building);
+  let selected = options;
+  let derived = buildingToFrame(building, selected);
+  let analysis = await analyzeFrame(derived.frame, selected.solverBackend ?? 'auto');
+  let evaluation = evaluateStructuralDesign(derived, analysis);
+  let structuralRating = scoreStructuralDesign(evaluation, building);
+  const irregularPlan = building.floors.some(f => f.buildingShape && f.buildingShape !== 'rectangular');
+  const userSizedMembers = options.upsizedMembers && Object.keys(options.upsizedMembers).length;
+  if (irregularPlan && !userSizedMembers && structuralRating.totalScore < 85) {
+    // Size members for the loads on the clipped tributary areas. Verify the
+    // selected sections with the requested analysis backend and material grade.
+    const sized = await optimizeLeastMaterialStructure(building, {
+      baseOptions: options, concreteGrades: [derived.concreteGrade as ConcreteGrade],
+      steelGrades: [derived.steelGrade as SteelGrade], maxIterations: 6,
+      verifyBackend: options.solverBackend ?? 'auto',
+    });
+    if (sized.feasible && sized.rating.totalScore > structuralRating.totalScore) {
+      selected = {...options, ...sized.options,
+        ...(options.slabThicknessMm !== undefined ? {slabThicknessMm: options.slabThicknessMm} : {}),
+        ...(options.shearWallThicknessMm !== undefined ? {shearWallThicknessMm: options.shearWallThicknessMm} : {})};
+      const trial = buildingToFrame(building, selected);
+      const check = await analyzeFrame(trial.frame, options.solverBackend ?? 'auto');
+      const checkedDesign = evaluateStructuralDesign(trial, check);
+      const checkedRating = scoreStructuralDesign(checkedDesign, building);
+      if (checkedRating.totalScore > structuralRating.totalScore && checkedDesign.maxDcRatio <= 0.92 &&
+          checkedDesign.maxDriftRatio <= 0.004 && checkedDesign.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
+          checkedDesign.softStoreyAudit.status !== 'FAIL') {
+        derived = trial; analysis = check; evaluation = checkedDesign; structuralRating = checkedRating;
+      } else selected = options;
+    }
+  }
   const { result, jointBbsCsv } = workbenchFromParts(building, revision, derived, analysis, evaluation, structuralRating, p2opts);
-  return { result, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv };
+  return { result, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv, options: selected };
+
 }
 
 type SendJson = (response: ServerResponse, status: number, payload: unknown) => void;
@@ -775,8 +805,8 @@ export function createStructuralAnalysisRoutes() {
       shearWallSegments: computed.shearWallSegments,
       building: syncedBuilding,
       buildingName: activeBuilding.name,
-      options: workbenchOptions,
-      upsizedMembers: {},
+      options: computed.options,
+      upsizedMembers: computed.options.upsizedMembers ?? {},
       derived: computed.derived,
       analysis: computed.analysis,
       jointBbsCsv: computed.jointBbsCsv,

@@ -59,6 +59,9 @@ export function generateApartmentWalls(rooms: readonly Room[], floorId: string, 
     const cuts=[...new Set(edges.flatMap(e=>[e.lo,e.hi]))].sort((a,b)=>a-b);
     for(let i=1;i<cuts.length;i++) {
       const lo=cuts[i-1]!,hi=cuts[i]!;
+      const start = points.get(lo)!, end = points.get(hi)!;
+      // Rotating shared joints may produce two stations within 0.01 mm.
+      if (Math.hypot(end.x-start.x,end.y-start.y)<0.01) continue;
       const owners=edges.filter(e=>e.lo<=lo&&e.hi>=hi);
       if(!owners.length) continue;
       const ids=[...new Set(owners.map(e=>e.room.id))].sort();

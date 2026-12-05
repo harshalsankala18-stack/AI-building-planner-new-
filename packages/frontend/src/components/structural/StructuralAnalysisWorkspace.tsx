@@ -1495,7 +1495,7 @@ export function StructuralAnalysisWorkspace({
               }`}
               title={st.storyName}
             >
-              L{st.storyIndex}
+              {st.storyName.replace(/_PLAN$/i, '').replace(/^BASEMENT_/, '').replace(/^STILT_PARKING$/, 'STILT').replace(/^(\d+)(?:ST|ND|RD|TH)_FLOOR$/i, '$1F').replace(/_/g, ' ')}
             </button>
           ))}
           <button

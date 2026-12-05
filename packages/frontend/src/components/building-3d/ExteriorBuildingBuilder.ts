@@ -1,3 +1,4 @@
+import { occupiedColumnGrid } from '@ai-floor-planner/geometry-engine';
 import { basementRampEntry, canonicalParkingBays, roofAmenityPads } from '@ai-floor-planner/core';
 import { clipPlateSegment, alignFacadeSegment, occupiedFloorPlate, plateRings, plateContains, isOpenVoid } from '@ai-floor-planner/projection-3d';
 import * as THREE from 'three';
@@ -489,6 +490,15 @@ export function buildExteriorBuildingGroup(
   const roofFloors = building.floors.filter(f => f.floorUse === 'ROOF');
   const orderedFloors = [...stiltFloors, ...residentialFloors, ...roofFloors];
 
+  const stories = [...building.floors].sort((a, b) => a.level - b.level);
+  const firstOutline = stories[0]?.boundary?.points;
+  const grid = stories.length ? occupiedColumnGrid(stories, firstOutline?.length ? firstOutline : building.site.plotBoundary?.points ??
+    [{x:minX, y:minY}, {x:maxX, y:minY}, {x:maxX, y:maxY}, {x:minX, y:maxY}]) : undefined;
+  const columnsByStory = new Map(stories.map((story, i) => [story.id,
+    grid?.cols.filter((_, j) => grid.activeColumns[i]![j]).map(c => ({
+      x: c.x, y: c.y, w: c.widthMm / 1000, d: c.depthMm / 1000,
+    })) ?? [],
+  ]));
   // Raised Granite Site Plinth under built footprint
   const plates = new Map(residentialFloors.map(f => [f.id, occupiedFloorPlate(f)]));
   function plateFor(f: Floor) {
@@ -668,19 +678,9 @@ export function buildExteriorBuildingGroup(
     }
 
     if (isStilt) {
-      const colPts = floor.columns.length > 0
-        ? floor.columns.map(c => ({ x: c.position.x, y: c.position.y, w: c.width / 1000, d: c.depth / 1000 }))
-        : [
-            { x: minX + 450, y: minY + 450, w: 0.45, d: 0.45 },
-            { x: maxX - 450, y: minY + 450, w: 0.45, d: 0.45 },
-            { x: minX + 450, y: maxY - 450, w: 0.45, d: 0.45 },
-            { x: maxX - 450, y: maxY - 450, w: 0.45, d: 0.45 },
-            { x: cx, y: minY + 450, w: 0.45, d: 0.45 },
-            { x: cx, y: maxY - 450, w: 0.45, d: 0.45 },
-          ];
+      const colPts = columnsByStory.get(floor.id) ?? [];
       for (let cIdx = 0; cIdx < colPts.length; cIdx++) {
         const c = colPts[cIdx]!;
-        if (!supported(c.x, c.y)) continue;
         const [colX, colZ] = toM(c);
         structuralPillarCount++;
         const elemId = `${floor.id}__stilt_col_${cIdx}`;
@@ -758,19 +758,9 @@ export function buildExteriorBuildingGroup(
     const roomById = new Map(floor.rooms.map(r => [r.id, r]));
 
     // Render perimeter & grid structural columns proud by +36mm + perimeter spandrel beam band across ALL typical floors
-    const resCols = (floor.columns?.length ?? 0) > 0
-      ? floor.columns.map(c => ({ x: c.position.x, y: c.position.y, w: Math.max(0.30, c.width / 1000), d: Math.max(0.30, c.depth / 1000) }))
-      : [
-          { x: minX + 300, y: minY + 300, w: 0.34, d: 0.34 },
-          { x: maxX - 300, y: minY + 300, w: 0.34, d: 0.34 },
-          { x: minX + 300, y: maxY - 300, w: 0.34, d: 0.34 },
-          { x: maxX - 300, y: maxY - 300, w: 0.34, d: 0.34 },
-          { x: cx, y: minY + 300, w: 0.34, d: 0.34 },
-          { x: cx, y: maxY - 300, w: 0.34, d: 0.34 },
-        ];
+    const resCols = columnsByStory.get(floor.id) ?? [];
     for (let cIdx = 0; cIdx < resCols.length; cIdx++) {
       const c = resCols[cIdx]!;
-      if (!supported(c.x,c.y)) continue;
       const [colX, colZ] = toM(c);
       const colId = `${floor.id}__col_${cIdx}`;
       const pushExtra = overrides?.pushPullOffsets?.[colId] ?? 0;

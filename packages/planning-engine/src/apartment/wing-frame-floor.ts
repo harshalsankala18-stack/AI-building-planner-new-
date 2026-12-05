@@ -26,6 +26,7 @@ import {
   generateApartmentWalls,
   polygonArea,
   polygonBoundingBox,
+  isValidPolygon,
   polygonSignedArea,
 } from "@ai-floor-planner/geometry-engine";
 import { sliceFlatRooms } from "../interpretation/space-filling-snapper";
@@ -150,7 +151,6 @@ export function frameApartment(
                 depth,
                 width,
                 config.includeSeparateDining ?? (parseInt(unitType) >= 3),
-                3,
               )
             : paired && unitType === "2BHK" && !config.includeStudyRoom
           ? pairedWingBay(
@@ -160,6 +160,7 @@ export function frameApartment(
               width,
               Math.max(18, config.spaceBlueprint?.unitRoomBudgets[index]?.living ?? 25),
               config.includeSeparateDining ?? false,
+              config.buildingShape === "y_shape_triwing" && config.interFlatOtsMode === "compact_ots",
             )
           : sliceFlatRooms({
               flatId: unitId,
@@ -168,6 +169,7 @@ export function frameApartment(
               includeStudyRoom: config.includeStudyRoom ?? false,
               adaptRoomWidths: true,
               minimumKitchenPortalMm: 1800,
+              balconyProjectionMm: !config.includeSeparateDining && config.flatsPerFloor !== 3 ? 1500 : undefined,
               box: local,
               corridorIsEast: true,
               rawRooms: [],
@@ -409,8 +411,20 @@ export function solveTriwingFloor(
             ) ?? available[0]!);
       assigned.add(index);
       const unitId = "flat_0" + (index + 1);
-      const actualDepth = wing.length - pocket - gallery,
-        actualWidth = wing.width / flats;
+      const actualDepth = wing.length - pocket - gallery;
+      // The two single-occupancy wings need less residential depth than the
+      // paired wing. Recess them symmetrically beyond the common core gallery.
+      const singleTwoBedroom = !config.includeSeparateDining && box.h >= 30000 && n === 4 && flats === 1 && wing.width >= 12500 && actualDepth >= 11000 && (config.units?.[index]?.bhkType ?? '2BHK') === '2BHK';
+      const actualWidth = singleTwoBedroom ? Math.min(11200, wing.width) : wing.width / flats;
+      const sideSetback = singleTwoBedroom ? (wing.width - actualWidth) / 2 : 0;
+      if (sideSetback > 0) {
+        for (const side of [0, 1]) {
+          const key = add('garden-' + side, RoomType.Garden, 'Open wing setback', pocket + gallery,
+            side ? wing.width - sideSetback : 0, actualDepth, sideSetback);
+          const garden = rooms.find(r => r.id === key)!;
+          Object.assign(garden, { spaceUse: 'VOID', openToSky: true, architecturalRole: 'OPEN_TO_SKY_VOID', tags: ['recess:perimeter'] });
+        }
+      }
       const depth = Math.round(actualDepth / 10) * 10,
         width = Math.round(actualWidth / 10) * 10;
       // The verified slicer enters from local east. Mirror the neighbouring
@@ -419,7 +433,7 @@ export function solveTriwingFloor(
         at(
           wing.length - (x * actualDepth) / depth,
           s === 0
-            ? (y * actualWidth) / width
+            ? sideSetback + (y * actualWidth) / width
             : wing.width - (y * actualWidth) / width,
         );
       const bay = frameApartment(
@@ -519,18 +533,38 @@ export function solveTriwingFloor(
  * amenities to the residential bays so a stair enclosure cannot share a parking stall. */
 export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
 
-  const cleanMultiPolygon = (poly: MultiPolygon): MultiPolygon =>
-    poly.map(p => p.map(r => {
-      const points = r.slice(0,-1).filter((v,i,a) => {
-        const prev=a[(i+a.length-1)%a.length]!;
-        return Math.hypot(v[0]-prev[0],v[1]-prev[1])>1e-7;
+  const cleanMultiPolygon = (poly: MultiPolygon): MultiPolygon => {
+    const cleaned = poly.flatMap(contours => {
+      const rings = contours.map(r => {
+        const points = r.slice(0,-1);
+        // Coincident cut edges can leave an out-and-back spike at a T joint.
+        // Remove only vertices on the same line to numerical precision.
+        for (let i=0; points.length>=3 && i<points.length;) {
+          const a=points[(i+points.length-1)%points.length]!, b=points[i]!, c=points[(i+1)%points.length]!;
+          const dx=c[0]-a[0], dy=c[1]-a[1], run=Math.hypot(dx,dy);
+          const lineDistance=Math.abs(dx*(b[1]-a[1])-dy*(b[0]-a[0]))/Math.max(1e-9,run);
+          if (run < 1e-7 || lineDistance <= 1e-7) {points.splice(i,1);i=0;} else i++;
+        }
+        return points.length >= 3 ? [...points,points[0]!] : [];
       });
-      return points.length ? [...points, points[0]!] : [];
-    })).filter((p) => {
-      if (!p[0] || p[0].length < 4) return false;
-      const boundary = { points: p[0].slice(0, -1).map(([x, y]) => ({ x, y })) };
-      return polygonArea(boundary) >= 1;
+      if (!rings[0]?.length) return [];
+      return [rings.filter(r=>r.length>=4)];
     });
+    // Canonical rooms have one exterior ring. Split holed or self-touching
+    // fragments into simple strips before converting back to world coordinates.
+    return cleaned.flatMap(contours => {
+      const outer = {points:contours[0]!.slice(0,-1).map(([x,y])=>({x,y}))};
+      if (polygonArea(outer)<1) return [];
+      if (contours.length===1 && isValidPolygon(outer)) return [contours];
+      const xs=[...new Set(contours.flat().map(v=>v[0]))].sort((a,b)=>a-b);
+      const ys=contours.flat().map(v=>v[1]), lo=Math.min(...ys)-1, hi=Math.max(...ys)+1;
+      return xs.slice(1).flatMap((right,i)=>{
+        const left=xs[i]!;
+        if (right-left<1e-7) return [];
+        return clip.intersection(contours,[[[left,lo],[right,lo],[right,hi],[left,hi],[left,lo]]]);
+      });
+    });
+  };
   const snapMulti = (poly: MultiPolygon, factor = 1): MultiPolygon =>
     poly.map((p) => p.map((r) => r.map(([x, y]) => [Math.round(x * factor) / factor, Math.round(y * factor) / factor])));
   const safeClip = (op: 'intersection' | 'difference', a: MultiPolygon, b: MultiPolygon): MultiPolygon => {
@@ -548,6 +582,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   };
   const common = typical.rooms.filter(
     (r) =>
+      (r.openToSky && (r.tags.includes("shaft:interflat") || r.tags.includes("recess:perimeter"))) ||
       r.id === "triwing-hub" ||
       r.id.startsWith("wing-") ||
       r.id.startsWith("triangle-"),
@@ -577,7 +612,15 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
     };
     const ring = (boundary:Polygon):Ring => boundary.points.map(local);
     const world = ([x,y]:number[]):Point => ({x:origin.x+x!*ux-y!*uy,y:origin.y+x!*uy+y!*ux});
+    const worldBoundaries = (parts: MultiPolygon): Polygon[] => cleanMultiPolygon(parts.map(poly =>
+      poly.map(contour => contour.map(v => { const p = world(v); return [p.x,p.y] as [number,number]; }))
+    )).map(poly => ({points:poly[0]!.slice(0,-1).map(([x,y])=>({x,y}))}));
     let free: MultiPolygon = [[ring(unit.boundary)]];
+    // A party-wall court can span two unit boundaries. Carry the shaft through
+    // parking and terrace decks and remove its intersection from each bay.
+    for (const court of cores.filter(r => r.openToSky && r.tags.includes("shaft:interflat"))) {
+      free = safeClip("difference", free, [[ring(court.boundary)]]);
+    }
     for (const source of mapped.rooms) {
       if (!free.length) break;
       const formerCore =
@@ -588,10 +631,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       const parts = safeClip('intersection', free, candidate);
       if (!parts.length) continue;
       free = safeClip('difference', free, candidate);
-      for (const [i, p] of parts.entries()) {
-        const boundary = {
-          points: p[0]!.slice(0, -1).map(world),
-        };
+      for (const [i, boundary] of worldBoundaries(parts).entries()) {
         const area = polygonArea(boundary);
         if (area < 1) continue;
         rooms.push({
@@ -612,10 +652,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
         });
       }
     }
-    for (const [i, part] of free.entries()) {
-      const boundary = {
-        points: part[0]!.slice(0, -1).map(world),
-      };
+    for (const [i, boundary] of worldBoundaries(free).entries()) {
       if (polygonArea(boundary) < 1) continue;
       const access = wingRoom(
         mapped,

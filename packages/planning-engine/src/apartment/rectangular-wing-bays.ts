@@ -88,7 +88,9 @@ export function refitRectangularWingBays(
               x: x + (flipX ? w : 0) + (flipX ? -1 : 1) * (rotated ? v : u),
               y: y + (flipY ? h : 0) + (flipY ? -1 : 1) * (rotated ? u : v),
             });
-            const bay = frameApartment(
+            let bay: ReturnType<typeof frameApartment>;
+            try {
+              bay = frameApartment(
               floor,
               config,
               index,
@@ -96,7 +98,11 @@ export function refitRectangularWingBays(
               span,
               map,
               paired,
-            );
+              );
+            } catch (error) {
+              if (error instanceof Error && /WALL_TOPOLOGY_INVALID|Room merge would change/.test(error.message)) continue;
+              throw error;
+            }
             // The local slicer has no neighbouring apartments. Restore a bedroom's
             // full area when its optional balcony faces a party wall on this floor.
             for (const deck of [...bay.rooms]) {

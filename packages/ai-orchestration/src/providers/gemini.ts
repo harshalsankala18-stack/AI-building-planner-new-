@@ -266,7 +266,7 @@ export class GeminiProvider extends BaseAIProvider {
       const generationConfig = isGemini4
         ? {
             ...payload.generationConfig,
-            maxOutputTokens: Math.min(65536, Math.max(16384, request.maxTokens ?? 16384)),
+            maxOutputTokens: request.responseSchemaName === 'architectural_space_strategy' ? 2048 : Math.min(65536, Math.max(16384, request.maxTokens ?? 16384)),
             thinkingConfig: { thinkingLevel },
           }
         : {

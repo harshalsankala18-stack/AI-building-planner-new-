@@ -339,6 +339,7 @@ function renderRooms(
   }
 
   // Reserve the swing envelope on the same wall interval used to draw the leaf.
+  const placedLabels: {x:number;y:number;w:number;h:number}[] = [];
   const doorClearances = (labelsOnly ? floor.doors : []).flatMap(door => {
     if (door.type !== DoorType.Single && door.type !== DoorType.Double) return [];
     const wall = floor.walls.find(w => w.id === door.wallId);
@@ -563,6 +564,7 @@ function renderRooms(
         obstacles.push(...doorClearances.filter(d =>
           d.x < room.x+room.width && d.x+d.w > room.x &&
           d.y < room.y+room.height && d.y+d.h > room.y));
+        obstacles.push(...placedLabels);
         const center=annotation.center;
         const candidates=[center];
         for(let row=1;row<12;row++) for(let col=1;col<12;col++)
@@ -571,7 +573,7 @@ function renderRooms(
         const span=Math.max(displayName.length*fontSize*.69,showDimLine?dimText.length*dimFontSize*.62:0)/2+1;
         const depth=(showDimLine?fontSize+dimFontSize+2:fontSize*1.25)/2+1;
         let labelCenter=center, fit=1, found=false;
-        for (const factor of [1,.9,.8,.7,.6,.5,.4]) {
+        for (const factor of [1,.9,.8,.7,.6,.5,.4,.3]) {
           const dx=(isNarrowVerticalBalcony?depth:span)*factor/transform.scale;
           const dy=(isNarrowVerticalBalcony?span:depth)*factor/transform.scale;
           for (const c of candidates) {
@@ -581,6 +583,16 @@ function renderRooms(
           }
           if(found)break;
         }
+        if (!found) {
+          // In a fully furnished narrow bay the remaining space can be shorter
+          // than the room name. Use the measured inscribed label box as a bound.
+          const horizontal = isNarrowVerticalBalcony ? depth : span;
+          const vertical = isNarrowVerticalBalcony ? span : depth;
+          fit = Math.min(1, annotation.box.width*transform.scale/(2*horizontal), annotation.box.height*transform.scale/(2*vertical));
+        }
+        const labelHalfW=(isNarrowVerticalBalcony?depth:span)*fit/transform.scale;
+        const labelHalfH=(isNarrowVerticalBalcony?span:depth)*fit/transform.scale;
+        placedLabels.push({x:labelCenter.x-labelHalfW,y:labelCenter.y-labelHalfH,w:2*labelHalfW,h:2*labelHalfH});
         const sc = worldToScreen(labelCenter, transform);
         fontSize*=fit;dimFontSize*=fit;
         const rotAttr = isNarrowVerticalBalcony ? ` transform="rotate(-90 ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';

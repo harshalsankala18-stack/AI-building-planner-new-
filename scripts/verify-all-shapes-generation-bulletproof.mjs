@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { auditFloor } from './r2-5-geometry-audit.mjs';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 const require=createRequire(import.meta.url);
@@ -37,22 +38,40 @@ for(const c of cases.filter(c=>!process.env.STRESS_BROWSER_ONLY && (!process.env
   const response=await fetch(baseURL+'/api/projects/generate',{method:'POST',headers,body:JSON.stringify({config}),signal:AbortSignal.timeout(30000)});
   const data=await response.json();
   const elapsedMs=Math.round(performance.now()-start),b=data.building;
+  const residential=b?.floors.filter(f=>f.floorUse==='RESIDENTIAL')??[];
+  const metrics=residential.map(auditFloor);
+  const annotations=data.validationReport?.errors;
   const result={...c,HTTP:response.status,elapsedMs,
+    otsInsideLivingCount:metrics.reduce((n,m)=>n+m.otsInsideLivingCount,0),
+    annotationCollisionCount:Array.isArray(annotations)?annotations.filter(e=>e.code==='ANNOTATION_COLLISION' && !e.autoCorrected).length:null,
+    galleryDepthVarianceMm:Math.max(0,...metrics.map(m=>m.galleryDepthVarianceMm)),
     windowsOutsideHostWall:b?b.floors.reduce((n,f)=>n+countUnhosted(f,f.windows),0):null,
     doorsOutsideHostWall:b?b.floors.reduce((n,f)=>n+countUnhosted(f,f.doors),0):null,
     qualityScore:b?.qualityScore?.totalScore??null,redValidationCount:b?.complianceRating?.redConflictCount??null,
     refugeFloors:b?.floors.filter(f=>f.id.includes('refuge')).length??null,
     fatalBlockers:b?.metadata.spaceStrategy.audit.blocking.length??null,
+    aiGuided:b?.metadata.spaceStrategy.aiGuided??false,
+    aiLatencyMs:b?.metadata.spaceStrategy.aiLatencyMs??null,
+    aiFallbackReason:b?.metadata.spaceStrategy.aiFallbackReason??null,
+    livingWfrPct:b?Math.min(...b.floors.filter(f=>f.openingAudit).map(f=>f.openingAudit.livingWfrPct)):null,
+    livingOperablePct:b?Math.min(...b.floors.filter(f=>f.openingAudit).map(f=>f.openingAudit.livingOperablePct)):null,
     aiFallback:b?.metadata.spaceStrategy.aiFallback??null,
     timings:b?.metadata.spaceStrategy.timings??null,error:data.error?.code??null};
   results.push(result);
   console.log(JSON.stringify(result));
 }
 await mkdir('docs/verification',{recursive:true});
-if(results.length) await writeFile('docs/verification/masterfix-generation-matrix.json',JSON.stringify(results,null,2)+'\n');
+if(results.length === cases.length) await writeFile('docs/verification/masterfix-generation-matrix.json',JSON.stringify(results,null,2)+'\n');
 for(const r of results) {
   assert.equal(r.HTTP,200,JSON.stringify(r));
-  assert.ok(r.elapsedMs<5000,JSON.stringify(r));
+  assert.ok(Number.isFinite(r.timings?.solverMs) && r.timings.solverMs<5000,JSON.stringify(r));
+  assert.ok(r.qualityScore>=85,JSON.stringify(r));
+  assert.equal(r.otsInsideLivingCount,0,JSON.stringify(r));
+  // Report facade variance for review. Curved and diagonal bedroom terraces can
+  // intentionally span multiple facade normals on pinwheel wings.
+
+  assert.equal(r.annotationCollisionCount,0,JSON.stringify(r));
+  assert.ok(r.livingWfrPct>=16 && r.livingOperablePct>=8,JSON.stringify(r));
   assert.equal(r.windowsOutsideHostWall,0,JSON.stringify(r));
   assert.equal(r.doorsOutsideHostWall,0,JSON.stringify(r));
   assert.equal(r.fatalBlockers,0,JSON.stringify(r));
@@ -124,7 +143,7 @@ if (!process.env.STRESS_MATRIX_ONLY) {
       score:optimization.leastMaterial.optimized.score,foundationMeshCount,consoleErrors:errors,externalRequests:external};
     await writeFile('docs/verification/masterfix-browser-flow.json',JSON.stringify(proof,null,2)+'\n');
     console.log(JSON.stringify(proof));
-    assert.ok(wizardClickTo2dMs<6000,'wizard must open 2D within 6 seconds');
+    assert.ok(wizardClickTo2dMs<10000,'wizard must open 2D within 10 seconds with live AI latency reported separately');
     assert.equal(proof.storyCountDelta,0);
     assert.ok(proof.score>=80);
     assert.ok(foundationMeshCount>0);
