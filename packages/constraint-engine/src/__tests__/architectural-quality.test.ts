@@ -6,9 +6,11 @@ import {
   createFloor,
   createRoom,
   createDoor,
+  createWall,
   createWindow,
   Direction,
   DoorType,
+  WallType,
   type Building,
   type Floor,
 } from '@ai-floor-planner/core';
@@ -218,5 +220,50 @@ describe('scoreArchitecturalPlan — Honest 5-Pillar Architectural Quality Ratin
     const scorecard = scoreFromConstraintEngine(mutatedBuilding);
     expect(scorecard.totalScore).toBeLessThan(90);
     expect(scorecard.issues.some(i => i.includes('Bathroom proportion violation'))).toBe(true);
+  });
+
+  it('caps score below 85 when residential balcony gallery depths vary by > 50 mm', () => {
+    const bld = makeClean2BhkBuilding();
+    const fl = bld.floors[0]!;
+    const balcony1 = {
+      ...makeRoom('r-bal1', fl.id, RoomType.Balcony, 'Balcony 1', 2600, 10000, 2000, 1500, 'unit-101'),
+      spaceUse: 'OUTDOOR' as const,
+      isExterior: true,
+    };
+    const balcony2 = {
+      ...makeRoom('r-bal2', fl.id, RoomType.Balcony, 'Balcony 2', 4600, 10000, 2200, 3600, 'unit-101'),
+      spaceUse: 'OUTDOOR' as const,
+      isExterior: true,
+    };
+    const facadeWall = createWall({
+      floorId: fl.id,
+      type: WallType.External,
+      startPoint: { x: 2600, y: 10000 },
+      endPoint: { x: 6800, y: 10000 },
+      roomIds: ['r-liv', 'r-bal1', 'r-bal2'],
+    });
+    const mutatedBuilding: Building = {
+      ...bld,
+      floors: [
+        {
+          ...fl,
+          rooms: [
+            ...fl.rooms.map(r => (r.id === 'r-liv' ? { ...r, spaceUse: 'UNIT' as const } : r)),
+            balcony1,
+            balcony2,
+          ],
+          walls: [...fl.walls, facadeWall],
+          doors: [
+            ...fl.doors,
+            createDoor({ floorId: fl.id, wallId: facadeWall.id, position: { x: 3500, y: 10000 }, width: 900, connectsRooms: ['r-liv', 'r-bal1'] }),
+            createDoor({ floorId: fl.id, wallId: facadeWall.id, position: { x: 5500, y: 10000 }, width: 900, connectsRooms: ['r-liv', 'r-bal2'] }),
+          ],
+        },
+        ...bld.floors.slice(1),
+      ],
+    };
+    const scorecard = scoreFromConstraintEngine(mutatedBuilding);
+    expect(scorecard.totalScore).toBeLessThan(85);
+    expect(scorecard.issues.some(i => i.includes('Facade gallery depths vary'))).toBe(true);
   });
 });

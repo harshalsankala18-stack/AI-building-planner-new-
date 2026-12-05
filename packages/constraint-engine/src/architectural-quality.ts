@@ -6,7 +6,7 @@ import type {
   Room,
 } from '@ai-floor-planner/core';
 import { RoomType } from '@ai-floor-planner/core';
-import { polygonArea, orientedDimensions, polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
+import { galleryDepthVarianceMm, polygonArea, orientedDimensions, polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
 
 const JUNK_HALL_NAME_RE = /\b(cross\s*hall|bedroom\s*hall)\b/i;
 const OVERSIZED_ENTRANCE_HALL_RE = /\bentrance\s*hall\b/i;
@@ -585,6 +585,12 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     (spatialHardPenalty >= 15 ? 8 : 0) -
     antiRegressionPenalty;
   let rawTotal = badBathrooms > 0 ? Math.min(88, rawTotalBase) : rawTotalBase;
+  const galleryVariance = Math.max(0, ...building.floors.filter(f => f.floorUse === 'RESIDENTIAL').map(galleryDepthVarianceMm));
+  if (galleryVariance > 50) {
+    issues.push(`Facade gallery depths vary by ${Math.ceil(galleryVariance)} mm (allowed 50 mm).`);
+    const galleryPenalty = Math.min(20, Math.ceil((galleryVariance - 50) / 100));
+    rawTotal = Math.min(84, Math.max(0, rawTotal - galleryPenalty));
+  }
   if (hasHabitableAspectViolation) {
     rawTotal = Math.min(64, rawTotal);
   }

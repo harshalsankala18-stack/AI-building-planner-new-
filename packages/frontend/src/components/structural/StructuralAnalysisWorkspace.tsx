@@ -354,8 +354,8 @@ export function StructuralAnalysisWorkspace({
   const [concreteDensityKnM3, setConcreteDensityKnM3] = useState(25.0);
   const [steelDensityKgM3, setSteelDensityKgM3] = useState(7850);
   const [masonryDensityKnM3, setMasonryDensityKnM3] = useState(20.0);
-  const [slabThicknessMm, setSlabThicknessMm] = useState(150);
-  const [shearWallThicknessMm, setShearWallThicknessMm] = useState(230);
+  const [slabThicknessMm, setSlabThicknessMm] = useState<number>();
+  const [shearWallThicknessMm, setShearWallThicknessMm] = useState<number>();
   const [clearCoverBeamMm, setClearCoverBeamMm] = useState(30);
   const [clearCoverColumnMm, setClearCoverColumnMm] = useState(40);
   const [clearCoverFootingMm, setClearCoverFootingMm] = useState(50);
@@ -378,7 +378,7 @@ export function StructuralAnalysisWorkspace({
   // Flagship Studio UI States
   const [result, setResult] = useState<SolveResult | null>(null);
   const [subView, setSubView] = useState<SubViewTab>('3d-rebar');
-  const [view3dMode, setView3dMode] = useState<Structural3DViewMode>('xray-rebar');
+  const [view3dMode, setView3dMode] = useState<Structural3DViewMode>('concrete');
   const [inputsDrawerOpen, setInputsDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showScorecardPopover, setShowScorecardPopover] = useState(false);
@@ -1006,6 +1006,8 @@ export function StructuralAnalysisWorkspace({
           <Structural3DRebarViewer
             ref={viewerRef}
             model={result.structural3dModel}
+            concreteGrade={result.concreteGrade}
+            steelGrade={result.steelGrade}
             stories={result.stories ?? [{ storyIndex: 0, storyName: 'Ground Floor' }]}
             viewMode={view3dMode}
             storySliceLimit={storySliceLimit}
@@ -1342,12 +1344,12 @@ export function StructuralAnalysisWorkspace({
 
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                   Shear Wall (mm)
-                  <input data-testid="input-shear-wall-mm" type="number" step="10" min={200} max={400} value={shearWallThicknessMm} onChange={e => setShearWallThicknessMm(Number(e.target.value) || 230)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]" />
+                  <input data-testid="input-shear-wall-mm" type="number" step="10" min={200} max={400} value={shearWallThicknessMm ?? ''} placeholder={`Auto (${result?.shearWallThicknessMm ?? 230})`} onChange={e => setShearWallThicknessMm(Number(e.target.value) || undefined)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]" />
                 </label>
 
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                   Slab (mm)
-                  <input type="number" step="5" min={120} max={250} value={slabThicknessMm} onChange={e => setSlabThicknessMm(Number(e.target.value) || 150)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]" />
+                  <input type="number" step="5" min={120} max={250} value={slabThicknessMm ?? ''} placeholder={`Auto (${result?.slabThicknessMm ?? 150})`} onChange={e => setSlabThicknessMm(Number(e.target.value) || undefined)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]" />
                 </label>
 
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
@@ -2075,14 +2077,15 @@ export function StructuralAnalysisWorkspace({
         className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-[11px] text-slate-200 shadow-2xl backdrop-blur-md max-w-[calc(100vw-24px)] overflow-x-auto whitespace-nowrap"
       >
         {([
-          ['xray-rebar', 'X-Ray Rebar'],
           ['concrete', 'Concrete Pour'],
+          ['xray-rebar', 'X-Ray Rebar'],
           ['utilization', 'Utilization 3D'],
         ] as const).map(([mode, label]) => (
           <button
             key={mode}
             type="button"
             data-testid={`structural-3d-mode-${mode}`}
+            aria-pressed={subView === '3d-rebar' && view3dMode === mode}
             onClick={() => {
               setSubView('3d-rebar');
               setView3dMode(mode);

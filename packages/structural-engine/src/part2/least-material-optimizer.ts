@@ -27,6 +27,8 @@ export interface LeastMaterialOptions {
   readonly concreteGrades?: readonly ConcreteGrade[];
   readonly steelGrades?: readonly SteelGrade[];
   readonly maxIterations?: number;
+  readonly minimumScore?: number;
+  readonly preserveExplicitThickness?: boolean;
   readonly maxMemberDc?: number;
   readonly minMemberDc?: number;
   /** Extra demand check (e.g. a seismic scenario); returned member ids are upsized like D/C > limit. */
@@ -152,15 +154,15 @@ function stateOptions(base: BuildingToFrameOptions, grade: ConcreteGrade, steel:
   };
 }
 
-function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard }, maxDc: number, extraFails: number): boolean {
+function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard }, maxDc: number, extraFails: number, minimumScore: number): boolean {
   const e = ctx.evaluation;
-  const mx = Math.max(0, ...memberDcList(e).map(m => m.dc), ...e.slabs.map(s => s.punchingShearDc));
+  const mx = Math.max(0, ...memberDcList(e).map(m => m.dc), ...e.slabs.map(s => s.dcRatio));
   return (
     mx <= maxDc &&
     e.maxDriftRatio <= 0.004 &&
     e.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
     e.softStoreyAudit.status !== 'FAIL' &&
-    ctx.rating.totalScore >= 80 &&
+    ctx.rating.totalScore >= minimumScore &&
     extraFails === 0
   );
 }
@@ -259,11 +261,11 @@ function resize(
   // Slab steel is chosen to match demand, so its flexural utilisation is not a
   // thickness signal; depth follows the IS 456 Cl. 24.1 span/depth check.
   const slabDefl = Math.max(0, ...e.slabs.map(s => s.deflectionRatioLd / Math.max(1, s.allowableLd)));
-  const slabPunch = Math.max(0, ...e.slabs.map(s => s.punchingShearDc));
-  if ((slabDefl > 0.95 || slabPunch > limits.maxDc) && st.slabT < 250) {
+  const slabUtil = Math.max(0, ...e.slabs.map(s => s.dcRatio));
+  if ((slabDefl > limits.maxDc || slabUtil > limits.maxDc) && st.slabT < 300) {
     st.slabT += 25;
     changed = true;
-  } else if (slabDefl < 0.7 && slabPunch < 0.6 && st.slabT > 125) {
+  } else if (slabDefl < 0.7 && slabUtil < 0.6 && st.slabT > 125) {
     st.slabT -= 25;
     changed = true;
   }
@@ -292,6 +294,7 @@ const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 export async function optimizeLeastMaterialStructure(building: Building, options: LeastMaterialOptions = {}): Promise<LeastMaterialResult> {
   const base: BuildingToFrameOptions = { designCode: 'IS_456_2000', seismicZone: 'III', concreteGrade: 'M30', steelGrade: 'Fe500', ...options.baseOptions };
   const iterBackend = options.iterationBackend ?? 'builtin-fea';
+  const minimumScore = options.minimumScore ?? 80;
   const maxDc = options.maxMemberDc ?? 0.92;
   const minDc = options.minMemberDc ?? 0.35;
   const limits = { target: maxDc - 0.04, maxDc, minDc };
@@ -313,7 +316,7 @@ export async function optimizeLeastMaterialStructure(building: Building, options
   const initial: SizingState = {
     cols: Object.fromEntries(baselineCtx.derived.columns.map(c => [c.id, { widthMm: c.widthMm, depthMm: c.depthMm }])),
     beams: Object.fromEntries(baselineCtx.derived.beams.map(b => [b.id, { widthMm: b.widthMm, depthMm: b.depthMm }])),
-    wallT: WALL_STEPS.reduce((best, t) => (Math.abs(t - baselineCtx.derived.shearWallThicknessMm) < Math.abs(best - baselineCtx.derived.shearWallThicknessMm) ? t : best), 230 as number),
+    wallT: options.preserveExplicitThickness && base.shearWallThicknessMm !== undefined ? base.shearWallThicknessMm : WALL_STEPS.reduce((best, t) => (Math.abs(t - baselineCtx.derived.shearWallThicknessMm) < Math.abs(best - baselineCtx.derived.shearWallThicknessMm) ? t : best), 230 as number),
     slabT: baselineCtx.derived.slabThicknessMm,
     oriented: new Set(),
     locked: new Set(),
@@ -332,15 +335,19 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     for (let i = 0; i < iterations; i++) {
       const extra = options.extraCheck?.(ctx);
       const extraIds = new Set(extra?.failingIds ?? []);
-      const feasible = isFeasible(ctx, maxDc, extraIds.size + (extra?.failingWallIds?.length ?? 0));
+      const feasible = isFeasible(ctx, maxDc, extraIds.size + (extra?.failingWallIds?.length ?? 0), minimumScore);
       if (feasible) lastFeasible = { ctx, st: clone(st) };
       const changed = resize(st, ctx, limits, { failingIds: extraIds, wallFail: Boolean(extra?.failingWallIds?.length), ratios: extra?.ratios ?? {} });
+      if (options.preserveExplicitThickness) {
+        st.slabT = base.slabThicknessMm ?? st.slabT;
+        st.wallT = base.shearWallThicknessMm ?? st.wallT;
+      }
       if (!changed) break;
       ctx = await run(building, stateOptions(base, grade, steel, st), iterBackend);
       used++;
     }
     const extra = options.extraCheck?.(ctx);
-    if (isFeasible(ctx, maxDc, (extra?.failingIds.length ?? 0) + (extra?.failingWallIds?.length ?? 0))) lastFeasible = { ctx, st: clone(st) };
+    if (isFeasible(ctx, maxDc, (extra?.failingIds.length ?? 0) + (extra?.failingWallIds?.length ?? 0), minimumScore)) lastFeasible = { ctx, st: clone(st) };
     const chosen = lastFeasible ?? { ctx, st };
     const totals = materialTotals(chosen.ctx.evaluation, grade, steel);
     const sum = summarize(chosen.ctx, minDc);
@@ -357,18 +364,39 @@ export async function optimizeLeastMaterialStructure(building: Building, options
   // Full sizing at the base grade, then warm-started passes for the other grades
   // (a scenario check gets the full iteration budget on every candidate).
   const warmIter = options.extraCheck ? maxIter : Math.min(5, maxIter);
-  const seed = await sizeFor(baseGrade, 'Fe500', initial, maxIter);
-  for (const g of grades) if (g !== baseGrade) await sizeFor(g, 'Fe500', seed, warmIter);
-  if (steels.includes('Fe550')) await sizeFor(best!.grade, 'Fe550', best!.st, warmIter);
+  const firstSteel = steels.includes(baseSteel) ? baseSteel : steels[0]!;
+  const seed = await sizeFor(baseGrade, firstSteel, initial, maxIter);
+  for (const g of grades) if (g !== baseGrade) await sizeFor(g, firstSteel, seed, warmIter);
+  for (const steel of steels) if (steel !== firstSteel) await sizeFor(best!.grade, steel, best!.st, warmIter);
 
   const winner = best!;
-  const finalOptions = stateOptions(base, winner.grade, winner.steel, winner.st);
   const verifyBackend = options.verifyBackend ?? iterBackend;
-  const final = verifyBackend === iterBackend ? winner.ctx : await run(building, finalOptions, verifyBackend);
+  let final = verifyBackend === iterBackend
+    ? winner.ctx
+    : await run(building, stateOptions(base, winner.grade, winner.steel, winner.st), verifyBackend);
+  if (verifyBackend !== iterBackend) {
+    for (let p = 0; p < 5; p++) {
+      const pExtra = options.extraCheck?.(final);
+      const pFails = (pExtra?.failingIds.length ?? 0) + (pExtra?.failingWallIds?.length ?? 0);
+      if (isFeasible(final, maxDc, pFails, minimumScore)) break;
+      const pChanged = resize(winner.st, final, limits, {
+        failingIds: new Set(pExtra?.failingIds ?? []),
+        wallFail: Boolean(pExtra?.failingWallIds?.length),
+        ratios: pExtra?.ratios ?? {},
+      });
+      if (options.preserveExplicitThickness) {
+        winner.st.slabT = base.slabThicknessMm ?? winner.st.slabT;
+        winner.st.wallT = base.shearWallThicknessMm ?? winner.st.wallT;
+      }
+      if (!pChanged) break;
+      final = await run(building, stateOptions(base, winner.grade, winner.steel, winner.st), verifyBackend);
+    }
+  }
+  const finalOptions = stateOptions(base, winner.grade, winner.steel, winner.st);
   const totals = materialTotals(final.evaluation, winner.grade, winner.steel);
   const sum = summarize(final, minDc);
   const finalExtra = options.extraCheck?.(final);
-  const feasible = isFeasible(final, maxDc, (finalExtra?.failingIds.length ?? 0) + (finalExtra?.failingWallIds?.length ?? 0));
+  const feasible = isFeasible(final, maxDc, (finalExtra?.failingIds.length ?? 0) + (finalExtra?.failingWallIds?.length ?? 0), minimumScore);
   const deltas = {
     concretePct: pct(totals.concreteM3, baseline.totals.concreteM3),
     steelPct: pct(totals.steelMt, baseline.totals.steelMt),

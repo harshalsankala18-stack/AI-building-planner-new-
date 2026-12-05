@@ -1,4 +1,6 @@
-import { plateMeasure, type Plate } from '../structural-plate.js';
+import { plateContains } from '@ai-floor-planner/geometry-engine';
+import { shallowSettlement, validSettlementProfile, type SettlementProfile } from './settlement.js';
+import { clipBay, plateMeasure, type Plate } from '../structural-plate.js';
 import type { DerivedBuildingFrame } from '../building-to-frame.js';
 import type { AnalyzedFrameResult } from '../analyze-frame.js';
 
@@ -15,11 +17,13 @@ export interface Part2FoundationOptions {
   /** Safe bearing capacity in kN/m², clamped to 80–600. Default 200. */
   readonly sbcKnM2?: number;
   /** Manual override; 'auto' keeps the code-based selection. */
+  readonly settlementProfile?: SettlementProfile;
   readonly foundationType?: 'auto' | Part2FoundationType;
   readonly fckMpa?: number;
   readonly fyMpa?: number;
   /** Multiplier on the EQ component of base demand (seismic scenario upgrade). Default 1. */
   readonly eqScale?: number;
+  readonly direction?: {x: number; y: number};
 }
 
 export interface FoundationRebarMesh {
@@ -48,12 +52,12 @@ export interface Part2FootingDesign {
   readonly oneWayShearTauCMpa: number;
   readonly punchingTauVMpa: number;
   readonly punchingCapacityMpa: number;
-  readonly settlementMm: number;
+  readonly settlementMm: number | null;
   readonly bottomMesh: FoundationRebarMesh;
   readonly topMesh?: FoundationRebarMesh;
   readonly pedestalDropMm?: number;
   readonly piles?: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
-  readonly status: 'PASS' | 'FAIL';
+  readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
 }
 
 export interface Part2TieBeam {
@@ -69,6 +73,7 @@ export interface Part2TieBeam {
 export interface Part2FoundationDesign {
   readonly selectedType: Part2FoundationType;
   readonly eqScale: number;
+  readonly direction?: {x: number; y: number};
   readonly autoSelectedType: Part2FoundationType;
   readonly manualOverride: boolean;
   readonly selectionReason: string;
@@ -94,7 +99,8 @@ export interface Part2FoundationDesign {
   readonly maxBearingRatio: number;
   readonly maxPunchingRatio: number;
   readonly maxOneWayShearRatio: number;
-  readonly maxSettlementMm: number;
+  readonly maxSettlementMm: number | null;
+  readonly settlementSource?: string;
   readonly concreteM3: number;
   readonly steelKg: number;
   readonly allPass: boolean;
@@ -132,11 +138,10 @@ function chooseMesh(astPerM: number): FoundationRebarMesh {
   return { diaMm: 25, spacingMm: 100, label: 'T25 @ 100 c/c' };
 }
 
-/** Elastic settlement (IS 8009 Part 1 simplified): S = q·z/(2·Es), z = min(2B, 12 m), Es ≈ 100·SBC. */
-function settlementMm(qKpa: number, bM: number, sbc: number, rigidity = 1.0): number {
-  const esKpa = 100 * sbc;
-  const z = Math.min(2 * bM, 12);
-  return (qKpa * z * rigidity * 1000) / (2 * esKpa);
+function footingStatus(checksPass: boolean, settlement: number | null): Part2FootingDesign['status'] {
+  if (!checksPass) return 'FAIL';
+  if (settlement === null) return 'NOT_VERIFIED';
+  return settlement <= 50 ? 'PASS' : 'FAIL';
 }
 
 export interface BaseDemand {
@@ -151,7 +156,7 @@ export interface BaseDemand {
   readonly upliftKn: number;
 }
 
-export function baseDemands(derived: DerivedBuildingFrame, analysis: AnalyzedFrameResult, eqScale = 1): BaseDemand[] {
+export function baseDemands(derived: DerivedBuildingFrame, analysis: AnalyzedFrameResult, eqScale = 1, direction?: {x: number; y: number}): BaseDemand[] {
   const get = (id: string) => analysis.cases.find(c => c.id === id);
   const map = (id: string) => new Map((get(id)?.nodes ?? []).map(n => [n.id, n.reactions]));
   const dl = map('DL'), ll = map('LL'), ex = map('EQX'), ey = map('EQY');
@@ -160,8 +165,11 @@ export function baseDemands(derived: DerivedBuildingFrame, analysis: AnalyzedFra
     const mom = (m: Map<string, readonly number[]>) =>
       Math.hypot(m.get(base.baseNodeId)?.[3] ?? 0, m.get(base.baseNodeId)?.[4] ?? 0) / 1e6;
     const pd = Math.abs(rz(dl)), pl = Math.abs(rz(ll));
-    const pe = eqScale * Math.max(Math.abs(rz(ex)), Math.abs(rz(ey)));
-    const me = eqScale * Math.max(mom(ex), mom(ey));
+    const pe = eqScale * (direction ? Math.abs(direction.x * rz(ex) + direction.y * rz(ey))
+      : Math.max(Math.abs(rz(ex)), Math.abs(rz(ey))));
+    const combinedMoment = (axis: number) => ((ex.get(base.baseNodeId)?.[axis] ?? 0) * (direction?.x ?? 0)
+      + (ey.get(base.baseNodeId)?.[axis] ?? 0) * (direction?.y ?? 0)) / 1e6;
+    const me = eqScale * (direction ? Math.hypot(combinedMoment(3), combinedMoment(4)) : Math.max(mom(ex), mom(ey)));
     return {
       tag: base.columnTag,
       xMm: base.xMm,
@@ -177,16 +185,35 @@ export function baseDemands(derived: DerivedBuildingFrame, analysis: AnalyzedFra
 }
 
 /** Two-way (punching) shear at d/2 from the column face, IS 456 Cl. 31.6. */
-function punching(pu: number, qu: number, colW: number, colD: number, dMm: number, fck: number) {
+function punching(pu: number, qu: number, colW: number, colD: number, dMm: number, fck: number,
+  location?: {plate: Plate; x: number; y: number}) {
   const b1 = colW + dMm, b2 = colD + dMm;
-  const vu = Math.max(0, pu * 1000 - qu * (b1 * b2) / 1e3);
-  const tauV = vu / (2 * (b1 + b2) * dMm);
+  let area = b1 * b2, perimeter = 2 * (b1 + b2);
+  if (location) {
+    const {plate, x, y} = location;
+    const zone = clipBay(plate, x-b1/2, y-b2/2, x+b1/2, y+b2/2);
+    area = plateMeasure(zone).areaM2*1e6;
+    perimeter = 0;
+    for (const poly of zone) for (const ring of poly) for (let i=1; i<ring.length; i++) {
+      const [ax,ay] = ring[i-1]!, [bx,by] = ring[i]!;
+      const mx = (ax+bx)/2, my = (ay+by)/2;
+      const vertical = Math.abs(ax-bx)<1e-6 && Math.abs(Math.abs(mx-x)-b1/2)<1e-6;
+      const horizontal = Math.abs(ay-by)<1e-6 && Math.abs(Math.abs(my-y)-b2/2)<1e-6;
+      // Only the interface with adjacent raft transfers shear. Exclude free
+      // edges, even when a free edge coincides with a side of this rectangle.
+      if ((vertical || horizontal) && plateContains(plate, mx+(vertical?Math.sign(mx-x)*.001:0),
+          my+(horizontal?Math.sign(my-y)*.001:0))) perimeter += Math.hypot(bx-ax,by-ay);
+    }
+  }
+  if (perimeter <= 0) throw new Error('No load-transferring punching perimeter at the raft support.');
+  const vu = Math.max(0, pu * 1000 - qu * area / 1e3);
+  const tauV = vu / (perimeter * dMm);
   const betaC = Math.min(colW, colD) / Math.max(colW, colD);
   const ks = Math.min(1, 0.5 + betaC);
   return { tauV, cap: ks * 0.25 * Math.sqrt(fck) };
 }
 
-function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: string): Part2FootingDesign {
+function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: string, soil?: SettlementProfile): Part2FootingDesign {
   // Plan: A >= 1.1 P / SBC (10 % self weight / backfill), proportional to the column.
   const area = (1.1 * d.serviceKn) / sbc;
   const ratio = Math.max(1, Math.min(1.5, d.colD / Math.max(230, d.colW)));
@@ -220,8 +247,8 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
   }
   const mesh = chooseMesh((ast / B) * 1000);
   const p = pressures();
-  const settle = settlementMm((1.1 * d.serviceKn) / ((B * L) / 1e6), B / 1000, sbc);
-  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap && settle <= 50;
+  const settle = shallowSettlement((1.1 * d.serviceKn) / ((B * L) / 1e6), B / 1000, soil)?.totalMm ?? null;
+  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap ;
   return {
     tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: D,
     topElevationMm: 0, serviceLoadKn: round(d.serviceKn, 1), factoredLoadKn: round(d.factoredKn, 1),
@@ -229,7 +256,7 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
     bearingOk: p.max <= 1.25 * sbc && (1.1 * d.serviceKn) / ((B * L) / 1e6) <= sbc, upliftFree: p.min >= 0,
     oneWayShearTauVMpa: round(one.tauV, 3), oneWayShearTauCMpa: round(one.tauC, 3),
     punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3),
-    settlementMm: round(settle, 1), bottomMesh: mesh, status: pass ? 'PASS' : 'FAIL',
+    settlementMm: settle, bottomMesh: mesh, status: footingStatus(pass, settle),
   };
 }
 
@@ -238,7 +265,7 @@ const overlaps = (a: Part2FootingDesign, b: Part2FootingDesign, gap = 300) =>
   Math.abs(a.centreMm[0] - b.centreMm[0]) * 2 < a.lengthMm + b.lengthMm + gap &&
   Math.abs(a.centreMm[1] - b.centreMm[1]) * 2 < a.widthMm + b.widthMm + gap;
 
-function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: number, tag: string): Part2FootingDesign {
+function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: number, tag: string, soil?: SettlementProfile): Part2FootingDesign {
   const P = group.reduce((s, g) => s + g.serviceKn, 0);
   const Pu = group.reduce((s, g) => s + g.factoredKn, 0);
   const cx = group.reduce((s, g) => s + g.xMm * g.serviceKn, 0) / P;
@@ -256,8 +283,8 @@ function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: num
     const a = (L * B) / 1e6, q = (1.1 * P) / a, dm = (6 * m) / ((B / 1000) * (L / 1000) ** 2);
     return { max: q + dm, min: q - dm };
   };
-  const settleOf = () => settlementMm((1.1 * P) / ((L * B) / 1e6), B / 1000, sbc, 0.9);
-  for (let i = 0; i < 60 && (pr().max > 1.25 * sbc || pr().min < 0 || settleOf() > 50); i++) B += 100;
+  const settleOf = () => shallowSettlement((1.1 * P) / ((L * B) / 1e6), Math.min(L,B) / 1000, soil)?.totalMm ?? null;
+  for (let i = 0; i < 60 && (pr().max > 1.25 * sbc || pr().min < 0 || (settleOf() ?? 0) > 50); i++) B += 100;
   const axis = (along ? group.map(g => g.xMm) : group.map(g => g.yMm)).sort((a, b) => a - b);
   const maxAdjGap = axis.slice(1).reduce((m, v, i) => Math.max(m, v - axis[i]!), 1000);
   const qu = Pu / ((L * B) / 1e6);
@@ -274,17 +301,17 @@ function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: num
     if (one.tauV <= one.tauC && pun.tauV <= pun.cap) break;
   }
   const p = pr();
-  const settle = settlementMm((1.1 * P) / ((L * B) / 1e6), B / 1000, sbc, 0.9);
+  const settle = shallowSettlement((1.1 * P) / ((L * B) / 1e6), Math.min(L,B) / 1000, soil)?.totalMm ?? null;
   const mesh = chooseMesh((ast / B) * 1000);
-  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap && settle <= 50;
+  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap ;
   return {
     tag, kind: 'COMBINED', columnTags: group.map(g => g.tag), centreMm: [cx, cy],
     lengthMm: along ? L : B, widthMm: along ? B : L, depthMm: D, topElevationMm: 0,
     serviceLoadKn: round(P, 1), factoredLoadKn: round(Pu, 1), sigmaMaxKpa: round(p.max, 1), sigmaMinKpa: round(p.min, 1),
     sbcKnM2: sbc, bearingOk: p.max <= 1.25 * sbc, upliftFree: p.min >= 0,
     oneWayShearTauVMpa: round(one.tauV, 3), oneWayShearTauCMpa: round(one.tauC, 3),
-    punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3), settlementMm: round(settle, 1),
-    bottomMesh: mesh, topMesh: chooseMesh(0.0012 * 1000 * D), status: pass ? 'PASS' : 'FAIL',
+    punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3), settlementMm: settle,
+    bottomMesh: mesh, topMesh: chooseMesh(0.0012 * 1000 * D), status: footingStatus(pass, settle),
   };
 }
 
@@ -314,14 +341,15 @@ export function designFoundationSystem(
   const fck = options.fckMpa ?? Math.min(derived.fckMpa, 35);
   const fy = options.fyMpa ?? derived.fyMpa;
   const eqScale = options.eqScale ?? 1;
-  const demands = baseDemands(derived, analysis, eqScale);
+  const soil = validSettlementProfile(options.settlementProfile) ? options.settlementProfile : undefined;
+  const demands = baseDemands(derived, analysis, eqScale, options.direction);
   const plateAreaMm2 = plateMeasure(derived.baseFootprintMm).areaM2 * 1e6;
   // Storeys above ground; the terrace roof slab is not a storey.
   const aboveGround = derived.levels.filter(l => l.floorUse !== 'BASEMENT' && l.floorUse !== 'ROOF').length;
   const hasBasement = derived.levels.some(l => l.floorUse === 'BASEMENT');
 
   // Trial pads give the footprint coverage that drives the IS 2950 raft decision.
-  const trialPads = demands.map((d, i) => designPad(d, sbc, fck, fy, `F${i + 1}`));
+  const trialPads = demands.map((d, i) => designPad(d, sbc, fck, fy, `F${i + 1}`, soil));
   const padAreaMm2 = trialPads.reduce((s, f) => s + f.lengthMm * f.widthMm, 0);
   const coverage = (100 * padAreaMm2) / Math.max(1, plateAreaMm2);
   const overlapCount = trialPads.filter((f, i) => trialPads.some((g, j) => j !== i && overlaps(f, g, 0))).length;
@@ -372,8 +400,8 @@ export function designFoundationSystem(
     demands.forEach((d, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), d]));
     let cf = 0, pad = 0;
     for (const g of groups.values()) {
-      if (g.length === 1) footings.push(designPad(g[0]!, sbc, fck, fy, `F${++pad}`));
-      else footings.push(combine(g, sbc, fck, fy, `CF${++cf}`));
+      if (g.length === 1) footings.push(designPad(g[0]!, sbc, fck, fy, `F${++pad}`, soil));
+      else footings.push(combine(g, sbc, fck, fy, `CF${++cf}`, soil));
     }
     tieBeams = tieLines(derived, selected === 'pad_footing' ? 'PLINTH_TIE' : 'STRAP', 230, selected === 'pad_footing' ? 450 : 600, selected === 'pad_footing' ? 'TB' : 'SB');
     // IS 13920 Cl. 10: shear walls need a continuous footing; the core sits on a core mat.
@@ -386,14 +414,15 @@ export function designFoundationSystem(
       while ((1.3 * 1.1 * wallLoad) / (((maxX - minX) * (maxY - minY)) / 1e6) > 1.25 * sbc) { minX -= 250; maxX += 250; minY -= 250; maxY += 250; }
       const a = ((maxX - minX) * (maxY - minY)) / 1e6;
       const q = (1.1 * wallLoad) / a;
+      const settle = shallowSettlement(q, Math.min(maxX-minX, maxY-minY)/1000, soil)?.totalMm ?? null;
       footings.push({
         tag: 'CM1', kind: 'CORE_MAT', columnTags: [], centreMm: [(minX + maxX) / 2, (minY + maxY) / 2],
         lengthMm: maxX - minX, widthMm: maxY - minY, depthMm: 900, topElevationMm: 0,
         serviceLoadKn: round(wallLoad, 1), factoredLoadKn: round(1.5 * wallLoad, 1), sigmaMaxKpa: round(q * 1.3, 1), sigmaMinKpa: round(q * 0.7, 1),
         sbcKnM2: sbc, bearingOk: q * 1.3 <= 1.25 * sbc, upliftFree: true, oneWayShearTauVMpa: 0, oneWayShearTauCMpa: round(tauCIs456(0.25, fck), 3),
-        punchingTauVMpa: 0, punchingCapacityMpa: round(0.25 * Math.sqrt(fck), 3), settlementMm: round(settlementMm(q, Math.min(maxX - minX, maxY - minY) / 1000, sbc, 0.8), 1),
+        punchingTauVMpa: 0, punchingCapacityMpa: round(0.25 * Math.sqrt(fck), 3), settlementMm: settle,
         bottomMesh: { diaMm: 16, spacingMm: 150, label: 'T16 @ 150 c/c' }, topMesh: { diaMm: 12, spacingMm: 150, label: 'T12 @ 150 c/c' },
-        status: q * 1.3 <= 1.25 * sbc ? 'PASS' : 'FAIL',
+        status: footingStatus(q * 1.3 <= 1.25 * sbc, settle),
       });
       wallSupport = 'CM1';
     }
@@ -419,15 +448,16 @@ export function designFoundationSystem(
       if (okOne && (100 * ast) / (1000 * dEff) <= 1.2) break;
     }
     const bottomMesh = chooseMesh(ast), topMesh = chooseMesh(Math.max(0.0012 * 1000 * T / 2, ast * 0.8));
-    const avgSettle = settlementMm(q, Math.min(rMaxX - rMinX, rMaxY - rMinY) / 1000, sbc, 0.8);
+    const avgSettle = shallowSettlement(q, Math.min(rMaxX - rMinX, rMaxY - rMinY) / 1000, soil)?.totalMm ?? null;
     raft = { footprintMm: derived.baseFootprintMm, tag: 'RAFT-1', minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY, thicknessMm: T, bottomMesh, topMesh, averagePressureKpa: round(q, 1) };
     demands.forEach((d, i) => {
       // Pedestal drop beneath a column whose punching perimeter needs more depth.
       let drop = 0;
-      let pun = punching(d.factoredKn, qu, d.colW, d.colD, T - 91, fck);
+      const location = {plate: derived.baseFootprintMm, x: d.xMm, y: d.yMm};
+      let pun = punching(d.factoredKn, qu, d.colW, d.colD, T - 91, fck, location);
       while (pun.tauV > pun.cap && drop < 1200) {
         drop += 150;
-        pun = punching(d.factoredKn, qu, d.colW, d.colD, T + drop - 91, fck);
+        pun = punching(d.factoredKn, qu, d.colW, d.colD, T + drop - 91, fck, location);
       }
       const zone = 2 * Math.max(d.colW, d.colD) + 2 * (T + drop);
       const sig = q + (6 * d.mServiceKnM) / ((zone / 1000) ** 3) * 0.1;
@@ -437,9 +467,9 @@ export function designFoundationSystem(
         sigmaMaxKpa: round(sig, 1), sigmaMinKpa: round(Math.max(0, 2 * q - sig), 1), sbcKnM2: sbc, bearingOk: sig <= 1.25 * sbc, upliftFree: true,
         oneWayShearTauVMpa: round((qu * Math.max(0, span / 2 - (T - 91) / 1000) * 1000) / (1000 * (T - 91)), 3),
         oneWayShearTauCMpa: round(tauCIs456((100 * ast) / (1000 * (T - 91)), fck), 3),
-        punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3), settlementMm: round(avgSettle, 1),
+        punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3), settlementMm: avgSettle,
         bottomMesh, topMesh, pedestalDropMm: drop || undefined,
-        status: pun.tauV <= pun.cap && sig <= 1.25 * sbc && avgSettle <= 50 ? 'PASS' : 'FAIL',
+        status: footingStatus(pun.tauV <= pun.cap && sig <= 1.25 * sbc, avgSettle),
       });
       void heaviest;
     });
@@ -469,14 +499,17 @@ export function designFoundationSystem(
       while (pun.tauV > pun.cap && D < 2500) { D += 100; pun = punching(d.factoredKn, 0, d.colW, d.colD, D - 100, fck); }
       const perPile = (1.1 * d.serviceKn) / n;
       const mu = (d.factoredKn / n) * Math.max(0, s / 2 - d.colD / 2) / 1000 * Math.floor(n / 2 || 1);
+      const pile = soil?.pile;
+      const settlement = pile && pile.diameterMm === dia && pile.lengthMm === lengthMm && perPile <= pile.maxLoadPerPileKn
+        ? perPile * pile.groupSettlementFactor / pile.headStiffnessKnMm : null;
       footings.push({
         tag: `PC${i + 1}`, kind: 'PILE_CAP', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: D,
         topElevationMm: 0, serviceLoadKn: round(d.serviceKn, 1), factoredLoadKn: round(d.factoredKn, 1),
         sigmaMaxKpa: round(perPile, 1), sigmaMinKpa: round(perPile, 1), sbcKnM2: pileSafeKn, bearingOk: perPile <= pileSafeKn, upliftFree: d.upliftKn >= -0.3 * pileSafeKn * n,
         oneWayShearTauVMpa: 0, oneWayShearTauCMpa: round(tauCIs456(0.3, fck), 3), punchingTauVMpa: round(pun.tauV, 3), punchingCapacityMpa: round(pun.cap, 3),
-        settlementMm: round(10 + (perPile * 1000 * lengthMm) / ((Math.PI / 4) * dia * dia * 5000 * Math.sqrt(fck)), 1),
+        settlementMm: settlement,
         bottomMesh: chooseMesh((astRequired(mu, B, D - 100, fck, fy) / B) * 1000), topMesh: { diaMm: 12, spacingMm: 200, label: 'T12 @ 200 c/c' },
-        piles, status: perPile <= pileSafeKn && pun.tauV <= pun.cap ? 'PASS' : 'FAIL',
+        piles, status: footingStatus(perPile <= pileSafeKn && pun.tauV <= pun.cap && d.upliftKn >= -0.3 * pileSafeKn * n, settlement),
       });
     });
     tieBeams = tieLines(derived, 'GRADE_BEAM', 300, 600, 'GB');
@@ -494,10 +527,11 @@ export function designFoundationSystem(
   const maxBearingRatio = Math.max(0, ...footings.map(f => f.sigmaMaxKpa / Math.max(1, f.kind === 'PILE_CAP' ? f.sbcKnM2 : 1.25 * f.sbcKnM2)));
   const maxPunchingRatio = Math.max(0, ...footings.map(f => f.punchingTauVMpa / Math.max(1e-6, f.punchingCapacityMpa)));
   const maxOneWayShearRatio = Math.max(0, ...footings.map(f => (f.oneWayShearTauCMpa > 0 ? f.oneWayShearTauVMpa / f.oneWayShearTauCMpa : 0)));
-  const maxSettlementMm = Math.max(0, ...footings.map(f => f.settlementMm));
+  const maxSettlementMm = footings.length && footings.every(f => f.settlementMm !== null)
+    ? Math.max(...footings.map(f => f.settlementMm!)) : null;
   return {
     selectedType: selected,
-    eqScale,
+    eqScale, direction: options.direction,
     autoSelectedType: auto,
     manualOverride: Boolean(manual),
     selectionReason: manual ? `Manual override: ${manual.replace(/_/g, ' ')} (auto: ${auto.replace(/_/g, ' ')}). ${reason}` : reason,
@@ -512,10 +546,11 @@ export function designFoundationSystem(
     maxBearingRatio: round(maxBearingRatio, 3),
     maxPunchingRatio: round(maxPunchingRatio, 3),
     maxOneWayShearRatio: round(maxOneWayShearRatio, 3),
-    maxSettlementMm: round(maxSettlementMm, 1),
+    settlementSource: soil?.source,
+    maxSettlementMm,
     concreteM3: round(concreteM3, 1),
     steelKg: round(concreteM3 * (selected === 'mat_raft' ? 95 : selected === 'bored_pile_cap' ? 80 : 70), 0),
-    allPass: footings.every(f => f.status === 'PASS') && maxSettlementMm <= 50,
+    allPass: footings.every(f => f.status === 'PASS') && maxSettlementMm !== null && maxSettlementMm <= 50,
     professionalReviewRequired: true,
   };
 }

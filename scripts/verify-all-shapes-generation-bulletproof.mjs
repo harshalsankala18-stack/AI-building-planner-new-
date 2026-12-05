@@ -67,8 +67,7 @@ for(const r of results) {
   assert.ok(Number.isFinite(r.timings?.solverMs) && r.timings.solverMs<5000,JSON.stringify(r));
   assert.ok(r.qualityScore>=85,JSON.stringify(r));
   assert.equal(r.otsInsideLivingCount,0,JSON.stringify(r));
-  // Report facade variance for review. Curved and diagonal bedroom terraces can
-  // intentionally span multiple facade normals on pinwheel wings.
+  assert.ok(r.galleryDepthVarianceMm <= 50, JSON.stringify(r));
 
   assert.equal(r.annotationCollisionCount,0,JSON.stringify(r));
   assert.ok(r.livingWfrPct>=16 && r.livingOperablePct>=8,JSON.stringify(r));

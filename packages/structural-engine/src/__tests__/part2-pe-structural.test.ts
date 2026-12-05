@@ -17,6 +17,7 @@ import {
   jointCatalogue,
   optimizeLeastMaterialStructure,
   simulateSeismicScenario,
+  shallowSettlement,
   stirrupSpacings,
   upgradeStructureForScenario,
 } from '../part2/index.js';
@@ -82,6 +83,16 @@ const CASES: Record<string, Building> = {
   Triangle: tower('p2-tri', TRI_PLATE, stack(4, { stilt: true })),
 };
 
+// Synthetic benchmark only: a site-assessed compressible layer, plus the
+// working-load range of the 500 mm by 12 m pile used by the low-rise fixture.
+const benchmarkSoil = {
+  source: 'Synthetic M1 low-rise geotechnical benchmark',
+  elasticModulusKpa: 80000, poissonsRatio: .3, elasticInfluenceFactor: 1, removedOverburdenKpa: 0,
+  layers: [{thicknessM: 1, initialVoidRatio: .8, effectiveStressKpa: 150, preconsolidationKpa: 220,
+    compressionIndex: .12, recompressionIndex: .02, stressInfluenceFactor: .25, settlementCorrection: 1}],
+  pile: {diameterMm: 500, lengthMm: 12000, maxLoadPerPileKn: 1500, headStiffnessKnMm: 120, groupSettlementFactor: 1.3},
+};
+
 async function solve(b: Building, opts = {}) {
   const derived = buildingToFrame(b, opts);
   const analysis = await analyzeFrame(derived.frame, 'builtin-fea');
@@ -145,7 +156,7 @@ describe('Part 2 D2 — mandatory foundations', () => {
   for (const type of ['pad_footing', 'combined_strap', 'mat_raft', 'bored_pile_cap'] as const) {
     it(`${type}: every footing passes bearing (no uplift), one-way shear, punching and settlement`, async () => {
       const { derived, analysis } = await solve(CASES['4F']!);
-      const f = designFoundationSystem(derived, analysis, { sbcKnM2: 200, foundationType: type });
+      const f = designFoundationSystem(derived, analysis, { sbcKnM2: 200, foundationType: type, settlementProfile: benchmarkSoil });
       expect(f.selectedType).toBe(type);
       expect(f.manualOverride).toBe(true);
       expect(f.allPass).toBe(true);
@@ -159,6 +170,22 @@ describe('Part 2 D2 — mandatory foundations', () => {
       expect(f.anchorElevationMm).toBe(0);
     });
   }
+
+  it('keeps settlement unverified when bearing capacity is the only soil input', async () => {
+    const {derived,analysis} = await solve(CASES['4F']!);
+    const result = designFoundationSystem(derived,analysis,{sbcKnM2:200,foundationType:'pad_footing'});
+    expect(result.allPass).toBe(false);
+    expect(result.maxSettlementMm).toBeNull();
+    expect(result.footings.some(f=>f.status==='NOT_VERIFIED')).toBe(true);
+  });
+
+  it('adds recompression and virgin compression when loading crosses preconsolidation', () => {
+    const value = shallowSettlement(400,2,benchmarkSoil)!;
+    expect(value.immediateMm).toBeCloseTo(9.1,9);
+    const layerMm = 1000/1.8 * (.02*Math.log10(220/150)+.12*Math.log10(250/220));
+    expect(value.primaryMm).toBeCloseTo(layerMm,9);
+    expect(value.totalMm).toBeCloseTo(9.1+layerMm,9);
+  });
 
   it('clamps SBC to 80–600 kN/m²', async () => {
     const { derived, analysis } = await solve(CASES['4F']!);
@@ -265,7 +292,7 @@ describe('Part 2 D5 — Maharashtra seismic simulator', () => {
     expect(z5.storeys.length).toBe(opt.derived.levels.length);
 
     const up = await upgradeStructureForScenario(b, {}, { zone: 'V', magnitude: 8.0, direction: 'EQX+0.3EQY' });
-    expect(up.simulation.failingMemberCount).toBe(0);
+    expect(up.simulation.failingMemberCount, JSON.stringify(up.simulation.members.filter(m => m.state === 'FAILED'))).toBe(0);
     expect(up.simulation.feasible).toBe(true);
     expect(up.optimizer.rating.totalScore).toBeGreaterThanOrEqual(80);
   }, 120_000);

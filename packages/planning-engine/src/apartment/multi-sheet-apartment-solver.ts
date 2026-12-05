@@ -2102,11 +2102,9 @@ export function solveTypicalFloorSheet(
     repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none');
     const daylightFloor = recessLivingBalconies(repairedFloor);
     if (daylightFloor !== repairedFloor) repairedFloor = sizeResidentialOpenings(daylightFloor, config.interFlatOtsMode === 'none');
-    if (config.areaMode && config.includeSeparateDining === false) {
-      const aligned = alignGalleryProjections(repairedFloor);
-      if (aligned !== repairedFloor) repairedFloor = aligned;
-    }
   }
+  const aligned = alignGalleryProjections(repairedFloor);
+  if (aligned !== repairedFloor) repairedFloor = sizeResidentialOpenings(aligned, config.interFlatOtsMode === 'none');
   repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
   repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape,
     ...(config.areaMode && options?.permissibleEnvelope ? {footprintMetrics:measureOccupiedFootprint(repairedFloor,options.permissibleEnvelope)} : {}) };

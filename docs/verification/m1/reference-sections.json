@@ -1,0 +1,23 @@
+[
+  {
+    "project": "G+4 apartment",
+    "pmXErrorPct": 0.20079365052887432,
+    "pmYErrorPct": 0.674810662804104,
+    "ixErrorPct": 3.9968028886505635e-13,
+    "iyErrorPct": 7.771561172376096e-13
+  },
+  {
+    "project": "16-storey L tower",
+    "pmXErrorPct": 0.08047337107180974,
+    "pmYErrorPct": 0.4752252342955732,
+    "ixErrorPct": 3.9968028886505635e-13,
+    "iyErrorPct": 7.771561172376096e-13
+  },
+  {
+    "project": "8.4 m bay IT park",
+    "pmXErrorPct": 0.08468521037513499,
+    "pmYErrorPct": 0.6148379528269188,
+    "ixErrorPct": 1.1324274851176597e-12,
+    "iyErrorPct": 8.104628079763643e-13
+  }
+]

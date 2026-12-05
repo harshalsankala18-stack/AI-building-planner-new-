@@ -26,8 +26,8 @@ export interface Part2SeismicResult {
 }
 export interface Part2Foundation {
   selectedType: string; autoSelectedType: string; manualOverride: boolean; selectionReason: string; sbcKnM2: number; footprintCoveragePct: number;
-  footings: Array<{ tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number; sigmaMaxKpa: number; sigmaMinKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number; oneWayShearTauVMpa: number; oneWayShearTauCMpa: number; settlementMm: number; bottomMesh: { label: string }; pedestalDropMm?: number; piles?: unknown[]; status: string }>;
-  tieBeams: unknown[]; totalPileCount: number; maxBearingRatio: number; maxPunchingRatio: number; maxSettlementMm: number; allPass: boolean;
+  footings: Array<{ tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number; sigmaMaxKpa: number; sigmaMinKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number; oneWayShearTauVMpa: number; oneWayShearTauCMpa: number; settlementMm: number | null; bottomMesh: { label: string }; pedestalDropMm?: number; piles?: unknown[]; status: string }>;
+  tieBeams: unknown[]; totalPileCount: number; maxBearingRatio: number; maxPunchingRatio: number; maxSettlementMm: number | null; allPass: boolean;
   raft?: { thicknessMm: number; bottomMesh: { label: string }; topMesh: { label: string } };
   shearWallTermination: Array<{ wallTag: string; terminatesOn: string }>;
 }
@@ -238,7 +238,7 @@ export function SeismicSimulatorPanel({
         ))}
       </div>
       <label className="mt-2 block">
-        <span className="flex justify-between"><span>Magnitude</span><b data-testid="seismic-magnitude-value">M {scenario.magnitude.toFixed(1)}</b></span>
+        <span className="flex justify-between"><span>Event magnitude (label only)</span><b data-testid="seismic-magnitude-value">M {scenario.magnitude.toFixed(1)}</b></span>
         <input data-testid="seismic-magnitude-slider" type="range" min={5} max={8} step={0.1} value={scenario.magnitude} onChange={e => onScenario({ ...scenario, magnitude: Number(e.target.value) })} className="w-full accent-amber-500" />
       </label>
       <label className="mt-1 block">
@@ -291,7 +291,7 @@ export function FoundationSummary({ foundation, sync }: { foundation: Part2Found
       <div className="flex flex-wrap gap-2 text-[11px]">
         <span data-testid="foundation-type-chip" className="rounded-full bg-[#8B6F47] px-2.5 py-1 font-bold text-white">{foundation.selectedType.replace(/_/g, ' ').toUpperCase()}</span>
         <span className="rounded-full border border-[#DDD6CC] px-2.5 py-1">SBC {foundation.sbcKnM2} kN/m²</span>
-        <span className="rounded-full border border-[#DDD6CC] px-2.5 py-1">Bearing {foundation.maxBearingRatio.toFixed(2)} · Punching {foundation.maxPunchingRatio.toFixed(2)} · Settlement {foundation.maxSettlementMm.toFixed(1)} ≤ 50 mm</span>
+        <span className="rounded-full border border-[#DDD6CC] px-2.5 py-1">Bearing {foundation.maxBearingRatio.toFixed(2)} · Punching {foundation.maxPunchingRatio.toFixed(2)} · Settlement {foundation.maxSettlementMm == null ? 'unverified' : fmt(foundation.maxSettlementMm) + ' mm (limit 50 mm)'}</span>
         <span data-testid="structural-sync-chip" className={`rounded-full px-2.5 py-1 font-semibold ${sync.synced ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
           Sync {sync.structuralStoryCount}/{sync.activeBuildingStructuralLevelCount} storeys · Δ {sync.storyCountDelta} · #{sync.architectureGeometryHash.slice(0, 8)}
         </span>
@@ -305,7 +305,7 @@ export function FoundationSummary({ foundation, sync }: { foundation: Part2Found
             <tr key={f.tag} className="border-b border-[#F1ECE4]">
               <td className="font-mono">{f.tag}</td><td>{f.kind}{f.pedestalDropMm ? ` +${f.pedestalDropMm} drop` : ''}{f.piles?.length ? ` · ${f.piles.length} piles` : ''}</td>
               <td>{f.lengthMm} × {f.widthMm} × {f.depthMm}</td><td>{fmt(f.sigmaMaxKpa)} / {fmt(f.sigmaMinKpa)}</td>
-              <td>{fmt(f.punchingTauVMpa, 3)} / {fmt(f.punchingCapacityMpa, 3)}</td><td>{fmt(f.settlementMm)} mm</td><td>{f.bottomMesh.label}</td>
+              <td>{fmt(f.punchingTauVMpa, 3)} / {fmt(f.punchingCapacityMpa, 3)}</td><td>{f.settlementMm == null ? 'Unverified' : fmt(f.settlementMm) + ' mm'}</td><td>{f.bottomMesh.label}</td>
               <td className={f.status === 'PASS' ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>{f.status}</td>
             </tr>
           ))}

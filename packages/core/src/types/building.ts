@@ -675,7 +675,7 @@ export interface CanonicalStructuralDesign {
     readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap';
     readonly sbcKnM2: number;
     readonly anchorElevationMm: number;
-    readonly items: readonly { readonly tag: string; readonly kind: string; readonly centreMm: readonly [number, number]; readonly lengthMm: number; readonly widthMm: number; readonly depthMm: number; readonly status: 'PASS' | 'FAIL' }[];
+    readonly items: readonly { readonly tag: string; readonly kind: string; readonly centreMm: readonly [number, number]; readonly lengthMm: number; readonly widthMm: number; readonly depthMm: number; readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED' }[];
     readonly raft?: { readonly footprintMm?: [number, number][][][]; readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number };
     readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
     readonly tieBeams: readonly { readonly tag: string; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number }[];

@@ -113,7 +113,8 @@ export function scoreStructuralDesign(
   const failingMembers =
     evaluation.columns.filter(c => c.dcRatio > 1.0).length +
     evaluation.beams.filter(b => b.dcRatio > 1.0).length +
-    evaluation.shearWalls.filter(w => w.dcRatio > 1.0).length;
+    evaluation.shearWalls.filter(w => w.dcRatio > 1.0).length +
+    evaluation.slabs.filter(s => s.dcRatio > 1.0).length;
   const nearLimitMembers =
     evaluation.columns.filter(c => c.dcRatio > 0.92 && c.dcRatio <= 1.0).length +
     evaluation.beams.filter(b => b.dcRatio > 0.92 && b.dcRatio <= 1.0).length;

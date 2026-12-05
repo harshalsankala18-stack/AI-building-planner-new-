@@ -1,6 +1,7 @@
 import clip, { type Ring } from 'polygon-clipping';
 import { RoomType, type Floor, type Point, type Room, type Polygon } from '@ai-floor-planner/core';
 import { clipResidentialHalfPlane, polygonArea, polygonBoundingBox } from '@ai-floor-planner/geometry-engine';
+import { refitRoomBoundaries } from './interflat-court';
 
 /** Keep a balcony slab on its facade datum. Beyond the railing the setback is
  * open air, so the same recess must participate in CAD, 3D and frame clipping. */
@@ -30,7 +31,9 @@ export function alignGalleryProjections(floor: Floor): Floor {
     if (hi - lo <= projection + 1) continue;
     const keepFromLow = Math.abs(doorOffset - lo) <= Math.abs(hi - doorOffset);
     const target = keepFromLow ? lo + projection : hi - projection;
-    const cut = (p: Point) => keepFromLow ? offset(p) - target : target - offset(p);
+    // Keep the strip containing the entrance. The clipping API retains
+    // positive offsets, so the far side of the railing must be negative.
+    const cut = (p: Point) => keepFromLow ? target - offset(p) : offset(p) - target;
 
     const {x,y,width,height} = polygonBoundingBox(room.boundary);
     const box = {points:[{x:x-1,y:y-1},{x:x+width+1,y:y-1},{x:x+width+1,y:y+height+1},{x:x-1,y:y+height+1}]};
@@ -57,9 +60,10 @@ export function alignGalleryProjections(floor: Floor): Floor {
     if (clipped.length !== 1 || clipped[0]!.length !== 1) return floor;
     units.push({...unit, boundary:{points:clipped[0]![0]!.slice(0,-1).map(([x,y])=>({x,y}))}});
   }
-  const rebuilt = undefined;
+  const alignedRooms = [...rooms, ...recesses];
+  const rebuilt = refitRoomBoundaries({...floor, apartmentUnits:units}, alignedRooms);
   // A diagonal wing may intentionally have a three-way balcony junction. Keep
   // the clipped surveyed rooms when wall regeneration cannot represent that
   // junction without reintroducing a non-architectural sliver.
-  return rebuilt ?? {...floor, rooms:[...rooms,...recesses], apartmentUnits:units};
+  return rebuilt ?? {...floor, rooms:alignedRooms, apartmentUnits:units};
 }

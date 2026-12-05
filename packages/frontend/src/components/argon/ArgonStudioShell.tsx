@@ -630,7 +630,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           />
             {editor.activeFloor.openingAudit && <output data-testid="plan-ventilation-summary"
               className="pointer-events-none absolute bottom-14 left-3 z-20 rounded-md border border-argon-border bg-argon-card px-2 py-1 text-xs text-argon-text">
-              {editor.building?.metadata.spaceStrategy?.aiGuided && <>✨ AI-Guided Plan · Score {editor.building.qualityScore?.totalScore}/100 · </>}
+              {editor.building?.metadata.spaceStrategy && <span data-testid="plan-ai-status">
+                {editor.building.metadata.spaceStrategy.aiGuided
+                  ? `✨ AI-Designed · ${editor.building.metadata.spaceStrategy.model} (${((editor.building.metadata.spaceStrategy.latencyMs ?? 0) / 1000).toFixed(1)}s)`
+                  : `⚡ Deterministic Engine (${editor.building.metadata.spaceStrategy.aiFallbackReason === 'quota_429' ? 'Gemini 429 Quota' : editor.building.metadata.spaceStrategy.aiFallbackReason ?? 'stored plan'})`} · </span>}
               NBC 2016 ventilation {editor.activeFloor.openingAudit.meetsVentilationTargets ? 'PASS' : 'REVIEW'}
               {' · Living WFR '}{editor.activeFloor.openingAudit.livingWfrPct.toFixed(1)}%
               {' · Operable '}{editor.activeFloor.openingAudit.livingOperablePct.toFixed(1)}%

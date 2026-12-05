@@ -15,7 +15,7 @@ export type DbrReportResult = AnalyzedFrameResult &
     /** Part 2 outputs (sync, foundations, seismic verdict, joint schedule). */
     part2?: {
       sync: { architectureGeometryHash: string; structuralStoryCount: number; activeBuildingStructuralLevelCount: number; storyCountDelta: number };
-      foundation: { selectedType: string; selectionReason: string; sbcKnM2: number; maxBearingRatio: number; maxPunchingRatio: number; maxSettlementMm: number; footings: readonly { tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number; sigmaMaxKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number; settlementMm: number; bottomMesh: { label: string }; status: string }[] };
+      foundation: { selectedType: string; selectionReason: string; sbcKnM2: number; maxBearingRatio: number; maxPunchingRatio: number; maxSettlementMm: number | null; footings: readonly { tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number; sigmaMaxKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number; settlementMm: number | null; bottomMesh: { label: string }; status: string }[] };
       seismic: { verdict: string };
       joints: readonly { id: string; type: string; columnTag: string; storyName: string; bars: readonly { mark: string; shapeCode: string; bendAngleDeg: number; diaMm: number; count: number; tailMm: number; cutLengthMm: number }[] }[];
     };
@@ -537,13 +537,13 @@ export async function renderConsultingDbrPdf(
     newPage(H);
     sectionBanner('P2-1. ARCHITECTURE SYNC & FOUNDATION SYSTEM (IS 1904 / IS 2950 / IS 2911)', H);
     writeLine(`Geometry hash ${p2.sync.architectureGeometryHash} | Structural storeys ${p2.sync.structuralStoryCount} = architectural levels ${p2.sync.activeBuildingStructuralLevelCount} (delta ${p2.sync.storyCountDelta})`, { size: 8, header: H });
-    writeLine(`Foundation: ${p2.foundation.selectedType} | SBC ${p2.foundation.sbcKnM2} kN/m2 | bearing ${p2.foundation.maxBearingRatio} | punching ${p2.foundation.maxPunchingRatio} | settlement ${p2.foundation.maxSettlementMm} mm <= 50`, { size: 8, header: H });
+    writeLine(`Foundation: ${p2.foundation.selectedType} | SBC ${p2.foundation.sbcKnM2} kN/m2 | bearing ${p2.foundation.maxBearingRatio} | punching ${p2.foundation.maxPunchingRatio} | settlement ${p2.foundation.maxSettlementMm == null ? 'NOT VERIFIED' : p2.foundation.maxSettlementMm.toFixed(1) + ' mm (limit 50 mm)'}`, { size: 8, header: H });
     writeLine(p2.foundation.selectionReason, { size: 7.6, header: H });
     if (result.leastMaterial) writeLine(`Least-material optimiser: ${result.leastMaterial.comparisonPill}`, { size: 8, font: bold, header: H });
     writeLine(`Seismic scenario: ${p2.seismic.verdict}`, { size: 8, font: bold, header: H });
     writeLine('Tag      Kind        L x B x D (mm)            sigma(kPa)  tau_v/tau_c  Settle(mm)  Mesh            Status', { font: bold, size: 7.2, header: H });
     for (const ft of p2.foundation.footings.slice(0, 60)) {
-      writeLine(`${ft.tag.padEnd(8)} ${ft.kind.padEnd(11)} ${(ft.lengthMm + ' x ' + ft.widthMm + ' x ' + ft.depthMm).padEnd(25)} ${ft.sigmaMaxKpa.toFixed(1).padStart(9)}  ${(ft.punchingTauVMpa / Math.max(1e-6, ft.punchingCapacityMpa)).toFixed(3).padStart(10)}  ${ft.settlementMm.toFixed(1).padStart(9)}  ${ft.bottomMesh.label.padEnd(15)} ${ft.status}`, { size: 7, header: H });
+      writeLine(`${ft.tag.padEnd(8)} ${ft.kind.padEnd(11)} ${(ft.lengthMm + ' x ' + ft.widthMm + ' x ' + ft.depthMm).padEnd(25)} ${ft.sigmaMaxKpa.toFixed(1).padStart(9)}  ${(ft.punchingTauVMpa / Math.max(1e-6, ft.punchingCapacityMpa)).toFixed(3).padStart(10)}  ${(ft.settlementMm == null ? 'UNKNOWN' : ft.settlementMm.toFixed(1)).padStart(9)}  ${ft.bottomMesh.label.padEnd(15)} ${ft.status}`, { size: 7, header: H });
     }
     sectionBanner('P2-2. JOINT DETAILING SCHEDULE & IS 2502 BBS (90 / 135 / 45 DEG BENDS)', H);
     writeLine('Joint     Type               Col   Mark  Shape                     Bend  Dia  No.  Tail(mm)  Cut(mm)', { font: bold, size: 7.2, header: H });

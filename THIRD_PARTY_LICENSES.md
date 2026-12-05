@@ -1,5 +1,9 @@
 # Third-party licenses
 
+## Structural concrete surface
+
+The local concrete finish in `packages/frontend/public/materials/cast-concrete.webp` is a resized, luminance-adjusted derivative of *Concrete Wall 006* by Charlotte Baglioni and Dario Barresi. Poly Haven distributes the source scan under CC0. [Source scan](https://polyhaven.com/a/concrete_wall_006) · [CC0 license](https://polyhaven.com/license)
+
 ## @mlightcad/cad-editor 1.8.1 (MIT), @mlightcad/cad-simple-viewer 1.8.1 (MIT), @mlightcad/cad-svg-converter 1.8.1 (MIT), @mlightcad/common 1.16.9 (MIT), @mlightcad/data-model 1.16.9 (MIT), @mlightcad/geometry-engine 3.16.9 (MIT), @mlightcad/graphic-interface 3.16.9 (MIT), @mlightcad/mtext-renderer 0.13.10 (MIT), @mlightcad/three-renderer 1.8.1 (MIT)
 
 MIT License

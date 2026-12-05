@@ -60,7 +60,8 @@ async function main() {
     // TEST 1: Login View (/login)
     // -----------------------------------------------------------------
     console.log('\n--- 1. AUDIT: Login View (/login) ---');
-    await page.goto('http://localhost:3000/login', { waitUntil: 'networkidle', timeout: 20000 });
+    const baseUrl = process.env.E2E_BASE_URL || process.env.BASE_URL || 'http://localhost:3000';
+    await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle', timeout: 20000 });
     
     // Assert split screen
     const splitLeft = page.locator('.argon-login-left');

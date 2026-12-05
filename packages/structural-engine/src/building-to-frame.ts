@@ -11,7 +11,7 @@ import {
   type Point,
   type StaircaseStyleId,
 } from '@ai-floor-planner/core';
-import { computeColumnSectionProperties } from './column-pm-engine.js';
+import { computeColumnSectionProperties, computePebTaperedISectionProperties } from './column-pm-engine.js';
 import type { FrameElement, FrameModel, FrameNode, Vector6 } from './ts-fea-solver.js';
 
 export type DesignCodeId = 'IS_456_2000' | 'IS_456_1893' | 'ACI_318' | 'EUROCODE_2';
@@ -52,6 +52,8 @@ export interface BuildingToFrameOptions {
   readonly currency?: 'INR' | 'USD';
   readonly upsizedMembers?: Readonly<Record<string, { readonly widthMm: number; readonly depthMm: number }>>;
   readonly shearWallThicknessOverrideMm?: Readonly<Record<string, number>>;
+  /** Multiplier on shear wall flexural/shear demand during scenario-based seismic upgrade sizing (default 1). */
+  readonly shearWallDemandFactor?: number;
 }
 
 export interface FrameSlabPanelMeta {
@@ -200,6 +202,7 @@ export interface DerivedBuildingFrame {
   readonly reEntrantRatioY: number;
   readonly centerOfMassMm: readonly [number, number];
   readonly centerOfRigidityMm: readonly [number, number];
+  readonly shearWallDemandFactor?: number;
   readonly baseFootprintMm: Plate;
   readonly boundsMm: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
   readonly levels: readonly FrameLevelMeta[];
@@ -731,6 +734,7 @@ export function buildingToFrame(
   const baseSlabByFraming = framingSystem === 'flat_slab_drop' ? 200 : framingSystem === 'pt_long_span' ? 180 : 150;
   const slabThicknessInputMm = clampNum(options.slabThicknessMm, baseSlabByFraming, 120, 320);
   const shearWallThicknessMm = clampNum(options.shearWallThicknessMm, 230, 200, 500);
+  const shearWallDemandFactor = clampNum(options.shearWallDemandFactor, 1, 1, 5);
   const clearCoverBeamMm = clampNum(options.clearCoverBeamMm, 30, 20, 60);
   const clearCoverColumnMm = clampNum(options.clearCoverColumnMm, 40, 25, 75);
   const clearCoverFootingMm = clampNum(options.clearCoverFootingMm, 50, 40, 100);
@@ -897,9 +901,28 @@ export function buildingToFrame(
       const override = upsized[colId];
       const rawWidthMm = override ? override.widthMm : defaultW;
       const rawDepthMm = override ? override.depthMm : defaultD;
-      const colSecProps = computeColumnSectionProperties(columnType, rawWidthMm, rawDepthMm, fckMpa);
-      const widthMm = colSecProps.effectiveWidthMm;
-      const depthMm = colSecProps.effectiveDepthMm;
+      const isCornerCol =
+        (Math.abs(col.x - boundsMm.minX) < 600 || Math.abs(col.x - boundsMm.maxX) < 600) &&
+        (Math.abs(col.y - boundsMm.minY) < 600 || Math.abs(col.y - boundsMm.maxY) < 600);
+      const flushVariant = isCornerCol ? 'l_flush_rc' : 't_flush_rc';
+      const isPebPortal = framingSystem === 'peb_portal_frame';
+      const pebColProps = isPebPortal
+        ? computePebTaperedISectionProperties(
+            Math.max(220, Math.round(rawWidthMm * 0.75)),
+            Math.max(320, Math.round(rawDepthMm * 0.75)),
+            Math.max(480, Math.round(rawDepthMm * 1.15)),
+            0.5,
+            14,
+            10,
+            200_000,
+          )
+        : null;
+      const colSecProps = computeColumnSectionProperties(columnType, rawWidthMm, rawDepthMm, fckMpa, flushVariant);
+      const widthMm = pebColProps ? pebColProps.widthMm : colSecProps.effectiveWidthMm;
+      const depthMm = pebColProps ? pebColProps.depthMm : colSecProps.effectiveDepthMm;
+      const colEMpa = pebColProps ? pebColProps.steelEMpa : Math.round(colSecProps.ecEffectiveMpa);
+      const colIx = pebColProps ? pebColProps.ixxMm4 : colSecProps.ixxMm4;
+      const colIy = pebColProps ? pebColProps.iyyMm4 : colSecProps.iyyMm4;
 
       const startNodeId = nodeId(l - 1, c);
       const endNodeId = nodeId(l, c);
@@ -907,8 +930,8 @@ export function buildingToFrame(
       floorNodeIds.push(endNodeId);
 
       // Lateral column stiffness 12EI / h^3 in kN/mm along X and Y using true section Ixx / Iyy & composite E
-      colStiffnessesX.push(((12 * colSecProps.ecEffectiveMpa * colSecProps.ixxMm4) / Math.pow(hMm, 3)) / 1000);
-      colStiffnessesY.push(((12 * colSecProps.ecEffectiveMpa * colSecProps.iyyMm4) / Math.pow(hMm, 3)) / 1000);
+      colStiffnessesX.push(((12 * colEMpa * colIx) / Math.pow(hMm, 3)) / 1000);
+      colStiffnessesY.push(((12 * colEMpa * colIy) / Math.pow(hMm, 3)) / 1000);
 
       elements.push({
         id: colId,
@@ -916,13 +939,14 @@ export function buildingToFrame(
         end: endNodeId,
         widthMm,
         depthMm,
-        elasticModulusMpa: Math.round(colSecProps.ecEffectiveMpa),
-        poissonRatio: 0.2,
-        sectionType: columnType,
-        areaOverrideMm2: colSecProps.agMm2,
-        ixxOverrideMm4: colSecProps.ixxMm4,
-        iyyOverrideMm4: colSecProps.iyyMm4,
-        jOverrideMm4: colSecProps.jMm4,
+        elasticModulusMpa: colEMpa,
+        poissonRatio: pebColProps ? pebColProps.sectionGeometry.poissonRatio : 0.2,
+        sectionType: pebColProps ? 'peb_tapered_i' : columnType,
+        sectionGeometry: pebColProps ? pebColProps.sectionGeometry : colSecProps.sectionGeometry,
+        areaOverrideMm2: pebColProps ? pebColProps.agMm2 : (colSecProps.transformedAreaMm2 ?? colSecProps.agMm2),
+        ixxOverrideMm4: colIx,
+        iyyOverrideMm4: colIy,
+        jOverrideMm4: pebColProps ? pebColProps.jMm4 : colSecProps.jMm4,
       });
       totalElements++;
 
@@ -946,7 +970,10 @@ export function buildingToFrame(
       });
 
       const trib = tribAreas[c]!;
-      const colSelfWeightKn = (colSecProps.agMm2 / 1_000_000) * hM * concreteDensityKnM3;
+      const colSelfWeightKn = pebColProps
+        ? (hM / 1e6) * pebColProps.agMm2 * ((steelDensityKgM3 * 9.80665) / 1000)
+        : hM / 1e6 * ((colSecProps.agMm2 - colSecProps.steelCoreAreaMm2) * concreteDensityKnM3
+          + colSecProps.steelCoreAreaMm2 * steelDensityKgM3 * 9.80665 / 1000);
       const dlKn = trib * dlIntensityKpa + colSelfWeightKn;
       const llKn = trib * llIntensityKpa;
       addLoad(dlLoads, endNodeId, [0, 0, -dlKn * 1000, 0, 0, 0]);
@@ -1012,19 +1039,46 @@ export function buildingToFrame(
       const startN = nodeId(l, c1);
       const endN = nodeId(l, c2);
 
+      const isPebPortalBeam = framingSystem === 'peb_portal_frame';
+      const pebRafterProps = isPebPortalBeam
+        ? computePebTaperedISectionProperties(
+            Math.max(180, widthMm),
+            Math.max(300, Math.round(depthMm * 0.75)),
+            Math.max(480, Math.round(depthMm * 1.25)),
+            0.5,
+            12,
+            8,
+            200_000,
+          )
+        : null;
+
       elements.push({
         id: beamId,
         start: startN,
         end: endN,
-        widthMm,
-        depthMm,
-        elasticModulusMpa,
-        poissonRatio: 0.2,
+        widthMm: pebRafterProps ? pebRafterProps.widthMm : widthMm,
+        depthMm: pebRafterProps ? pebRafterProps.depthMm : depthMm,
+        elasticModulusMpa: pebRafterProps ? pebRafterProps.steelEMpa : elasticModulusMpa,
+        poissonRatio: pebRafterProps ? pebRafterProps.sectionGeometry.poissonRatio : 0.2,
+        ...(pebRafterProps
+          ? {
+              sectionType: 'peb_tapered_i',
+              sectionGeometry: pebRafterProps.sectionGeometry,
+              areaOverrideMm2: pebRafterProps.agMm2,
+              ixxOverrideMm4: pebRafterProps.ixxMm4,
+              iyyOverrideMm4: pebRafterProps.iyyMm4,
+              jOverrideMm4: pebRafterProps.jMm4,
+            }
+          : {}),
       });
       totalElements++;
 
-      const beamSelfKnPerM = (widthMm / 1000) * (depthMm / 1000) * concreteDensityKnM3;
-      const baseMasonryKnPerM = floor.floorUse === 'STILT_PARKING' ? 0.6 : isRoof ? 1.2 : 3.5;
+      const beamSelfKnPerM = pebRafterProps
+        ? (pebRafterProps.agMm2 / 1e6) * ((steelDensityKgM3 * 9.80665) / 1000)
+        : (widthMm / 1000) * (depthMm / 1000) * concreteDensityKnM3;
+      const baseMasonryKnPerM = isPebPortalBeam
+        ? 0.8
+        : floor.floorUse === 'STILT_PARKING' ? 0.6 : isRoof ? 1.2 : 3.5;
       const wallMasonryKnPerM = baseMasonryKnPerM * masonryRatio;
       const tribStripWidthM = Math.min(2.2, Math.max(0.9, spanM * 0.34));
       const slabDlOnBeamKnPerM = dlIntensityKpa * tribStripWidthM * 0.5;
@@ -1384,6 +1438,7 @@ export function buildingToFrame(
     reEntrantRatioY,
     centerOfMassMm,
     centerOfRigidityMm,
+    shearWallDemandFactor,
     baseFootprintMm: plates[0]!.frame,
     boundsMm,
     levels,

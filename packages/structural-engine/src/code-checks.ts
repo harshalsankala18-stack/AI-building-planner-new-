@@ -65,6 +65,13 @@ export interface ColumnDesignResult {
   readonly dcRatio: number;
   readonly bars: string;
   readonly ties: string;
+  readonly longitudinalAreaMm2: number;
+  readonly longitudinalBarDiameterMm: number;
+  readonly tensionFaceAreaMm2: number;
+  readonly maxShearStressMpa: number;
+  readonly barCentroidOffsetMm: number;
+  readonly linkAreaMm2: number;
+  readonly linkSpacingMm: number;
   readonly steelRatioPct: number;
   readonly steelCoreAreaMm2?: number;
   readonly puzKn: number;
@@ -96,6 +103,8 @@ export interface BeamDesignResult {
   readonly muKnM: number;
   readonly dcRatio: number;
   readonly flexureDc: number;
+  readonly flexuralCapacityKnM: number;
+  readonly shearCapacityKn: number;
   readonly shearDc: number;
   readonly deflectionDc: number;
   readonly topBottomBars: string;
@@ -112,6 +121,9 @@ export interface BeamDesignResult {
 }
 
 export interface ShearWallDesignResult {
+  readonly shearCapacityKn: number;
+  readonly momentCapacityKnM: number;
+  readonly axialCapacityKn: number;
   readonly id: string;
   readonly tag: string;
   readonly coreId: string;
@@ -342,6 +354,10 @@ const COLUMN_BAR_SCHEDULES = [
   { label: '12-#20 Ø', areaMm2: 12 * 314.16, barDiaMm: 20 },
   { label: '12-#25 Ø', areaMm2: 12 * 490.87, barDiaMm: 25 },
   { label: '16-#25 Ø', areaMm2: 16 * 490.87, barDiaMm: 25 },
+  { label: '16-#32 Ø', areaMm2: 16 * 804.25, barDiaMm: 32 },
+  { label: '24-#32 Ø', areaMm2: 24 * 804.25, barDiaMm: 32 },
+  { label: '32-#32 Ø', areaMm2: 32 * 804.25, barDiaMm: 32 },
+  { label: '36-#36 Ø', areaMm2: 36 * 1017.88, barDiaMm: 36 },
 ] as const;
 
 const BEAM_BAR_SCHEDULES = [
@@ -483,7 +499,11 @@ export function evaluateStructuralDesign(
     const minAsc = factors.minColSteelRatio * ag;
     const maxAsc = factors.maxColSteelRatio * ag;
 
-    let chosenSchedule: (typeof COLUMN_BAR_SCHEDULES)[number] = COLUMN_BAR_SCHEDULES[1]!;
+    const eligibleColSchedules = COLUMN_BAR_SCHEDULES.filter(s => s.areaMm2 >= minAsc && s.areaMm2 <= maxAsc);
+    const activeColSchedules = eligibleColSchedules.length > 0
+      ? eligibleColSchedules
+      : [COLUMN_BAR_SCHEDULES.find(s => s.areaMm2 >= minAsc) ?? COLUMN_BAR_SCHEDULES[COLUMN_BAR_SCHEDULES.length - 1]!];
+    let chosenSchedule: (typeof COLUMN_BAR_SCHEDULES)[number] = activeColSchedules[0]!;
     let chosenPm = computeBiaxialPMCurveAndRatio({
       sectionType: col.columnType,
       puKn: govPuKn,
@@ -491,16 +511,18 @@ export function evaluateStructuralDesign(
       muyKnM: govMuyKnM,
       widthMm: col.widthMm,
       depthMm: col.depthMm,
-      ascMm2: chosenSchedule.areaMm2,
+      ascMm2: chosenSchedule.areaMm2, barDiaMm: chosenSchedule.barDiaMm,
       fckMpa,
       fyMpa,
       coverMm: derived.clearCoverColumnMm,
       designCode,
     });
 
-    for (const sched of COLUMN_BAR_SCHEDULES) {
-      if (sched.areaMm2 < minAsc) continue;
-      if (sched.areaMm2 > maxAsc && sched !== COLUMN_BAR_SCHEDULES[0]) continue;
+    for (const sched of activeColSchedules) {
+      if (sched === activeColSchedules[0]) {
+        if (chosenPm.dcRatio <= 0.88) break;
+        continue;
+      }
       const pm = computeBiaxialPMCurveAndRatio({
         sectionType: col.columnType,
         puKn: govPuKn,
@@ -508,7 +530,7 @@ export function evaluateStructuralDesign(
         muyKnM: govMuyKnM,
         widthMm: col.widthMm,
         depthMm: col.depthMm,
-        ascMm2: sched.areaMm2,
+        ascMm2: sched.areaMm2, barDiaMm: sched.barDiaMm,
         fckMpa,
         fyMpa,
         coverMm: derived.clearCoverColumnMm,
@@ -565,6 +587,14 @@ export function evaluateStructuralDesign(
       bars: colProps.steelCoreAreaMm2 > 0 ? `${chosenSchedule.label} + Steel Core` : chosenSchedule.label,
       ties,
       steelRatioPct,
+      longitudinalAreaMm2: chosenSchedule.areaMm2, longitudinalBarDiameterMm: chosenSchedule.barDiaMm,
+      // Only credit the two corner bars that are common to rectangular face layouts.
+      tensionFaceAreaMm2: ['rectangular_rcc', 'square_rcc', 'composite_src'].includes(col.columnType)
+        ? 2 * Math.PI * chosenSchedule.barDiaMm ** 2 / 4 : 0,
+      maxShearStressMpa: Math.min(4, factors.shearMaxFactor * Math.sqrt(fckMpa)),
+      barCentroidOffsetMm: tieDia + chosenSchedule.barDiaMm / 2,
+      linkAreaMm2: col.columnType === 'composite_cfst' ? 0 : 2 * Math.PI * tieDia ** 2 / 4,
+      linkSpacingMm: col.columnType === 'circular_spiral_rcc' ? Math.min(75,tieSpacing) : tieSpacing,
       steelCoreAreaMm2: colProps.steelCoreAreaMm2,
       puzKn: chosenPm.puzKn,
       breslerAlphaN: chosenPm.breslerAlphaN,
@@ -622,6 +652,7 @@ export function evaluateStructuralDesign(
 
     let chosenBeamSched: (typeof BEAM_BAR_SCHEDULES)[number] = BEAM_BAR_SCHEDULES[2]!;
     let flexureDc = 0;
+    let flexuralCapacityKnM = 0;
 
     for (const sched of BEAM_BAR_SCHEDULES) {
       if (sched.botAreaMm2 < astMin) continue;
@@ -631,6 +662,7 @@ export function evaluateStructuralDesign(
       const muCapKnM = Math.min(muLimKnM * (1.15 + compFactor), (fyd * sched.botAreaMm2 * leverArm) / 1_000_000);
       chosenBeamSched = sched;
       flexureDc = govMuKnM / Math.max(1, muCapKnM);
+      flexuralCapacityKnM = muCapKnM;
       if (flexureDc <= 0.85) break;
     }
 
@@ -680,6 +712,8 @@ export function evaluateStructuralDesign(
       vuKn: roundTo(govVuKn, 1),
       muKnM: roundTo(govMuKnM, 1),
       dcRatio,
+      flexuralCapacityKnM,
+      shearCapacityKn: Math.min(stirrupCapKn,tauCMax*b*d/1000),
       flexureDc: roundTo(flexureDc, 3),
       shearDc: roundTo(shearDc, 3),
       deflectionDc: roundTo(deflectionDc, 3),
@@ -693,43 +727,44 @@ export function evaluateStructuralDesign(
   });
 
   // 3. Lift-Core Shear Wall Design (IS 456:2000 + IS 13920:2016 Clause 10)
-  // Cumulative lateral story shear above floor s (including wind vs seismic factored)
-  const cumulativeShearX: number[] = new Array(derived.levels.length).fill(0);
-  const cumulativeShearY: number[] = new Array(derived.levels.length).fill(0);
-  let accX = 0;
-  let accY = 0;
-  for (let s = derived.levels.length - 1; s >= 0; s--) {
-    const lvl = derived.levels[s]!;
-    accX += Math.max(lvl.lateralForceKn, lvl.windForceXKn) * 1.5;
-    accY += Math.max(lvl.lateralForceKn, lvl.windForceYKn) * 1.5;
-    cumulativeShearX[s] = accX;
-    cumulativeShearY[s] = accY;
-  }
-
+  // Cumulative lateral story shear and exact cantilever overturning moment above each floor
+  const swDemandScale = derived.shearWallDemandFactor ?? 1;
   const shearWalls: ShearWallDesignResult[] = derived.shearWalls.map(sw => {
     const lvl = derived.levels[sw.floorIndex]!;
     const totalKx = Math.max(1e-6, lvl.frameStiffnessXKnMm + lvl.shearWallStiffnessXKnMm);
     const totalKy = Math.max(1e-6, lvl.frameStiffnessYKnMm + lvl.shearWallStiffnessYKnMm);
     const shareX = sw.stiffnessXKnMm / totalKx;
     const shareY = sw.stiffnessYKnMm / totalKy;
-    const vxKn = (cumulativeShearX[sw.floorIndex] ?? 0) * shareX;
-    const vyKn = (cumulativeShearY[sw.floorIndex] ?? 0) * shareY;
+    let vxKn = 0;
+    let vyKn = 0;
+    let mxKnM = 0;
+    let myKnM = 0;
+    for (const fl of derived.levels.slice(sw.floorIndex)) {
+      const fx = Math.max(fl.lateralForceKn, fl.windForceXKn) * 1.5 * shareX * swDemandScale;
+      const fy = Math.max(fl.lateralForceKn, fl.windForceYKn) * 1.5 * shareY * swDemandScale;
+      const armM = Math.max(0.5, (fl.levelElevationMm - sw.baseElevationMm) / 1000);
+      vxKn += fx;
+      vyKn += fy;
+      mxKnM += fx * armM;
+      myKnM += fy * armM;
+    }
     const vuKn = Math.hypot(vxKn, vyKn);
 
     const storiesAbove = Math.max(1, derived.levels.length - sw.floorIndex);
     const puKn = 1.5 * (sw.selfWeightKn * storiesAbove + (sw.lengthMm / 1000) * 18 * storiesAbove);
-    const effLeverM = Math.max(3.0, ((storiesAbove * 3.0) * 0.55));
-    const muKnM = vuKn * effLeverM;
+    const muKnM = Math.hypot(mxKnM, myKnM);
 
     const tw = sw.thicknessMm;
     const lw = sw.lengthMm;
     const dw = 0.8 * lw;
     const agMm2 = tw * lw;
 
-    // IS 13920 Cl. 10.1.4 minimum reinforcement ratio rho = 0.0025 both ways
-    const use12mmWeb = vuKn > 380 || tw >= 300;
-    const barAreaWeb = use12mmWeb ? 113.1 : 78.54;
-    const spacingWeb = vuKn > 550 ? 125 : 150;
+    // IS 13920 Cl. 10.1.4 minimum reinforcement ratio rho = 0.0025 both ways; step web steel for high shear / Zone V demands
+    const use16mmWeb = tw >= 300 && (vuKn > 550 || seismicZone === 'V');
+    const use12mmWeb = !use16mmWeb && (vuKn > 380 || tw >= 300);
+    const webDiaMm = use16mmWeb ? 16 : use12mmWeb ? 12 : 10;
+    const barAreaWeb = use16mmWeb ? 201.06 : use12mmWeb ? 113.1 : 78.54;
+    const spacingWeb = use16mmWeb ? 100 : vuKn > 550 ? 125 : 150;
     const rhoWeb = (2 * barAreaWeb) / (tw * spacingWeb);
     const tauV = (vuKn * 1000) / Math.max(1, tw * dw);
     const tauCMaxSw = Math.min(4.0, factors.shearMaxFactor * Math.sqrt(fckMpa));
@@ -740,17 +775,45 @@ export function evaluateStructuralDesign(
     // Boundary element check: extreme fiber compressive stress > 0.2 fck (IS 13920 Cl. 10.4.1)
     const sigmaExtremeMpa = (puKn * 1000) / agMm2 + (6 * muKnM * 1_000_000) / (tw * lw * lw);
     const boundaryConfinementRequired = sigmaExtremeMpa > 0.2 * fckMpa || seismicZone === 'IV' || seismicZone === 'V';
-    const boundaryBars = tw >= 280 ? '8-#20 Ø' : '8-#16 Ø';
-    const boundaryAreaMm2 = tw >= 280 ? 8 * 314.16 : 8 * 201.06;
+    const boundaryZoneAreaMm2 = tw * Math.max(tw, 0.30 * lw);
+    const maxBoundaryEndAreaMm2 = 0.04 * boundaryZoneAreaMm2; // IS 13920 Cl. 10.4 / IS 456 4% boundary-zone limit
+    const swBoundarySchedules = [
+      { label: '8-#16 Ø', areaMm2: 8 * 201.06, minTw: 150 },
+      { label: '8-#20 Ø', areaMm2: 8 * 314.16, minTw: 150 },
+      { label: '8-#25 Ø', areaMm2: 8 * 490.87, minTw: 200 },
+      { label: '8-#28 Ø', areaMm2: 8 * 615.75, minTw: 200 },
+      { label: '8-#32 Ø', areaMm2: 8 * 804.25, minTw: 220 },
+      { label: '8-#25 Ø (×2)', areaMm2: 16 * 490.87, minTw: 220 },
+      { label: '8-#28 Ø (×2)', areaMm2: 16 * 615.75, minTw: 230 },
+      { label: '8-#32 Ø (×2)', areaMm2: 16 * 804.25, minTw: 230 },
+      { label: '8-#36 Ø (×2)', areaMm2: 16 * 1017.88, minTw: 250 },
+    ] as const;
     const momentArmM = (0.85 * lw) / 1000;
-    const mCapKnM = 0.87 * fyMpa * (boundaryAreaMm2 / 1_000_000) * momentArmM * 1000 + 0.12 * fckMpa * (tw * lw / 1_000_000) * lw;
-    const axialCapKn = (0.4 * fckMpa * agMm2 + 0.67 * fyMpa * (rhoWeb * agMm2 + boundaryAreaMm2)) / 1000;
-    const flexDcSw = muKnM / Math.max(1, mCapKnM) + 0.35 * (puKn / Math.max(1, axialCapKn));
+    const effRhoWeb = Math.max(rhoWeb, 0.0025);
+    const mWebKnM = (0.87 * fyMpa * (effRhoWeb * tw * 0.65 * lw) * (0.42 * lw)) / 1_000_000;
+    let boundaryBars: string = swBoundarySchedules[0].label;
+    let axialCapKn = 1;
+    let mCapKnM = 1;
+    let flexDcSw = 0;
+    for (const sched of swBoundarySchedules) {
+      if (tw < sched.minTw && sched !== swBoundarySchedules[0]) continue;
+      if (sched.areaMm2 * 0.5 > maxBoundaryEndAreaMm2 && sched !== swBoundarySchedules[0]) continue;
+      const candAxialCapKn = (0.4 * fckMpa * agMm2 + 0.67 * fyMpa * (rhoWeb * agMm2 + sched.areaMm2)) / 1000;
+      const mBoundaryKnM = (0.87 * fyMpa * (0.5 * sched.areaMm2) * momentArmM) / 1000;
+      const mAxialKnM = Math.min(puKn, (0.25 * fckMpa * agMm2) / 1000) * (0.42 * lw / 1000) * (1 - Math.min(0.7, puKn / Math.max(1, candAxialCapKn)));
+      const candMCapKnM = mBoundaryKnM + mWebKnM + mAxialKnM;
+      const candFlexDc = muKnM / Math.max(1, candMCapKnM) + 0.35 * (puKn / Math.max(1, candAxialCapKn));
+      boundaryBars = sched.label;
+      axialCapKn = candAxialCapKn;
+      mCapKnM = candMCapKnM;
+      flexDcSw = candFlexDc;
+      if (candFlexDc <= 0.85) break;
+    }
 
     const dcRatio = roundTo(Math.max(shearDcSw, flexDcSw, puKn / Math.max(1, axialCapKn)), 3);
     const lateralSharePct = roundTo(Math.max(shareX, shareY) * 100, 1);
-    const vertC = `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`;
-    const horizC = `2L-#${use12mmWeb ? 12 : 10} @ ${spacingWeb} c/c`;
+    const vertC = `2L-#${webDiaMm} @ ${spacingWeb} c/c`;
+    const horizC = `2L-#${webDiaMm} @ ${spacingWeb} c/c`;
     const hoopsC = '#8 @ 100 c/c (IS 13920)';
     const swInspect = buildShearWallInspectionData({
       lengthMm: sw.lengthMm,
@@ -768,6 +831,9 @@ export function evaluateStructuralDesign(
       id: sw.id,
       tag: sw.tag,
       coreId: sw.coreId,
+      shearCapacityKn: Math.min(vCapKn,tauCMaxSw*tw*dw/1000),
+      momentCapacityKnM: mCapKnM,
+      axialCapacityKn: axialCapKn,
       coreType: sw.coreType,
       coreShape: sw.coreShape,
       openingSide: sw.openingSide,

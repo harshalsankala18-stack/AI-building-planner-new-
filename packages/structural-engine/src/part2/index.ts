@@ -11,6 +11,7 @@ import { MAHARASHTRA_ZONE_PRESETS, simulateSeismicScenario, type SeismicScenario
 
 export * from './architecture-sync.js';
 export * from './foundation-designer.js';
+export * from './settlement.js';
 export * from './least-material-optimizer.js';
 export * from './member-force-diagrams.js';
 export * from './rebar-detailing.js';

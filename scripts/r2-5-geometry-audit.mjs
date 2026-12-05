@@ -67,8 +67,19 @@ export function auditFrame(result,building) {
   return {
     columnsInCourtyard:canonical.columns.filter(c=>!within(plate(floors[c.storyIndex]),c.xMm,c.yMm)).length,
     beamsCrossingCourtyard:canonical.beams.filter(b=>{
-      const [ax,ay]=b.startMm,[bx,by]=b.endMm,steps=Math.ceil(Math.hypot(bx-ax,by-ay)/100);
-      return Array.from({length:steps+1},(_,i)=>i/steps).some(t=>!within(plate(floors[b.storyIndex]),ax+t*(bx-ax),ay+t*(by-ay)));
+      const [ax,ay]=b.startMm,[bx,by]=b.endMm,dx=bx-ax,dy=by-ay;
+      const region=plate(floors[b.storyIndex]),cuts=[0,1];
+      for(const polygon of region)for(const ring of polygon)for(let i=1;i<ring.length;i++){
+        const [x,y]=ring[i-1],[u,v]=ring[i],ex=u-x,ey=v-y,det=dx*ey-dy*ex;
+        if(Math.abs(det)<1e-9)continue;
+        const t=((x-ax)*ey-(y-ay)*ex)/det, s=((x-ax)*dy-(y-ay)*dx)/det;
+        if(t>0&&t<1&&s>=0&&s<=1)cuts.push(t);
+      }
+      cuts.sort((a,b)=>a-b);
+      return cuts.some((t,i)=>{
+        const m=i?(t+cuts[i-1])/2:t;
+        return !within(region,ax+m*dx,ay+m*dy);
+      }) || !within(region,bx,by);
     }).length,
     slabsInCourtyard:result.structural3dModel.concreteElements.filter(e=>e.memberType==='SLAB')
       .filter(e=>!e.footprintMm?.length || area(clip.difference(e.footprintMm.map(p=>p.map(r=>r.map(([x,y])=>[micron(x),micron(y)]))),plate(floors[e.storyIndex])))>10).length,

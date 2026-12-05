@@ -3,7 +3,10 @@ import { occupiedFloorPlate, clipPlateSegment, plateContains } from './occupied-
 import clip, { type MultiPolygon, type Ring } from 'polygon-clipping';
 
 export type Plate = MultiPolygon;
-const ring = (points: readonly Point[]): Ring => points.map(p => [p.x, p.y]);
+// Snap repeated overlay operands to one micron to preserve common vertices.
+const snap = (v: number) => Math.round(v * 1000) / 1000;
+const ring = (points: readonly Point[]): Ring => points.map(p => [snap(p.x), snap(p.y)]);
+const snapPlate = (plate: Plate): Plate => plate.map(p => p.map(r => r.map(([x,y]) => [snap(x),snap(y)])));
 
 // Service plans describe equipment and parking bays. Their occupied extent is
 // the deck supported by the residential plate, bounded by that level's outline.
@@ -17,10 +20,10 @@ export function structuralPlates(floors: readonly Floor[], fallback: readonly Po
     const holes = [...(floor.voidBoundaries ?? []), ...(floor.rooms ?? []).filter(r =>
       r.type === 'ots' || r.spaceUse === 'VOID' || r.architecturalRole === 'OPEN_TO_SKY_VOID'
     ).map(r => r.boundary)].filter(p => p?.points?.length >= 3).map(p => [ring(p.points)]);
-    const frame = holes.length ? clip.difference(occupied, ...holes) : occupied;
+    const frame = holes.length ? clip.difference(snapPlate(occupied), ...holes) : occupied;
     const shafts = (floor.rooms ?? []).filter(r => ['staircase','lift','service_shaft'].includes(r.type) && r.boundary?.points.length >= 3)
       .map(r => [ring(r.boundary.points)]);
-    return { frame, slab: shafts.length ? clip.difference(frame, ...shafts) : frame };
+    return { frame, slab: shafts.length ? clip.difference(snapPlate(frame), ...shafts) : frame };
   });
 }
 

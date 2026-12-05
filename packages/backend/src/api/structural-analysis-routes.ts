@@ -42,6 +42,8 @@ import {
   type AnalyzedFrameResult,
   type DerivedBuildingFrame,
   type LeastMaterialResult,
+  validSettlementProfile,
+  type SettlementProfile,
   type Part2FoundationType,
   type Part2StructuralOutputs,
   type SeismicScenario,
@@ -97,7 +99,7 @@ interface CachedReportRecord {
   jointBbsCsv?: string;
 }
 
-type Part2Options = { sbcKnM2?: number; foundationType?: 'auto' | Part2FoundationType; scenario?: SeismicScenario };
+type Part2Options = { settlementProfile?: SettlementProfile; sbcKnM2?: number; foundationType?: 'auto' | Part2FoundationType; scenario?: SeismicScenario };
 
 function parseScenario(payload: Record<string, unknown> | null | undefined): SeismicScenario | undefined {
   const zone = payload?.simZone;
@@ -113,6 +115,7 @@ function part2Options(payload: Record<string, unknown> | null | undefined, exist
   return {
     sbcKnM2: typeof sbc === 'number' && Number.isFinite(sbc) ? Math.max(80, Math.min(600, sbc)) : undefined,
     foundationType: ft === 'pad_footing' || ft === 'combined_strap' || ft === 'mat_raft' || ft === 'bored_pile_cap' ? ft : 'auto',
+    settlementProfile: validSettlementProfile(payload?.settlementProfile) ? payload.settlementProfile : undefined,
     scenario: parseScenario(payload),
   };
 }
@@ -224,6 +227,7 @@ function workbenchFromParts(
   const { jointBbsCsv, ...part2 } = buildPart2Outputs(building, derived, analysis, evaluation, structuralRating, {
     sbcKnM2: p2opts.sbcKnM2 ?? derived.sbcKnM2,
     foundationType: p2opts.foundationType,
+    settlementProfile: p2opts.settlementProfile,
     scenario: p2opts.scenario,
   });
   const result: WorkbenchResult = {
@@ -262,26 +266,41 @@ async function runWorkbenchAnalysis(
   let structuralRating = scoreStructuralDesign(evaluation, building);
   const irregularPlan = building.floors.some(f => f.buildingShape && f.buildingShape !== 'rectangular');
   const userSizedMembers = options.upsizedMembers && Object.keys(options.upsizedMembers).length;
-  if (irregularPlan && !userSizedMembers && structuralRating.totalScore < 85) {
+  if (irregularPlan && !userSizedMembers && (structuralRating.totalScore < 85 || evaluation.maxDcRatio > 1)) {
     // Size members for the loads on the clipped tributary areas. Verify the
     // selected sections with the requested analysis backend and material grade.
-    const sized = await optimizeLeastMaterialStructure(building, {
-      baseOptions: options, concreteGrades: [derived.concreteGrade as ConcreteGrade],
-      steelGrades: [derived.steelGrade as SteelGrade], maxIterations: 6,
+    const explicitGrade = Boolean((options as { explicitConcreteGrade?: boolean }).explicitConcreteGrade);
+    const hasExplicitThickness = options.slabThicknessMm !== undefined || options.shearWallThicknessMm !== undefined;
+    const baseCGrade = derived.concreteGrade as ConcreteGrade;
+    const baseSGrade = derived.steelGrade as SteelGrade;
+    const candidateGrades: ConcreteGrade[] = explicitGrade
+      ? [baseCGrade]
+      : (['M30', 'M35', 'M40', 'M50'] as const).filter(
+          g => Number(g.slice(1)) >= Number(baseCGrade.slice(1)),
+        );
+    const candidateSteels: SteelGrade[] = explicitGrade ? [baseSGrade] : ['Fe500', 'Fe550'];
+    const sizingOptions = {
+      baseOptions: options,
+      concreteGrades: candidateGrades.length ? candidateGrades : [baseCGrade],
+      steelGrades: candidateSteels,
+      maxIterations: 16,
+      minimumScore: 80,
+      preserveExplicitThickness: hasExplicitThickness,
       verifyBackend: options.solverBackend ?? 'auto',
-    });
-    if (sized.feasible && sized.rating.totalScore > structuralRating.totalScore) {
-      selected = {...options, ...sized.options,
-        ...(options.slabThicknessMm !== undefined ? {slabThicknessMm: options.slabThicknessMm} : {}),
-        ...(options.shearWallThicknessMm !== undefined ? {shearWallThicknessMm: options.shearWallThicknessMm} : {})};
-      const trial = buildingToFrame(building, selected);
-      const check = await analyzeFrame(trial.frame, options.solverBackend ?? 'auto');
-      const checkedDesign = evaluateStructuralDesign(trial, check);
-      const checkedRating = scoreStructuralDesign(checkedDesign, building);
-      if (checkedRating.totalScore > structuralRating.totalScore && checkedDesign.maxDcRatio <= 0.92 &&
-          checkedDesign.maxDriftRatio <= 0.004 && checkedDesign.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
-          checkedDesign.softStoreyAudit.status !== 'FAIL') {
-        derived = trial; analysis = check; evaluation = checkedDesign; structuralRating = checkedRating;
+    };
+    let sized = await optimizeLeastMaterialStructure(building, sizingOptions);
+    if (!sized.feasible) {
+      const alternative = await optimizeLeastMaterialStructure(building, { ...sizingOptions, maxMemberDc: 0.96 });
+      if (alternative.feasible || alternative.rating.totalScore > sized.rating.totalScore) sized = alternative;
+    }
+    if (sized.feasible && (sized.rating.totalScore > structuralRating.totalScore || evaluation.maxDcRatio > 1)) {
+      selected = { ...options, ...sized.options,
+        ...(options.slabThicknessMm !== undefined ? { slabThicknessMm: options.slabThicknessMm } : {}),
+        ...(options.shearWallThicknessMm !== undefined ? { shearWallThicknessMm: options.shearWallThicknessMm } : {}) };
+      if ((sized.rating.totalScore > structuralRating.totalScore || evaluation.maxDcRatio > 1) && sized.evaluation.maxDcRatio <= 0.98 &&
+          sized.evaluation.maxDriftRatio <= 0.004 && sized.evaluation.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
+          sized.evaluation.softStoreyAudit.status !== 'FAIL') {
+        derived = sized.derived; analysis = sized.analysis; evaluation = sized.evaluation; structuralRating = sized.rating;
       } else selected = options;
     }
   }

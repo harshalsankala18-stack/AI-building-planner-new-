@@ -12,6 +12,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool
 from Pynite import FEModel3D
+from section_fem import SectionSpec, elastic_properties, section_geometry
 import structural_lib.api as sla
 
 try:
@@ -59,6 +60,7 @@ class ElementInput(StrictBase):
     poissonRatio: FiniteFloat = Field(gt=-1, lt=0.5)
     localAxisAngleDeg: FiniteFloat = 0
     sectionType: str | None = None
+    sectionGeometry: SectionSpec | None = None
     areaOverrideMm2: FiniteFloat | None = None
     ixxOverrideMm4: FiniteFloat | None = None
     iyyOverrideMm4: FiniteFloat | None = None
@@ -97,10 +99,11 @@ class FrameInput(StrictBase):
     coverMm: FiniteFloat = 30.0
 
 
-def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]:
+def _init_pynite_model(
+    frame: FrameInput,
+    sec_props_cache: dict[str, dict[str, Any]],
+) -> tuple[FEModel3D, dict[str, NodeInput], dict[str, float], dict[str, float]]:
     model = FEModel3D()
-
-    # Materials & sections grouped cleanly per member stiffness
     added_mats: set[str] = set()
     added_secs: set[str] = set()
 
@@ -113,6 +116,7 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
 
     node_lookup = {n.id: n for n in frame.nodes}
     lengths: dict[str, float] = {}
+    principal_rotation: dict[str, float] = {}
 
     for el in frame.elements:
         if el.start not in node_lookup or el.end not in node_lookup:
@@ -132,7 +136,24 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
         A = float(el.areaOverrideMm2) if el.areaOverrideMm2 else w * d
         Iy = float(el.ixxOverrideMm4) if el.ixxOverrideMm4 else (w * (d ** 3)) / 12.0
         Iz = float(el.iyyOverrideMm4) if el.iyyOverrideMm4 else (d * (w ** 3)) / 12.0
-        sec_key = f"{el.sectionType or 'RECT'}_{round(A)}_{round(Iy)}_{round(Iz)}"
+        rotation_deg = 0.0
+        if el.sectionGeometry is not None:
+            if el.id not in sec_props_cache:
+                sec_props_cache[el.id] = structural_section_properties(el.sectionGeometry)
+            props = sec_props_cache[el.id]
+            if not math.isclose(E, props["referenceEMpa"], abs_tol=0.51) or nu != el.sectionGeometry.poissonRatio:
+                raise HTTPException(422, f"Material on {el.id} differs from its section material")
+            A = props["eaN"] / E
+            J = props["gjNmm2"] / G
+            ix, iy, ixy = props["ixxMm4"], props["iyyMm4"], props["ixyMm4"]
+            if abs(ixy) > 1e-9 * max(ix, iy):
+                angle = math.atan2(-2 * ixy, ix - iy) / 2
+                half_difference = math.hypot((ix - iy) / 2, ixy)
+                ix, iy = (ix + iy) / 2 + half_difference, (ix + iy) / 2 - half_difference
+                rotation_deg = math.degrees(angle)
+                principal_rotation[el.id] = angle
+            Iy, Iz = ix * props["referenceEMpa"] / E, iy * props["referenceEMpa"] / E
+        sec_key = f"{el.sectionType or 'RECT'}_{A!r}_{Iy!r}_{Iz!r}_{J!r}"
         if sec_key not in added_secs:
             model.add_section(sec_key, A, Iy, Iz, J)
             added_secs.add(sec_key)
@@ -140,9 +161,8 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
         p1 = node_lookup[el.start].positionMm
         p2 = node_lookup[el.end].positionMm
         lengths[el.id] = math.dist(p1, p2)
-        model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg))
+        model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg) + rotation_deg)
 
-    # Mesh lift-core shear walls using PyNite quad plates when explicit base/top wall corners align cleanly
     if frame.shearWalls:
         mat_sw = "RC_SW"
         E_sw = float(frame.elements[0].elasticModulusMpa)
@@ -162,37 +182,31 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
             if sw.baseElevationMm <= 1.0:
                 model.def_support(ni, True, True, True, True, True, True)
                 model.def_support(nj, True, True, True, True, True, True)
-            # Couple wall top corners softly to nearest column node via rigid axial link if distinct
             model.add_quad(f"Q_{sw.id}", ni, nj, nm, nn, float(sw.thicknessMm), mat_sw)
 
-    # Apply nodal loads
-    load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
-    totals_by_node: dict[str, list[float]] = {}
-    for nl in case.nodalLoads:
-        if nl.nodeId not in node_lookup:
-            continue
-        acc = totals_by_node.setdefault(nl.nodeId, [0.0] * 6)
-        for i, val in enumerate(nl.components):
-            acc[i] += float(val)
+    return model, node_lookup, lengths, principal_rotation
 
-    for n_id, comps in totals_by_node.items():
-        for dir_name, val in zip(load_dirs, comps):
-            if abs(val) > 1e-9:
-                model.add_node_load(n_id, dir_name, val, case.id)
 
-    model.add_load_combo(case.id, {case.id: 1.0})
-
-    try:
-        if frame.pDelta and (case.id.startswith("1.2(") or case.id.startswith("1.5(DL+EQ")):
-            model.analyze_PDelta(check_statics=False, max_iter=8, sparse=True)
-        else:
-            model.analyze_linear(check_statics=False, sparse=True)
-    except Exception:
-        model.analyze_linear(check_statics=False, sparse=True)
-
-    force_scale = max([1.0] + [abs(v) for comps in totals_by_node.values() for v in comps[:3]])
+def _extract_case_output(
+    model: FEModel3D,
+    frame: FrameInput,
+    case: LoadCaseInput,
+    totals_by_node: dict[str, list[float]],
+    lengths: dict[str, float],
+    principal_rotation: dict[str, float],
+    second_order: bool,
+    stiffness: Any,
+) -> dict[str, Any]:
+    applied = model.P(case.id) - model.FER(case.id)
+    residual = (stiffness @ model.D(case.id) - applied).ravel()
+    force_scale = max([1.] + [abs(v) for comps in totals_by_node.values() for v in comps[:3]])
+    moment_scale = max([force_scale * max(lengths.values())] +
+                       [abs(v) for comps in totals_by_node.values() for v in comps[3:]])
+    max_resid = max((abs(float(residual[6 * model.nodes[n.id].ID + i])) / (force_scale if i < 3 else moment_scale)
+                     for n in frame.nodes for i, fixed in enumerate(n.restraints) if not fixed), default=0.)
+    if not math.isfinite(max_resid) or max_resid > 1e-6:
+        raise HTTPException(422, f"Free-DOF equilibrium failed for {case.id}: {max_resid}")
     nodes_out: list[dict[str, Any]] = []
-    max_resid = 0.0
 
     for node in frame.nodes:
         py_n = model.nodes[node.id]
@@ -218,7 +232,6 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
     for el in frame.elements:
         mem = model.members[el.id]
         L = lengths[el.id]
-        # Align PyNite member end forces to solver local frame convention
         ax0 = float(mem.axial(0.0, case.id))
         ax1 = float(mem.axial(L, case.id))
         sy0 = float(mem.shear("Fy", 0.0, case.id))
@@ -231,6 +244,13 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
         my1 = float(mem.moment("My", L, case.id))
         mz0 = -float(mem.moment("Mz", 0.0, case.id))
         mz1 = float(mem.moment("Mz", L, case.id))
+        if el.id in principal_rotation:
+            theta = principal_rotation[el.id]
+            c, s = math.cos(theta), math.sin(theta)
+            sy0, sz0 = c * sy0 - s * sz0, s * sy0 + c * sz0
+            sy1, sz1 = c * sy1 - s * sz1, s * sy1 + c * sz1
+            my0, mz0 = c * my0 - s * mz0, s * my0 + c * mz0
+            my1, mz1 = c * my1 - s * mz1, s * my1 + c * mz1
         members_out.append({
             "id": el.id,
             "lengthMm": L,
@@ -242,8 +262,91 @@ def _solve_case_pynite(frame: FrameInput, case: LoadCaseInput) -> dict[str, Any]
         "id": case.id,
         "nodes": nodes_out,
         "members": members_out,
-        "normalizedFreeResidual": max_resid / force_scale,
+        "normalizedFreeResidual": max_resid,
+        "pDeltaApplied": second_order,
     }
+
+
+def _solve_linear_batch_pynite(
+    frame: FrameInput,
+    linear_cases: list[LoadCaseInput],
+    sec_props_cache: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache)
+    load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
+    totals_map: dict[str, dict[str, list[float]]] = {}
+    for case in linear_cases:
+        totals_by_node: dict[str, list[float]] = {}
+        for nl in case.nodalLoads:
+            if nl.nodeId not in node_lookup:
+                continue
+            acc = totals_by_node.setdefault(nl.nodeId, [0.0] * 6)
+            for i, val in enumerate(nl.components):
+                acc[i] += float(val)
+        totals_map[case.id] = totals_by_node
+        for n_id, comps in totals_by_node.items():
+            for dir_name, val in zip(load_dirs, comps):
+                if abs(val) > 1e-9:
+                    model.add_node_load(n_id, dir_name, val, case.id)
+        model.add_load_combo(case.id, {case.id: 1.0})
+
+    model.analyze_linear(check_statics=False, sparse=True)
+    ke_shared = model.Ke(linear_cases[0].id, check_stability=False).tocsr()
+    return {
+        case.id: _extract_case_output(
+            model, frame, case, totals_map[case.id], lengths, principal_rotation, False, ke_shared
+        )
+        for case in linear_cases
+    }
+
+
+def _solve_pdelta_case_pynite(
+    frame: FrameInput,
+    case: LoadCaseInput,
+    sec_props_cache: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    from Pynite import Analysis
+    from scipy.sparse.linalg import spsolve
+
+    model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache)
+    load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
+    totals_by_node: dict[str, list[float]] = {}
+    for nl in case.nodalLoads:
+        if nl.nodeId not in node_lookup:
+            continue
+        acc = totals_by_node.setdefault(nl.nodeId, [0.0] * 6)
+        for i, val in enumerate(nl.components):
+            acc[i] += float(val)
+    for n_id, comps in totals_by_node.items():
+        for dir_name, val in zip(load_dirs, comps):
+            if abs(val) > 1e-9:
+                model.add_node_load(n_id, dir_name, val, case.id)
+    model.add_load_combo(case.id, {case.id: 1.0})
+
+    model.analyze_PDelta(max_iter=30, sparse=True)
+    ke_csr = model.Ke(case.id, check_stability=False).tocsr()
+    d1_i, d2_i, d2_vec = Analysis._partition_D(model)
+    p1_vec, _ = Analysis._partition(model, model.P(case.id), d1_i, d2_i)
+    fer1_vec, _ = Analysis._partition(model, model.FER(case.id), d1_i, d2_i)
+    f_s = max([1.] + [abs(v) for comps in totals_by_node.values() for v in comps[:3]])
+    m_s = max([f_s * max(lengths.values())] + [abs(v) for comps in totals_by_node.values() for v in comps[3:]])
+    for _ in range(5):
+        stiffness = ke_csr + model.Kg(case.id, first_step=False).tocsr()
+        applied_now = model.P(case.id) - model.FER(case.id)
+        res_now = (stiffness @ model.D(case.id) - applied_now).ravel()
+        r_max = max((abs(float(res_now[6 * model.nodes[n.id].ID + i])) / (f_s if i < 3 else m_s)
+                     for n in frame.nodes for i, fixed in enumerate(n.restraints) if not fixed), default=0.)
+        if math.isfinite(r_max) and r_max <= 1e-8:
+            break
+        k11, k12, _, _ = Analysis._partition(model, stiffness, d1_i, d2_i)
+        if k11.shape[0] > 0:
+            d1_sol = spsolve(k11.tocsr(), (p1_vec - fer1_vec - k12.tocsr() @ d2_vec)).reshape(-1, 1)
+            Analysis._store_displacements(model, d1_sol, d2_vec, d1_i, d2_i, model.load_combos[case.id])
+    Analysis._calc_reactions(model, False, [case.id])
+    stiffness = ke_csr + model.Kg(case.id, first_step=False).tocsr()
+    return _extract_case_output(
+        model, frame, case, totals_by_node, lengths, principal_rotation, True, stiffness
+    )
 
 
 @app.get("/health")
@@ -269,72 +372,137 @@ def health():
     }
 
 
+@app.post("/structural/section-properties")
+def structural_section_properties(spec: SectionSpec):
+    try:
+        return elastic_properties(spec)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 class ColumnSectionPmRequest(StrictBase):
     columnId: str = "C1"
     sectionType: str = "rectangular_rcc"
     widthMm: FiniteFloat = Field(gt=0)
     depthMm: FiniteFloat = Field(gt=0)
-    coverMm: FiniteFloat = 40.0
-    fckMpa: FiniteFloat = 30.0
-    fyMpa: FiniteFloat = 500.0
-    barDiaMm: FiniteFloat = 16.0
+    coverMm: FiniteFloat = Field(default=40.0, gt=0)
+    fckMpa: FiniteFloat = Field(default=30.0, gt=0)
+    fyMpa: FiniteFloat = Field(default=500.0, gt=0)
+    barDiaMm: FiniteFloat = Field(default=16.0, gt=0)
+    barCentresMm: list[tuple[FiniteFloat, FiniteFloat]] | None = Field(default=None, max_length=32)
+    sectionGeometry: SectionSpec | None = None
+    coreDesignYieldMpa: FiniteFloat | None = Field(default=None, gt=0)
+    axisDeg: FiniteFloat = 0
+    axialLoadKn: FiniteFloat | None = None
     barCount: int = Field(default=8, ge=4, le=32)
 
 
 @app.post("/structural/column-pm-section")
 def structural_column_pm_section(req: ColumnSectionPmRequest):
-    w = float(req.widthMm)
-    d = float(req.depthMm)
-    if HAS_CONCRETEPROPERTIES:
-        try:
-            conc = Concrete(
-                name=f"M{round(req.fckMpa)}",
-                density=2.5e-6,
-                stress_strain_profile=concreteproperties.stress_strain_profile.ConcreteLinearNoTension(elastic_modulus=5000.0 * math.sqrt(req.fckMpa)),
-                ultimate_stress_strain_profile=concreteproperties.stress_strain_profile.WhitneyStressBlock(compressive_strength=0.45 * req.fckMpa),
-                flexural_tensile_strength=0.7 * math.sqrt(req.fckMpa),
-                colour="lightgrey",
-            )
-            steel = CpSteel(
-                name=f"Fe{round(req.fyMpa)}",
-                density=7.85e-6,
-                stress_strain_profile=concreteproperties.stress_strain_profile.SteelElasticPlastic(yield_strength=0.87 * req.fyMpa, elastic_modulus=200_000.0),
-                colour="red",
-            )
-            bar_area = math.pi * (float(req.barDiaMm) / 2.0) ** 2
-            if req.sectionType in ("circular_spiral_rcc", "composite_cfst"):
-                dia = max(w, d)
-                geom = sp_lib.circular_section(d=dia, n=24, material=conc)
-            else:
-                geom = sp_lib.rectangular_section(d=d, b=w, material=conc)
-            sec = ConcreteSection(geom)
-            mi = sec.moment_interaction_diagram(n_points=13, progress_bar=False)
-            pts = [{"pKn": round(float(n) / 1000.0, 2), "mKnM": round(float(m) / 1e6, 2)} for n, m in zip(mi.n, mi.m_x)]
-            return {"columnId": req.columnId, "engine": "concreteproperties", "points": pts}
-        except Exception:
-            pass
-    # Analytical fallback using IS 456 stress block
-    ag = math.pi * (max(w, d) ** 2) / 4.0 if req.sectionType in ("circular_spiral_rcc", "composite_cfst") else w * d
-    asc = float(req.barCount) * math.pi * (float(req.barDiaMm) / 2.0) ** 2
-    p0 = (0.4 * float(req.fckMpa) * (ag - asc) + 0.67 * float(req.fyMpa) * asc) / 1000.0
-    m0 = (0.87 * float(req.fyMpa) * asc * 0.45 * max(80.0, d - 2.0 * float(req.coverMm))) / 1e6
-    pts = [
-        {"pKn": round(p0, 2), "mKnM": 0.0},
-        {"pKn": round(0.7 * p0, 2), "mKnM": round(0.8 * m0, 2)},
-        {"pKn": round(0.36 * p0, 2), "mKnM": round(1.35 * m0, 2)},
-        {"pKn": 0.0, "mKnM": round(m0, 2)},
-    ]
-    return {"columnId": req.columnId, "engine": "analytical-is456", "points": pts}
+    if not HAS_CONCRETEPROPERTIES:
+        raise HTTPException(503, "concreteproperties is unavailable")
+    from shapely.geometry import Point
+    ss = concreteproperties.stress_strain_profile
+    w, d, radius = req.widthMm, req.depthMm, req.barDiaMm/2
+    ec = 5000 * math.sqrt(req.fckMpa)
+    # Parabola-rectangle design curve. Steel uses an idealised elastic-plastic law.
+    conc = Concrete(name="Concrete", density=2.5e-6,
+        stress_strain_profile=ss.ConcreteLinearNoTension(elastic_modulus=ec),
+        ultimate_stress_strain_profile=ss.EurocodeParabolicUltimate(
+            compressive_strength=.67/1.5*req.fckMpa, compressive_strain=.002,
+            ultimate_strain=.0035, n=2, n_points=24),
+        flexural_tensile_strength=0, colour="grey")
+    def steel_profile(design_strength):
+        return ss.SteelElasticPlastic(yield_strength=design_strength, elastic_modulus=200000, fracture_strain=.05)
+    steel = SteelBar(name="Longitudinal bars", density=7.85e-6,
+                     stress_strain_profile=steel_profile(req.fyMpa/1.15), colour="red")
+    spec = req.sectionGeometry
+    circular = req.sectionType in ("circular_spiral_rcc", "composite_cfst")
+    if spec is not None:
+        kinds = {"l_t_flush_rcc": ("l_flush_rc", "t_flush_rc"), "composite_src": ("composite_src",),
+                 "composite_cfst": ("composite_cfst",)}
+        if spec.kind not in kinds.get(req.sectionType, ()):
+            raise HTTPException(422, "Profile does not match the column type")
+        if spec.kind in ("composite_src","composite_cfst") and not req.coreDesignYieldMpa:
+            raise HTTPException(422, "Specify the structural steel design yield strength")
+        def material(name, modulus):
+            if name == "concrete":
+                return conc
+            return CpSteel(name="Structural steel", density=7.85e-6,
+                           stress_strain_profile=steel_profile(req.coreDesignYieldMpa), colour="black")
+        geom, _ = section_geometry(spec, material)
+    elif req.sectionType in ("rectangular_rcc", "square_rcc"):
+        geom = sp_lib.rectangular_section(d=d, b=w, material=conc)
+    elif req.sectionType == "circular_spiral_rcc" and w == d:
+        geom = sp_lib.circular_section(d=w, n=96, material=conc)
+    else:
+        raise HTTPException(422, "Specify the actual section geometry")
+    regions = [g.geom for g in getattr(geom,"geoms",[geom]) if g.material is conc]
+    area = math.pi * radius**2
+    if req.barCentresMm is not None:
+        centres = req.barCentresMm
+    elif spec is not None:
+        raise HTTPException(422, "Specify the bar centres for this section")
+    elif circular:
+        r = w/2 - req.coverMm - radius
+        centres = [(r*math.cos(i*2*math.pi/req.barCount),r*math.sin(i*2*math.pi/req.barCount))
+                   for i in range(req.barCount)]
+    else:
+        if req.barCount % 4:
+            raise HTTPException(422, "Specify the bar centres for an unequal face bar count")
+        offset = req.coverMm + radius
+        corners = [(offset,offset),(w-offset,offset),(w-offset,d-offset),(offset,d-offset)]
+        side_count = req.barCount // 4
+        centres = [(x+(corners[(i+1)%4][0]-x)*j/side_count, y+(corners[(i+1)%4][1]-y)*j/side_count)
+                   for i,(x,y) in enumerate(corners) for j in range(side_count)]
+    if len(centres) != req.barCount:
+        raise HTTPException(422, "Bar centres must match the specified count")
+    for i,(x,y) in enumerate(centres):
+        point = Point(x,y)
+        if not any(region.contains(point) and region.boundary.distance(point) >= radius for region in regions):
+            raise HTTPException(422, "A bar lies outside the concrete region")
+        if any(math.dist((x,y),p) <= 2*radius for p in centres[:i]):
+            raise HTTPException(422, "Longitudinal bars overlap")
+        geom = concreteproperties.add_bar(geom, area, steel, x, y, n=16)
+    angle = math.radians(req.axisDeg)
+    section = ConcreteSection(geom)
+    diagram = section.moment_interaction_diagram(theta=angle, n_points=18, progress_bar=False)
+    # Refine the library's default neutral-axis tolerance at pure bending so
+    # this control point resolves axial equilibrium within a newton.
+    from scipy.optimize import brentq
+    zero = min(diagram.results, key=lambda item: abs(item.n))
+    trial = zero.d_n
+    depth = brentq(section.ultimate_normal_force_convergence, trial*.98, trial*1.02,
+                   args=(0,zero), xtol=1e-9, rtol=1e-11)
+    section.calculate_ultimate_section_actions(d_n=depth,ultimate_results=zero)
+    points = [{"pKn": item.n/1000, "mKnM": (item.m_x*math.cos(angle)+item.m_y*math.sin(angle))/1e6}
+              for item in diagram.results]
+    capacity = None
+    if req.axialLoadKn is not None:
+        point = section.ultimate_bending_capacity(theta=angle,n=req.axialLoadKn*1000)
+        capacity = abs(point.m_x*math.cos(angle)+point.m_y*math.sin(angle))/1e6
+    return {"columnId":req.columnId,"engine":"concreteproperties","axisDeg":req.axisDeg,
+            "barCentresMm":centres,"points":points,"momentCapacityKnM":capacity,"professionalReviewRequired":True}
 
 
 @app.post("/solve")
 @app.post("/analyze")
 def solve(frame: FrameInput):
-    cases = [_solve_case_pynite(frame, c) for c in frame.loadCases]
+    sec_props_cache: dict[str, dict[str, Any]] = {}
+    is_pdelta = lambda cid: frame.pDelta and cid.startswith(("1.2(", "1.5(DL+EQ"))
+    linear_cases = [c for c in frame.loadCases if not is_pdelta(c.id)]
+    pdelta_cases = [c for c in frame.loadCases if is_pdelta(c.id)]
+    by_id: dict[str, dict[str, Any]] = {}
+    if linear_cases:
+        by_id.update(_solve_linear_batch_pynite(frame, linear_cases, sec_props_cache))
+    for c in pdelta_cases:
+        by_id[c.id] = _solve_pdelta_case_pynite(frame, c, sec_props_cache)
+    cases = [by_id[c.id] for c in frame.loadCases]
     return {
         "backend": "pynite",
         "solver": "PyNiteFEA==3.2.1 + structural-lib-is456==0.31.1",
         "cases": cases,
+        "pDeltaApplied": any(c["pDeltaApplied"] for c in cases),
     }
 
 

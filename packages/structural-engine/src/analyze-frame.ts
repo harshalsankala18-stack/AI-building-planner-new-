@@ -17,7 +17,8 @@ async function callPythonPyNite(
 ): Promise<AnalyzedFrameResult | null> {
   if (solverBackend === 'builtin-fea') return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeoutMs = solverBackend === 'pynite' ? 45_000 : 25_000;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const endpoint = solverBackend === 'opensees' ? `${SOLVER_PORT_URL}/analyze` : `${SOLVER_PORT_URL}/solve`;
     const response = await fetch(endpoint, {
@@ -27,12 +28,12 @@ async function callPythonPyNite(
       signal: controller.signal,
     });
     if (!response.ok) return null;
-    const data = (await response.json()) as { backend?: string; cases?: FrameCases };
+    const data = (await response.json()) as { backend?: string; cases?: FrameCases; pDeltaApplied?: boolean };
     if ((data.backend === 'pynite' || data.backend === 'opensees') && Array.isArray(data.cases)) {
       return {
         backend: data.backend,
         cases: data.cases,
-        pDeltaApplied: data.backend === 'pynite',
+        pDeltaApplied: data.pDeltaApplied === true,
       };
     }
     return null;

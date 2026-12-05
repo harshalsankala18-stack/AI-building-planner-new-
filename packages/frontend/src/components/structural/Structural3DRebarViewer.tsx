@@ -8,6 +8,7 @@ import {
 } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { finishes, colorHex, setConcreteUVs, createRibbedSteel } from './structural-finishes';
 import type { ColumnFailureSimulationState } from './StructuralMemberInspector';
 
 export type Structural3DViewMode = 'concrete' | 'xray-rebar' | 'utilization';
@@ -129,6 +130,8 @@ export const REBAR_KIND_COLORS: Record<string, number> = {
 
 export interface Structural3DRebarViewerProps {
   model: Structural3DModelData;
+  concreteGrade?: string;
+  steelGrade?: string;
   stories: ReadonlyArray<{ storyIndex: number; storyName: string }>;
   viewMode: Structural3DViewMode;
   storySliceLimit: 'all' | number;
@@ -152,16 +155,8 @@ function utilizationColorHex(dc: number): number {
 }
 
 /** Neutral engineering palette for the normal view. */
-export const NEUTRAL_PALETTE = {
-  SHEAR_WALL: 0x64748b, // concrete grey / slate
-  COLUMN: 0x4f7cac, // steel blue
-  BEAM: 0xa8b0b8, // silver grey
-  FOOTING: 0x8b6f47, // earth
-  SLAB: 0xdfe4ea,
-} as const;
-
 function concreteBaseColor(type: Structural3DConcreteElement['memberType']): number {
-  return NEUTRAL_PALETTE[type];
+  return finishes[type].color;
 }
 
 export const Structural3DRebarViewer = forwardRef<
@@ -170,6 +165,8 @@ export const Structural3DRebarViewer = forwardRef<
 >(function Structural3DRebarViewer(
   {
     model,
+    concreteGrade,
+    steelGrade,
     viewMode,
     storySliceLimit,
     selectedMemberId = null,
@@ -189,6 +186,13 @@ export const Structural3DRebarViewer = forwardRef<
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const [webglError, setWebglError] = useState('');
+  const [showBarFamilies, setShowBarFamilies] = useState(false);
+  const applyBarColors = useRef<((enabled: boolean) => void) | null>(null);
+  const barFamilyPreference = useRef(showBarFamilies);
+  useEffect(() => {
+    barFamilyPreference.current = showBarFamilies;
+    applyBarColors.current?.(showBarFamilies);
+  }, [showBarFamilies]);
   const [hoverInfo, setHoverInfo] = useState<{
     element: Structural3DConcreteElement;
     x: number;
@@ -301,8 +305,8 @@ export const Structural3DRebarViewer = forwardRef<
       renderer.render(scene, camera);
     };
 
-    scene.add(new THREE.AmbientLight(0xffffff, isDarkBg ? 0.88 : 0.76));
-    const sun = new THREE.DirectionalLight(0xffffff, 0.92);
+    scene.add(new THREE.HemisphereLight(0xf6f8ff, 0xc5bfb5, isDarkBg ? 1.35 : 1.10));
+    const sun = new THREE.DirectionalLight(0xfff7e9, 1.52);
     sun.position.set(cx + span * 1.4, span * 2.2, cy + span * 0.9);
     scene.add(sun);
     const fill = new THREE.DirectionalLight(0xcbd5e1, 0.45);
@@ -333,6 +337,16 @@ export const Structural3DRebarViewer = forwardRef<
 
     const selectableMeshes: THREE.Mesh[] = [];
     const disposables: Array<{ dispose: () => void }> = [];
+    disposables.push(gridHelper.geometry, gridHelper.material);
+    const materialView = viewMode === 'concrete' && !columnFailureSim && !part2Overlay?.seismic;
+    const scan = materialView ? new THREE.TextureLoader().load('/materials/cast-concrete.webp') : null;
+    if (scan) {
+      scan.colorSpace = THREE.SRGBColorSpace;
+      scan.wrapS = scan.wrapT = THREE.RepeatWrapping;
+      scan.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      disposables.push(scan);
+    }
+    const tintBars: Array<(enabled: boolean) => void> = [];
     const storyGroups = new Map<number, THREE.Group>();
 
     const getStoryGroup = (storyIdx: number) => {
@@ -349,6 +363,7 @@ export const Structural3DRebarViewer = forwardRef<
     const simDcMap = columnFailureSim?.updatedMemberDcMap ?? {};
     const seismicState = new Map((part2Overlay?.seismic?.members ?? []).map(m => [m.id, m]));
     const seismicActive = Boolean(part2Overlay?.seismic);
+    let verifiedWallMeshes = 0, redVerifiedWallMeshes = 0;
     const removedId = columnFailureSim?.removedColumnId;
 
     for (const el of filteredConcrete) {
@@ -375,20 +390,20 @@ export const Structural3DRebarViewer = forwardRef<
       const isSelected = selectedMemberId === el.id;
       const isRemovedCol = removedId === el.id;
       const effDc = simDcMap[el.id] ?? el.dcRatio;
-      const isSteelComposite = el.columnShapeProfile === 'SRC_I' || el.columnShapeProfile === 'CFST';
+      const isExposedSteel = el.columnShapeProfile === 'CFST';
 
       const simMember = seismicState.get(el.id);
       let color =
         seismicActive && simMember
           ? simMember.state === 'FAILED' ? 0xdc2626 : simMember.state === 'HINGE_FORMING' ? 0xf59e0b : concreteBaseColor(el.memberType)
           : viewMode === 'utilization' || Boolean(columnFailureSim)
-          ? el.memberType === 'SHEAR_WALL' && effDc <= 1 ? NEUTRAL_PALETTE.SHEAR_WALL : utilizationColorHex(effDc)
-          : isSteelComposite
-            ? 0x475569
+          ? utilizationColorHex(effDc)
+          : isExposedSteel
+            ? finishes.CFST.color
             : concreteBaseColor(el.memberType);
 
-      let opacity = isXray ? (isSlab ? 0.08 : 0.16) : isSlab ? 0.36 : 0.92;
-      let transparent = isXray || isSlab;
+      let opacity = isXray ? (isSlab ? 0.025 : 0.08) : 1;
+      let transparent = isXray;
 
       if (pourTimeline && el.storyIndex === pourTimeline.activeFloorIndex) {
         if (pourTimeline.phase === 'REBAR') {
@@ -410,13 +425,18 @@ export const Structural3DRebarViewer = forwardRef<
         transparent = true;
       }
 
+      const surface = !isExposedSteel && !transparent ? scan : null;
+      if (surface) setConcreteUVs(geo, mx, mz, my);
       const mat = new THREE.MeshStandardMaterial({
         color,
+        map: surface,
+        bumpMap: surface,
+        bumpScale: isSlab ? 0.0015 : 0.004,
         transparent,
         opacity,
         depthWrite: !transparent,
-        roughness: isSteelComposite ? 0.35 : 0.62,
-        metalness: isSteelComposite ? 0.58 : 0.06,
+        roughness: isExposedSteel ? 0.5 : isSlab ? 0.78 : 0.94,
+        metalness: isExposedSteel ? 0.48 : 0,
         emissive: isSelected ? new THREE.Color(0xb45309) : isRemovedCol ? new THREE.Color(0x991b1b) : new THREE.Color(0x000000),
         emissiveIntensity: isSelected ? 0.45 : isRemovedCol ? 0.55 : 0,
         side: isSlab ? THREE.DoubleSide : THREE.FrontSide,
@@ -426,6 +446,12 @@ export const Structural3DRebarViewer = forwardRef<
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(mx, mz, my);
       mesh.userData = { element: el };
+      if (el.memberType === 'SHEAR_WALL' && effDc <= 1 && (!seismicActive || simMember?.state === 'ELASTIC')) {
+        verifiedWallMeshes++;
+        const rgb = new THREE.Color();
+        rgb.copy(mesh.material.color).convertLinearToSRGB();
+        if (rgb.r > 0.5 && rgb.r > 2 * rgb.g && rgb.r > 2 * rgb.b) redVerifiedWallMeshes++;
+      }
       const grp = getStoryGroup(el.storyIndex);
       grp.add(mesh);
       selectableMeshes.push(mesh);
@@ -444,7 +470,7 @@ export const Structural3DRebarViewer = forwardRef<
                   ? 0x475569
                   : 0x334155,
           transparent: true,
-          opacity: isSelected ? 0.98 : isXray ? 0.45 : 0.58,
+          opacity: isSelected ? 0.98 : isXray ? 0.13 : materialView ? 0.16 : 0.45,
         });
         disposables.push(lineMat);
         const wire = new THREE.LineSegments(edges, lineMat);
@@ -462,7 +488,9 @@ export const Structural3DRebarViewer = forwardRef<
       { role: 'MAT', color: 0x34d399, opacity: viewMode === 'xray-rebar' || pourTimeline?.phase === 'REBAR' ? 0.95 : 0.42 },
     ];
 
-    const storyIndices = new Set<number>(viewMode === 'xray-rebar' && part2Overlay?.rebarCage ? [] : filteredRebar.map(r => r.storyIndex));
+    const storyIndices = new Set<number>(isDarkBg && !part2Overlay?.rebarCage
+      ? filteredRebar.map(r => r.storyIndex)
+      : pourTimeline?.phase === 'REBAR' ? [pourTimeline.activeFloorIndex] : []);
     for (const sIdx of storyIndices) {
       const grp = getStoryGroup(sIdx);
       for (const cfg of roleConfigs) {
@@ -481,10 +509,11 @@ export const Structural3DRebarViewer = forwardRef<
           const lineGeo = new THREE.BufferGeometry();
           lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
           const lineMat = new THREE.LineBasicMaterial({
-            color: cfg.color,
+            color: finishes.REBAR.color,
             transparent: cfg.opacity < 0.95,
             opacity: cfg.opacity,
           });
+          tintBars.push(enabled => lineMat.color.setHex(enabled ? cfg.color : finishes.REBAR.color));
           disposables.push(lineGeo, lineMat);
           grp.add(new THREE.LineSegments(lineGeo, lineMat));
         }
@@ -498,28 +527,30 @@ export const Structural3DRebarViewer = forwardRef<
     if (fdn) {
       const baseZ = frameBaseZM * 1000 + (fdn.anchorElevationMm ?? 0);
       const grp = getStoryGroup(-1);
-      const earth = new THREE.MeshStandardMaterial({ color: NEUTRAL_PALETTE.FOOTING, roughness: 0.85, metalness: 0.02, transparent: viewMode === 'xray-rebar', opacity: viewMode === 'xray-rebar' ? 0.35 : 1 });
-      const earthDark = new THREE.MeshStandardMaterial({ color: 0x6f5636, roughness: 0.9, metalness: 0.02 });
+      const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.96, transparent: isDarkBg, opacity: isDarkBg ? 0.15 : 1, depthWrite: !isDarkBg });
+      const earthDark = earth;
       const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
-      disposables.push(earth, earthDark, failMat);
-      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string, footprint?: [number, number][][][]) => {
+      disposables.push(earth, failMat);
+      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string, status: string, footprint?: [number, number][][][]) => {
         const geo = footprint?.length ? extrudeFootprint(footprint, xMm / 1000, yMm / 1000, depth / 1000) : new THREE.BoxGeometry(lx / 1000, depth / 1000, ly / 1000);
         disposables.push(geo);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.copy(toV(xMm, yMm, baseZ - depth / 2));
-        mesh.userData = { element: { id: tag, memberType: 'FOOTING', storyIndex: -1, storyName: 'FOUNDATION', minMm: [xMm - lx / 2, yMm - ly / 2, baseZ - depth], maxMm: [xMm + lx / 2, yMm + ly / 2, baseZ], dcRatio: 0, status: 'PASS', summary: tag } };
+        if (scan) setConcreteUVs(geo, mesh.position.x, mesh.position.y, mesh.position.z);
+        mesh.userData = { element: { id: tag, memberType: 'FOOTING', storyIndex: -1, storyName: 'FOUNDATION', minMm: [xMm - lx / 2, yMm - ly / 2, baseZ - depth], maxMm: [xMm + lx / 2, yMm + ly / 2, baseZ], status, summary: tag } };
         grp.add(mesh);
         selectableMeshes.push(mesh);
         foundationMeshCount++;
       };
       if (fdn.raft) {
         const r = fdn.raft;
-        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag, r.footprintMm);
+        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag, fdn.items.some(i => i.status === 'FAIL') ? 'FAIL'
+          : fdn.items.length && fdn.items.every(i => i.status === 'PASS') ? 'PASS' : 'NOT_VERIFIED', r.footprintMm);
       }
       const failingFootings = new Set((part2Overlay?.seismic?.members ?? []).filter(m => m.kind === 'FOOTING' && m.state === 'FAILED').map(m => m.id));
       for (const it of fdn.items) {
         if (it.kind === 'RAFT_ZONE') continue;
-        addBox(it.centreMm[0], it.centreMm[1], it.lengthMm, it.widthMm, it.depthMm, failingFootings.has(it.tag) ? failMat : earth, it.tag);
+        addBox(it.centreMm[0], it.centreMm[1], it.lengthMm, it.widthMm, it.depthMm, failingFootings.has(it.tag) || it.status === 'FAIL' ? failMat : earth, it.tag, it.status ?? 'NOT_VERIFIED');
       }
       for (const tb of fdn.tieBeams) {
         const len = Math.hypot(tb.endMm[0] - tb.startMm[0], tb.endMm[1] - tb.startMm[1]);
@@ -529,6 +560,7 @@ export const Structural3DRebarViewer = forwardRef<
         const mesh = new THREE.Mesh(geo, earthDark);
         mesh.position.copy(toV((tb.startMm[0] + tb.endMm[0]) / 2, (tb.startMm[1] + tb.endMm[1]) / 2, baseZ - tb.depthMm / 2));
         mesh.rotation.y = -Math.atan2(tb.endMm[1] - tb.startMm[1], tb.endMm[0] - tb.startMm[0]);
+        if (scan) setConcreteUVs(geo, mesh.position.x, mesh.position.y, mesh.position.z);
         grp.add(mesh);
         foundationMeshCount++;
       }
@@ -553,8 +585,9 @@ export const Structural3DRebarViewer = forwardRef<
     const cage = viewMode === 'xray-rebar' ? part2Overlay?.rebarCage : null;
     if (cage) {
       const grp = getStoryGroup(cage.storyIndex);
-      const barGeo = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
-      disposables.push(barGeo);
+      const barGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+      const steel = createRibbedSteel();
+      disposables.push(barGeo, steel.material, steel.bump);
       const up = new THREE.Vector3(0, 1, 0);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
       for (const [kind, flat] of Object.entries(cage.groups)) {
@@ -562,7 +595,9 @@ export const Structural3DRebarViewer = forwardRef<
         if (!n) continue;
         const mat = new THREE.MeshBasicMaterial({ color: REBAR_KIND_COLORS[kind] ?? 0x94a3b8 });
         disposables.push(mat);
-        const inst = new THREE.InstancedMesh(barGeo, mat, n);
+        const inst = new THREE.InstancedMesh<THREE.CylinderGeometry, THREE.Material>(barGeo, mat, n);
+        disposables.push(inst);
+        tintBars.push(enabled => { inst.material = enabled ? mat : steel.material; });
         for (let i = 0; i < n; i++) {
           const o = i * cage.stride;
           const a = toV(flat[o]!, flat[o + 1]!, flat[o + 2]!), b = toV(flat[o + 3]!, flat[o + 4]!, flat[o + 5]!);
@@ -570,7 +605,7 @@ export const Structural3DRebarViewer = forwardRef<
           const len = Math.max(1e-4, dir.length());
           mid.addVectors(a, b).multiplyScalar(0.5);
           q.setFromUnitVectors(up, dir.normalize());
-          const rad = Math.max(0.006, (flat[o + 6]! / 2000) * 1.6);
+          const rad = flat[o + 6]! / 2000;
           sc.set(rad, len, rad);
           m.compose(mid, q, sc);
           inst.setMatrixAt(i, m);
@@ -580,6 +615,9 @@ export const Structural3DRebarViewer = forwardRef<
         instancedBars += n;
       }
     }
+
+    applyBarColors.current = enabled => tintBars.forEach(tint => tint(isDarkBg && enabled));
+    applyBarColors.current(barFamilyPreference.current);
 
     // ── Part 2: seismic hinge rings (amber) and fracture markers (crimson) ──
     let hingeRings = 0, fractureMarkers = 0;
@@ -612,6 +650,7 @@ export const Structural3DRebarViewer = forwardRef<
       ...(metricsWin.__PART2_STRUCTURAL_METRICS__ ?? {}),
       foundationType: fdn?.type ?? null,
       foundationMeshCount,
+      verifiedWallMeshes, redVerifiedWallMeshes,
       pileCount: fdn?.piles.length ?? 0,
       instancedBars,
       rebarKinds: cage ? Object.keys(cage.groups) : [],
@@ -780,6 +819,7 @@ export const Structural3DRebarViewer = forwardRef<
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       aimCamera.current = null;
+      applyBarColors.current = null;
       controls.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
@@ -817,23 +857,49 @@ export const Structural3DRebarViewer = forwardRef<
         <button type="button" data-testid="structural-view-top" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('top')}>Top-down</button>
         <button type="button" data-testid="structural-view-iso" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('iso')}>Isometric</button>
       </div>}
-      {/* Floating Legend Pill (bottom-left above dock) */}
-      <div className="pointer-events-none absolute left-4 bottom-20 hidden sm:flex flex-wrap gap-2.5 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-[10px] text-slate-200 backdrop-blur-md shadow">
-        {viewMode === 'xray-rebar' ? (
-          <>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#EF4444' }} /> Top bars (0.3L)</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#3B82F6' }} /> Bottom bars</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#F59E0B' }} /> Cantilever top</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#10B981' }} /> 135° stirrups</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#06B6D4' }} /> Spirals</span>
-          </>
+      <div className="absolute bottom-20 left-3 z-20 max-w-[calc(100%-10rem)] rounded-md border border-slate-600 bg-slate-950/95 text-[11px] leading-4 text-slate-100 shadow-lg">
+        {part2Overlay?.seismic ? (
+          <p className="px-3 py-2">Seismic state · Grey elastic · Amber hinge forming · Red failed</p>
+        ) : viewMode === 'utilization' || columnFailureSim ? (
+          <details className="px-3 py-2">
+            <summary className="cursor-pointer font-semibold">Demand / capacity</summary>
+            <ul className="mt-1.5 space-y-1">
+              {[[0x10b981, 'Below 0.85'], [0xf59e0b, '0.85 through 1.00'], [0xdc2626, 'Above 1.00 · exceeds capacity']].map(([color, label]) => (
+                <li key={String(label)} className="flex items-center gap-2"><i className="h-2 w-2 rounded-full" style={{ backgroundColor: colorHex(Number(color)) }} />{label}</li>
+              ))}
+              <li className="text-slate-300">Foundations show check status separately.</li>
+            </ul>
+          </details>
+        ) : viewMode === 'xray-rebar' ? (
+          <div className="px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>Reinforcement</strong><span>{steelGrade}</span>
+              <button type="button" data-testid="structural-bar-colors" aria-pressed={showBarFamilies}
+                className="rounded border border-slate-500 px-2 py-0.5 hover:bg-slate-700" onClick={() => setShowBarFamilies(v => !v)}>
+                {showBarFamilies ? 'Bar family colours on' : 'Colour by bar family'}
+              </button>
+            </div>
+            {showBarFamilies ? (
+              <details className="mt-1">
+                <summary className="cursor-pointer">Bar family key</summary>
+                <ul className="mt-1 grid grid-cols-2 gap-x-3">
+                  {Object.entries(part2Overlay?.rebarCage ? REBAR_KIND_COLORS : { main: 0x38bdf8, curtain: 0xf43f5e, stirrup: 0xfbbf24, tie: 0xa78bfa, mat: 0x34d399 }).map(([kind, color]) =>
+                    <li key={kind} className="flex items-center gap-1.5 capitalize"><i className="h-2 w-2 rounded-full" style={{ backgroundColor: colorHex(color) }} />{kind.replaceAll('_', ' ')}</li>)}
+                </ul>
+              </details>
+            ) : <span className="text-slate-300">{finishes.REBAR.finish} · {colorHex(finishes.REBAR.color)}</span>}
+          </div>
         ) : (
-          <>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#64748B' }} /> Shear core</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#4F7CAC' }} /> Columns</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#A8B0B8' }} /> Beams</span>
-            <span className="flex items-center gap-1"><i className="inline-block w-2 h-2 rounded-full" style={{ background: '#8B6F47' }} /> Foundations</span>
-          </>
+          <details data-testid="structural-material-key" className="px-3 py-2">
+            <summary className="cursor-pointer font-semibold">Material finishes <span className="ml-2 font-normal text-slate-300">{concreteGrade}</span></summary>
+            <dl className="mt-2 space-y-1">
+              {Object.entries(finishes).filter(([key]) => key !== 'CFST' || filteredConcrete.some(e => e.columnShapeProfile === 'CFST')).map(([key, f]) => (
+                <div key={key} className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm border border-white/25" style={{ backgroundColor: colorHex(f.color) }} /><dt className="w-16">{f.label}</dt>
+                  <dd className="flex flex-1 justify-between gap-3 text-slate-300"><span>{f.finish}</span><code>{colorHex(f.color)}</code></dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         )}
       </div>
 
@@ -850,19 +916,22 @@ export const Structural3DRebarViewer = forwardRef<
             </span>
             <span
               className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums ${
-                hoverEffDc > 1.0 ? 'bg-red-600 text-white' : hoverEffDc >= 0.85 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500 text-slate-950'
+                !Number.isFinite(hoverEffDc) ? 'bg-slate-600 text-white' : hoverEffDc > 1.0 ? 'bg-red-600 text-white' : hoverEffDc >= 0.85 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500 text-slate-950'
               }`}
             >
-              D/C {hoverEffDc.toFixed(2)}
+              {Number.isFinite(hoverEffDc) ? `D/C ${hoverEffDc.toFixed(2)}` : hoverInfo.element.status}
             </span>
           </div>
+          <p className="mt-1 text-slate-200">
+            {hoverInfo.element.columnShapeProfile === 'CFST' ? finishes.CFST.finish : [concreteGrade, finishes[hoverInfo.element.memberType].finish].filter(Boolean).join(' · ')}
+          </p>
           <p className="mt-1 font-mono text-[10px] text-slate-200 truncate">
             {hoverMeta?.bars ?? hoverInfo.element.summary}
           </p>
           <div className="mt-1 flex items-center justify-between text-[9.5px] text-slate-400">
             <span>{hoverInfo.element.storyName}</span>
             <span className={hoverMeta?.pourStatus === 'CONGESTED' ? 'text-amber-300 font-semibold' : 'text-emerald-300'}>
-              Pour: {hoverMeta?.pourStatus ?? 'PASS'}
+              {hoverMeta?.pourStatus ? `Pour: ${hoverMeta.pourStatus}` : hoverInfo.element.status}
             </span>
           </div>
           <p className="mt-1 text-[9px] text-sky-300">Click to inspect cross-section & know-how →</p>

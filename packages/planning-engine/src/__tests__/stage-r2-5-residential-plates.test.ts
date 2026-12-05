@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SITE_AMENITIES, DEFAULT_STILT_AMENITIES, DEFAULT_TERRACE_AMENITIES, Direction,
   type BuildingShape, type MultiSheetApartmentConfig } from '@ai-floor-planner/core';
-import { polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
+import { galleryDepthVarianceMm, polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
 import { solveMultiSheetApartmentProject } from '../apartment/multi-sheet-apartment-solver';
 
 const shapes: BuildingShape[] = ['rectangular','h_shape','u_shape','t_shape','l_shape','cruciform_plus','curved_arc',
@@ -24,11 +24,12 @@ describe('R2.5 residential plates', () => {
         units:Array.from({length:flats}, (_,i)=>({unitIndex:i+1,bhkType:'2BHK',hasUtilityBalcony:true})),
       };
       const {building, validationReport} = solveMultiSheetApartmentProject(cfg);
-      expect(building.qualityScore?.totalScore).toBeGreaterThanOrEqual(85);
+      expect(building.qualityScore?.totalScore, building.qualityScore?.issues.join('\n')).toBeGreaterThanOrEqual(85);
       expect(validationReport?.errors.filter(e=>e.code === 'ANNOTATION_COLLISION' && !e.autoCorrected)).toEqual([]);
       const floors=building.floors.filter(f=>f.floorUse==='RESIDENTIAL');
       expect(floors.length).toBe(2);
       for (const floor of floors) {
+        expect(galleryDepthVarianceMm(floor)).toBeLessThanOrEqual(50);
         const living=floor.rooms.filter(r=>r.unitId && r.type==='living');
         expect(living.length).toBe(flats);
         for (const room of living) {

@@ -324,3 +324,4 @@ export { orientedDimensions } from './oriented-bounds';
 export * from './occupied-floor-plate';
 
 export * from './structural-plate';
+export * from './gallery-projection';

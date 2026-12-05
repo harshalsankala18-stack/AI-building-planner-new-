@@ -1,0 +1,86 @@
+[
+  {
+    "project": "G+4 apartment",
+    "column": {
+      "type": "rectangular_rcc",
+      "widthMm": 500,
+      "depthMm": 550,
+      "fck": 30,
+      "fy": 500,
+      "cover": 40,
+      "count": 8,
+      "barDiaMm": 20,
+      "puKn": 675.6,
+      "mux1KnM": 372,
+      "muy1KnM": 332.8
+    },
+    "storeys": 5,
+    "solver": "builtin-fea",
+    "verticalErrorPct": 2.220446049250313e-13,
+    "beamErrorPct": 0.011782726522913123,
+    "baseShearKn": 232.855936,
+    "handBaseShearKn": 234.17785600000005,
+    "punchingChecks": 9,
+    "punchingErrorMpa": 0.0003764150698447599
+  },
+  {
+    "project": "16-storey L tower",
+    "column": {
+      "type": "rectangular_rcc",
+      "widthMm": 500,
+      "depthMm": 550,
+      "fck": 30,
+      "fy": 500,
+      "cover": 40,
+      "count": 12,
+      "barDiaMm": 20,
+      "puKn": 3578.1,
+      "mux1KnM": 316.7,
+      "muy1KnM": 282.9
+    },
+    "storeys": 16,
+    "solver": "builtin-fea",
+    "verticalErrorPct": 5.551115123125783e-13,
+    "beamErrorPct": 0.008869179600878851,
+    "baseShearKn": 506.3385943857518,
+    "handBaseShearKn": 507.1912382745965,
+    "punchingChecks": 12,
+    "punchingErrorMpa": 0.00047072450260066123
+  },
+  {
+    "project": "8.4 m bay IT park",
+    "column": {
+      "type": "composite_src",
+      "widthMm": 500,
+      "depthMm": 550,
+      "fck": 40,
+      "fy": 500,
+      "cover": 40,
+      "count": 8,
+      "barDiaMm": 20,
+      "puKn": 1259.2,
+      "mux1KnM": 765.9,
+      "muy1KnM": 505.9,
+      "geometry": {
+        "kind": "composite_src",
+        "widthMm": 500,
+        "depthMm": 550,
+        "coreWidthMm": 200,
+        "coreDepthMm": 275,
+        "flangeMm": 17,
+        "webMm": 9,
+        "concreteEMpa": 31622.776601683796,
+        "steelEMpa": 200000,
+        "poissonRatio": 0.2
+      }
+    },
+    "storeys": 4,
+    "solver": "builtin-fea",
+    "verticalErrorPct": 2.220446049250313e-14,
+    "beamErrorPct": 0.002880765131219043,
+    "baseShearKn": 552.5598238772059,
+    "handBaseShearKn": 557.640143877206,
+    "punchingChecks": 9,
+    "punchingErrorMpa": 0.0003196799286372398
+  }
+]

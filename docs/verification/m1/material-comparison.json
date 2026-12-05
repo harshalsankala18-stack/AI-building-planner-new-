@@ -1,0 +1,278 @@
+[
+  {
+    "shape": "h_shape",
+    "clipped": {
+      "floorAreaM2": 3014.221984,
+      "stories": 6,
+      "beams": 300,
+      "columns": 192,
+      "concreteM3": 1160.68,
+      "steelTonnes": 68.47,
+      "maxDc": 0.854
+    },
+    "boundingBox": {
+      "floorAreaM2": 3346.7899839999995,
+      "stories": 6,
+      "beams": 360,
+      "columns": 216,
+      "concreteM3": 1303.39,
+      "steelTonnes": 76.21,
+      "maxDc": 0.857
+    },
+    "concreteSavedM3": 142.71000000000004,
+    "steelSavedTonnes": 7.739999999999995
+  },
+  {
+    "shape": "u_shape",
+    "clipped": {
+      "floorAreaM2": 3121.1899839999996,
+      "stories": 6,
+      "beams": 300,
+      "columns": 192,
+      "concreteM3": 1185.53,
+      "steelTonnes": 69.39,
+      "maxDc": 0.862
+    },
+    "boundingBox": {
+      "floorAreaM2": 3339.925984,
+      "stories": 6,
+      "beams": 360,
+      "columns": 216,
+      "concreteM3": 1301.97,
+      "steelTonnes": 76.2,
+      "maxDc": 0.855
+    },
+    "concreteSavedM3": 116.44000000000005,
+    "steelSavedTonnes": 6.810000000000002
+  },
+  {
+    "shape": "t_shape",
+    "clipped": {
+      "floorAreaM2": 3410.6929919999993,
+      "stories": 6,
+      "beams": 354,
+      "columns": 216,
+      "concreteM3": 1303.63,
+      "steelTonnes": 75.83,
+      "maxDc": 0.849
+    },
+    "boundingBox": {
+      "floorAreaM2": 3825.412992,
+      "stories": 6,
+      "beams": 426,
+      "columns": 252,
+      "concreteM3": 1475.08,
+      "steelTonnes": 85.22,
+      "maxDc": 0.843
+    },
+    "concreteSavedM3": 171.44999999999982,
+    "steelSavedTonnes": 9.39
+  },
+  {
+    "shape": "l_shape",
+    "clipped": {
+      "floorAreaM2": 3602.0886000000005,
+      "stories": 7,
+      "beams": 294,
+      "columns": 203,
+      "concreteM3": 1311.35,
+      "steelTonnes": 76.46,
+      "maxDc": 0.871
+    },
+    "boundingBox": {
+      "floorAreaM2": 4478.728,
+      "stories": 7,
+      "beams": 497,
+      "columns": 294,
+      "concreteM3": 1729.79,
+      "steelTonnes": 100.3,
+      "maxDc": 0.865
+    },
+    "concreteSavedM3": 418.44000000000005,
+    "steelSavedTonnes": 23.840000000000003
+  },
+  {
+    "shape": "cruciform_plus",
+    "clipped": {
+      "floorAreaM2": 3911.061984,
+      "stories": 6,
+      "beams": 354,
+      "columns": 222,
+      "concreteM3": 1428.19,
+      "steelTonnes": 81.45,
+      "maxDc": 0.857
+    },
+    "boundingBox": {
+      "floorAreaM2": 5125.329984,
+      "stories": 6,
+      "beams": 504,
+      "columns": 294,
+      "concreteM3": 1871.21,
+      "steelTonnes": 104.57,
+      "maxDc": 0.871
+    },
+    "concreteSavedM3": 443.02,
+    "steelSavedTonnes": 23.11999999999999
+  },
+  {
+    "shape": "curved_arc",
+    "clipped": {
+      "floorAreaM2": 3368.8840000000005,
+      "stories": 6,
+      "beams": 276,
+      "columns": 192,
+      "concreteM3": 1254.64,
+      "steelTonnes": 70.08,
+      "maxDc": 0.863
+    },
+    "boundingBox": {
+      "floorAreaM2": 4088.6272,
+      "stories": 6,
+      "beams": 426,
+      "columns": 252,
+      "concreteM3": 1599.5,
+      "steelTonnes": 88.36,
+      "maxDc": 0.856
+    },
+    "concreteSavedM3": 344.8599999999999,
+    "steelSavedTonnes": 18.28
+  },
+  {
+    "shape": "triangle_wedge",
+    "clipped": {
+      "floorAreaM2": 4662.114986379216,
+      "stories": 6,
+      "beams": 178,
+      "columns": 150,
+      "concreteM3": 1375.45,
+      "steelTonnes": 69.61,
+      "maxDc": 1.181
+    },
+    "boundingBox": {
+      "floorAreaM2": 12065.805480924399,
+      "stories": 6,
+      "beams": 738,
+      "columns": 420,
+      "concreteM3": 3749.53,
+      "steelTonnes": 182.9,
+      "maxDc": 1.108
+    },
+    "concreteSavedM3": 2374.08,
+    "steelSavedTonnes": 113.29
+  },
+  {
+    "shape": "y_shape_triwing",
+    "clipped": {
+      "floorAreaM2": 3511.6970038304953,
+      "stories": 6,
+      "beams": 202,
+      "columns": 150,
+      "concreteM3": 1219.4,
+      "steelTonnes": 69.29,
+      "maxDc": 0.865
+    },
+    "boundingBox": {
+      "floorAreaM2": 8261.255161974854,
+      "stories": 6,
+      "beams": 762,
+      "columns": 432,
+      "concreteM3": 3076.11,
+      "steelTonnes": 166.22,
+      "maxDc": 0.864
+    },
+    "concreteSavedM3": 1856.71,
+    "steelSavedTonnes": 96.92999999999999
+  },
+  {
+    "shape": "c_shape_courtyard",
+    "clipped": {
+      "floorAreaM2": 3123.9559999999997,
+      "stories": 6,
+      "beams": 300,
+      "columns": 192,
+      "concreteM3": 1195.64,
+      "steelTonnes": 69.82,
+      "maxDc": 0.85
+    },
+    "boundingBox": {
+      "floorAreaM2": 3361.292,
+      "stories": 6,
+      "beams": 360,
+      "columns": 216,
+      "concreteM3": 1310.7,
+      "steelTonnes": 76.69,
+      "maxDc": 0.848
+    },
+    "concreteSavedM3": 115.05999999999995,
+    "steelSavedTonnes": 6.8700000000000045
+  },
+  {
+    "shape": "o_shape_donut",
+    "clipped": {
+      "floorAreaM2": 3468.872,
+      "stories": 6,
+      "beams": 396,
+      "columns": 246,
+      "concreteM3": 1416.24,
+      "steelTonnes": 90.08,
+      "maxDc": 0.847
+    },
+    "boundingBox": {
+      "floorAreaM2": 3690.272,
+      "stories": 6,
+      "beams": 426,
+      "columns": 252,
+      "concreteM3": 1477.25,
+      "steelTonnes": 93.49,
+      "maxDc": 0.835
+    },
+    "concreteSavedM3": 61.00999999999999,
+    "steelSavedTonnes": 3.4099999999999966
+  },
+  {
+    "shape": "butterfly_pinwheel",
+    "clipped": {
+      "floorAreaM2": 3971.535183183773,
+      "stories": 6,
+      "beams": 284,
+      "columns": 186,
+      "concreteM3": 1366.71,
+      "steelTonnes": 77.79,
+      "maxDc": 0.853
+    },
+    "boundingBox": {
+      "floorAreaM2": 5172.9529919999995,
+      "stories": 6,
+      "beams": 504,
+      "columns": 294,
+      "concreteM3": 1885.02,
+      "steelTonnes": 105.17,
+      "maxDc": 0.849
+    },
+    "concreteSavedM3": 518.31,
+    "steelSavedTonnes": 27.379999999999995
+  },
+  {
+    "shape": "s_shape_serpentine",
+    "clipped": {
+      "floorAreaM2": 2871.3184,
+      "stories": 6,
+      "beams": 270,
+      "columns": 174,
+      "concreteM3": 1065.82,
+      "steelTonnes": 60.19,
+      "maxDc": 0.85
+    },
+    "boundingBox": {
+      "floorAreaM2": 5240.812,
+      "stories": 6,
+      "beams": 504,
+      "columns": 294,
+      "concreteM3": 1841.78,
+      "steelTonnes": 99.37,
+      "maxDc": 0.85
+    },
+    "concreteSavedM3": 775.96,
+    "steelSavedTonnes": 39.18000000000001
+  }
+]

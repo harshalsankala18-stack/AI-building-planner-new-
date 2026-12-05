@@ -18,6 +18,7 @@ export interface FrameElement {
   readonly poissonRatio: number;
   readonly localAxisAngleDeg?: number;
   readonly sectionType?: string;
+  readonly sectionGeometry?: Readonly<{kind: string; [key: string]: number | string}>;
   readonly areaOverrideMm2?: number;
   readonly ixxOverrideMm4?: number;
   readonly iyyOverrideMm4?: number;
@@ -100,15 +101,39 @@ function elementStiffness(element: FrameElement, from: Vector3, to: Vector3) {
 
   // Rotate translational and rotational triplets with the same orthonormal basis.
   // Each global 3 × 3 block is Rᵀ times the corresponding local block times R.
-  for (let i = 0; i < 12; i++) {
-    for (let j = 0; j < 12; j++) {
-      const row = i - i % 3;
-      const col = j - j % 3;
-      for (let a = 0; a < 3; a++) {
-        for (let b = 0; b < 3; b++) {
-          global[i]![j] = global[i]![j]! + basis[a]![i % 3]! * local[row + a]![col + b]! * basis[b]![j % 3]!;
-        }
-      }
+  const b00 = basis[0]![0]!, b01 = basis[0]![1]!, b02 = basis[0]![2]!;
+  const b10 = basis[1]![0]!, b11 = basis[1]![1]!, b12 = basis[1]![2]!;
+  const b20 = basis[2]![0]!, b21 = basis[2]![1]!, b22 = basis[2]![2]!;
+  for (let row = 0; row < 12; row += 3) {
+    const lr0 = local[row]!, lr1 = local[row + 1]!, lr2 = local[row + 2]!;
+    const gr0 = global[row]!, gr1 = global[row + 1]!, gr2 = global[row + 2]!;
+    for (let col = 0; col < 12; col += 3) {
+      const k00 = lr0[col]!, k01 = lr0[col + 1]!, k02 = lr0[col + 2]!;
+      const k10 = lr1[col]!, k11 = lr1[col + 1]!, k12 = lr1[col + 2]!;
+      const k20 = lr2[col]!, k21 = lr2[col + 1]!, k22 = lr2[col + 2]!;
+      if (
+        k00 === 0 && k01 === 0 && k02 === 0 &&
+        k10 === 0 && k11 === 0 && k12 === 0 &&
+        k20 === 0 && k21 === 0 && k22 === 0
+      ) continue;
+      const t00 = k00 * b00 + k01 * b10 + k02 * b20;
+      const t01 = k00 * b01 + k01 * b11 + k02 * b21;
+      const t02 = k00 * b02 + k01 * b12 + k02 * b22;
+      const t10 = k10 * b00 + k11 * b10 + k12 * b20;
+      const t11 = k10 * b01 + k11 * b11 + k12 * b21;
+      const t12 = k10 * b02 + k11 * b12 + k12 * b22;
+      const t20 = k20 * b00 + k21 * b10 + k22 * b20;
+      const t21 = k20 * b01 + k21 * b11 + k22 * b21;
+      const t22 = k20 * b02 + k21 * b12 + k22 * b22;
+      gr0[col] = b00 * t00 + b10 * t10 + b20 * t20;
+      gr0[col + 1] = b00 * t01 + b10 * t11 + b20 * t21;
+      gr0[col + 2] = b00 * t02 + b10 * t12 + b20 * t22;
+      gr1[col] = b01 * t00 + b11 * t10 + b21 * t20;
+      gr1[col + 1] = b01 * t01 + b11 * t11 + b21 * t21;
+      gr1[col + 2] = b01 * t02 + b11 * t12 + b21 * t22;
+      gr2[col] = b02 * t00 + b12 * t10 + b22 * t20;
+      gr2[col + 1] = b02 * t01 + b12 * t11 + b22 * t21;
+      gr2[col + 2] = b02 * t02 + b12 * t12 + b22 * t22;
     }
   }
   return { length, basis, local, global };

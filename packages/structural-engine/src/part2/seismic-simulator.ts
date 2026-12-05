@@ -4,7 +4,7 @@ import type { AnalyzedFrameResult } from '../analyze-frame.js';
 import type { StructuralEvaluationResult } from '../code-checks.js';
 import { computeBiaxialPMCurveAndRatio } from '../column-pm-engine.js';
 import { optimizeLeastMaterialStructure, type LeastMaterialResult } from './least-material-optimizer.js';
-import { baseDemands, designFoundationSystem, type Part2FoundationDesign } from './foundation-designer.js';
+import { baseDemands, designFoundationSystem, tauCIs456, type Part2FoundationDesign } from './foundation-designer.js';
 
 /**
  * Part 2 Maharashtra seismic scenario simulator. Re-scales the equivalent
@@ -75,12 +75,9 @@ const zoneZ = (z: SimZone) => MAHARASHTRA_ZONE_PRESETS.find(p => p.zone === z)!.
 const r = (v: number, dp = 3) => Math.round(v * 10 ** dp) / 10 ** dp;
 
 /**
- * Design-basis magnitudes follow the historical events behind each zone
- * (Latur 1993 M6.2 / Koyna 1967 M6.3, Bhuj 2001 M7.7).
- * EQ demand multiplier relative to the design analysis: zone factor ratio
- * times a magnitude term. Each magnitude unit above the zone's design-basis
- * event raises spectral demand by ~10^(0.3·ΔM) (Gutenberg–Richter style
- * intensity scaling, clipped to ±1 magnitude unit of influence).
+ * EQ demand multiplier relative to the design analysis: IS 1893 zone factor
+ * ratio scaled by Gutenberg–Richter style scenario magnitude intensity exceedance
+ * above the zone's design-basis event (clipped to ±1.5 magnitude units).
  */
 export function seismicDemandScale(designZone: SimZone, scenario: SeismicScenario): number {
   const preset = MAHARASHTRA_ZONE_PRESETS.find(p => p.zone === scenario.zone)!;
@@ -119,8 +116,8 @@ export function simulateSeismicScenario(
   for (const b of evaluation.beams) {
     const meta = beamMeta.get(b.id);
     if (!meta) continue;
-    const mCap = b.muKnM / Math.max(0.05, b.flexureDc);
-    const vCap = b.vuKn / Math.max(0.05, b.shearDc);
+    const mCap = b.flexuralCapacityKnM;
+    const vCap = b.shearCapacityKn;
     const L = meta.lengthMm / 1000;
     const w = 1.2 * (meta.serviceDlKnPerM + meta.serviceLlKnPerM);
     // Same demand model as the IS 456 beam check: FEA end moments, the free
@@ -143,27 +140,52 @@ export function simulateSeismicScenario(
     const muy = Math.max(demand(c.id, 5, 'startForces'), demand(c.id, 5, 'endForces')) / 1e6;
     const pm = computeBiaxialPMCurveAndRatio({
       sectionType: c.columnType, puKn: pu, muxKnM: mux, muyKnM: muy, widthMm: c.widthMm, depthMm: c.depthMm,
-      ascMm2: (c.steelRatioPct / 100) * c.widthMm * c.depthMm, fckMpa: derived.fckMpa, fyMpa: derived.fyMpa, coverMm: derived.clearCoverColumnMm || 40,
+      ascMm2: c.longitudinalAreaMm2, barDiaMm: c.longitudinalBarDiameterMm, fckMpa: derived.fckMpa, fyMpa: derived.fyMpa, coverMm: derived.clearCoverColumnMm || 40,
       designCode: derived.designCode,
     } as Parameters<typeof computeBiaxialPMCurveAndRatio>[0]);
     // Double curvature: sway end moments of opposite sense along the storey height.
     const eqm = ex.get(c.id);
     const dbl = eqm ? Math.sign(eqm.startForces[4]!) === Math.sign(eqm.endForces[4]!) : false;
-    const shear = (Math.max(demand(c.id, 1, 'startForces'), demand(c.id, 2, 'startForces')) / 1000) / Math.max(1, (0.25 * Math.sqrt(derived.fckMpa) * c.widthMm * (c.depthMm - 50)) / 1000 * 1.6);
+    // Link contribution alone is a lower bound where axial compression can
+    // increase concrete shear resistance. Use the reinforcement resisting
+    // shear in each plane; the concrete strut limit also bounds the result.
+    const shearInPlane = (axis: number, width: number, depth: number) => {
+      const effectiveDepth = depth - derived.clearCoverColumnMm - c.barCentroidOffsetMm;
+      const tensilePct = 100 * c.tensionFaceAreaMm2 / (width * effectiveDepth);
+      const concreteN = tauCIs456(tensilePct, derived.fckMpa) * width * effectiveDepth;
+      const linksN = 0.87 * Math.min(415, derived.fyMpa) * c.linkAreaMm2 * effectiveDepth / c.linkSpacingMm;
+      const capacityN = Math.min(concreteN + linksN, c.maxShearStressMpa * width * effectiveDepth);
+      return Math.max(demand(c.id, axis, 'startForces'), demand(c.id, axis, 'endForces')) / capacityN;
+    };
+    const shear = Math.max(shearInPlane(1, c.depthMm, c.widthMm), shearInPlane(2, c.widthMm, c.depthMm));
     const g = Math.max(pm.dcRatio, shear);
     members.push({ id: c.id, kind: 'COLUMN', storyIndex: c.floorIndex, hingeRatio: r(pm.dcRatio), shearRatio: r(shear), pmRatio: r(pm.dcRatio), punchingRatio: 0, governingRatio: r(g), state: state(g), doubleCurvature: dbl });
   }
 
+  const wallGeometry = new Map(derived.shearWalls.map(w => [w.id, w]));
   for (const w of evaluation.shearWalls) {
-    // Wall demand is lateral: scale the code-check ratio by the EQ multiplier (gravity share ~15 %).
-    const g = w.dcRatio * (0.15 + 0.85 * k * Math.max(wx, wy, Math.hypot(wx, wy) * 0.96));
-    members.push({ id: w.id, kind: 'SHEAR_WALL', storyIndex: w.floorIndex, hingeRatio: r(g), shearRatio: r(g), pmRatio: 0, punchingRatio: 0, governingRatio: r(g), state: state(g), doubleCurvature: false });
+    const wall = wallGeometry.get(w.id)!;
+    const level = derived.levels[w.floorIndex]!;
+    const shareX = wall.stiffnessXKnMm / (level.frameStiffnessXKnMm + level.shearWallStiffnessXKnMm);
+    const shareY = wall.stiffnessYKnMm / (level.frameStiffnessYKnMm + level.shearWallStiffnessYKnMm);
+    const directionShare = Math.hypot(wx * shareX, wy * shareY);
+    let shearKn = 0, momentKnM = 0;
+    for (const floor of derived.levels.slice(w.floorIndex)) {
+      const forceKn = 1.5 * k * floor.lateralForceKn * directionShare;
+      shearKn += forceKn;
+      momentKnM += forceKn * (floor.levelElevationMm - wall.baseElevationMm) / 1000;
+    }
+    const flexure = momentKnM / w.momentCapacityKnM;
+    const shear = shearKn / w.shearCapacityKn;
+    const axial = w.puKn / w.axialCapacityKn;
+    const g = Math.max(flexure + axial, shear);
+    members.push({ id: w.id, kind: 'SHEAR_WALL', storyIndex: w.floorIndex, hingeRatio: r(flexure), shearRatio: r(shear), pmRatio: r(flexure + axial), punchingRatio: 0, governingRatio: r(g), state: state(g), doubleCurvature: false });
   }
 
   // Foundations: punching / bearing of the Part 2 design under the scenario's base demand.
   const fdn = foundation ?? designFoundationSystem(derived, analysis, { sbcKnM2: derived.sbcKnM2 });
-  const atDesign = new Map(baseDemands(derived, analysis, fdn.eqScale).map(d => [d.tag, d.factoredKn]));
-  const atScenario = new Map(baseDemands(derived, analysis, k * Math.max(wx, wy, Math.hypot(wx, wy) * 0.96)).map(d => [d.tag, d.factoredKn]));
+  const atDesign = new Map(baseDemands(derived, analysis, fdn.eqScale, fdn.direction).map(d => [d.tag, d.factoredKn]));
+  const atScenario = new Map(baseDemands(derived, analysis, k, {x: wx, y: wy}).map(d => [d.tag, d.factoredKn]));
   for (const f of fdn.footings) {
     const scale = Math.max(1, ...f.columnTags.map(t => (atScenario.get(t) ?? 0) / Math.max(1, atDesign.get(t) ?? 1)));
     const punch = (f.punchingTauVMpa / Math.max(1e-6, f.punchingCapacityMpa)) * scale;
@@ -176,8 +198,9 @@ export function simulateSeismicScenario(
   let accShear = derived.levels.reduce((s, l) => s + l.lateralForceKn, 0);
   const storeys: SimStoreyResult[] = derived.levels.map(lvl => {
     const avg = (m: Map<string, readonly number[]>, dof: number) => lvl.nodeIds.reduce((s, id) => s + Math.abs(m.get(id)?.[dof] ?? 0), 0) / Math.max(1, lvl.nodeIds.length);
-    const dx = k * wx * avg(nodesX, 0), dy = k * Math.max(wy, scenario.direction === 'EQY' ? 1 : 0) * avg(nodesY, 1);
-    const drift = Math.max(Math.abs(dx - prevX), Math.abs(dy - prevY)) / Math.max(1000, lvl.floorHeightMm);
+    const dx = k * (wx * avg(nodesX, 0) + wy * avg(nodesY, 0));
+    const dy = k * (wx * avg(nodesX, 1) + wy * avg(nodesY, 1));
+    const drift = Math.hypot(dx - prevX, dy - prevY) / Math.max(1000, lvl.floorHeightMm);
     prevX = dx; prevY = dy;
     const shear = accShear * k;
     accShear -= lvl.lateralForceKn;
@@ -226,19 +249,22 @@ export async function upgradeStructureForScenario(
   baseOptions: BuildingToFrameOptions,
   scenario: SeismicScenario,
 ): Promise<{ readonly optimizer: LeastMaterialResult; readonly simulation: SeismicSimulationResult; readonly foundation: Part2FoundationDesign; readonly recommendation: string }> {
+  const direction = {x: scenario.direction === 'EQY' ? 0 : 1,
+    y: scenario.direction === 'EQX' ? 0 : scenario.direction === 'EQY' ? 1 : 0.3};
   const zoneOrder: SimZone[] = ['II', 'III', 'IV', 'V'];
   const designZone = zoneOrder[Math.max(zoneOrder.indexOf((baseOptions.seismicZone as SimZone) ?? 'III'), zoneOrder.indexOf(scenario.zone))]!;
+  const swScenarioFactor = Math.max(1, seismicDemandScale(designZone, scenario));
   const optimizer = await optimizeLeastMaterialStructure(building, {
-    baseOptions: { ...baseOptions, seismicZone: designZone },
+    baseOptions: { ...baseOptions, seismicZone: designZone, shearWallDemandFactor: swScenarioFactor },
     maxIterations: 14,
     extraCheck: ({ derived, analysis, evaluation }) => {
       const k = seismicDemandScale(derived.seismicZone as SimZone, scenario);
-      const sim = simulateSeismicScenario(derived, analysis, evaluation, scenario, designFoundationSystem(derived, analysis, { sbcKnM2: baseOptions.sbcKnM2, eqScale: k }));
+      const sim = simulateSeismicScenario(derived, analysis, evaluation, scenario, designFoundationSystem(derived, analysis, { sbcKnM2: baseOptions.sbcKnM2, direction, eqScale: k }));
       const ratios = Object.fromEntries(sim.members.filter(m => m.governingRatio > 0.85).map(m => [m.id, m.governingRatio]));
       return { failingIds: [...sim.failing.beams, ...sim.failing.columns], failingWallIds: sim.failing.walls, ratios };
     },
   });
-  const foundation = designFoundationSystem(optimizer.derived, optimizer.analysis, { sbcKnM2: baseOptions.sbcKnM2, eqScale: seismicDemandScale(designZone, scenario) });
+  const foundation = designFoundationSystem(optimizer.derived, optimizer.analysis, { sbcKnM2: baseOptions.sbcKnM2, direction, eqScale: seismicDemandScale(designZone, scenario) });
   const simulation = simulateSeismicScenario(optimizer.derived, optimizer.analysis, optimizer.evaluation, scenario, foundation);
   const f = simulation.failing;
   const recommendation = simulation.feasible
