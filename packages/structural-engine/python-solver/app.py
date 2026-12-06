@@ -48,6 +48,14 @@ except ImportError:
     HAS_IFCOPENSHELL = False
     IFCOPENSHELL_VERSION = None
 
+try:
+    import bim_sidecar
+    bim_sidecar.ensure_ids_packs()
+    HAS_BIM_SIDECAR = True
+except Exception:
+    bim_sidecar = None  # type: ignore[assignment]
+    HAS_BIM_SIDECAR = False
+
 app = FastAPI(title="Pro Structural & OpenBIM IFC4 Engine", version="2.2.0")
 
 
@@ -406,12 +414,22 @@ def health():
         "ezdxfVersion": EZDXF_VERSION,
         "ifcopenshellAvailable": HAS_IFCOPENSHELL,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
+        "phase2SidecarAvailable": HAS_BIM_SIDECAR,
+        "geometryKernel": "hybrid-cgal-simple-opencascade",
         "concretepropertiesAvailable": HAS_CONCRETEPROPERTIES,
         "engines": {
             "pynitefea": "3.2.1",
             "structural_lib_is456": "0.31.1",
             "concreteproperties": CP_VERSION,
             "ifcopenshell": IFCOPENSHELL_VERSION,
+            "ifcclash": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifctester": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifcdiff": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifcfm": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifc4d": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifc5d": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifcpatch": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "bcf-client": "0.9.0" if HAS_BIM_SIDECAR else None,
             "ezdxf": EZDXF_VERSION,
         },
         "licenses": [
@@ -641,8 +659,19 @@ class BimElementCompileInput(StrictBase):
     system: str = "General"
     minMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
     maxMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    polygonMm: list[tuple[FiniteFloat, FiniteFloat]] | None = None
+    segmentAxis: dict[str, Any] | None = None
     psetName: str = "Pset_ElementCommon"
     properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class BimBoqItemCompileInput(StrictBase):
+    itemCode: str
+    discipline: str
+    description: str
+    quantity: FiniteFloat = 1.0
+    unit: str = "Nos"
+    unitRate: FiniteFloat = 0.0
 
 
 class BimOpeningCompileInput(StrictBase):
@@ -691,6 +720,12 @@ class BimCompileRequest(StrictBase):
     relBldgStoreysGlobalId: str | None = None
     revisionId: str | None = None
     codeRegime: str | None = None
+    currency: str = "INR"
+    crsName: str = "EPSG:32643"
+    eastingsM: FiniteFloat = 377000.0
+    northingsM: FiniteFloat = 2048000.0
+    orthogonalHeightM: FiniteFloat = 560.0
+    boqItems: list[BimBoqItemCompileInput] = Field(default_factory=list, max_length=250)
     storeys: list[BimStoreyInput] = Field(default_factory=list, max_length=120)
     elements: list[BimElementCompileInput] = Field(default_factory=list, max_length=15000)
     openings: list[BimOpeningCompileInput] = Field(default_factory=list, max_length=2000)
@@ -862,6 +897,8 @@ def _create_box_shape_fast(
 def bim_compile_ifc(req: BimCompileRequest):
     if not HAS_IFCOPENSHELL or ifcopenshell is None:
         raise HTTPException(503, "ifcopenshell is not installed in this solver environment.")
+    if HAS_BIM_SIDECAR and bim_sidecar is not None:
+        return bim_sidecar.compile_ifc4_rv12(req)
 
     ifc = ifcopenshell.api.run("project.create_file", version="IFC4")
     project = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcProject", name=req.projectName)
@@ -1211,6 +1248,108 @@ def bim_inspect_ifc(req: BimInspectRequest):
         "elements": elements,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
     }
+
+
+class BimClashRequest(StrictBase):
+    ifcText: str = Field(min_length=10, max_length=30_000_000)
+    toleranceMm: FiniteFloat = 1.0
+    clearanceMm: FiniteFloat = 25.0
+
+
+class BimIdsValidateRequest(StrictBase):
+    ifcText: str = Field(min_length=10, max_length=30_000_000)
+    codeRegime: str = "NBC_2016"
+
+
+class BimCobieRequest(StrictBase):
+    ifcText: str = Field(min_length=10, max_length=30_000_000)
+    codeRegime: str = "NBC_2016"
+    clashes: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+class BimDiffRequest(StrictBase):
+    oldIfcText: str = Field(min_length=10, max_length=30_000_000)
+    newIfcText: str = Field(min_length=10, max_length=30_000_000)
+
+
+class BimBcf3Request(StrictBase):
+    projectName: str = "Vanto BIM Coordination"
+    topics: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+
+
+class BimPatchRequest(StrictBase):
+    ifcText: str = Field(min_length=10, max_length=30_000_000)
+    recipe: str = "ResetAbsoluteCoordinates"
+    arguments: list[str] = Field(default_factory=list)
+
+
+def _require_sidecar():
+    if not HAS_BIM_SIDECAR or bim_sidecar is None:
+        raise HTTPException(503, "OpenBIM Phase 2 sidecar modules are not initialized.")
+    return bim_sidecar
+
+
+@app.post("/bim/clash")
+def bim_clash_endpoint(req: BimClashRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_ifc_clash(req.ifcText, req.toleranceMm, req.clearanceMm)
+    except Exception as exc:
+        raise HTTPException(400, f"IfcClash failed: {exc}") from exc
+
+
+@app.post("/bim/ids-validate")
+def bim_ids_validate_endpoint(req: BimIdsValidateRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_ifc_tester(req.ifcText, req.codeRegime)
+    except Exception as exc:
+        raise HTTPException(400, f"IfcTester IDS validation failed: {exc}") from exc
+
+
+@app.post("/bim/cobie-19")
+def bim_cobie19_endpoint(req: BimCobieRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_cobie_19(req.ifcText, req.codeRegime, req.clashes)
+    except Exception as exc:
+        raise HTTPException(400, f"IfcFM COBie 2.4 generation failed: {exc}") from exc
+
+
+@app.post("/bim/diff")
+def bim_diff_endpoint(req: BimDiffRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_ifc_diff(req.oldIfcText, req.newIfcText)
+    except Exception as exc:
+        raise HTTPException(400, f"IfcDiff failed: {exc}") from exc
+
+
+@app.post("/bim/bcf-3")
+def bim_bcf3_endpoint(req: BimBcf3Request):
+    sc = _require_sidecar()
+    try:
+        return sc.run_bcf_3(req.projectName, req.topics)
+    except Exception as exc:
+        raise HTTPException(400, f"BCF 3.0 export failed: {exc}") from exc
+
+
+@app.post("/bim/validate-ifc")
+def bim_validate_ifc_endpoint(req: BimIdsValidateRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_validate_ifc_4_layers(req.ifcText, req.codeRegime)
+    except Exception as exc:
+        raise HTTPException(400, f"4-layer IFC validation failed: {exc}") from exc
+
+
+@app.post("/bim/patch")
+def bim_patch_endpoint(req: BimPatchRequest):
+    sc = _require_sidecar()
+    try:
+        return sc.run_ifcpatch_recipe(req.ifcText, req.recipe, req.arguments)
+    except Exception as exc:
+        raise HTTPException(400, f"IfcPatch execution failed: {exc}") from exc
 
 
 @app.post("/cad/structural-dxf")

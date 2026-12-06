@@ -403,16 +403,18 @@ export function detectBimClashes(
     }
   }
 
-  // Phase 2: INTERIOR_FIT_OUT — Inter-Discipline & HV/ELV Clashes
+  // Phase 2: INTERIOR_FIT_OUT — Inter-Discipline & HV/ELV Clashes (including horizontal vs vertical cross-discipline risers)
   for (let i = 0; i < activeSegments.length; i++) {
     const a = activeSegments[i]!;
-    if (isVerticalSegment(a)) continue;
+    const aVert = isVerticalSegment(a);
     const [ax, , az] = segHalfExtents(a);
     const labelA = a.humanLabel || `${a.tag} (${a.discipline})`;
 
     for (let j = i + 1; j < activeSegments.length; j++) {
       const b = activeSegments[j]!;
-      if (a.storyIndex !== b.storyIndex || isVerticalSegment(b)) continue;
+      const bVert = isVerticalSegment(b);
+      if (a.storyIndex !== b.storyIndex) continue;
+      if (aVert && bVert && a.discipline === b.discipline) continue;
       if (sameAssemblyConnected(a, b)) continue;
 
       const { pairKind, requiredClearMm } = classifyMepPair(a, b);
@@ -739,7 +741,6 @@ export function autoRerouteClashes(
           (p, pIdx) =>
             pIdx !== targetIdx &&
             p.storyIndex === seg.storyIndex &&
-            !isVerticalSegment(p) &&
             (p.discipline !== seg.discipline || (p.kind === 'ELEC_ELV_CONDUIT') !== (seg.kind === 'ELEC_ELV_CONDUIT')),
         );
         const peerExtents = peerSegs.map(p => ({ p, ext: segHalfExtents(p) }));
@@ -781,10 +782,11 @@ export function autoRerouteClashes(
           }
           for (const { p, ext } of peerExtents) {
             const [px, , pz] = ext;
-            if (
-              Math.abs((cz1 + cz2) * 0.5 - (p.startMm[2] + p.endMm[2]) * 0.5) >
-              halfH + pz + minPeerClearMm + 25
-            ) {
+            const pZMin = Math.min(p.startMm[2], p.endMm[2]) - pz;
+            const pZMax = Math.max(p.startMm[2], p.endMm[2]) + pz;
+            const cZMin = Math.min(cz1, cz2) - halfH;
+            const cZMax = Math.max(cz1, cz2) + halfH;
+            if (Math.max(pZMin - cZMax, cZMin - pZMax) > minPeerClearMm + 25) {
               continue;
             }
             const { c1, c2 } = closestSegmentPoints([cx1, cy1, cz1], [cx2, cy2, cz2], p.startMm, p.endMm);
@@ -1023,10 +1025,24 @@ export function autoRerouteClashes(
     const storyConc = concrete.filter(
       el => el.storyIndex === seg.storyIndex && (el.memberType === 'BEAM' || el.memberType === 'COLUMN' || el.memberType === 'SLAB' || el.memberType === 'SHEAR_WALL'),
     );
+    const storyPeers = working.filter(
+      w =>
+        w.id !== seg.id &&
+        w.storyIndex === seg.storyIndex &&
+        (w.discipline !== seg.discipline || (w.kind === 'ELEC_ELV_CONDUIT') !== (seg.kind === 'ELEC_ELV_CONDUIT')),
+    );
+    const stubClearOfPeers = (a: BimPoint3D, b: BimPoint3D) =>
+      !storyPeers.some(p => {
+        const [px, , pz] = segHalfExtents(p);
+        const { c1, c2 } = closestSegmentPoints(a, b, p.startMm, p.endMm);
+        const xyc = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]) - (halfW + px);
+        const zc = Math.abs(c1[2] - c2[2]) - (halfH + pz);
+        return xyc < 20 && zc < 20;
+      });
     if (Math.abs(seg.startMm[2] - orig.sz) >= 25) {
       const a: BimPoint3D = [seg.startMm[0], seg.startMm[1], orig.sz];
       const b: BimPoint3D = [seg.startMm[0], seg.startMm[1], seg.startMm[2]];
-      if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit)) {
+      if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit) && stubClearOfPeers(a, b)) {
         addedStubs.push({
           id: `${seg.id}_DROP_START`,
           tag: `${seg.tag}-R1`,
@@ -1050,7 +1066,7 @@ export function autoRerouteClashes(
     if (Math.abs(seg.endMm[2] - orig.ez) >= 25) {
       const a: BimPoint3D = [seg.endMm[0], seg.endMm[1], seg.endMm[2]];
       const b: BimPoint3D = [seg.endMm[0], seg.endMm[1], orig.ez];
-      if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit)) {
+      if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit) && stubClearOfPeers(a, b)) {
         addedStubs.push({
           id: `${seg.id}_DROP_END`,
           tag: `${seg.tag}-R2`,

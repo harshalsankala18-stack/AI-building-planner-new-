@@ -1938,3 +1938,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+
+---
+
+## OpenBIM IFC4 Sidecar, Validation & Benchmark Corpus (Phase 2)
+
+### Python `:8100` Microservice Isolation (LGPL-3.0-or-later)
+All `IfcOpenShell` packages (`ifcopenshell==0.9.0.post1`, `ifcclash==0.9.0`, `ifctester==0.9.0`, `ifcdiff==0.9.0`, `ifcfm==0.9.0`, `ifc4d==0.9.0`, `ifc5d==0.9.0`, `ifcpatch==0.9.0`, `bcf-client==0.9.0`) remain strictly isolated inside the standalone `:8100` Python FastAPI microservice over HTTP+JSON and are never bundled into Node.js or browser assets.
+
+### Sidecar Python Support Libraries (Isolated in `:8100` `.venv`)
+- `openpyxl 3.1.5` — MIT License
+- `lxml 6.2.1` — BSD-3-Clause License
+- `python-fcl 0.7.0.11` — BSD License
+- `behave 1.3.3` — BSD-2-Clause License
+- `pytest 9.2.0` — MIT License
+- `networkx 3.6.1` — BSD-3-Clause License
+
+### Node.js / WASM Headless OpenBIM Packages (`@ai-floor-planner/bim-engine`)
+- `@ifc-lite/sdk 11.0.0` (MPL-2.0)
+- `@ifc-lite/wasm 14.1.1` (MPL-2.0) — pinned to match `@ifc-lite/geometry@9.0.1`
+- `@ifc-lite/lists 3.3.8` (MPL-2.0)
+
+### Reference Standards & Open-Source BIM Validation Benchmarks
+- `buildingSMART/ifc-gherkin-rules` — MIT License (normative IFC4 Reference View 1.2 validation rules)
+- `NIBS Duplex Apartment` & `buildingSMART Simple-Scene` certification datasets — Creative Commons Attribution 4.0 International (CC BY 4.0), attributed to buildingSMART International.

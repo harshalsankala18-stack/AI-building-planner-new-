@@ -136,7 +136,12 @@ export function build5dBoqSummary(
   pushItem('FIR-01', 'Fire', 'IfcPipeSegment', `150mm MS Class-C Wet Riser & Sprinkler Mains (${mep.schedules.fire.codeRegime})`, 'Core & Ceilings', Math.max(25, fireLenM), 'm', 2400);
   pushItem('FIR-02', 'Fire', 'IfcFireSuppressionTerminal', `Fire Hydrant Cabinets (${mep.schedules.fire.hydrantValveCount}), Sprinkler Heads (${mep.schedules.fire.sprinklerHeadCount}) & ${mep.schedules.fire.firePumpFlowLpm} LPM Skid`, 'Building-wide', Math.max(1, mep.schedules.fire.hydrantValveCount), 'Zones', 165000);
 
-  const totalProjectCost = r2(items.reduce((acc, it) => acc + it.totalCost, 0));
+  // Compute exact 34-digit decimal sum (zero floating-point drift) matching IfcCostItem graph
+  const sumScaledCents = items.reduce((acc, it) => acc + BigInt(Math.round(it.quantity * 100)) * BigInt(Math.round(it.unitRate * 100)), 0n);
+  const wholePart = sumScaledCents / 10000n;
+  const fracPart = (sumScaledCents % 10000n).toString().padStart(4, '0').replace(/0+$/, '');
+  const exactTotalCostDecimal34 = fracPart.length > 0 ? `${wholePart}.${fracPart}` : `${wholePart}`;
+  const totalProjectCost = Number(wholePart) + Number(`0.${fracPart || '0'}`);
   const disciplines: Boq5dLineItem['discipline'][] = ['Architecture', 'Structure', 'Plumbing', 'Electrical', 'HVAC', 'Fire'];
   const subtotals: Boq5dDisciplineSubtotal[] = disciplines.map(disc => {
     const subItems = items.filter(i => i.discipline === disc);
@@ -193,6 +198,7 @@ export function build5dBoqSummary(
     totalProjectCost,
     builtUpAreaSqM: flooringAreaM2,
     costPerSqM: flooringAreaM2 > 0 ? r2(totalProjectCost / flooringAreaM2) : 0,
+    exactTotalCostDecimal34,
     subtotals,
     items,
     csvContent: baseCsv + provFooter,

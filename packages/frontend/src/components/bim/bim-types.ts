@@ -357,12 +357,34 @@ export interface BimApiResponse {
   readonly ifcVerification: {
     readonly compilerEngine: string;
     readonly schema: string;
+    readonly mvd?: string;
+    readonly geometryKernel?: string;
+    readonly originCenteredMaxM?: number;
     readonly ifcLiteVerified: boolean;
     readonly completeness: string;
     readonly entityCount: number;
     readonly storeyCount: number;
     readonly elementCount: number;
+    readonly spaceBoundariesCount?: number;
+    readonly georeference?: {
+      readonly hasGeoreference: boolean;
+      readonly crsName?: string;
+      readonly eastings?: number;
+      readonly northings?: number;
+      readonly orthogonalHeight?: number;
+    };
+    readonly exactCostDecimal34?: string;
+    readonly exactCostCurrency?: string;
     readonly classCounts: Readonly<Record<string, number>>;
+  };
+  readonly phase2?: {
+    readonly mvd: string;
+    readonly bcfVersion: '3.0';
+    readonly cobieSheetCount: 19;
+    readonly ifcTesterAvailable: boolean;
+    readonly exactCostDecimal34?: string;
+    readonly exactCostMatchesBoq?: boolean;
+    readonly georeferenceCrs?: string;
   };
   readonly ifcByteLength: number;
   readonly minHeadroomMm: number;

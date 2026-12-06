@@ -14,7 +14,8 @@
   "dependencies": {
     "@ai-floor-planner/core": "workspace:*",
     "@ai-floor-planner/structural-engine": "workspace:*",
-    "@ifc-lite/lists": "^3.3.8",
-    "@ifc-lite/sdk": "^11.0.0"
+    "@ifc-lite/lists": "3.3.8",
+    "@ifc-lite/sdk": "11.0.0",
+    "@ifc-lite/wasm": "14.1.1"
   }
 }

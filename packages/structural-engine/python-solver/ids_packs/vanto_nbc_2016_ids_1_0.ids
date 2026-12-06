@@ -1,0 +1,257 @@
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd">
+    <info>
+        <title>Vanto State Byelaw / NBC 2016 15m OpenBIM IDS 1.0 Rulebook</title>
+        <copyright>Vanto Structural &amp; BIM Engineering</copyright>
+        <version>1.0</version>
+        <description>Automated OpenBIM IDS 1.0 compliance ruleset for NBC_2016</description>
+        <author>openbim@vanto.studio</author>
+    </info>
+    <specifications>
+        <specification name="1.1 Walls Identity &amp; Spatial Containment" ifcVersion="IFC4" identifier="VANTO-IDS-01-1" description="Every IFCWALL must carry a non-empty Name, GlobalId, and belong to an IfcBuildingStorey.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCWALL</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+                    <entity>
+                        <name>
+                            <simpleValue>IFCBUILDINGSTOREY</simpleValue>
+                        </name>
+                    </entity>
+                </partOf>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>GlobalId</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+        <specification name="1.2 Slabs Identity &amp; Spatial Containment" ifcVersion="IFC4" identifier="VANTO-IDS-01-2" description="Every IFCSLAB must carry a non-empty Name, GlobalId, and belong to an IfcBuildingStorey.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCSLAB</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+                    <entity>
+                        <name>
+                            <simpleValue>IFCBUILDINGSTOREY</simpleValue>
+                        </name>
+                    </entity>
+                </partOf>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>GlobalId</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+        <specification name="1.3 Columns Identity &amp; Spatial Containment" ifcVersion="IFC4" identifier="VANTO-IDS-01-3" description="Every IFCCOLUMN must carry a non-empty Name, GlobalId, and belong to an IfcBuildingStorey.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCCOLUMN</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+                    <entity>
+                        <name>
+                            <simpleValue>IFCBUILDINGSTOREY</simpleValue>
+                        </name>
+                    </entity>
+                </partOf>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>GlobalId</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+        <specification name="1.4 Beams Identity &amp; Spatial Containment" ifcVersion="IFC4" identifier="VANTO-IDS-01-4" description="Every IFCBEAM must carry a non-empty Name, GlobalId, and belong to an IfcBuildingStorey.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCBEAM</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+                    <entity>
+                        <name>
+                            <simpleValue>IFCBUILDINGSTOREY</simpleValue>
+                        </name>
+                    </entity>
+                </partOf>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>GlobalId</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+        <specification name="2. Code Regime Provenance (NBC_2016)" ifcVersion="IFC4" identifier="VANTO-IDS-02" description="IfcProject must declare CodeRegime=NBC_2016 and RevisionId inside Pset_VantoProjectProvenance.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCPROJECT</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <property dataType="IFCLABEL" cardinality="required">
+                    <propertySet>
+                        <simpleValue>Pset_VantoProjectProvenance</simpleValue>
+                    </propertySet>
+                    <baseName>
+                        <simpleValue>CodeRegime</simpleValue>
+                    </baseName>
+                    <value>
+                        <simpleValue>NBC_2016</simpleValue>
+                    </value>
+                </property>
+                <property cardinality="required">
+                    <propertySet>
+                        <simpleValue>Pset_VantoProjectProvenance</simpleValue>
+                    </propertySet>
+                    <baseName>
+                        <simpleValue>RevisionId</simpleValue>
+                    </baseName>
+                </property>
+            </requirements>
+        </specification>
+        <specification name="3.1 Plumbing &amp; Fire Pipe Segments Identification" ifcVersion="IFC4" identifier="VANTO-IDS-03-1" description="Every IFCPIPESEGMENT must declare a human-readable Name and Discipline.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCPIPESEGMENT</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <property cardinality="required">
+                    <propertySet>
+                        <simpleValue>Pset_VantoMepCommon</simpleValue>
+                    </propertySet>
+                    <baseName>
+                        <simpleValue>Discipline</simpleValue>
+                    </baseName>
+                </property>
+            </requirements>
+        </specification>
+        <specification name="3.2 HVAC Duct Segments Identification" ifcVersion="IFC4" identifier="VANTO-IDS-03-2" description="Every IFCDUCTSEGMENT must declare a human-readable Name and Discipline.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCDUCTSEGMENT</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <property cardinality="required">
+                    <propertySet>
+                        <simpleValue>Pset_VantoMepCommon</simpleValue>
+                    </propertySet>
+                    <baseName>
+                        <simpleValue>Discipline</simpleValue>
+                    </baseName>
+                </property>
+            </requirements>
+        </specification>
+        <specification name="3.3 Electrical HV/ELV Cable Trays &amp; Conduits Identification" ifcVersion="IFC4" identifier="VANTO-IDS-03-3" description="Every IFCCABLECARRIERSEGMENT must declare a human-readable Name and Discipline.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCCABLECARRIERSEGMENT</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+                <property cardinality="required">
+                    <propertySet>
+                        <simpleValue>Pset_VantoMepCommon</simpleValue>
+                    </propertySet>
+                    <baseName>
+                        <simpleValue>Discipline</simpleValue>
+                    </baseName>
+                </property>
+            </requirements>
+        </specification>
+        <specification name="4. Building Storey Names &amp; Elevations" ifcVersion="IFC4" identifier="VANTO-IDS-04" description="Every IfcBuildingStorey must specify a valid Name.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCBUILDINGSTOREY</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+        <specification name="5. Spatial Room Program (IfcSpace)" ifcVersion="IFC4" identifier="VANTO-IDS-05" description="Every architectural room IfcSpace must declare Name.">
+            <applicability minOccurs="0" maxOccurs="unbounded">
+                <entity>
+                    <name>
+                        <simpleValue>IFCSPACE</simpleValue>
+                    </name>
+                </entity>
+            </applicability>
+            <requirements>
+                <attribute cardinality="required">
+                    <name>
+                        <simpleValue>Name</simpleValue>
+                    </name>
+                </attribute>
+            </requirements>
+        </specification>
+    </specifications>
+</ids>

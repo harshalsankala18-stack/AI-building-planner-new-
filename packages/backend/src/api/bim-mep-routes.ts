@@ -2,7 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   buildFederatedBimModel,
   exportClashesToBcfZip,
+  exportCobie19Workbook,
   parseExternalIfc,
+  runIfcDiffNative,
+  runIfcTesterIds,
+  validateIfc4Layers,
   type BimCurrencyCode,
   type BimFederatedModel,
   type IndianCodeRegime,
@@ -43,20 +47,34 @@ function serializeCompactBimResponse(model: BimFederatedModel) {
 }
 
 /**
- * OpenBIM IFC4 & 3D MEP Coordination Routes (Phase 1 Atomic Single-Revision Sync):
+ * OpenBIM IFC4 & 3D MEP Coordination Routes (Phase 1 + Phase 2 Native IfcOpenShell Sidecar):
  * - POST /api/projects/:id/bim/build
  * - POST /api/projects/:id/bim/auto-reroute
  * - POST /api/projects/:id/bim/import-ifc
+ * - POST /api/projects/:id/bim/diff
  * - GET  /api/projects/:id/bim/export.ifc
- * - GET  /api/projects/:id/bim/clashes.bcfzip
+ * - GET  /api/projects/:id/bim/clashes.bcfzip (BCF 3.0)
  * - GET  /api/projects/:id/bim/boq-5d.csv
  * - GET  /api/projects/:id/bim/cobie.csv
+ * - GET  /api/projects/:id/bim/cobie-2-4.xlsx (IfcFM 19-sheet COBie 2.4)
+ * - GET  /api/projects/:id/bim/ids-audit.json (?format=xml for XSD-valid IDS 1.0)
+ * - GET  /api/projects/:id/bim/validate.json (4-layer validation)
  * - GET  /api/projects/:id/bim/report.pdf
  */
 export function createBimMepRoutes() {
   const cache = new Map<string, CachedBimEntry>();
+  const previousCache = new Map<string, CachedBimEntry>();
 
   const setCache = (key: string, entry: CachedBimEntry) => {
+    const prev = cache.get(key);
+    if (prev && (prev.revisionId !== entry.revisionId || prev.revision !== entry.revision)) {
+      previousCache.delete(key);
+      previousCache.set(key, prev);
+      if (previousCache.size > 16) {
+        const oldestPrev = previousCache.keys().next().value;
+        if (oldestPrev) previousCache.delete(oldestPrev);
+      }
+    }
     cache.delete(key);
     cache.set(key, entry);
     if (cache.size > 16) {
@@ -75,9 +93,10 @@ export function createBimMepRoutes() {
     repository: ProjectRepository,
     _storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|export\.ifc|clashes\.bcfzip|boq-5d\.csv|cobie\.csv|report\.pdf)$/.exec(
-      url.pathname,
-    );
+    const match =
+      /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|diff|export\.ifc|clashes\.bcfzip|boq-5d\.csv|cobie\.csv|cobie-2-4\.xlsx|ids-audit\.json|validate\.json|report\.pdf)$/.exec(
+        url.pathname,
+      );
     if (!match) return false;
 
     const [, encodedId, action] = match;
@@ -85,7 +104,7 @@ export function createBimMepRoutes() {
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
-    const postActions = new Set(['build', 'auto-reroute', 'import-ifc']);
+    const postActions = new Set(['build', 'auto-reroute', 'import-ifc', 'diff']);
     const expectedMethod = postActions.has(action!) ? 'POST' : 'GET';
     if (request.method !== expectedMethod) {
       reply(405, 'METHOD_NOT_ALLOWED', `Use ${expectedMethod} for this BIM endpoint.`);
@@ -108,6 +127,8 @@ export function createBimMepRoutes() {
       structuralInput?: Partial<BuildingToFrameOptions>;
       fileName?: string;
       ifcText?: string;
+      oldIfcText?: string;
+      newIfcText?: string;
     } = {};
 
     if (request.method === 'POST') {
@@ -240,7 +261,7 @@ export function createBimMepRoutes() {
       return true;
     }
 
-    // Binary/file GET downloads reuse coordinated cache matching (revision, codeRegime), else build atomically
+    // Binary/file/interop routes reuse coordinated cache matching (revision, codeRegime), else build atomically
     let cached = cache.get(cacheKey);
     if (!cached || cached.revision !== revision || cached.codeRegime !== codeRegime) {
       const model = await buildFederatedBimModel({
@@ -256,6 +277,24 @@ export function createBimMepRoutes() {
     const slug = safeFileSlug(cached.model.buildingName);
     const activeModel = cached.model;
 
+    if (action === 'diff') {
+      const oldIfc =
+        typeof payload.oldIfcText === 'string' && payload.oldIfcText.includes('ISO-10303-21')
+          ? payload.oldIfcText
+          : (previousCache.get(cacheKey)?.model.ifcStepContent ?? activeModel.ifcStepContent);
+      const newIfc =
+        typeof payload.newIfcText === 'string' && payload.newIfcText.includes('ISO-10303-21')
+          ? payload.newIfcText
+          : activeModel.ifcStepContent;
+      const diffRes = await runIfcDiffNative(oldIfc, newIfc);
+      sendJson(response, 200, {
+        ...diffRes,
+        currentRevisionId: activeModel.revisionId,
+        previousRevisionId: previousCache.get(cacheKey)?.revisionId ?? activeModel.revisionId,
+      });
+      return true;
+    }
+
     if (action === 'export.ifc') {
       const bytes = Buffer.from(activeModel.ifcStepContent, 'utf8');
       response.writeHead(200, {
@@ -270,7 +309,11 @@ export function createBimMepRoutes() {
     }
 
     if (action === 'clashes.bcfzip') {
-      const zipBytes = exportClashesToBcfZip(activeModel.clashes, activeModel.buildingName);
+      const elementGlobalIdById = new Map(activeModel.elements.map(e => [e.id, e.globalId]));
+      const zipBytes = exportClashesToBcfZip(activeModel.clashes, activeModel.buildingName, undefined, {
+        version: '3.0',
+        elementGlobalIdById,
+      });
       response.writeHead(200, {
         ...cors,
         'Content-Type': 'application/octet-stream',
@@ -279,6 +322,43 @@ export function createBimMepRoutes() {
         'Cache-Control': 'no-store',
       });
       response.end(zipBytes);
+      return true;
+    }
+
+    if (action === 'cobie-2-4.xlsx') {
+      const cobieXlsx = await exportCobie19Workbook(activeModel.ifcStepContent, codeRegime, activeModel.clashes);
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="${slug}-cobie-2-4.xlsx"`,
+        'Content-Length': cobieXlsx.buffer.length,
+        'Cache-Control': 'no-store',
+      });
+      response.end(cobieXlsx.buffer);
+      return true;
+    }
+
+    if (action === 'ids-audit.json') {
+      const idsRes = await runIfcTesterIds(activeModel.ifcStepContent, codeRegime);
+      if (url.searchParams.get('format') === 'xml') {
+        const xmlBytes = Buffer.from(idsRes.idsXml, 'utf8');
+        response.writeHead(200, {
+          ...cors,
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${slug}-${codeRegime.toLowerCase()}-ids-1-0.ids"`,
+          'Content-Length': xmlBytes.length,
+          'Cache-Control': 'no-store',
+        });
+        response.end(xmlBytes);
+        return true;
+      }
+      sendJson(response, 200, { ...idsRes, revisionId: activeModel.revisionId });
+      return true;
+    }
+
+    if (action === 'validate.json') {
+      const validationRes = await validateIfc4Layers(activeModel.ifcStepContent, codeRegime);
+      sendJson(response, 200, { ...validationRes, revisionId: activeModel.revisionId });
       return true;
     }
 

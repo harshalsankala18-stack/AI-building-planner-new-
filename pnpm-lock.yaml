@@ -125,11 +125,14 @@ importers:
         specifier: workspace:*
         version: link:../structural-engine
       '@ifc-lite/lists':
-        specifier: ^3.3.8
+        specifier: 3.3.8
         version: 3.3.8
       '@ifc-lite/sdk':
-        specifier: ^11.0.0
+        specifier: 11.0.0
         version: 11.0.0
+      '@ifc-lite/wasm':
+        specifier: 14.1.1
+        version: 14.1.1
 
   packages/cad-studio:
     dependencies:

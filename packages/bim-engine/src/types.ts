@@ -291,6 +291,14 @@ export interface BimElementMeta {
   readonly storyName: string;
   readonly minMm: BimPoint3D;
   readonly maxMm: BimPoint3D;
+  readonly polygonMm?: readonly (readonly [number, number])[];
+  readonly segmentAxis?: {
+    readonly startMm: BimPoint3D;
+    readonly endMm: BimPoint3D;
+    readonly widthMm: number;
+    readonly heightMm: number;
+    readonly diameterMm?: number;
+  };
   readonly volumeM3: number;
   readonly areaM2: number;
   readonly lengthM: number;
@@ -419,6 +427,8 @@ export interface Boq5dSummary {
   readonly totalProjectCost: number;
   readonly builtUpAreaSqM: number;
   readonly costPerSqM: number;
+  readonly exactTotalCostDecimal34?: string;
+  readonly ifcLiteCostEvaluated?: string;
   readonly subtotals: readonly Boq5dDisciplineSubtotal[];
   readonly items: readonly Boq5dLineItem[];
   readonly csvContent: string;
@@ -427,11 +437,24 @@ export interface Boq5dSummary {
 export interface IfcVerificationReport {
   readonly compilerEngine: 'ifcopenshell' | 'typescript-ifc4-fallback';
   readonly schema: string;
+  readonly mvd?: string;
+  readonly geometryKernel?: string;
+  readonly originCenteredMaxM?: number;
   readonly ifcLiteVerified: boolean;
   readonly completeness: 'complete' | 'partial' | 'failed';
   readonly entityCount: number;
   readonly storeyCount: number;
   readonly elementCount: number;
+  readonly spaceBoundariesCount?: number;
+  readonly georeference?: {
+    readonly hasGeoreference: boolean;
+    readonly crsName?: string;
+    readonly eastings?: number;
+    readonly northings?: number;
+    readonly orthogonalHeight?: number;
+  };
+  readonly exactCostDecimal34?: string;
+  readonly exactCostCurrency?: string;
   readonly classCounts: Readonly<Record<string, number>>;
   readonly diagnostics: readonly string[];
 }
@@ -541,6 +564,28 @@ export interface BimPhase1Metrics {
   readonly floatingExteriorArtifacts: number;
 }
 
+export interface BimPhase2ReportMetadata {
+  readonly mvd: string;
+  readonly bcfVersion: '3.0';
+  readonly cobieSheetCount: 19;
+  readonly ifcTesterAvailable: boolean;
+  readonly idsPackTitle?: string;
+  readonly idsTotalSpecs?: number;
+  readonly idsPassedSpecs?: number;
+  readonly idsPassed?: boolean;
+  readonly idsSpecifications?: readonly {
+    readonly name: string;
+    readonly status: boolean;
+    readonly totalApplicable: number;
+    readonly totalPassed: number;
+  }[];
+  readonly nativeClashEngine?: string;
+  readonly nativeHardClashCount?: number;
+  readonly exactCostDecimal34?: string;
+  readonly exactCostMatchesBoq?: boolean;
+  readonly georeferenceCrs?: string;
+}
+
 export interface BimBuildInput {
   readonly building: Building;
   readonly structuralInput?: Partial<BuildingToFrameOptions>;
@@ -599,6 +644,7 @@ export interface BimFederatedModel {
   readonly boq5d: Boq5dSummary;
   readonly metrics: BimPhase1Metrics;
   readonly ifcVerification: IfcVerificationReport;
+  readonly phase2?: BimPhase2ReportMetadata;
   readonly ifcStepContent: string;
   readonly minHeadroomMm: number;
   /** Internal reuse path for coordinated server-side rebuilds. Omitted from API responses. */

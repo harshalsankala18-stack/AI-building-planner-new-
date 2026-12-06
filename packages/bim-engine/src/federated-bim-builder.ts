@@ -249,7 +249,16 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     };
   });
 
-  // 5. Compile semantic IFC4 STEP (IfcOpenShell primary -> TS fallback) with real Openings & Ports
+  // 5. Generate 6-discipline 5D BOQ, 6D Carbon & COBie 2.4 Handover Sheet BEFORE compiling IFC4
+  // so that native 5D IfcCostSchedule/IfcCostItem/IfcCostValue entities are embedded in the STEP file.
+  const extraBwicSteelKg = bwicConfiningStirrups.reduce((s, e) => s + e.totalWeightKg, 0);
+  const rawBoq5d = build5dBoqSummary(elements, structural, mep, currency, {
+    revisionId,
+    architectureGeometryHash: archHash,
+    bwicConfiningStirrups,
+  });
+
+  // 6. Compile semantic IFC4 Reference View 1.2 STEP (IfcOpenShell primary -> TS fallback) with real Openings, Ports & 5D Cost
   const { ifcStepContent, report: ifcVerification } = await compileIfcWithEngine(
     building.name || 'Architectural BIM Project',
     building.name || 'Residential Building',
@@ -261,6 +270,8 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
       revisionId,
       architectureGeometryHash: archHash,
       codeRegime,
+      currency,
+      boqItems: rawBoq5d.items,
       approvedSleeves,
       distributionSystems: mep.distributionSystems,
       distributionPorts: mep.distributionPorts,
@@ -268,19 +279,29 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     },
   );
 
-  // 6. Generate 6-discipline 5D BOQ, 6D Carbon & COBie 2.4 Handover Sheet (all stamped with revisionId)
-  const extraBwicSteelKg = bwicConfiningStirrups.reduce((s, e) => s + e.totalWeightKg, 0);
-  const boq5d = build5dBoqSummary(elements, structural, mep, currency, {
-    revisionId,
-    architectureGeometryHash: archHash,
-    bwicConfiningStirrups,
-  });
+  const boq5d =
+    ifcVerification.exactCostDecimal34 !== undefined
+      ? { ...rawBoq5d, ifcLiteCostEvaluated: ifcVerification.exactCostDecimal34 }
+      : rawBoq5d;
+
   const embodiedCarbon = buildEmbodiedCarbonSummary(structural, elements, boq5d.builtUpAreaSqM, extraBwicSteelKg);
   const cobieCsv = buildCobieHandoverCsv(building, storeys, elements, mep, {
     revisionId,
     architectureGeometryHash: archHash,
     codeRegime,
   });
+
+  const phase2: BimFederatedModel['phase2'] = {
+    mvd: ifcVerification.mvd ?? 'ReferenceView_V1.2',
+    bcfVersion: '3.0',
+    cobieSheetCount: 19,
+    ifcTesterAvailable: ifcVerification.compilerEngine === 'ifcopenshell',
+    exactCostDecimal34: boq5d.ifcLiteCostEvaluated ?? boq5d.exactTotalCostDecimal34,
+    exactCostMatchesBoq:
+      boq5d.ifcLiteCostEvaluated !== undefined &&
+      Math.abs(Number(boq5d.ifcLiteCostEvaluated) - boq5d.totalProjectCost) <= 1,
+    georeferenceCrs: ifcVerification.georeference?.crsName ?? 'EPSG:32643',
+  };
 
   // 7. Compute honest Phase 1 metrics & 5-Pillar IDS Compliance Audit
   const gravitySegs = activeSegments.filter(s => s.isGravityDrainage || s.kind === 'SWR_BRANCH' || s.kind === 'HVAC_CONDENSATE');
@@ -355,6 +376,7 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     boq5d,
     metrics,
     ifcVerification,
+    phase2,
     ifcStepContent,
     minHeadroomMm,
     structuralEvaluation: structural,

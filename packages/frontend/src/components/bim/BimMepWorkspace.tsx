@@ -138,6 +138,20 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
     model: string;
   } | null>(null);
 
+  // Phase 2: Native IfcOpenShell 4-layer Validation + IfcTester IDS 1.0 audit
+  const [phase2AuditBusy, setPhase2AuditBusy] = useState(false);
+  const [phase2AuditResult, setPhase2AuditResult] = useState<{
+    overallPassed: boolean;
+    layer1StepSyntax: boolean;
+    layer2ExpressErrorCount: number;
+    layer3GherkinPassed: boolean;
+    layer4IdsPassed: boolean;
+    idsTitle?: string;
+    totalSpecifications?: number;
+    passedSpecifications?: number;
+    specifications?: readonly { name: string; status: boolean; totalApplicable: number; totalPassed?: number; totalPass?: number }[];
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -269,12 +283,16 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   }, [isFullscreen, subView]);
 
   const handleDownload = useCallback(
-    async (action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'cobie.csv' | 'report.pdf', fallbackName: string) => {
+    async (
+      action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'cobie.csv' | 'cobie-2-4.xlsx' | 'ids-audit.json?format=xml' | 'report.pdf',
+      fallbackName: string,
+    ) => {
       setIsDownloading(action);
       setErrorMsg(null);
       try {
+        const sep = action.includes('?') ? '&' : '?';
         const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/bim/${action}?currency=${currency}&codeRegime=${codeRegime}`,
+          `/api/projects/${encodeURIComponent(projectId)}/bim/${action}${sep}currency=${currency}&codeRegime=${codeRegime}`,
           {
             method: 'GET',
             credentials: 'include',
@@ -302,6 +320,51 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
     },
     [codeRegime, currency, projectId],
   );
+
+  const runPhase2Validation = useCallback(async () => {
+    setPhase2AuditBusy(true);
+    setErrorMsg(null);
+    try {
+      const qs = `currency=${currency}&codeRegime=${codeRegime}`;
+      const [valRes, idsRes] = await Promise.all([
+        fetch(`/api/projects/${encodeURIComponent(projectId)}/bim/validate.json?${qs}`, {
+          credentials: 'include',
+          headers: authService.getAuthHeaders(),
+        }),
+        fetch(`/api/projects/${encodeURIComponent(projectId)}/bim/ids-audit.json?${qs}`, {
+          credentials: 'include',
+          headers: authService.getAuthHeaders(),
+        }),
+      ]);
+      if (!valRes.ok || !idsRes.ok) {
+        throw new Error(`Validation failed (HTTP ${valRes.status}/${idsRes.status})`);
+      }
+      const valData = (await valRes.json()) as {
+        overallPassed: boolean;
+        layer1StepSyntax: boolean;
+        layer2ExpressErrorCount: number;
+        layer3GherkinPassed: boolean;
+        layer4IdsPassed: boolean;
+      };
+      const idsData = (await idsRes.json()) as {
+        title?: string;
+        totalSpecifications?: number;
+        passedSpecifications?: number;
+        specifications?: readonly { name: string; status: boolean; totalApplicable: number; totalPassed?: number; totalPass?: number }[];
+      };
+      setPhase2AuditResult({
+        ...valData,
+        idsTitle: idsData.title,
+        totalSpecifications: idsData.totalSpecifications,
+        passedSpecifications: idsData.passedSpecifications,
+        specifications: idsData.specifications,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Phase 2 validation audit failed');
+    } finally {
+      setPhase2AuditBusy(false);
+    }
+  }, [codeRegime, currency, projectId]);
 
   const handleUploadIfc = useCallback(
     async (file: File) => {
@@ -1077,6 +1140,72 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                     </div>
                   </div>
 
+                  <div data-testid="bim-phase2-interop-card" className="p-4 rounded-xl border border-teal-200 bg-teal-50/40 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] uppercase font-bold text-teal-800">Phase 2 OpenBIM Interop &amp; 4-Layer Certification</div>
+                        <div className="text-xs text-[#334155] mt-0.5 flex flex-wrap gap-x-3 gap-y-1">
+                          <span>MVD: <strong>{model.ifcVerification.mvd ?? model.phase2?.mvd ?? 'ReferenceView_V1.2'}</strong></span>
+                          <span>Kernel: <strong>{model.ifcVerification.geometryKernel ?? 'hybrid-cgal-simple-opencascade'}</strong></span>
+                          <span>CRS: <strong>{model.ifcVerification.georeference?.crsName ?? model.phase2?.georeferenceCrs ?? 'EPSG:32643'}</strong></span>
+                          <span>Decimal-34 5D Cost: <strong>{model.ifcVerification.exactCostDecimal34 ?? model.phase2?.exactCostDecimal34 ?? model.boq5d.totalProjectCost.toLocaleString()} {currency}</strong></span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="bim-download-ids-xml-btn"
+                          disabled={!!isDownloading}
+                          onClick={() => void handleDownload('ids-audit.json?format=xml', `${building.name || 'building'}-${codeRegime.toLowerCase()}-ids-1-0.ids`)}
+                          className="px-2.5 py-1.5 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-[11px] font-semibold text-teal-900"
+                        >
+                          IDS 1.0 XML
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="bim-run-phase2-validate-btn"
+                          disabled={phase2AuditBusy}
+                          onClick={() => void runPhase2Validation()}
+                          className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold flex items-center gap-1.5"
+                        >
+                          {phase2AuditBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                          <span>Run 4-Layer IfcTester Audit</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {phase2AuditResult && (
+                      <div data-testid="bim-phase2-validate-results" className="pt-2 border-t border-teal-200/70 space-y-2">
+                        <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                          <span className={`px-2 py-0.5 rounded-md ${phase2AuditResult.layer1StepSyntax ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            L1 STEP Syntax: {phase2AuditResult.layer1StepSyntax ? 'PASS' : 'FAIL'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md ${phase2AuditResult.layer2ExpressErrorCount === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            L2 EXPRESS Rules: {phase2AuditResult.layer2ExpressErrorCount} errors
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md ${phase2AuditResult.layer3GherkinPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            L3 Gherkin Normative: {phase2AuditResult.layer3GherkinPassed ? 'PASS' : 'FAIL'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md ${phase2AuditResult.layer4IdsPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                            L4 IfcTester IDS 1.0 ({phase2AuditResult.passedSpecifications ?? 0}/{phase2AuditResult.totalSpecifications ?? 0})
+                          </span>
+                        </div>
+                        {phase2AuditResult.specifications && phase2AuditResult.specifications.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                            {phase2AuditResult.specifications.map((sp, idx) => (
+                              <div key={`${sp.name}-${idx}`} className="flex items-center justify-between px-2.5 py-1 rounded-md bg-white border border-teal-100">
+                                <span className="truncate font-medium text-[#181D23]">{sp.name}</span>
+                                <span className={`ml-2 shrink-0 font-bold ${sp.status ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                  {sp.totalPassed ?? sp.totalPass ?? (sp.status ? sp.totalApplicable : 0)}/{sp.totalApplicable} {sp.status ? 'PASS' : 'FAIL'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-3">
                     {model.idsAudit.checks.map(chk => {
                       const pct = Math.round((chk.earnedPoints / Math.max(1, chk.maxPoints)) * 100);
@@ -1381,7 +1510,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
           >
             <Download className="h-3 w-3 text-indigo-700" />
-            <span>BCF</span>
+            <span>BCF 3.0</span>
           </button>
 
           <button
@@ -1399,11 +1528,11 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             type="button"
             data-testid="bim-export-cobie-btn"
             disabled={!!isDownloading}
-            onClick={() => void handleDownload('cobie.csv', `${building.name || 'building'}-cobie-2-4.csv`)}
+            onClick={() => void handleDownload('cobie-2-4.xlsx', `${building.name || 'building'}-cobie-2-4.xlsx`)}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2DDD5] bg-[#FAF9F6] hover:bg-white text-[11px] font-semibold text-[#181D23]"
           >
             <FileSpreadsheet className="h-3 w-3 text-cyan-700" />
-            <span>COBie</span>
+            <span>COBie .xlsx</span>
           </button>
 
           <button

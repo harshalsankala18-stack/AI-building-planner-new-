@@ -104,33 +104,81 @@ function buildZipStore(entries: readonly ZipEntryInput[]): Buffer {
   return Buffer.concat([...localParts, ...centralParts, eocd]);
 }
 
+export interface ExportBcfOptions {
+  readonly version?: '3.0' | '2.1';
+  readonly elementGlobalIdById?: ReadonlyMap<string, string>;
+}
+
 /**
- * Generates an OpenBIM BCF 2.1 `.bcfzip` collaboration archive compatible with BIMcollab,
+ * Generates an OpenBIM BCF 3.0 (default) `.bcfzip` collaboration archive compatible with BIMcollab,
  * Trimble Connect, Solibri, BlenderBIM/Bonsai, and Navisworks.
+ * Includes `extensions.xml`, `Documents/`, `ServerAssignedId`, `IfcGuid`, and inverted
+ * `<Visibility DefaultVisibility="false"><Exceptions>...</Exceptions></Visibility>`.
  */
 export function exportClashesToBcfZip(
   clashes: readonly BimClashItem[],
   projectName = 'Architectural & MEP Federated Coordination Model',
   creationDate = new Date().toISOString(),
+  options?: ExportBcfOptions,
 ): Buffer {
+  const version = options?.version ?? '3.0';
+  const isV3 = version === '3.0';
   const entries: ZipEntryInput[] = [];
 
   const versionXml =
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<Version VersionId="2.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
-    `  <DetailedVersion>2.1</DetailedVersion>\n` +
+    `<Version VersionId="${version}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
+    `  <DetailedVersion>${version}</DetailedVersion>\n` +
     `</Version>\n`;
   entries.push({ name: 'bcf.version', data: Buffer.from(versionXml, 'utf8') });
 
-  const projectXml =
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<ProjectExtension>\n` +
-    `  <Project ProjectId="${escapeXml(pseudoUuid(projectName))}">\n` +
-    `    <Name>${escapeXml(projectName)}</Name>\n` +
-    `  </Project>\n` +
-    `  <ExtensionSchema>extensions.xsd</ExtensionSchema>\n` +
-    `</ProjectExtension>\n`;
+  const projectXml = isV3
+    ? `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<ProjectInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
+      `  <Project ProjectId="${escapeXml(pseudoUuid(projectName))}">\n` +
+      `    <Name>${escapeXml(projectName)}</Name>\n` +
+      `  </Project>\n` +
+      `</ProjectInfo>\n`
+    : `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<ProjectExtension>\n` +
+      `  <Project ProjectId="${escapeXml(pseudoUuid(projectName))}">\n` +
+      `    <Name>${escapeXml(projectName)}</Name>\n` +
+      `  </Project>\n` +
+      `  <ExtensionSchema>extensions.xsd</ExtensionSchema>\n` +
+      `</ProjectExtension>\n`;
   entries.push({ name: 'project.bcfp', data: Buffer.from(projectXml, 'utf8') });
+
+  if (isV3) {
+    const extensionsXml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<Extensions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
+      `  <TopicTypes>\n` +
+      `    <TopicType>Clash</TopicType>\n` +
+      `    <TopicType>Issue</TopicType>\n` +
+      `    <TopicType>Coordination</TopicType>\n` +
+      `  </TopicTypes>\n` +
+      `  <TopicStatuses>\n` +
+      `    <TopicStatus>Open</TopicStatus>\n` +
+      `    <TopicStatus>Active</TopicStatus>\n` +
+      `    <TopicStatus>Closed</TopicStatus>\n` +
+      `  </TopicStatuses>\n` +
+      `  <Priorities>\n` +
+      `    <Priority>High</Priority>\n` +
+      `    <Priority>Normal</Priority>\n` +
+      `    <Priority>Low</Priority>\n` +
+      `  </Priorities>\n` +
+      `  <TopicLabels>\n` +
+      `    <TopicLabel>MEP_VS_BEAM</TopicLabel>\n` +
+      `    <TopicLabel>PIPE_VS_PIPE</TopicLabel>\n` +
+      `    <TopicLabel>COORDINATION</TopicLabel>\n` +
+      `  </TopicLabels>\n` +
+      `  <Users>\n` +
+      `    <User>bim-coordinator@studio.local</User>\n` +
+      `  </Users>\n` +
+      `</Extensions>\n`;
+    entries.push({ name: 'extensions.xml', data: Buffer.from(extensionsXml, 'utf8') });
+    entries.push({ name: 'Documents/.gitkeep', data: Buffer.from('', 'utf8') });
+  }
 
   const items: readonly BimClashItem[] =
     clashes.length > 0
@@ -163,10 +211,20 @@ export function exportClashesToBcfZip(
           },
         ];
 
+  const componentTag = (elemId: string): string => {
+    const resolvedGuid = options?.elementGlobalIdById?.get(elemId);
+    const validIfcGuid = resolvedGuid && resolvedGuid.length === 22 ? resolvedGuid : undefined;
+    return validIfcGuid
+      ? `<Component IfcGuid="${escapeXml(validIfcGuid)}" AuthoringToolId="${escapeXml(elemId)}" />`
+      : `<Component AuthoringToolId="${escapeXml(elemId)}" />`;
+  };
+
   for (const clash of items) {
     const topicGuid = pseudoUuid(`${clash.id}_${clash.code}_${clash.elementAId}_${clash.elementBId}`);
     const viewpointGuid = pseudoUuid(`vp_${topicGuid}`);
     const status = clash.resolved ? 'Closed' : clash.severity === 'HARD' ? 'Open' : 'Active';
+    const topicType = clash.severity === 'HARD' ? 'Clash' : 'Issue';
+    const serverAssignedId = `VANTO-${clash.code}`;
 
     const cx = (clash.centerMm[0] / 1000).toFixed(3);
     const cy = (clash.centerMm[1] / 1000).toFixed(3);
@@ -175,17 +233,23 @@ export function exportClashesToBcfZip(
     const camY = ((clash.centerMm[1] - 2800) / 1000).toFixed(3);
     const camZ = ((clash.centerMm[2] + 1600) / 1000).toFixed(3);
 
+    const topicAttrs = isV3
+      ? `Guid="${topicGuid}" ServerAssignedId="${escapeXml(serverAssignedId)}" TopicType="${topicType}" TopicStatus="${status}"`
+      : `Guid="${topicGuid}" TopicType="${topicType}" TopicStatus="${status}"`;
+
     const markupXml =
       `<?xml version="1.0" encoding="UTF-8"?>\n` +
-      `<Markup>\n` +
+      `<Markup xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
       `  <Header>\n` +
-      `    <File IfcProject="IFC4_FEDERATED_BIM" IsExternal="false">\n` +
-      `      <Filename>federated-model.ifc</Filename>\n` +
-      `      <Date>${escapeXml(creationDate)}</Date>\n` +
-      `    </File>\n` +
+      (isV3 ? `    <Files>\n` : '') +
+      `      <File IfcProject="IFC4_FEDERATED_BIM" IsExternal="false">\n` +
+      `        <Filename>federated-model.ifc</Filename>\n` +
+      `        <Date>${escapeXml(creationDate)}</Date>\n` +
+      `      </File>\n` +
+      (isV3 ? `    </Files>\n` : '') +
       `  </Header>\n` +
-      `  <Topic Guid="${topicGuid}" TopicType="${clash.severity === 'HARD' ? 'Clash' : 'Issue'}" TopicStatus="${status}">\n` +
-      `    <ReferenceLink>${escapeXml(clash.code)}</ReferenceLink>\n` +
+      `  <Topic ${topicAttrs}>\n` +
+      (isV3 ? '' : `    <ReferenceLink>${escapeXml(clash.code)}</ReferenceLink>\n`) +
       `    <Title>${escapeXml(`${clash.code}: ${clash.elementAName} vs ${clash.elementBName}`)}</Title>\n` +
       `    <Priority>${clash.severity === 'HARD' ? 'High' : 'Normal'}</Priority>\n` +
       `    <CreationDate>${escapeXml(creationDate)}</CreationDate>\n` +
@@ -196,20 +260,35 @@ export function exportClashesToBcfZip(
       `      <Label>${escapeXml(clash.pairKind)}</Label>\n` +
       `      <Label>${escapeXml(clash.storyName)}</Label>\n` +
       `    </Labels>\n` +
-      `  </Topic>\n` +
-      `  <Viewpoints Guid="${viewpointGuid}">\n` +
-      `    <Viewpoint>viewpoint.bcfv</Viewpoint>\n` +
-      `  </Viewpoints>\n` +
+      (isV3
+        ? `    <Viewpoints>\n` +
+          `      <ViewPoint Guid="${viewpointGuid}">\n` +
+          `        <Viewpoint>viewpoint.bcfv</Viewpoint>\n` +
+          `      </ViewPoint>\n` +
+          `    </Viewpoints>\n` +
+          `  </Topic>\n`
+        : `  </Topic>\n` +
+          `  <Viewpoints Guid="${viewpointGuid}">\n` +
+          `    <Viewpoint>viewpoint.bcfv</Viewpoint>\n` +
+          `  </Viewpoints>\n`) +
       `</Markup>\n`;
 
+    const compA = componentTag(clash.elementAId);
+    const compB = componentTag(clash.elementBId);
     const viewpointXml =
       `<?xml version="1.0" encoding="UTF-8"?>\n` +
-      `<VisualizationInfo Guid="${viewpointGuid}">\n` +
+      `<VisualizationInfo Guid="${viewpointGuid}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n` +
       `  <Components>\n` +
       `    <Selection>\n` +
-      `      <Component AuthoringToolId="${escapeXml(clash.elementAId)}" />\n` +
-      `      <Component AuthoringToolId="${escapeXml(clash.elementBId)}" />\n` +
+      `      ${compA}\n` +
+      `      ${compB}\n` +
       `    </Selection>\n` +
+      `    <Visibility DefaultVisibility="false">\n` +
+      `      <Exceptions>\n` +
+      `        ${compA}\n` +
+      `        ${compB}\n` +
+      `      </Exceptions>\n` +
+      `    </Visibility>\n` +
       `  </Components>\n` +
       `  <PerspectiveCamera>\n` +
       `    <CameraViewPoint><X>${camX}</X><Y>${camY}</Y><Z>${camZ}</Z></CameraViewPoint>\n` +

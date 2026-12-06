@@ -9,8 +9,9 @@ __pycache__/
 dist/
 *.tsbuildinfo
 
-# Coverage
+# Coverage & caches
 coverage/
+.cache/
 
 # Environment
 .env
