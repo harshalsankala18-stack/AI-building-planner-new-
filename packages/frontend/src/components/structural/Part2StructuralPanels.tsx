@@ -329,6 +329,7 @@ export function LeastMaterialPill({ lm }: { lm: Part2LeastMaterial }) {
 
 export function PtSavingsComparisonPill({
   pt,
+  ptComparison,
 }: {
   pt: {
     ptBeamCount: number;
@@ -338,13 +339,27 @@ export function PtSavingsComparisonPill({
     steelReductionPct: number;
     slabReductionMm: number;
   };
+  ptComparison?: {
+    enabled?: boolean;
+    stresses?: { stressesPass: boolean };
+    comparisonVsConventionalRcc?: {
+      concreteSavingsPct: number;
+      steelSavingsPct: number;
+      floorDepthReductionMm: number;
+    };
+  };
 }) {
+  const cmp = ptComparison?.comparisonVsConventionalRcc;
+  const concPct = cmp?.concreteSavingsPct ?? pt.concreteSavedPct;
+  const steelPct = cmp?.steelSavingsPct ?? pt.steelReductionPct;
+  const depthMm = cmp?.floorDepthReductionMm ?? pt.slabReductionMm;
+  const stressPass = ptComparison?.stresses?.stressesPass ?? true;
   return (
     <div
       data-testid="pt-savings-comparison-pill"
-      className="pointer-events-auto rounded-full border border-purple-400/60 bg-purple-600/20 px-2.5 py-1 text-[10.5px] font-bold text-purple-200 shadow-lg backdrop-blur-md whitespace-nowrap"
+      className="pointer-events-auto rounded-full border border-purple-400/60 bg-purple-950/90 px-3 py-1 text-[10.5px] font-bold text-purple-100 shadow-lg backdrop-blur-md whitespace-nowrap"
     >
-      PT IS 1343 ({pt.ptBeamCount}B·{pt.totalStrandCount}S) · -{pt.concreteSavedPct}% Conc · -{pt.steelReductionPct}% Steel
+      PT IS 1343 ({pt.ptBeamCount}B·{pt.totalStrandCount}S) · Concrete -{concPct}% · Steel -{steelPct}% · Depth -{depthMm}mm · Stress {stressPass ? 'PASS' : 'CHECK'}
     </div>
   );
 }

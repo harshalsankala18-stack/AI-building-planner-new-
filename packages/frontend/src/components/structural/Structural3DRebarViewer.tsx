@@ -445,7 +445,7 @@ export const Structural3DRebarViewer = forwardRef<
             ? finishes.CFST.color
             : concreteBaseColor(el.memberType);
 
-      let opacity = isXray ? (isIsolatedView ? (isSelected ? 0.14 : isSlab ? 0.015 : 0.035) : (isSlab ? 0.03 : 0.09)) : 1;
+      let opacity = isXray ? (isIsolatedView ? (isSelected ? 0.11 : 0.05) : (isSlab ? 0.08 : 0.10)) : 1;
       let transparent = isXray;
 
       if (pourTimeline && el.storyIndex === pourTimeline.activeFloorIndex) {
@@ -513,7 +513,7 @@ export const Structural3DRebarViewer = forwardRef<
                   ? 0x475569
                   : 0x334155,
           transparent: true,
-          opacity: isSelected ? 0.98 : isIsolatedView ? 0.04 : isXray ? 0.13 : materialView ? 0.16 : 0.45,
+          opacity: isSelected ? 0.98 : isIsolatedView ? 0.04 : isXray ? 0.11 : materialView ? 0.16 : 0.45,
         });
         disposables.push(lineMat);
         const wire = new THREE.LineSegments(edges, lineMat);
@@ -553,7 +553,7 @@ export const Structural3DRebarViewer = forwardRef<
           const lineGeo = new THREE.BufferGeometry();
           lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
           const lineMat = new THREE.LineBasicMaterial({
-            color: finishes.REBAR.color,
+            color: cfg.color,
             transparent: cfg.opacity < 0.95,
             opacity: cfg.opacity,
           });
@@ -571,7 +571,7 @@ export const Structural3DRebarViewer = forwardRef<
     if (fdn) {
       const baseZ = frameBaseZM * 1000 + (fdn.anchorElevationMm ?? 0);
       const grp = getStoryGroup(-1);
-      const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.96, transparent: isDarkBg, opacity: isDarkBg ? 0.15 : 1, depthWrite: !isDarkBg });
+      const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.96, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.05 : 0.10) : 1, depthWrite: !isDarkBg });
       const earthDark = earth;
       const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
       disposables.push(earth, failMat);
@@ -656,10 +656,20 @@ export const Structural3DRebarViewer = forwardRef<
               continue;
             }
             const o = i * cage.stride;
-            const mxSeg = (flat[o]! + flat[o + 3]!) / 2;
-            const mySeg = (flat[o + 1]! + flat[o + 4]!) / 2;
-            const mzSeg = (flat[o + 2]! + flat[o + 5]!) / 2;
-            if (!mId && inSelectedZone(mxSeg, mySeg, mzSeg)) indices.push(i);
+            const xA = flat[o]!, yA = flat[o + 1]!, zA = flat[o + 2]!;
+            const xB = flat[o + 3]!, yB = flat[o + 4]!, zB = flat[o + 5]!;
+            const mxSeg = (xA + xB) / 2;
+            const mySeg = (yA + yB) / 2;
+            const mzSeg = (zA + zB) / 2;
+            const isJointHookKind =
+              kind === 'beam_top' ||
+              kind === 'beam_bottom' ||
+              kind === 'beam_extra_top' ||
+              kind === 'column_tie' ||
+              kind === 'dowel';
+            if ((!mId || isJointHookKind) && (inSelectedZone(mxSeg, mySeg, mzSeg) || inSelectedZone(xA, yA, zA) || inSelectedZone(xB, yB, zB))) {
+              indices.push(i);
+            }
           } else {
             indices.push(i);
           }
@@ -684,7 +694,7 @@ export const Structural3DRebarViewer = forwardRef<
           const len = Math.max(1e-4, dir.length());
           mid.addVectors(a, b).multiplyScalar(0.5);
           q.setFromUnitVectors(up, dir.normalize());
-          const rad = (flat[o + 6]! / 2000) * (isIsolatedView ? 1.25 : 1.0);
+          const rad = (flat[o + 6]! / 2000) * (isIsolatedView ? 1.35 : 1.25);
           sc.set(rad, len, rad);
           m.compose(mid, q, sc);
           inst.setMatrixAt(outIdx, m);
@@ -973,9 +983,17 @@ export const Structural3DRebarViewer = forwardRef<
             {showBarFamilies ? (
               <details className="mt-1">
                 <summary className="cursor-pointer font-medium text-slate-200">Bar family legend</summary>
-                <ul className="mt-1.5 grid grid-cols-3 gap-x-3 gap-y-0.5 text-[10px]">
-                  {Object.entries(part2Overlay?.rebarCage ? REBAR_KIND_COLORS : { main: 0x38bdf8, curtain: 0xff4d4f, stirrup: 0x10b981, tie: 0x22d3ee, mat: 0xf59e0b }).map(([kind, color]) =>
-                    <li key={kind} className="flex items-center gap-1.5 capitalize whitespace-nowrap"><i className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorHex(color) }} />{kind.replaceAll('_', ' ')}</li>)}
+                <ul className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]">
+                  {[
+                    ['Top Main / Curtains', 0xff4d4f],
+                    ['Bottom / Col Long', 0x38bdf8],
+                    ['0.30L Extra / Cant / Dowel', 0xf59e0b],
+                    ['Shear Stirrups / Ties', 0x10b981],
+                    ['Spiral / Slab Cranks', 0x22d3ee],
+                    ['PT Tendons (IS 1343)', 0xc084fc],
+                  ].map(([label, color]) => (
+                    <li key={String(label)} className="flex items-center gap-1.5 whitespace-nowrap"><i className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorHex(Number(color)) }} />{label}</li>
+                  ))}
                 </ul>
               </details>
             ) : <span className="text-slate-300">{finishes.REBAR.finish} · {colorHex(finishes.REBAR.color)}</span>}

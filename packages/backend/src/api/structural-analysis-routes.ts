@@ -35,6 +35,7 @@ import {
   type StructuralRatingScorecard,
   architectureGeometryHash,
   buildPart2Outputs,
+  buildConsultantDrawingPack,
   buildStoreyRebarCage,
   optimizeLeastMaterialStructure,
   simulateSeismicScenario,
@@ -49,6 +50,7 @@ import {
   type SeismicScenario,
 } from '@ai-floor-planner/structural-engine';
 import { renderConsultingDbrPdf } from '../services/structural-dbr-pdf.js';
+import { renderConsultantConstructionPdf } from '../services/structural-construction-pdf.js';
 import { sessionForRequest } from './auth-routes.js';
 import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
@@ -360,7 +362,7 @@ export function createStructuralAnalysisRoutes() {
     repository: ProjectRepository,
     storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|bbs\.csv|detailing\.dxf|member-diagram|least-material|seismic-simulate|upgrade-zone|rebar-cage|joints-bbs\.csv)$/.exec(url.pathname);
+    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|construction-drawings\.pdf|bbs\.csv|detailing\.dxf|member-diagram|least-material|seismic-simulate|upgrade-zone|rebar-cage|joints-bbs\.csv)$/.exec(url.pathname);
     if (!match) return false;
     const [, encodedId, action] = match;
     const projectId = decodeURIComponent(encodedId!);
@@ -368,7 +370,7 @@ export function createStructuralAnalysisRoutes() {
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
-    if (action === 'report.pdf') {
+    if (action === 'report.pdf' || action === 'construction-drawings.pdf') {
       if (request.method !== 'GET' && request.method !== 'POST') {
         reply(405, 'METHOD_NOT_ALLOWED', 'Use GET or POST for this endpoint.');
         return true;
@@ -483,7 +485,7 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
-    if (action === 'report.pdf' || action === 'member-diagram' || action === 'bbs.csv' || action === 'detailing.dxf') {
+    if (action === 'report.pdf' || action === 'construction-drawings.pdf' || action === 'member-diagram' || action === 'bbs.csv' || action === 'detailing.dxf') {
       const existing = reports.get(cacheKey);
       const record = existing && existing.result.revision === revision ? existing : await ensureCachedWorkbench();
 
@@ -528,6 +530,32 @@ export function createStructuralAnalysisRoutes() {
           ...cors,
           'Content-Type': 'application/dxf; charset=utf-8',
           'Content-Disposition': 'attachment; filename="structural-detailing-bbs.dxf"',
+          'Content-Length': bytes.length,
+          'Cache-Control': 'no-store',
+        });
+        response.end(bytes);
+        return true;
+      }
+
+      if (action === 'construction-drawings.pdf') {
+        const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
+        const wbRes = wbRecord.result as WorkbenchResult;
+        const pack =
+          wbRes.consultantDrawingPack ??
+          buildConsultantDrawingPack({
+            derived: wbRecord.derived!,
+            columns: wbRes.columns,
+            beams: wbRes.beams,
+            slabs: wbRes.slabs,
+            footings: wbRes.footings,
+            specialLoadPaths: wbRes.specialLoadPaths!,
+            ptComparison: wbRes.ptComparison,
+          });
+        const bytes = await renderConsultantConstructionPdf(wbRes, wbRecord.buildingName, pack);
+        response.writeHead(200, {
+          ...cors,
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'attachment; filename="vanto-construction-drawings-s01-s04.pdf"',
           'Content-Length': bytes.length,
           'Cache-Control': 'no-store',
         });
@@ -689,7 +717,8 @@ export function createStructuralAnalysisRoutes() {
         previousMaxDc: best.beforeEvaluation.maxDcRatio,
         updatedBuilding: best.updatedBuilding,
       };
-      setCache(cacheKey, {
+      const updatedCacheKey = session.token + ':' + projectId + ':' + architectureGeometryHash(best.updatedBuilding);
+      setCache(updatedCacheKey, {
         result,
         frame: best.derived.frame,
         shearWallSegments: best.derived.shearWalls,

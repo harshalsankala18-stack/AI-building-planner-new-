@@ -7,7 +7,7 @@ export const finishes = {
   SHEAR_WALL: { label: 'Shear wall', finish: 'Form-cast concrete', color: 0xa3a199 },
   FOOTING: { label: 'Foundation', finish: 'Cast concrete', color: 0x928f87 },
   CFST: { label: 'Steel tube', finish: 'Exposed mill steel', color: 0x777c7f },
-  REBAR: { label: 'Rebar', finish: 'Ribbed mill steel', color: 0x71777b },
+  REBAR: { label: 'Rebar', finish: 'HYSD Fe500D Steel', color: 0x93c5fd },
 } as const;
 
 export function colorHex(color: number) {

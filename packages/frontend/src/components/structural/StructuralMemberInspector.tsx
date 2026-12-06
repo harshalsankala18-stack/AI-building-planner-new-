@@ -94,6 +94,10 @@ export interface InspectorColumnItem {
   knowHow?: KnowHowInfo;
   crossSection?: CrossSectionSpec;
   columnDetailing?: ColumnDetailingUi;
+  columnGroupId?: 'CG1' | 'CG2' | 'CG3';
+  flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
+  stepFromBelowMm?: number;
+  offsetTerminationMode?: string;
 }
 
 export interface InspectorBeamItem {
@@ -210,26 +214,51 @@ export interface InspectorFootingItem {
   crackWidthMm?: number;
   knowHow?: KnowHowInfo;
   crossSection?: CrossSectionSpec;
+  steppedPedestal?: {
+    baseThicknessMm: number;
+    pedestalDropMm: number;
+    pedestalWidthMm: number;
+    pedestalLengthMm: number;
+    overhangXMm: number;
+    overhangYMm: number;
+    overhangDiffMm: number;
+    pccThicknessMm: number;
+    pccMix: string;
+    pccProjectionMm: number;
+    foundingDepthMm: number;
+    edgeHookMm: number;
+    starterDowelLengthMm: number;
+    concreteSavedVsFlatPct: number;
+  };
 }
 
 interface CrossSectionSvgProps {
   spec: CrossSectionSpec;
   spanM?: number;
+  columnMeta?: {
+    columnGroupId?: 'CG1' | 'CG2' | 'CG3';
+    flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
+    stepFromBelowMm?: number;
+  };
+  footingPedestal?: InspectorFootingItem['steppedPedestal'];
 }
 
-function RebarCrossSectionSvg({ spec, spanM = 4.2 }: CrossSectionSvgProps) {
+function RebarCrossSectionSvg({ spec, spanM = 4.2, columnMeta, footingPedestal }: CrossSectionSvgProps) {
   const vbW = 280;
   const vbH = 220;
   const maxDrawW = 176;
   const maxDrawH = 148;
 
   if (spec.kind === 'COLUMN') {
+    const mergedColDetail = spec.columnDetailing
+      ? { ...spec.columnDetailing, ...columnMeta }
+      : undefined;
     return (
       <ColumnSiteCadSvg
         widthMm={spec.widthMm}
         depthMm={spec.depthMm}
         coverMm={spec.coverMm}
-        columnDetailing={spec.columnDetailing}
+        columnDetailing={mergedColDetail}
       />
     );
   }
@@ -257,25 +286,50 @@ function RebarCrossSectionSvg({ spec, spanM = 4.2 }: CrossSectionSvgProps) {
   }
 
   if (spec.kind === 'FOOTING') {
-    const drawW = 200;
-    const drawH = 74;
-    const x0 = (vbW - drawW) / 2;
-    const y0 = (vbH - drawH) / 2 - 4;
-    const botY = y0 + drawH - 12;
-    const barPositions = [0, 1, 2, 3, 4, 5, 6].map(i => x0 + 16 + (i * (drawW - 32)) / 6);
+    const fVbW = 320;
+    const fVbH = 204;
+    const ped = footingPedestal;
+    const edgeHook = ped?.edgeHookMm ?? 150;
+    const pccMm = ped?.pccThicknessMm ?? 125;
+    const pccMix = ped?.pccMix ?? '1:2:4';
+    const ohX = ped?.overhangXMm ?? Math.round((spec.widthMm - 450) / 2);
+    const ohY = ped?.overhangYMm ?? ohX;
+    const dTotal = spec.depthMm;
 
     return (
-      <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${vbW} ${vbH}`} className="w-full h-48 rounded-lg border border-slate-200 bg-[#FAF8F5]">
-        <rect x={x0} y={y0} width={drawW} height={drawH} rx={3} fill="#E2E8F0" stroke="#334155" strokeWidth={1.8} />
-        <line x1={x0 + 10} y1={botY} x2={x0 + drawW - 10} y2={botY} stroke="#059669" strokeWidth={2.5} />
-        {barPositions.map((bx, i) => (
-          <circle key={i} cx={bx} cy={botY - 4} r={3.2} fill="#0F172A" stroke="#38BDF8" strokeWidth={1.2} />
-        ))}
-        <text x={vbW / 2} y={y0 - 10} textAnchor="middle" fontSize={10} fontWeight={700} fill="#1E293B">
-          {spec.widthMm}mm Pad × D={spec.depthMm}mm
+      <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${fVbW} ${fVbH}`} className="w-full h-52 rounded-lg border border-[#DDD6CC] bg-[#FAF8F5]">
+        <text x={fVbW / 2} y={16} textAnchor="middle" fontSize={9.3} fontWeight={700} fill="#0F172A">
+          Stepped Pedestal Footing · {spec.widthMm}×{dTotal}mm (Equal Overhang {ohX}/{ohY}mm)
         </text>
-        <text x={vbW / 2} y={y0 + drawH + 18} textAnchor="middle" fontSize={9.5} fill="#475569">
-          Clear Cover: {spec.coverMm}mm · Mesh Pitch: {spec.meshSpacingMm ?? 150}mm
+        {/* 125mm PCC 1:2:4 Blinding Course (+100mm projection each side) */}
+        <rect x={28} y={148} width={264} height={14} fill="#CBD5E1" stroke="#475569" strokeWidth={1.1} />
+        {/* Stepped Trapezoidal Pad + Pedestal */}
+        <polygon points="40,148 280,148 280,126 206,96 114,96 40,126" fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+        {/* Column Neck */}
+        <rect x={134} y={32} width={52} height={64} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.5} />
+        {/* Bottom mesh + 150mm vertical L-hooks up at pad perimeter */}
+        <polyline points="48,118 48,142 272,142 272,118" fill="none" stroke="#0284C7" strokeWidth={2.4} />
+        {[64, 96, 128, 160, 192, 224, 256].map((bx, i) => (
+          <circle key={`fm-${i}`} cx={bx} cy={137} r={2.8} fill="#0F172A" stroke="#38BDF8" strokeWidth={1.1} />
+        ))}
+        {/* 46d Column Starter Dowels + 3 confining ties inside pad/pedestal */}
+        <polyline points="142,26 142,138 102,138" fill="none" stroke="#D97706" strokeWidth={2.4} />
+        <polyline points="178,26 178,138 218,138" fill="none" stroke="#D97706" strokeWidth={2.4} />
+        {[104, 114, 124].map(y => (
+          <line key={`pt-${y}`} x1={138} y1={y} x2={182} y2={y} stroke="#059669" strokeWidth={1.6} />
+        ))}
+        <text x={54} y={114} fontSize={7.6} fontWeight={700} fill="#0369A1">{edgeHook}mm Hook</text>
+        <text x={200} y={54} fontSize={7.8} fontWeight={700} fill="#B45309">
+          Starters ≥ 46d ({ped?.starterDowelLengthMm ?? 740}mm) + 300mm L
+        </text>
+        <text x={200} y={68} fontSize={7.6} fill="#047857" fontWeight={600}>
+          Founding ≥ {ped?.foundingDepthMm ?? 1500}mm · {ped ? `-${ped.concreteSavedVsFlatPct}% Concrete vs Flat` : 'Stepped Economy'}
+        </text>
+        <text x={fVbW / 2} y={178} textAnchor="middle" fontSize={8.2} fill="#334155" fontWeight={600}>
+          {pccMm}mm PCC ({pccMix}) + {ped?.pccProjectionMm ?? 100}mm Proj · Clear Cover {spec.coverMm}mm
+        </text>
+        <text x={fVbW / 2} y={193} textAnchor="middle" fontSize={7.8} fill="#475569">
+          Pedestal {ped?.pedestalLengthMm ?? 650}×{ped?.pedestalWidthMm ?? 650}mm (+{ped?.pedestalDropMm ?? 150} drop) · {spec.longitudinalLabel}
         </text>
       </svg>
     );
@@ -665,7 +719,12 @@ export function StructuralMemberInspector({
 
         {tab === 'section' && (
           <div className="space-y-3">
-            <RebarCrossSectionSvg spec={crossSection} spanM={beam?.spanM ?? slab?.lxM ?? 4.2} />
+            <RebarCrossSectionSvg
+              spec={crossSection}
+              spanM={beam?.spanM ?? slab?.lxM ?? 4.2}
+              columnMeta={col ? { columnGroupId: col.columnGroupId, flushFace: col.flushFace, stepFromBelowMm: col.stepFromBelowMm } : undefined}
+              footingPedestal={footing?.steppedPedestal}
+            />
             <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F5] p-3 space-y-1.5 text-[11px]">
               <div className="flex justify-between">
                 <span className="text-[#525866]">Dimensions</span>

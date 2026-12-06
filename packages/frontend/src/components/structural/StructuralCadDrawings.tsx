@@ -26,11 +26,16 @@ export interface ColumnDetailingUi {
   readonly lapTensionMm: number;
   readonly internalTieCount: number;
   readonly is13920ConfinementPass: boolean;
+  readonly hookTailMm?: number;
   readonly ashRequiredMm2: number;
   readonly ashProvidedMm2: number;
   readonly barsXY: readonly ColumnBarPointUi[];
   readonly links: readonly ColumnLinkUi[];
   readonly doubleLayerCage: boolean;
+  readonly columnGroupId?: 'CG1' | 'CG2' | 'CG3';
+  readonly flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
+  readonly stepFromBelowMm?: number;
+  readonly offsetTerminationMode?: string;
   readonly innerCoreBars?: { readonly count: number; readonly diaMm: number; readonly label: string };
   readonly srcCore?: {
     readonly profileLabel: string;
@@ -90,11 +95,26 @@ export interface BeamDetailingUi {
   readonly bottomMidspanExtraLabel: string;
   readonly bottomCutoffRatio: number;
   readonly stirrupDiaMm: number;
+  readonly firstStirrupOffsetMm?: number;
   readonly stirrupSupportSpacingMm: number;
   readonly stirrupMidspanSpacingMm: number;
   readonly stirrupSupportZoneMm: number;
   readonly stirrupSupportLabel: string;
   readonly stirrupMidspanLabel: string;
+  readonly stirrupSupportCounts?: { readonly left: number; readonly mid: number; readonly right: number };
+  readonly mixedSteel?: {
+    readonly primaryLabel: string;
+    readonly secondaryLabel?: string;
+    readonly layer1Label: string;
+    readonly layer2Label?: string;
+    readonly spacerBarDiaMm?: number;
+  };
+  readonly torsionCheck?: {
+    readonly cl41Applied: boolean;
+    readonly tuKnM?: number;
+    readonly status?: string;
+  };
+  readonly beamRoleTag?: string;
   readonly sideFaceRequired: boolean;
   readonly sideFaceSteelLabel: string;
   readonly sideFaceBarDiaMm: number;
@@ -129,6 +149,10 @@ export interface SlabDetailingUi {
   readonly torsionMeshLabel: string;
   readonly cantileverBackAnchorRatio: number;
   readonly chairSpacingMm: number;
+  readonly chairDiaMm?: number;
+  readonly chairHeightMm?: number;
+  readonly table26CaseId?: number;
+  readonly panelRole?: string;
 }
 
 export function ColumnSiteCadSvg({
@@ -278,8 +302,24 @@ export function ColumnSiteCadSvg({
             return <polygon key={`lk-${idx}`} points={ptsStr} fill="none" stroke={color} strokeWidth={lk.kind === 'OUTER_HOOP' ? 2 : 1.5} />;
           })}
 
-          {/* 135-deg seismic hook ticks at top-left tie corner */}
-          <line x1={x0 + coverMm * scale + 2} y1={y0 + coverMm * scale + 2} x2={x0 + coverMm * scale + 11} y2={y0 + coverMm * scale + 11} stroke="#059669" strokeWidth={2} />
+          {/* 135-deg seismic hook ticks at top-left tie corner + flush face marker */}
+          <line x1={x0 + coverMm * scale + 2} y1={y0 + coverMm * scale + 2} x2={x0 + coverMm * scale + 12} y2={y0 + coverMm * scale + 12} stroke="#059669" strokeWidth={2} />
+          <text x={x0 + coverMm * scale + 14} y={y0 + coverMm * scale + 15} fontSize={7} fontWeight={700} fill="#047857">
+            135° ({columnDetailing?.hookTailMm ?? Math.max(10 * (columnDetailing?.tieDiaMm ?? 8), 75)}mm)
+          </text>
+          {columnDetailing?.flushFace && columnDetailing.flushFace !== 'CENTER' && (
+            <text x={x0 - 6} y={cy} textAnchor="end" fontSize={7.5} fontWeight={700} fill="#B45309">
+              FLUSH {columnDetailing.flushFace}
+            </text>
+          )}
+          {columnDetailing?.columnGroupId && (
+            <rect x={8} y={8} width={34} height={15} rx={3} fill="#181D23" />
+          )}
+          {columnDetailing?.columnGroupId && (
+            <text x={25} y={18.5} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#FCD34D">
+              {columnDetailing.columnGroupId}
+            </text>
+          )}
 
           {/* Embedded Steel I-Section for SRC Steel Core tier */}
           {tierView === 'SRC_STEEL_CORE' && (() => {
@@ -336,30 +376,35 @@ export function ColumnSiteCadSvg({
         </svg>
       ) : (
         <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${vbW} ${vbH}`} className="w-full h-52 rounded-lg border border-[#DDD6CC] bg-[#FAF8F5]">
-          {/* Floor Slab top & Footing base */}
+          {/* Floor Slab top & Stepped Pedestal Footing + 125mm PCC base */}
           <rect x={40} y={24} width={240} height={16} fill="#CBD5E1" stroke="#334155" strokeWidth={1.2} />
-          <rect x={30} y={188} width={260} height={20} fill="#CBD5E1" stroke="#334155" strokeWidth={1.2} />
-          {/* Column Shaft */}
-          <rect x={122} y={40} width={76} height={148} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+          <rect x={22} y={204} width={276} height={10} fill="#94A3B8" stroke="#475569" strokeWidth={1} />
+          <polygon points="32,204 288,204 288,188 214,174 106,174 32,188" fill="#CBD5E1" stroke="#334155" strokeWidth={1.2} />
+          {/* Column Shaft (with optional <=100mm 1:6 upper taper crank) */}
+          <rect x={122} y={40} width={76} height={134} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
           {/* Longitudinal bars & staggered mid-height lap splice */}
-          <line x1={134} y1={22} x2={134} y2={200} stroke="#0284C7" strokeWidth={2.5} />
-          <line x1={186} y1={22} x2={186} y2={200} stroke="#0284C7" strokeWidth={2.5} />
-          <line x1={139} y1={90} x2={139} y2={132} stroke="#DC2626" strokeWidth={2.2} />
-          <line x1={181} y1={108} x2={181} y2={150} stroke="#DC2626" strokeWidth={2.2} />
-          {/* Starter dowel 150mm L-foot */}
-          <polyline points="134,188 134,202 108,202" fill="none" stroke="#D97706" strokeWidth={2.4} />
-          <polyline points="186,188 186,202 212,202" fill="none" stroke="#D97706" strokeWidth={2.4} />
+          <line x1={134} y1={22} x2={134} y2={198} stroke="#0284C7" strokeWidth={2.5} />
+          <line x1={186} y1={22} x2={186} y2={198} stroke="#0284C7" strokeWidth={2.5} />
+          <line x1={139} y1={84} x2={139} y2={126} stroke="#DC2626" strokeWidth={2.2} />
+          <line x1={181} y1={102} x2={181} y2={144} stroke="#DC2626" strokeWidth={2.2} />
+          {/* Starter dowel 150mm L-foot + 46d lap */}
+          <polyline points="134,174 134,198 106,198" fill="none" stroke="#D97706" strokeWidth={2.4} />
+          <polyline points="186,174 186,198 214,198" fill="none" stroke="#D97706" strokeWidth={2.4} />
           {/* Closely spaced hoops in upper/lower lo zones */}
-          {[46, 54, 62, 70, 78, 152, 160, 168, 176, 184].map(y => (
+          {[46, 54, 62, 70, 78, 146, 154, 162, 170, 178].map(y => (
             <line key={`lo-${y}`} x1={128} y1={y} x2={192} y2={y} stroke="#059669" strokeWidth={1.5} />
           ))}
-          {[96, 114, 132].map(y => (
+          {[94, 112, 130].map(y => (
             <line key={`md-${y}`} x1={128} y1={y} x2={192} y2={y} stroke="#10B981" strokeWidth={1.2} strokeDasharray="3 1" />
           ))}
-          <text x={208} y={62} fontSize={8.5} fontWeight={700} fill="#047857">Upper Confining Zone lo={loMm}mm (@ {loSp} c/c)</text>
-          <text x={208} y={118} fontSize={8.5} fontWeight={700} fill="#B91C1C">Staggered Lap Split ≤50% ({lapC}mm)</text>
-          <text x={208} y={170} fontSize={8.5} fontWeight={700} fill="#047857">Lower lo={loMm}mm (@ {loSp} c/c)</text>
-          <text x={115} y={199} textAnchor="end" fontSize={8} fill="#B45309" fontWeight={700}>L=150mm Starter Bend</text>
+          <text x={204} y={56} fontSize={8.2} fontWeight={700} fill="#047857">Upper lo={loMm}mm (@ {loSp} c/c)</text>
+          <text x={204} y={70} fontSize={7.6} fill="#B45309" fontWeight={700}>
+            {columnDetailing?.stepFromBelowMm ? `Step -${columnDetailing.stepFromBelowMm}mm (1:6 crank)` : 'Plumb Flush Face · 1:6 Max'}
+          </text>
+          <text x={204} y={114} fontSize={8.2} fontWeight={700} fill="#B91C1C">Staggered ≤50% Lap ({lapC}mm)</text>
+          <text x={204} y={158} fontSize={8.2} fontWeight={700} fill="#047857">Lower lo={loMm}mm (@ {loSp} c/c)</text>
+          <text x={98} y={196} textAnchor="end" fontSize={7.8} fill="#B45309" fontWeight={700}>L=150mm Edge Hook</text>
+          <text x={294} y={200} textAnchor="end" fontSize={7.4} fill="#334155" fontWeight={700}>125mm PCC</text>
         </svg>
       )}
     </div>
@@ -420,16 +465,30 @@ export function BeamSiteCadSvg({
           return <circle key={`bt-${i}`} cx={bx} cy={y0 + covPx + 4} r={3.6} fill={isExtra ? '#D97706' : '#DC2626'} stroke="#FFFFFF" strokeWidth={1.1} />;
         })}
 
-        {/* Bottom steel (#0284C7 continuous + midspan extra) */}
-        {botXs.map((bx, i) => (
+        {/* Bottom steel (#0284C7 continuous + Layer 2 w/ 25mm spacer) */}
+        {botXs.slice(0, 4).map((bx, i) => (
           <circle key={`bb-${i}`} cx={bx} cy={y0 + drawH - covPx - 4} r={3.8} fill="#0284C7" stroke="#E0F2FE" strokeWidth={1.1} />
         ))}
-
-        {/* Side-face web steel IS 456 Cl. 26.5.1.3 */}
-        {beamDetailing?.sideFaceRequired && (
+        {(beamDetailing?.mixedSteel?.layer2Label || nBot > 4) && (
           <>
-            <circle cx={x0 + covPx + 3} cy={cy} r={2.9} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
-            <circle cx={x0 + drawW - covPx - 3} cy={cy} r={2.9} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
+            <line x1={x0 + covPx + 5} y1={y0 + drawH - covPx - 11} x2={x0 + drawW - covPx - 5} y2={y0 + drawH - covPx - 11} stroke="#64748B" strokeWidth={1.4} strokeDasharray="3 1" />
+            {botXs.slice(0, Math.max(2, nBot - 3)).map((bx, i) => (
+              <circle key={`bb2-${i}`} cx={bx} cy={y0 + drawH - covPx - 17} r={3.1} fill="#38BDF8" stroke="#0F172A" strokeWidth={1} />
+            ))}
+          </>
+        )}
+
+        {/* Side-face web steel IS 456 Cl. 26.5.1.3 (D >= 600mm) */}
+        {(beamDetailing?.sideFaceRequired || D >= 600) && (
+          <>
+            <circle cx={x0 + covPx + 3} cy={cy - 8} r={2.8} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
+            <circle cx={x0 + drawW - covPx - 3} cy={cy - 8} r={2.8} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
+            {D >= 800 && (
+              <>
+                <circle cx={x0 + covPx + 3} cy={cy + 8} r={2.8} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
+                <circle cx={x0 + drawW - covPx - 3} cy={cy + 8} r={2.8} fill="#10B981" stroke="#064E3B" strokeWidth={1} />
+              </>
+            )}
           </>
         )}
 
@@ -443,18 +502,18 @@ export function BeamSiteCadSvg({
           </g>
         )}
 
-        <text x={cx} y={18} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#0F172A">
-          {mode === 'support' ? 'SUPPORT SECTION (0–0.30L Hogging)' : 'MIDSPAN SECTION (0.15L–0.85L Sagging)'} · {b}×{D}mm
+        <text x={cx} y={18} textAnchor="middle" fontSize={9.2} fontWeight={700} fill="#0F172A">
+          {mode === 'support' ? 'SUPPORT SEC (0–0.30L)' : 'MIDSPAN SEC (0.15L–0.85L)'} · {b}×{D}mm {beamDetailing?.torsionCheck?.cl41Applied ? '· Cl.41 Torsion' : ''}
         </text>
-        <text x={cx} y={y0 + drawH + 18} textAnchor="middle" fontSize={8.8} fill="#334155" fontWeight={600}>
-          Top: {beamDetailing?.topContinuousLabel ?? '2-T16'} {mode === 'support' ? `+ ${beamDetailing?.topExtraSupportLabel ?? '1-T16 Extra'}` : ''} · Bot: {beamDetailing?.bottomContinuousLabel ?? '2-T16'}
+        <text x={cx} y={y0 + drawH + 17} textAnchor="middle" fontSize={8.4} fill="#334155" fontWeight={600}>
+          Top: {beamDetailing?.topContinuousLabel ?? '2-T16'} {mode === 'support' ? `+ ${beamDetailing?.topExtraSupportLabel ?? '1-T16 Extra'}` : ''} · Bot: {beamDetailing?.mixedSteel?.layer1Label ?? beamDetailing?.bottomContinuousLabel ?? '2-T16'}{beamDetailing?.mixedSteel?.layer2Label ? ` + L2 ${beamDetailing.mixedSteel.layer2Label} (25mm spacer)` : ''}
         </text>
-        <text x={cx} y={vbH - 8} textAnchor="middle" fontSize={8.3} fill={pt?.enabled ? '#7E22CE' : '#047857'} fontWeight={600}>
+        <text x={cx} y={vbH - 8} textAnchor="middle" fontSize={8.1} fill={pt?.enabled ? '#7E22CE' : '#047857'} fontWeight={600}>
           {pt?.enabled
-            ? `PT Duct ${pt.strandCount}-Ø${pt.strandDiaMm}mm @ e=${mode === 'support' ? `+${pt.eSupMm}` : `-${pt.eMidMm}`}mm · ${beamDetailing?.stirrupSupportLabel}`
-            : beamDetailing?.sideFaceRequired
-              ? `IS 456 Web Side-Face: ${beamDetailing.sideFaceSteelLabel} · ${beamDetailing.stirrupSupportLabel}`
-              : `Stirrups: ${mode === 'support' ? beamDetailing?.stirrupSupportLabel : beamDetailing?.stirrupMidspanLabel}`}
+            ? `PT Duct ${pt.strandCount}-Ø${pt.strandDiaMm}mm @ e=${mode === 'support' ? `+${pt.eSupMm}` : `-${pt.eMidMm}`}mm · 1st @50mm`
+            : beamDetailing?.sideFaceRequired || D >= 600
+              ? `IS 456 Web Side-Face: ${beamDetailing?.sideFaceSteelLabel} · 1st @50mm`
+              : `1st Stirrup @${beamDetailing?.firstStirrupOffsetMm ?? 50}mm · ${mode === 'support' ? beamDetailing?.stirrupSupportLabel : beamDetailing?.stirrupMidspanLabel}`}
         </text>
       </svg>
     );
@@ -536,18 +595,29 @@ export function BeamSiteCadSvg({
           </text>
           <text x={82} y={48} textAnchor="middle" fontSize={8} fontWeight={700} fill="#B45309">0.30L Cutoff</text>
           <text x={258} y={48} textAnchor="middle" fontSize={8} fontWeight={700} fill="#B45309">0.30L Cutoff</text>
-          <text x={73} y={145} textAnchor="middle" fontSize={8} fontWeight={700} fill="#047857">2d @{beamDetailing?.stirrupSupportSpacingMm ?? 100}</text>
-          <text x={170} y={145} textAnchor="middle" fontSize={8} fontWeight={700} fill="#0F172A">Mid @{beamDetailing?.stirrupMidspanSpacingMm ?? 150}</text>
-          <text x={267} y={145} textAnchor="middle" fontSize={8} fontWeight={700} fill="#047857">2d @{beamDetailing?.stirrupSupportSpacingMm ?? 100}</text>
-          <text x={170} y={vbH - 22} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={pt?.enabled ? '#7E22CE' : '#1E293B'}>
+          <text x={73} y={145} textAnchor="middle" fontSize={7.8} fontWeight={700} fill="#047857">
+            1st @50 · {beamDetailing?.stirrupSupportCounts ? `${beamDetailing.stirrupSupportCounts.left}L` : '2d'} @{beamDetailing?.stirrupSupportSpacingMm ?? 100}
+          </text>
+          <text x={170} y={145} textAnchor="middle" fontSize={7.8} fontWeight={700} fill="#0F172A">
+            Mid{beamDetailing?.stirrupSupportCounts ? ` (${beamDetailing.stirrupSupportCounts.mid})` : ''} @{beamDetailing?.stirrupMidspanSpacingMm ?? 150}
+          </text>
+          <text x={267} y={145} textAnchor="middle" fontSize={7.8} fontWeight={700} fill="#047857">
+            {beamDetailing?.stirrupSupportCounts ? `${beamDetailing.stirrupSupportCounts.right}R` : '2d'} @{beamDetailing?.stirrupSupportSpacingMm ?? 100}
+          </text>
+          {beamDetailing?.isCantilever && (
+            <text x={274} y={33} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#DC2626">
+              Cantilever ≥1.5Lc + 90° Tip Hook
+            </text>
+          )}
+          <text x={170} y={vbH - 22} textAnchor="middle" fontSize={8.3} fontWeight={600} fill={pt?.enabled ? '#7E22CE' : '#1E293B'}>
             {pt?.enabled
               ? `PT Parabolic Tendon: ${pt.strandCount}-Ø${pt.strandDiaMm}mm · Pi=${pt.jackingForceKn}kN · Bal ${pt.balancedLoadPct}% DL · ${pt.stressesPass ? 'IS 1343 PASS' : 'CHECK STRESS'}`
               : beamDetailing?.sideFaceRequired
-                ? `IS 456 Cl. 26.5.1.3 Side-Face Steel: ${beamDetailing.sideFaceSteelLabel}`
+                ? `Cl. 26.5.1.3 Side-Face: ${beamDetailing.sideFaceSteelLabel} · ${beamDetailing.torsionCheck?.cl41Applied ? 'Cl.41 Torsion Checked' : 'Zero Torsion'}`
                 : `Top: ${beamDetailing?.topContinuousLabel ?? '2-T16'} + ${beamDetailing?.topExtraSupportLabel ?? 'Extra @ Support'}`}
           </text>
-          <text x={170} y={vbH - 8} textAnchor="middle" fontSize={8} fill="#475569">
-            Bot Cont: {beamDetailing?.bottomContinuousLabel ?? '2-T16'} (Cutoff 0.15L) · 90° Beam-Column Hooks ≥ Ld
+          <text x={170} y={vbH - 8} textAnchor="middle" fontSize={7.8} fill="#475569">
+            Bot: {beamDetailing?.mixedSteel?.primaryLabel ?? beamDetailing?.bottomContinuousLabel ?? '2-T16'} (0.15L) · 90° Core Hook ≥60d
           </text>
         </svg>
       )}
@@ -573,11 +643,14 @@ export function SlabDualSectionCadSvg({
   const distY = `T${slabDetailing?.distDiaYMm ?? 8}@${slabDetailing?.spacingYMm ?? 175}`;
   const torsionMm = slabDetailing?.torsionZoneMm ?? 840;
 
+  const chairSpec = `T${slabDetailing?.chairDiaMm ?? 10} @ ${slabDetailing?.chairSpacingMm ?? 1000} c/c (H=${slabDetailing?.chairHeightMm ?? Math.max(70, thicknessMm - 2 * coverMm - 20)}mm)`;
+  const table26Badge = `IS 456 Table 26 Case #${slabDetailing?.table26CaseId ?? (isTwoWay ? 4 : 1)}`;
+
   return (
     <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${vbW} ${vbH}`} className="w-full h-64 rounded-lg border border-[#DDD6CC] bg-[#FAF8F5]">
       {/* SECTION X-X (Short Span Lx) */}
-      <text x={12} y={15} fontSize={9.2} fontWeight={700} fill="#0F172A">
-        SECTION X–X (Short Span Lx = {lxM}m · Outer Bottom dx={slabDetailing?.effectiveDepthXMm ?? thicknessMm - 25}mm)
+      <text x={12} y={15} fontSize={8.8} fontWeight={700} fill="#0F172A">
+        SECTION X–X (Lx={lxM}m · dx={slabDetailing?.effectiveDepthXMm ?? thicknessMm - 25}mm · {table26Badge})
       </text>
       <rect x={16} y={24} width={20} height={54} fill="#CBD5E1" stroke="#334155" strokeWidth={1.2} />
       <rect x={304} y={24} width={20} height={54} fill="#CBD5E1" stroke="#334155" strokeWidth={1.2} />
@@ -589,9 +662,9 @@ export function SlabDualSectionCadSvg({
       {/* Chairs at 1000 c/c */}
       <polyline points="62,56 64,31 70,31 72,56" fill="none" stroke="#64748B" strokeWidth={1.2} />
       <polyline points="268,56 270,31 276,31 278,56" fill="none" stroke="#64748B" strokeWidth={1.2} />
-      <text x={14} y={73} fontSize={7.5} fill="#B45309" fontWeight={700}>0.15/0.25L Crank</text>
-      <text x={175} y={73} textAnchor="middle" fontSize={7.8} fill="#0369A1" fontWeight={700}>{mainX} Alt. Cranked</text>
-      <text x={326} y={73} textAnchor="end" fontSize={7.5} fill="#B45309" fontWeight={700}>0.30L Top · Chairs</text>
+      <text x={40} y={74} fontSize={7.1} fill="#B45309" fontWeight={700}>0.15L/0.25L Crank</text>
+      <text x={170} y={74} textAnchor="middle" fontSize={7.4} fill="#0369A1" fontWeight={700}>{mainX} Alt. 45° Crank</text>
+      <text x={300} y={74} textAnchor="end" fontSize={7.1} fill="#B45309" fontWeight={700}>0.30L Top + Hook</text>
 
       {/* SECTION Y-Y (Long Span Ly) */}
       <text x={12} y={96} fontSize={9.2} fontWeight={700} fill="#0F172A">
@@ -631,14 +704,14 @@ export function SlabDualSectionCadSvg({
       <text x={112} y={197} fontSize={8.2} fill="#334155">
         Zone: Lx/5 × Lx/5 = {torsionMm} × {torsionMm} mm (Top & Bot Mats)
       </text>
-      <text x={112} y={211} fontSize={8.2} fill="#334155">
-        Req. Steel: {slabDetailing?.discontinuousEdgesAtCorner === 2 ? '0.75 Ast (2 Discont Edges)' : '0.375 Ast (1 Discont Edge)'}
+      <text x={112} y={211} fontSize={8.1} fill="#334155">
+        Req. Steel: {slabDetailing?.discontinuousEdgesAtCorner === 2 ? '0.75 Ast (2 Discont)' : slabDetailing?.discontinuousEdgesAtCorner === 0 ? '0 Ast (Continuous)' : '0.375 Ast (1 Discont)'}
       </text>
-      <text x={112} y={225} fontSize={8.2} fill="#047857" fontWeight={600}>
-        Slab Type: {isTwoWay ? `Two-Way (Ly/Lx=${slabDetailing?.aspectRatio ?? 1.28} < 2.0)` : `One-Way (Ly/Lx=${slabDetailing?.aspectRatio ?? 2.15} ≥ 2.0)`}
+      <text x={112} y={225} fontSize={8.1} fill="#047857" fontWeight={600}>
+        {slabDetailing?.panelRole ? `${slabDetailing.panelRole.replace(/_/g, ' ')} · ` : ''}{isTwoWay ? `Two-Way (Ly/Lx=${slabDetailing?.aspectRatio ?? 1.28})` : `One-Way (Ly/Lx=${slabDetailing?.aspectRatio ?? 2.15})`}
       </text>
-      <text x={112} y={239} fontSize={8} fill="#475569">
-        Chairs: T10 @ 1000 c/c · Edge U/L hooks 150mm · Cantilever ≥ 1.5Lc back
+      <text x={112} y={239} fontSize={7.8} fill="#475569">
+        Chairs: {chairSpec} · Cant. @ Beam Bot ≥1.5Lc back
       </text>
     </svg>
   );
@@ -692,9 +765,35 @@ export function JointPlanElevationCadSvg({
           {/* Bottom footing mat + 3 confining ties inside foundation */}
           <line x1={270} y1={148} x2={494} y2={148} stroke="#0284C7" strokeWidth={2.2} />
           {[116, 126, 136].map(y => <line key={`ft-${y}`} x1={362} y1={y} x2={402} y2={y} stroke="#059669" strokeWidth={1.6} />)}
-          <text x={312} y={139} textAnchor="middle" fontSize={8} fontWeight={700} fill="#B45309">90° L ≥ 300mm</text>
-          <text x={450} y={76} fontSize={8.2} fontWeight={700} fill="#0F172A">Starter Projection ≥ Ld ({ldMm}mm)</text>
-          <text x={450} y={90} fontSize={8} fill="#047857">3 Ties inside Depth · PCC Bed</text>
+          <text x={312} y={139} textAnchor="middle" fontSize={7.6} fontWeight={700} fill="#B45309">150mm Edge Hook + 300 L</text>
+          <text x={450} y={76} fontSize={8} fontWeight={700} fill="#0F172A">Starters ≥ 46d / Ld ({ldMm}mm)</text>
+          <text x={450} y={90} fontSize={7.8} fill="#047857">125mm PCC (1:2:4) · Depth ≥1500mm</text>
+        </>
+      ) : jointType === 'CANTILEVER' ? (
+        <>
+          {/* PLAN + ELEVATION: Cantilever Beam-Column Junction (PATANGE PRAKASH) */}
+          <rect x={88} y={66} width={44} height={44} fill="#CBD5E1" stroke="#0F172A" strokeWidth={1.6} />
+          <rect x={22} y={74} width={66} height={28} fill="#E2E8F0" stroke="#334155" strokeWidth={1.4} />
+          <rect x={132} y={74} width={76} height={28} fill="#FEF3C7" stroke="#D97706" strokeWidth={1.5} />
+          <line x1={26} y1={82} x2={204} y2={82} stroke="#DC2626" strokeWidth={2.2} />
+          <line x1={26} y1={95} x2={204} y2={95} stroke="#0284C7" strokeWidth={2} />
+          <text x={112} y={176} textAnchor="middle" fontSize={7.8} fontWeight={700} fill="#92400E">1.5Lc Back-Span Anchor → Col {columnTag} → Cantilever</text>
+
+          {/* ELEVATION: Top tension main steel continuous >=1.5Lc back + 90-deg tip U-hook + closed ties */}
+          <rect x={306} y={24} width={46} height={144} fill="#CBD5E1" stroke="#0F172A" strokeWidth={1.5} />
+          <rect x={232} y={62} width={74} height={54} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.4} />
+          <rect x={352} y={62} width={154} height={54} fill="#FEF3C7" stroke="#92400E" strokeWidth={1.5} />
+          <polyline points="236,68 498,68 498,108 468,108" fill="none" stroke="#DC2626" strokeWidth={2.6} />
+          <polyline points="236,108 492,108" fill="none" stroke="#0284C7" strokeWidth={2.2} />
+          {[362, 376, 390, 404, 424, 444, 464, 484].map(sx => (
+            <line key={`cs-${sx}`} x1={sx} y1={66} x2={sx} y2={112} stroke="#059669" strokeWidth={sx <= 404 ? 1.7 : 1.2} />
+          ))}
+          <text x={384} y={48} textAnchor="middle" fontSize={8.2} fontWeight={700} fill="#DC2626">
+            Cantilever Top Tension Anchored ≥ max(1.5Lc, 60d) + 90° Tip Hook
+          </text>
+          <text x={384} y={145} textAnchor="middle" fontSize={8} fontWeight={700} fill="#047857">
+            1st Stirrup @50mm · Closed Shear Stirrups T8 @ 100 c/c + Core Ties
+          </text>
         </>
       ) : jointType === 'CANTILEVER_SLAB_BOTTOM' ? (
         <>
@@ -783,7 +882,7 @@ export function JointPlanElevationCadSvg({
             {jointType === 'INTERIOR' ? `Continuous Top Thru Core · No Splices Inside 2d` : `90° Anchorage Tail ≥ Ld = ${ldDb}φ (${ldMm}mm)`}
           </text>
           <text x={392} y={145} textAnchor="middle" fontSize={8} fontWeight={700} fill="#047857">
-            IS 13920 Joint Hoops @ 100 c/c Inside Core + 2d Beam Confinement
+            1st Stirrup @50mm from Col Face · Core Hoops @ 100 c/c + 2d Confinement
           </text>
         </>
       )}

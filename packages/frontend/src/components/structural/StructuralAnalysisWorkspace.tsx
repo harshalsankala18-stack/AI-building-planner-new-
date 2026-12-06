@@ -267,6 +267,17 @@ type SolveResult = {
     slabReductionMm: number;
     governingStandard: 'IS_1343_2012';
   };
+  ptComparison?: {
+    enabled: boolean;
+    stresses?: { stressesPass: boolean };
+    comparisonVsConventionalRcc?: {
+      concreteSavingsPct: number;
+      steelSavingsPct: number;
+      floorDepthReductionMm: number;
+      costDeltaInr?: number;
+    };
+  };
+  consultantDrawingPack?: Record<string, any>;
   elasticModulusMpa?: number;
   concreteDensityKnM3?: number;
   steelDensityKgM3?: number;
@@ -349,6 +360,19 @@ export function StructuralAnalysisWorkspace({
   );
   const [framingSystem, setFramingSystem] = useState<FramingSystemId>(
     building?.metadata?.structuralPreferences?.framingSystem ?? 'smrf',
+  );
+  const [floorBeamSystem, setFloorBeamSystem] = useState<'conventional_rcc' | 'post_tensioned_is1343'>(
+    (building?.metadata?.structuralPreferences?.framingSystem ?? 'smrf') === 'pt_long_span'
+      ? 'post_tensioned_is1343'
+      : 'conventional_rcc',
+  );
+  const [columnCoreTier, setColumnCoreTier] = useState<
+    'confined_multilink_rcc' | 'double_layer_inner_core_rcc' | 'composite_central_steel_core'
+  >(
+    building?.metadata?.structuralPreferences?.columnType === 'composite_src' ||
+      building?.metadata?.structuralPreferences?.columnType === 'composite_cfst'
+      ? 'composite_central_steel_core'
+      : 'confined_multilink_rcc',
   );
   const [foundationPreference, setFoundationPreference] = useState<'auto' | FoundationSystemType>(
     building?.metadata?.structuralPreferences?.foundationPreference ?? 'auto',
@@ -495,7 +519,9 @@ export function StructuralAnalysisWorkspace({
       concreteGrade,
       steelGrade,
       columnType,
+      columnCoreTier,
       framingSystem,
+      floorBeamSystem,
       foundationPreference,
       waterTableDepthM,
       archetypeId: building?.metadata?.archetypeId,
@@ -524,7 +550,7 @@ export function StructuralAnalysisWorkspace({
     }),
     [
       designCode, seismicZone, soilType, concreteGrade, steelGrade,
-      columnType, framingSystem, foundationPreference, waterTableDepthM,
+      columnType, columnCoreTier, framingSystem, floorBeamSystem, foundationPreference, waterTableDepthM,
       concreteDensityKnM3, steelDensityKgM3, masonryDensityKnM3,
       slabThicknessMm, shearWallThicknessMm, clearCoverBeamMm, clearCoverColumnMm,
       clearCoverFootingMm, liveLoadKnM2, floorFinishKnM2, importanceFactor,
@@ -709,7 +735,7 @@ export function StructuralAnalysisWorkspace({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result?.revision, result?.part2?.sync.architectureGeometryHash, result?.leastMaterial?.comparisonPill, view3dMode, cageStory]);
+  }, [result?.revision, result?.part2?.sync.architectureGeometryHash, result?.leastMaterial?.comparisonPill, result?.framingSystem, result?.columnType, view3dMode, cageStory]);
 
   const runLeastMaterial = async () => {
     setBusy(true);
@@ -869,6 +895,29 @@ export function StructuralAnalysisWorkspace({
       URL.revokeObjectURL(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to download DBR PDF.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadConstructionPdf = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await send('construction-drawings.pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildRequestPayload(true)),
+      });
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'vanto-construction-drawings-s01-s04.pdf';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to download Construction Drawing Pack PDF.');
     } finally {
       setBusy(false);
     }
@@ -1085,7 +1134,14 @@ export function StructuralAnalysisWorkspace({
             value={columnType}
             onChange={(e) => {
               const nextCol = e.target.value as ColumnSectionType;
+              const nextTier =
+                nextCol === 'composite_src' || nextCol === 'composite_cfst'
+                  ? 'composite_central_steel_core'
+                  : columnCoreTier === 'composite_central_steel_core'
+                    ? 'confined_multilink_rcc'
+                    : columnCoreTier;
               setColumnType(nextCol);
+              setColumnCoreTier(nextTier);
               if (building && onBuildingUpdate) {
                 const updated: Building = {
                   ...building,
@@ -1101,7 +1157,7 @@ export function StructuralAnalysisWorkspace({
                 skipVersionRef.current = updated.version;
                 onBuildingUpdate(updated);
               }
-              void runAnalysis(false, { columnType: nextCol });
+              void runAnalysis(false, { columnType: nextCol, columnCoreTier: nextTier });
             }}
             className="rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-amber-300 shadow-lg backdrop-blur-md focus:outline-none focus:border-amber-400"
           >
@@ -1136,10 +1192,12 @@ export function StructuralAnalysisWorkspace({
             aria-pressed={framingSystem === 'pt_long_span'}
             onClick={() => {
               const nextFraming: FramingSystemId = framingSystem === 'pt_long_span' ? 'smrf' : 'pt_long_span';
+              const nextFloorSys = nextFraming === 'pt_long_span' ? 'post_tensioned_is1343' : 'conventional_rcc';
               const nextGrade = nextFraming === 'pt_long_span' && (concreteGrade === 'M20' || concreteGrade === 'M25' || concreteGrade === 'M30') ? 'M35' : concreteGrade;
               setFramingSystem(nextFraming);
+              setFloorBeamSystem(nextFloorSys);
               if (nextGrade !== concreteGrade) setConcreteGrade(nextGrade);
-              void runAnalysis(false, { framingSystem: nextFraming, concreteGrade: nextGrade });
+              void runAnalysis(false, { framingSystem: nextFraming, floorBeamSystem: nextFloorSys, concreteGrade: nextGrade });
             }}
             className={`rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-lg backdrop-blur-md transition whitespace-nowrap ${
               framingSystem === 'pt_long_span'
@@ -1248,11 +1306,27 @@ export function StructuralAnalysisWorkspace({
         </div>
       </header>
 
-      {/* FLOATING SUB-RIBBON: LEAST-MATERIAL & IS 1343 PT SAVINGS PILLS (flows cleanly below HUD, never overlaps) */}
-      {!inputsDrawerOpen && (result?.leastMaterial || result?.ptFramingSummary?.enabled) && subView === '3d-rebar' && (
+      {/* FLOATING SUB-RIBBON: LEAST-MATERIAL, IS 1343 PT & COLUMN CORE REDUCTION PILLS */}
+      {!inputsDrawerOpen && (result?.leastMaterial || result?.ptFramingSummary?.enabled || result?.columns?.some(c => c.crossSection?.columnDetailing?.srcCore || c.columnGroupId)) && subView === '3d-rebar' && (
         <div className="pointer-events-none flex flex-wrap items-center gap-2">
           {result?.leastMaterial ? <LeastMaterialPill lm={result.leastMaterial} /> : null}
-          {result?.ptFramingSummary?.enabled ? <PtSavingsComparisonPill pt={result.ptFramingSummary} /> : null}
+          {result?.ptFramingSummary?.enabled ? <PtSavingsComparisonPill pt={result.ptFramingSummary} ptComparison={result.ptComparison} /> : null}
+          {(() => {
+            const cols = result?.columns ?? [];
+            const srcCol = cols.find(c => c.crossSection?.columnDetailing?.srcCore || c.columnDetailing?.srcCore);
+            const srcMeta = srcCol?.crossSection?.columnDetailing?.srcCore ?? srcCol?.columnDetailing?.srcCore;
+            const groups = Array.from(new Set(cols.map(c => c.columnGroupId).filter(Boolean))).sort();
+            if (!srcMeta && !groups.length) return null;
+            return (
+              <div
+                data-testid="column-core-summary-pill"
+                className="pointer-events-auto rounded-full border border-sky-400/55 bg-slate-900/90 px-3 py-1 text-[10.5px] font-bold text-sky-200 shadow-lg backdrop-blur-md whitespace-nowrap"
+              >
+                {srcMeta ? `SRC Steel Core · Footprint -${srcMeta.areaReductionPct}%` : columnCoreTier === 'double_layer_inner_core_rcc' ? 'Double-Layer Core RC' : 'Multi-Link Confined RC'}
+                {groups.length ? ` · Groups ${groups.join('/')} Taper` : ''}
+              </div>
+            );
+          })()}
         </div>
       )}
       </div>
@@ -1324,16 +1398,59 @@ export function StructuralAnalysisWorkspace({
               </label>
 
               <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                Floor / Beam System
+                <select
+                  data-testid="structural-floor-beam-system-selector"
+                  value={floorBeamSystem}
+                  onChange={e => {
+                    const nextSys = e.target.value as 'conventional_rcc' | 'post_tensioned_is1343';
+                    const nextFraming: FramingSystemId = nextSys === 'post_tensioned_is1343' ? 'pt_long_span' : 'smrf';
+                    const nextG = nextSys === 'post_tensioned_is1343' && (concreteGrade === 'M20' || concreteGrade === 'M25' || concreteGrade === 'M30') ? 'M35' : concreteGrade;
+                    setFloorBeamSystem(nextSys);
+                    setFramingSystem(nextFraming);
+                    if (nextG !== concreteGrade) setConcreteGrade(nextG);
+                    void runAnalysis(false, { floorBeamSystem: nextSys, framingSystem: nextFraming, concreteGrade: nextG });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="conventional_rcc">Conventional RCC (IS 456)</option>
+                  <option value="post_tensioned_is1343">Post-Tensioned (IS 1343)</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                Column Core Tier
+                <select
+                  data-testid="structural-column-core-tier-selector"
+                  value={columnCoreTier}
+                  onChange={e => {
+                    const nextTier = e.target.value as 'confined_multilink_rcc' | 'double_layer_inner_core_rcc' | 'composite_central_steel_core';
+                    const nextCol: ColumnSectionType = nextTier === 'composite_central_steel_core' ? 'composite_src' : 'rectangular_rcc';
+                    setColumnCoreTier(nextTier);
+                    setColumnType(nextCol);
+                    void runAnalysis(false, { columnCoreTier: nextTier, columnType: nextCol });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="confined_multilink_rcc">Confined Multi-Link RC</option>
+                  <option value="double_layer_inner_core_rcc">Double-Layer Inner-Core RC</option>
+                  <option value="composite_central_steel_core">Composite Central Steel Core</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                 Framing System
                 <select
                   data-testid="structural-framing-selector"
                   value={framingSystem}
                   onChange={e => {
                     const nextF = e.target.value as FramingSystemId;
+                    const nextSys = nextF === 'pt_long_span' ? 'post_tensioned_is1343' : 'conventional_rcc';
                     const nextG = nextF === 'pt_long_span' && (concreteGrade === 'M20' || concreteGrade === 'M25') ? 'M35' : concreteGrade;
                     setFramingSystem(nextF);
+                    setFloorBeamSystem(nextSys);
                     if (nextG !== concreteGrade) setConcreteGrade(nextG);
-                    void runAnalysis(false, { framingSystem: nextF, concreteGrade: nextG });
+                    void runAnalysis(false, { framingSystem: nextF, floorBeamSystem: nextSys, concreteGrade: nextG });
                   }}
                   className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
                 >
@@ -1827,6 +1944,9 @@ export function StructuralAnalysisWorkspace({
                     <button type="button" data-testid="structural-download-dxf-btn" onClick={() => void handleDownloadFile('detailing.dxf', 'structural-detailing-bbs.dxf')} className="rounded border border-[#DDD6CC] px-2.5 py-1 text-[11px] font-semibold">
                       Export Detailing DXF
                     </button>
+                    <button type="button" data-testid="structural-bbs-construction-pdf-btn" onClick={() => void handleDownloadConstructionPdf()} className="rounded bg-[#B45309] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#92400E]">
+                      Download Construction Drawing Pack (PDF)
+                    </button>
                   </div>
                 </div>
 
@@ -2181,7 +2301,7 @@ export function StructuralAnalysisWorkspace({
       {/* SLEEK FLOATING BOTTOM PILL DOCK */}
       <nav
         data-testid="structural-subview-tabs"
-        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-[11px] text-slate-200 shadow-2xl backdrop-blur-md max-w-[calc(100vw-24px)] overflow-x-auto whitespace-nowrap"
+        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-1 text-[10.5px] text-slate-200 shadow-2xl backdrop-blur-md max-w-[calc(100vw-24px)] overflow-x-auto whitespace-nowrap"
       >
         {([
           ['concrete', 'Concrete Pour'],
@@ -2197,7 +2317,7 @@ export function StructuralAnalysisWorkspace({
               setSubView('3d-rebar');
               setView3dMode(mode);
             }}
-            className={`rounded-full px-2.5 py-1 font-semibold transition ${
+            className={`rounded-full px-2 py-1 font-semibold transition ${
               subView === '3d-rebar' && view3dMode === mode
                 ? 'bg-[#B45309] text-white shadow'
                 : 'text-slate-300 hover:bg-slate-800'
@@ -2222,7 +2342,7 @@ export function StructuralAnalysisWorkspace({
             type="button"
             data-testid={`structural-subview-${id}`}
             onClick={() => setSubView(id)}
-            className={`rounded-full px-2.5 py-1 font-semibold transition ${
+            className={`rounded-full px-2 py-1 font-semibold transition ${
               subView === id ? 'bg-white text-slate-950 shadow' : 'text-slate-300 hover:bg-slate-800'
             }`}
           >
@@ -2236,18 +2356,18 @@ export function StructuralAnalysisWorkspace({
           type="button"
           data-testid="structural-seismic-sim-btn"
           onClick={toggleSeismicSim}
-          className={`rounded-full px-2.5 py-1 font-semibold transition ${
+          className={`rounded-full px-2 py-1 font-semibold transition ${
             seismicSimOpen ? 'bg-amber-500 text-slate-950' : 'text-amber-300 hover:bg-slate-800'
           }`}
         >
-          Seismic Shake
+          Seismic
         </button>
 
         <button
           type="button"
           data-testid="structural-4d-pour-btn"
           onClick={togglePour4d}
-          className={`rounded-full px-2.5 py-1 font-semibold transition ${
+          className={`rounded-full px-2 py-1 font-semibold transition ${
             pour4dOpen ? 'bg-emerald-500 text-slate-950' : 'text-emerald-300 hover:bg-slate-800'
           }`}
         >
@@ -2264,7 +2384,7 @@ export function StructuralAnalysisWorkspace({
             setP2SimOpen(o => !o);
             if (!p2SimResult) void runSeismicScenario();
           }}
-          className={`rounded-full px-2.5 py-1 font-semibold transition ${p2SimOpen ? 'bg-red-600 text-white' : 'text-red-300 hover:bg-slate-800'}`}
+          className={`rounded-full px-2 py-1 font-semibold transition ${p2SimOpen ? 'bg-red-600 text-white' : 'text-red-300 hover:bg-slate-800'}`}
         >
           MH Seismic
         </button>
@@ -2274,9 +2394,10 @@ export function StructuralAnalysisWorkspace({
           data-testid="structural-least-material-btn"
           disabled={busy}
           onClick={() => void runLeastMaterial()}
-          className="rounded-full bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+          className="rounded-full bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+          title="Optimize Least-Material Design"
         >
-          ⚡ Optimize Least-Material Design
+          ⚡ Least-Material
         </button>
 
         <button
@@ -2284,7 +2405,7 @@ export function StructuralAnalysisWorkspace({
           data-testid="structural-generate-best-btn"
           disabled={busy}
           onClick={() => void handleGenerateBest()}
-          className="rounded-full bg-[#B45309] px-3 py-1 font-bold text-white hover:bg-[#92400E] disabled:opacity-50"
+          className="rounded-full bg-[#B45309] px-2.5 py-1 font-bold text-white hover:bg-[#92400E] disabled:opacity-50"
         >
           Generate Best
         </button>
@@ -2294,7 +2415,7 @@ export function StructuralAnalysisWorkspace({
           data-testid="structural-open-cad-btn"
           disabled={!result || busy}
           onClick={() => void handleOpenDetailingInCad()}
-          className="rounded-full border border-slate-600 px-2.5 py-1 font-semibold text-slate-100 hover:bg-slate-800 disabled:opacity-50"
+          className="rounded-full border border-slate-600 px-2 py-1 font-semibold text-slate-100 hover:bg-slate-800 disabled:opacity-50"
         >
           CAD Editor
         </button>
@@ -2308,10 +2429,11 @@ export function StructuralAnalysisWorkspace({
               void runStructuralAiAdvisor();
             }
           }}
-          className="flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 px-2.5 py-1 font-bold text-white"
+          className="flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 px-2 py-1 font-bold text-white"
+          title="AI Engineer Review"
         >
           <Sparkles className="w-3 h-3" />
-          <span>AI Engineer Review</span>
+          <span>AI Review</span>
         </button>
 
         <button
@@ -2319,9 +2441,20 @@ export function StructuralAnalysisWorkspace({
           data-testid="structural-download-pdf-btn"
           disabled={!result || busy}
           onClick={() => void handleDownloadPdf()}
-          className="rounded-full border border-amber-400/60 bg-amber-500/15 px-2.5 py-1 font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+          className="rounded-full border border-amber-400/60 bg-amber-500/15 px-2 py-1 font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
         >
           DBR PDF
+        </button>
+
+        <button
+          type="button"
+          data-testid="structural-download-construction-pdf-btn"
+          disabled={!result || busy}
+          onClick={() => void handleDownloadConstructionPdf()}
+          className="rounded-full border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+          title="Download Construction Drawing Pack (Sheets S-01 to S-04 ISO A3 Vector PDF)"
+        >
+          Drawings PDF
         </button>
       </nav>
 

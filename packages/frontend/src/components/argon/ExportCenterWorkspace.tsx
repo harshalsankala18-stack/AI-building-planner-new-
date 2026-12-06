@@ -13,6 +13,7 @@ import {
 import { requestArchLangExport, fetchArchLangPreview } from '../../services/archlang-client';
 import { useSystemCapabilities } from '../../services/useSystemCapabilities';
 import { jobTrackerService } from '../common/JobTracker';
+import { authService } from '../../services/auth-service';
 
 export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = ({ editor }) => {
   const { building } = editor;
@@ -260,6 +261,49 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
       setArchlangBusy(null);
     }
   };
+  const downloadConsultantConstructionPdf = async (action: 'preview' | 'download') => {
+    const key = 'construction-drawings-s01-s04';
+    setBusy(key);
+    setError('');
+    try {
+      const token = authService.getSession()?.token;
+      const pid = building.projectId || building.id;
+      const response = await fetch(`/api/projects/${encodeURIComponent(pid)}/structural/construction-drawings.pdf`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ building }),
+        signal: controller.current.signal,
+      });
+      if (!response.ok) {
+        const errPayload = await response.json().catch(() => null);
+        throw new Error(errPayload?.error?.message ?? `Construction pack export failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      if (action === 'preview') {
+        setPreview({
+          url: URL.createObjectURL(blob),
+          type: 'application/pdf',
+          title: 'Vanto Construction Drawing Pack (Sheets S-01 to S-04 A3)',
+        });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'vanto-construction-drawings-s01-s04.pdf';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <section
       className="h-full overflow-auto bg-slate-950 p-6 text-slate-100"
@@ -552,6 +596,33 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
               className="rounded bg-slate-700 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-slate-600 disabled:opacity-50"
             >
               Raw .arch DSL
+            </button>
+          </div>
+        </article>
+
+        <article className="rounded border border-slate-700 bg-slate-900/60 p-4">
+          <h3 className="font-semibold text-slate-100">Vanto Construction Drawing Pack (Sheets S-01 to S-04)</h3>
+          <p className="my-2 text-xs text-slate-400">
+            ISO A3 Landscape vector structural pack: S-01 Centerline &amp; Stepped Footings, S-02 Plinth/Floor Beams &amp; PT, S-03 Dual-Section Slabs &amp; Corner Torsion, S-04 Beam-Column Joints, Stair Z-Beam &amp; IS 2502 BBS.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="export-construction-drawings-preview-btn"
+              disabled={busy !== null}
+              onClick={() => void downloadConsultantConstructionPdf('preview')}
+              className="rounded bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-50"
+            >
+              Preview Sheets S-01..S-04
+            </button>
+            <button
+              type="button"
+              data-testid="export-construction-drawings-pdf-btn"
+              disabled={busy !== null}
+              onClick={() => void downloadConsultantConstructionPdf('download')}
+              className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+            >
+              {busy === 'construction-drawings-s01-s04' ? 'Rendering A3 Vector PDF...' : 'Download Construction Pack (PDF)'}
             </button>
           </div>
         </article>

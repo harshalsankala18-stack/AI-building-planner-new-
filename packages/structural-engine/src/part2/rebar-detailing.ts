@@ -103,13 +103,23 @@ function beamCage(
   const half = Math.max(20, widthMm / 2 - cover - 8 - mainDia / 2);
   const at = (t: number, off: number, z: number): V3 => [s[0] + ux * t + nx * off, s[1] + uy * t + ny * off, z];
 
-  // 1. Bottom bars full length (#38BDF8) + continuous top hangers (#FF4D4F)
+  // 1. Bottom bars full length (#38BDF8) + continuous top hangers (#FF4D4F) + 90° L-anchorage hooks inside column cores
   const nBottom = Math.max(2, bars[0]?.n ?? 2);
+  const topHookLeg = Math.min(Math.max(180, depthMm - 2 * cover - 20), Math.max(220, Math.round(mainDia * 18)));
+  const botHookLeg = Math.min(Math.max(160, depthMm - 2 * cover - 30), Math.max(200, Math.round(mainDia * 14)));
   for (let i = 0; i < nBottom; i++) {
     const off = nBottom === 1 ? 0 : -half + (2 * half * i) / (nBottom - 1);
     out.push({ kind: 'beam_bottom', memberId: id, a: at(0, off, botZ), b: at(L, off, botZ), diaMm: mainDia });
+    if (i === 0 || i === nBottom - 1) {
+      out.push({ kind: 'beam_bottom', memberId: id, a: at(0, off, botZ), b: at(0, off, botZ + botHookLeg), diaMm: mainDia });
+      out.push({ kind: 'beam_bottom', memberId: id, a: at(L, off, botZ), b: at(L, off, botZ + botHookLeg), diaMm: mainDia });
+    }
   }
-  for (const off of [-half, half]) out.push({ kind: 'beam_top', memberId: id, a: at(0, off, topZ), b: at(L, off, topZ), diaMm: mainDia });
+  for (const off of [-half, half]) {
+    out.push({ kind: 'beam_top', memberId: id, a: at(0, off, topZ), b: at(L, off, topZ), diaMm: mainDia });
+    out.push({ kind: 'beam_top', memberId: id, a: at(0, off, topZ), b: at(0, off, topZ - topHookLeg), diaMm: mainDia });
+    out.push({ kind: 'beam_top', memberId: id, a: at(L, off, topZ), b: at(L, off, topZ - topHookLeg), diaMm: mainDia });
+  }
 
   // 2. Top extra bars over supports to 0.30L (#F59E0B Amber-Gold, CHAKARWADI / SP 34 Ch. 8)
   const extra = Math.max(1, detailing?.topExtraSupportCount ?? bars[1]?.n ?? 1);
@@ -221,12 +231,17 @@ function columnCage(
     out.push({ kind: 'column_long', memberId: id, a: [x + pt.xMm, y + pt.yMm, z0], b: [x + pt.xMm, y + pt.yMm, z1], diaMm: dia });
   }
 
-  // Optional SRC embedded steel section flange/web markers in 3D (#F59E0B)
+  // Optional SRC embedded cruciform / I-section core in 3D (#F59E0B)
   if (siteCol.tier === 'SRC_STEEL_CORE' && siteCol.srcCore) {
     const sw = siteCol.srcCore.coreWidthMm / 2;
     const sd = siteCol.srcCore.coreDepthMm / 2;
-    for (const [cx, cy] of [[-sw, -sd], [sw, -sd], [sw, sd], [-sw, sd], [0, -sd], [0, sd]] as const) {
-      out.push({ kind: 'dowel', memberId: id, a: [x + cx, y + cy, z0], b: [x + cx, y + cy, z1], diaMm: 16 });
+    for (const [cx, cy] of [[-sw, -sd], [sw, -sd], [sw, sd], [-sw, sd], [0, -sd], [0, sd], [-sw, 0], [sw, 0]] as const) {
+      out.push({ kind: 'dowel', memberId: id, a: [x + cx, y + cy, z0], b: [x + cx, y + cy, z1], diaMm: Math.max(16, siteCol.srcCore.flangeMm) });
+    }
+    for (let z = z0 + 180; z < z1 - 120; z += 450) {
+      out.push({ kind: 'dowel', memberId: id, a: [x - sw, y - sd, z], b: [x + sw, y - sd, z], diaMm: 12 });
+      out.push({ kind: 'dowel', memberId: id, a: [x - sw, y + sd, z], b: [x + sw, y + sd, z], diaMm: 12 });
+      out.push({ kind: 'dowel', memberId: id, a: [x, y - sd, z], b: [x, y + sd, z], diaMm: 10 });
     }
   }
 
@@ -277,12 +292,30 @@ export function buildStoreyRebarCage(derived: DerivedBuildingFrame, evaluation: 
       dsg?.crossSection?.columnDetailing ?? dsg?.columnDetailing,
     );
     if (storyIndex === 0) {
-      // Starter dowels: 90° L into the foundation (L leg >= 300 mm).
+      // Starter dowels (46d min) + stepped footing bottom mat + 150mm vertical L-hooks
       const z = c.levelElevationMm - c.lengthMm;
+      const ft = evaluation.footings.find(f => f.columnTag === c.id || f.columnTag === c.tag || Math.hypot(f.xMm - c.xMm, f.yMm - c.yMm) < 50);
+      const halfL = ((ft?.lengthM ?? 1.8) * 1000) / 2 - 50;
+      const halfW = ((ft?.widthM ?? 1.6) * 1000) / 2 - 50;
+      const baseD = ft?.steppedPedestal?.baseThicknessMm ?? ft?.depthMm ?? 450;
+      const zMat = z - Math.max(350, baseD - 50);
+      const fId = ft?.footingId ?? `FT_${c.id}`;
       for (const [ox, oy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
         const px = c.xMm + ox * (c.widthMm / 2 - 50), py = c.yMm + oy * (c.depthMm / 2 - 50);
-        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, z + 600], b: [px, py, z - 500], diaMm: 16 });
-        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, z - 500], b: [px + ox * 300, py + oy * 300, z - 500], diaMm: 16 });
+        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, z + 740], b: [px, py, zMat], diaMm: 16 });
+        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, zMat], b: [px + ox * 300, py + oy * 300, zMat], diaMm: 16 });
+      }
+      const nMat = 4;
+      for (let i = 0; i <= nMat; i++) {
+        const u = -1 + (2 * i) / nMat;
+        const yBar = c.yMm + u * halfW;
+        const xBar = c.xMm + u * halfL;
+        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm - halfL, yBar, zMat], b: [c.xMm + halfL, yBar, zMat], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm - halfL, yBar, zMat], b: [c.xMm - halfL, yBar, zMat + 150], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm + halfL, yBar, zMat], b: [c.xMm + halfL, yBar, zMat + 150], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm - halfW, zMat + 14], b: [xBar, c.yMm + halfW, zMat + 14], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm - halfW, zMat + 14], b: [xBar, c.yMm - halfW, zMat + 164], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm + halfW, zMat + 14], b: [xBar, c.yMm + halfW, zMat + 164], diaMm: 12 });
       }
     }
   }
@@ -341,6 +374,19 @@ export function buildStoreyRebarCage(derived: DerivedBuildingFrame, evaluation: 
     for (let x = s.xMinMm + sy / 2; x < s.xMaxMm; x += sy) {
       addSlabBar({ kind: 'slab_top', memberId: s.id, a: [x, s.yMinMm, zt - dx], b: [x, s.yMinMm + qy, zt - dx], diaMm: dy });
       addSlabBar({ kind: 'slab_top', memberId: s.id, a: [x, s.yMaxMm - qy, zt - dx], b: [x, s.yMaxMm, zt - dx], diaMm: dy });
+    }
+    // Annex D-1.8–1.10 Lx/5 x Lx/5 corner torsion mat on discontinuous panel edges
+    const tz = s.crossSection?.slabDetailing?.torsionZoneMm ?? Math.round(Math.min(spanX, spanY) / 5);
+    if (tz > 180) {
+      for (const cxCorner of [s.xMinMm, s.xMaxMm - tz]) {
+        for (const cyCorner of [s.yMinMm, s.yMaxMm - tz]) {
+          for (let step = 0; step <= 2; step++) {
+            const off = 40 + (step * Math.max(80, tz - 80)) / 2;
+            addSlabBar({ kind: 'slab_top', memberId: s.id, a: [cxCorner, cyCorner + off, zt + 4], b: [cxCorner + tz, cyCorner + off, zt + 4], diaMm: dx });
+            addSlabBar({ kind: 'slab_top', memberId: s.id, a: [cxCorner + off, cyCorner, zt - 4], b: [cxCorner + off, cyCorner + tz, zt - 4], diaMm: dx });
+          }
+        }
+      }
     }
   }
   // Cantilever (balcony) top bars on the perimeter beams: 90° hook down at the tip, anchored 1.5 Lc back.
@@ -482,7 +528,7 @@ export function jointCatalogue(derived: DerivedBuildingFrame, evaluation: Struct
     bars: [{ mark: 'J-K', description: 'Cantilever top bar, 90° U-hook down at the tip', diaMm: 12, count: 7, bendAngleDeg: 90, straightMm: lc + Math.max(1.5 * lc, ldDb * 12), tailMm: 150, shapeCode: 'IS2502-C (U)', cutLengthMm: cutLength([lc + Math.max(1.5 * lc, ldDb * 12), 150], [90], 12) }],
     rules: [`Anchorage into the back-span >= max(1.5 Lc, Ld) = ${Math.max(1.5 * lc, ldDb * 12)} mm.`, 'Top bars are the main bars; bottom mesh nominal.'],
   });
-  // Sunken / Dropped Cantilever Slab at Beam Bottom (PATANGE PRAKASH FLOOR SLAB PDF standard)
+  // Sunken / Dropped Cantilever Slab at Beam Bottom (SP 34 / IS 456 standard)
   add({
     id: 'JT-K2', nodeId: 'CANTILEVER_SLAB_BOTTOM', type: 'CANTILEVER_SLAB_BOTTOM', storyName: derived.levels[1]?.storyName ?? 'TYPICAL', columnTag: '-', positionMm: [derived.boundsMm.minX, derived.boundsMm.minY, derived.levels[1]?.levelElevationMm ?? 3000], ldMm: ldDb * 12, ldDb,
     bars: [
@@ -491,10 +537,10 @@ export function jointCatalogue(derived: DerivedBuildingFrame, evaluation: Struct
     ],
     rules: [
       'Tension main bar stays continuously anchored near beam top before dipping into the sunken cantilever slab (never rely on pull-out at re-entrant corner).',
-      `Back-span anchorage >= max(1.5 Lc, Ld) = ${Math.max(1.5 * lc, ldDb * 12)} mm per PATANGE / SP 34 sunken slab detail.`,
+      `Back-span anchorage >= max(1.5 Lc, Ld) = ${Math.max(1.5 * lc, ldDb * 12)} mm per SP 34:1987 sunken cantilever slab detail.`,
     ],
   });
-  // Staircase Cranked Z-Beam Section Joint (ANDHARE Z BEAM SECTION DRAWING PDF standard)
+  // Staircase Cranked Z-Beam Section Joint (SP 34 / IS 13920 standard)
   add({
     id: 'JT-Z1', nodeId: 'STAIR_Z_BEAM', type: 'STAIR_Z_BEAM', storyName: derived.levels[1]?.storyName ?? 'TYPICAL', columnTag: '-', positionMm: [derived.boundsMm.minX, derived.boundsMm.minY, derived.levels[1]?.levelElevationMm ?? 3000], ldMm: ldDb * 16, ldDb,
     bars: [
@@ -502,7 +548,7 @@ export function jointCatalogue(derived: DerivedBuildingFrame, evaluation: Struct
       { mark: 'J-Z2', description: 'Bottom tension bar looped past re-entrant Z-corner by Ld into compression chord', diaMm: 16, count: 3, bendAngleDeg: 45, straightMm: 1800 + ldDb * 16, tailMm: 0, shapeCode: 'IS2502-F (Straight-Lap)', cutLengthMm: cutLength([1800, ldDb * 16], [45], 16) },
     ],
     rules: [
-      'CRITICAL RE-ENTRANT CORNER DETAIL (ANDHARE Z-Beam): Never bend a continuous tension bar around an opening V-corner; cross each leg >= Ld into opposite compression chord.',
+      'CRITICAL RE-ENTRANT CORNER DETAIL (Cranked Z-Beam): Never bend a continuous tension bar around an opening V-corner; cross each leg >= Ld into opposite compression chord.',
       'Provide radial 8Ø @ 100mm c/c confinement links across both Z-kink zones to prevent spalling.',
     ],
   });
