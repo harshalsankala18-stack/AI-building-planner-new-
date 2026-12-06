@@ -14,6 +14,7 @@ export interface Bim3DCoordinationViewerProps {
   sectionRatio: number; // 0..100 % of height
   focusPoint: BimPoint3D | null;
   selectedId: string | null;
+  suppressTooltip?: boolean;
   onSelectElement: (el: BimElementMeta | null) => void;
   onSelectClash: (cl: BimClashItem | null) => void;
 }
@@ -44,11 +45,16 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
   sectionRatio,
   focusPoint,
   selectedId,
+  suppressTooltip = false,
   onSelectElement,
   onSelectClash,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
+
+  useEffect(() => {
+    if (suppressTooltip) setHoverTip(null);
+  }, [suppressTooltip]);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 100));
@@ -344,7 +350,7 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
         setHoverTip({
           x: relX,
           y: relY,
-          title: `${u.data.code} · ${u.data.pairKind}`,
+          title: `${u.data.code} · ${u.data.levelGridKey ?? u.data.storyName}`,
           subtitle: `${u.data.elementAName} vs ${u.data.elementBName}`,
           badge: u.data.severity,
         });
@@ -355,7 +361,7 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
           x: relX,
           y: relY,
           title: u.data.name,
-          subtitle: `${u.data.ifcClass} · ${u.data.storyName}`,
+          subtitle: `${u.data.storyName} · ${u.data.material}`,
           badge: u.data.discipline,
         });
       }
@@ -380,9 +386,12 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
       }
     };
 
+    const onPointerLeaveCanvas = () => setHoverTip(null);
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeaveCanvas);
 
     let rafId = 0;
     const animate = () => {
@@ -408,6 +417,7 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeaveCanvas);
       controls.dispose();
       disposables.forEach(d => d.dispose());
       renderer.dispose();
@@ -415,9 +425,9 @@ export const Bim3DCoordinationViewer: React.FC<Bim3DCoordinationViewerProps> = (
   }, [model, importedModel, visibleDisciplines, archMode, activeStoryIndex, selectedId]);
 
   return (
-    <div className="relative w-full h-full">
+    <div className="relative w-full h-full" onPointerLeave={() => setHoverTip(null)}>
       <div ref={containerRef} data-testid="bim-3d-canvas" className="w-full h-full" />
-      {hoverTip && (
+      {hoverTip && !suppressTooltip && (
         <div
           data-testid="bim-hover-tooltip"
           style={{ left: Math.min(hoverTip.x + 14, 720), top: Math.max(64, hoverTip.y - 12) }}

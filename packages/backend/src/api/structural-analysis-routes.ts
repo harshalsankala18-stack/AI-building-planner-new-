@@ -148,9 +148,14 @@ function csvEscape(v: string | number): string {
   return /[,"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function formatBbsCsv(result: WorkbenchResult, buildingName: string): string {
+function formatBbsCsv(result: WorkbenchResult, buildingName: string, building?: Building): string {
+  const revId =
+    building?.structuralDesign?.revisionId ??
+    `REV-${building?.version ?? 1}-${(result.architectureGeometryHash ?? result.revision).slice(0, 10)}`;
+  const archHash = building?.structuralDesign?.architectureGeometryHash ?? result.architectureGeometryHash ?? result.revision;
   const lines = [
     `# Structural Bar Bending Schedule (BBS) - ${cleanAscii(buildingName)}`,
+    `# RevisionId=${revId}, ArchitectureGeometryHash=${archHash}`,
     `# Grade=${result.concreteGrade} (${result.concreteDensityKnM3} kN/m3), Rebar=${result.steelGrade} (${result.steelDensityKgM3} kg/m3), Code=${result.designCode}, Zone=${result.seismicZone}`,
     `# TotalConcreteM3=${result.bbs.totalConcreteM3}, TotalSteelKg=${result.bbs.totalSteelKg}, TotalSteelMT=${result.bbs.totalSteelMt}, IntensityKgM3=${result.bbs.steelIntensityKgM3}`,
     'BarMark,MemberType,MemberTag,Story,Description,ShapeCode,DiameterMm,BarCount,CutLengthMm,TotalLengthM,UnitWeightKgM,TotalWeightKg',
@@ -170,6 +175,27 @@ function formatBbsCsv(result: WorkbenchResult, buildingName: string): string {
       e.unitWeightKgM.toFixed(3),
       e.totalWeightKg.toFixed(2),
     ].map(csvEscape).join(','));
+  }
+  const bwicStirrups = building?.structuralDesign?.bwicConfiningStirrups ?? [];
+  if (bwicStirrups.length > 0) {
+    lines.push('');
+    lines.push('# BWIC Beam Opening Confining Stirrups (IS 456 Cl. 40.4, fy <= 415 MPa, 2*Vu over <= 0.5d each side)');
+    for (const st of bwicStirrups) {
+      lines.push([
+        st.barMark,
+        'BeamOpening',
+        st.hostMemberId,
+        st.story,
+        st.description,
+        st.shapeCode,
+        st.diameterMm,
+        st.barCount,
+        st.cutLengthMm,
+        st.totalLengthM.toFixed(2),
+        st.unitWeightKgM.toFixed(3),
+        st.totalWeightKg.toFixed(2),
+      ].map(csvEscape).join(','));
+    }
   }
   lines.push('');
   lines.push('DiameterSummary,TotalLengthM,TotalWeightKg,TotalWeightMT');
@@ -244,7 +270,13 @@ function workbenchFromParts(
   });
   // Keep wire HTTP payload under Chromium's 10 MB inspector buffer: drop raw _UNCRACKED FEA duplicates,
   // omit duplicate canonical pack copy on wire, and compact float64 string bloat after full-precision evaluation.
-  const { consultantDrawingPack: _dupPack, ...canonicalWire } = part2Raw.canonical;
+  const { consultantDrawingPack: _dupPack, ...canonicalWireBase } = part2Raw.canonical;
+  const canonicalWire = {
+    ...canonicalWireBase,
+    revisionId: `REV-${building.version}-${part2Raw.sync.architectureGeometryHash.slice(0, 10)}`,
+    ...(building.structuralDesign?.bwicSleeves ? { bwicSleeves: building.structuralDesign.bwicSleeves } : {}),
+    ...(building.structuralDesign?.bwicConfiningStirrups ? { bwicConfiningStirrups: building.structuralDesign.bwicConfiningStirrups } : {}),
+  };
   const part2 = { ...part2Raw, canonical: canonicalWire };
   const rDisp = (v: number) => Math.round(v * 10000) / 10000;
   const rForce = (v: number) => Math.round(v * 10) / 10;
@@ -547,7 +579,8 @@ export function createStructuralAnalysisRoutes() {
 
       if (action === 'bbs.csv') {
         const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
-        const csv = formatBbsCsv(wbRecord.result as WorkbenchResult, wbRecord.buildingName) +
+        const latestBldg = getProjectBuilding(projectId, false) ?? wbRecord.building;
+        const csv = formatBbsCsv(wbRecord.result as WorkbenchResult, wbRecord.buildingName, latestBldg) +
           (wbRecord.jointBbsCsv ? '\n# Joint detailing schedule (IS 2502 shape codes, IS 13920 bend rules)\n' + wbRecord.jointBbsCsv : '');
         const bytes = Buffer.from(csv, 'utf8');
         response.writeHead(200, {

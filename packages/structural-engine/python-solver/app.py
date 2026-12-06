@@ -625,6 +625,7 @@ def detail_beam_is456(req: BeamDetailRequest):
 class BimStoreyInput(StrictBase):
     id: str
     name: str
+    globalId: str | None = None
     elevationMm: FiniteFloat = 0.0
     heightMm: FiniteFloat = 3000.0
 
@@ -633,6 +634,7 @@ class BimElementCompileInput(StrictBase):
     globalId: str | None = None
     id: str
     ifcClass: str
+    predefinedType: str | None = None
     name: str
     storeyId: str
     discipline: str
@@ -643,12 +645,58 @@ class BimElementCompileInput(StrictBase):
     properties: dict[str, Any] = Field(default_factory=dict)
 
 
+class BimOpeningCompileInput(StrictBase):
+    globalId: str | None = None
+    relVoidsGlobalId: str | None = None
+    hostElementId: str
+    name: str
+    minMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    maxMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class BimDistributionSystemInput(StrictBase):
+    globalId: str | None = None
+    relAssignsGlobalId: str | None = None
+    id: str
+    name: str
+    predefinedType: str = "NOTDEFINED"
+    memberIds: list[str] = Field(default_factory=list)
+
+
+class BimDistributionPortInput(StrictBase):
+    globalId: str | None = None
+    relNestsGlobalId: str | None = None
+    id: str
+    ownerElementId: str
+    flowDirection: str = "SOURCE"
+    systemType: str = "NOTDEFINED"
+
+
+class BimPortConnectionInput(StrictBase):
+    globalId: str | None = None
+    id: str
+    sourcePortId: str
+    sinkPortId: str
+
+
 class BimCompileRequest(StrictBase):
     projectName: str = "Architectural BIM Project"
     siteName: str = "Project Site"
     buildingName: str = "Residential Building"
+    projectGlobalId: str | None = None
+    siteGlobalId: str | None = None
+    buildingGlobalId: str | None = None
+    relProjSiteGlobalId: str | None = None
+    relSiteBldgGlobalId: str | None = None
+    relBldgStoreysGlobalId: str | None = None
+    revisionId: str | None = None
+    codeRegime: str | None = None
     storeys: list[BimStoreyInput] = Field(default_factory=list, max_length=120)
     elements: list[BimElementCompileInput] = Field(default_factory=list, max_length=15000)
+    openings: list[BimOpeningCompileInput] = Field(default_factory=list, max_length=2000)
+    distributionSystems: list[BimDistributionSystemInput] = Field(default_factory=list, max_length=200)
+    distributionPorts: list[BimDistributionPortInput] = Field(default_factory=list, max_length=5000)
+    portConnections: list[BimPortConnectionInput] = Field(default_factory=list, max_length=5000)
 
 
 class BimInspectRequest(StrictBase):
@@ -733,6 +781,83 @@ def _create_box_shape(ifc: Any, body_ctx: Any, dx: float, dy: float, dz: float, 
     return ifc.create_entity("IfcProductDefinitionShape", Representations=[rep])
 
 
+def _fast_ifc_guid(seed: str) -> str:
+    import hashlib
+    chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+    digest = hashlib.sha1(seed.encode("utf-8")).digest()[:16]
+    b = bytearray(digest)
+    b[6] = (b[6] & 0x0F) | 0x50
+    b[8] = (b[8] & 0x3F) | 0x80
+    out = chars[(b[0] >> 6) & 3] + chars[b[0] & 63]
+    for i in range(1, 16, 3):
+        n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2]
+        out += chars[(n >> 18) & 63] + chars[(n >> 12) & 63] + chars[(n >> 6) & 63] + chars[n & 63]
+    return out
+
+
+def _ifc_nominal_value(ifc: Any, val: Any) -> Any:
+    if isinstance(val, bool):
+        return ifc.create_entity("IfcBoolean", val)
+    if isinstance(val, int):
+        return ifc.create_entity("IfcInteger", val)
+    if isinstance(val, float):
+        return ifc.create_entity("IfcReal", val)
+    return ifc.create_entity("IfcLabel", str(val)[:255])
+
+
+def _create_box_shape_fast(
+    ifc: Any,
+    body_ctx: Any,
+    pos_2d: Any,
+    axis_3d: Any,
+    dir_z: Any,
+    dx: float,
+    dy: float,
+    dz: float,
+    shape_profile: str = "RECT",
+):
+    if shape_profile in ("CIRCLE", "CFST", "PILE"):
+        profile = ifc.create_entity(
+            "IfcCircleProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            Radius=max(10.0, max(dx, dy) * 0.5),
+        )
+    elif shape_profile == "L_SHAPE":
+        leg = max(180.0, min(dx, dy, 250.0))
+        profile = ifc.create_entity(
+            "IfcLShapeProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            Depth=max(200.0, dy),
+            Width=max(200.0, dx),
+            Thickness=leg,
+        )
+    else:
+        profile = ifc.create_entity(
+            "IfcRectangleProfileDef",
+            ProfileType="AREA",
+            Position=pos_2d,
+            XDim=max(10.0, dx),
+            YDim=max(10.0, dy),
+        )
+    solid = ifc.create_entity(
+        "IfcExtrudedAreaSolid",
+        SweptArea=profile,
+        Position=axis_3d,
+        ExtrudedDirection=dir_z,
+        Depth=max(10.0, dz),
+    )
+    rep = ifc.create_entity(
+        "IfcShapeRepresentation",
+        ContextOfItems=body_ctx,
+        RepresentationIdentifier="Body",
+        RepresentationType="SweptSolid",
+        Items=[solid],
+    )
+    return ifc.create_entity("IfcProductDefinitionShape", Representations=[rep])
+
+
 @app.post("/bim/compile-ifc")
 def bim_compile_ifc(req: BimCompileRequest):
     if not HAS_IFCOPENSHELL or ifcopenshell is None:
@@ -740,6 +865,8 @@ def bim_compile_ifc(req: BimCompileRequest):
 
     ifc = ifcopenshell.api.run("project.create_file", version="IFC4")
     project = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcProject", name=req.projectName)
+    if req.projectGlobalId and len(req.projectGlobalId) == 22:
+        project.GlobalId = req.projectGlobalId
     ifcopenshell.api.run("unit.assign_unit", ifc, length={"is_metric": True, "raw": "MILLIMETRE"})
     model_ctx = ifcopenshell.api.run("context.add_context", ifc, context_type="Model")
     body_ctx = ifcopenshell.api.run(
@@ -751,35 +878,81 @@ def bim_compile_ifc(req: BimCompileRequest):
         parent=model_ctx,
     )
 
+    origin_2d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0))
+    pos_2d = ifc.create_entity("IfcAxis2Placement2D", Location=origin_2d)
+    origin_3d = ifc.create_entity("IfcCartesianPoint", Coordinates=(0.0, 0.0, 0.0))
+    axis_3d = ifc.create_entity("IfcAxis2Placement3D", Location=origin_3d)
+    dir_z = ifc.create_entity("IfcDirection", DirectionRatios=(0.0, 0.0, 1.0))
+
     site = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcSite", name=req.siteName)
+    if req.siteGlobalId and len(req.siteGlobalId) == 22:
+        site.GlobalId = req.siteGlobalId
     bldg = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuilding", name=req.buildingName)
-    ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=project, products=[site])
-    ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=site, products=[bldg])
+    if req.buildingGlobalId and len(req.buildingGlobalId) == 22:
+        bldg.GlobalId = req.buildingGlobalId
+
+    rel_ps = ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=project, products=[site])
+    if rel_ps and req.relProjSiteGlobalId and len(req.relProjSiteGlobalId) == 22:
+        rel_ps.GlobalId = req.relProjSiteGlobalId
+    rel_sb = ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=site, products=[bldg])
+    if rel_sb and req.relSiteBldgGlobalId and len(req.relSiteBldgGlobalId) == 22:
+        rel_sb.GlobalId = req.relSiteBldgGlobalId
+
+    if req.revisionId or req.codeRegime:
+        proj_props = []
+        if req.revisionId:
+            proj_props.append(ifc.create_entity("IfcPropertySingleValue", Name="RevisionId", NominalValue=_ifc_nominal_value(ifc, req.revisionId)))
+        if req.codeRegime:
+            proj_props.append(ifc.create_entity("IfcPropertySingleValue", Name="CodeRegime", NominalValue=_ifc_nominal_value(ifc, req.codeRegime)))
+        if proj_props:
+            pset_proj = ifc.create_entity(
+                "IfcPropertySet",
+                GlobalId=_fast_ifc_guid(f"PSET_PROJ:{req.projectGlobalId or req.projectName}"),
+                Name="Pset_VantoProjectProvenance",
+                HasProperties=proj_props,
+            )
+            ifc.create_entity(
+                "IfcRelDefinesByProperties",
+                GlobalId=_fast_ifc_guid(f"REL_PSET_PROJ:{req.projectGlobalId or req.projectName}"),
+                RelatedObjects=[project],
+                RelatingPropertyDefinition=pset_proj,
+            )
 
     storey_map: dict[str, Any] = {}
     for st in req.storeys:
         ent = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuildingStorey", name=st.name)
+        if st.globalId and len(st.globalId) == 22:
+            ent.GlobalId = st.globalId
         ent.Elevation = float(st.elevationMm)
-        ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=bldg, products=[ent])
         storey_map[st.id] = ent
 
     if not storey_map:
         default_st = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcBuildingStorey", name="Ground Floor")
         default_st.Elevation = 0.0
-        ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=bldg, products=[default_st])
         storey_map["default"] = default_st
+
+    rel_bs = ifcopenshell.api.run("aggregate.assign_object", ifc, relating_object=bldg, products=list(storey_map.values()))
+    if rel_bs and req.relBldgStoreysGlobalId and len(req.relBldgStoreysGlobalId) == 22:
+        rel_bs.GlobalId = req.relBldgStoreysGlobalId
 
     fallback_storey = next(iter(storey_map.values()))
     storey_products: dict[int, list[Any]] = {}
     storey_spaces: dict[int, list[Any]] = {}
+    element_entity_by_id: dict[str, Any] = {}
 
-    for el in req.elements:
+    for idx, el in enumerate(req.elements):
         cls = el.ifcClass if el.ifcClass in SUPPORTED_IFC4_CLASSES else "IfcBuildingElementProxy"
         if cls == "IfcWallStandardCase":
             cls = "IfcWall"
-        ent = ifcopenshell.api.run("root.create_entity", ifc, ifc_class=cls, name=el.name)
-        if el.globalId and len(el.globalId) == 22:
-            ent.GlobalId = el.globalId
+        guid = el.globalId if (el.globalId and len(el.globalId) == 22) else _fast_ifc_guid(f"EL:{el.id}:{idx}")
+        ent = ifc.create_entity(cls, GlobalId=guid, Name=el.name)
+        if hasattr(ent, "Tag"):
+            ent.Tag = el.id
+        if el.predefinedType and hasattr(ent, "PredefinedType"):
+            try:
+                ent.PredefinedType = el.predefinedType
+            except Exception:
+                pass
 
         dx = max(10.0, float(el.maxMm[0]) - float(el.minMm[0]))
         dy = max(10.0, float(el.maxMm[1]) - float(el.minMm[1]))
@@ -794,8 +967,9 @@ def bim_compile_ifc(req: BimCompileRequest):
         prof = str(el.properties.get("ShapeProfile", "RECT"))
         if cls == "IfcPile":
             prof = "CIRCLE"
-        ent.Representation = _create_box_shape(ifc, body_ctx, dx, dy, dz, prof)
+        ent.Representation = _create_box_shape_fast(ifc, body_ctx, pos_2d, axis_3d, dir_z, dx, dy, dz, prof)
 
+        element_entity_by_id[el.id] = ent
         target_storey = storey_map.get(el.storeyId, fallback_storey)
         if cls == "IfcSpace":
             storey_spaces.setdefault(target_storey.id(), []).append(ent)
@@ -811,26 +985,141 @@ def bim_compile_ifc(req: BimCompileRequest):
             if isinstance(v, (str, int, float, bool)):
                 pset_props[str(k)] = v
         if pset_props:
-            pset = ifcopenshell.api.run("pset.add_pset", ifc, product=ent, name=el.psetName or "Pset_ElementCommon")
-            ifcopenshell.api.run("pset.edit_pset", ifc, pset=pset, properties=pset_props)
+            prop_entities = [
+                ifc.create_entity("IfcPropertySingleValue", Name=pk, NominalValue=_ifc_nominal_value(ifc, pv))
+                for pk, pv in pset_props.items()
+            ]
+            pset = ifc.create_entity(
+                "IfcPropertySet",
+                GlobalId=_fast_ifc_guid(f"PS:{guid}:{el.psetName}"),
+                Name=el.psetName or "Pset_ElementCommon",
+                HasProperties=prop_entities,
+            )
+            ifc.create_entity(
+                "IfcRelDefinesByProperties",
+                GlobalId=_fast_ifc_guid(f"RELP:{guid}:{el.psetName}"),
+                RelatedObjects=[ent],
+                RelatingPropertyDefinition=pset,
+            )
 
     for sid, products in storey_products.items():
         if products:
-            ifcopenshell.api.run(
+            rel_c = ifcopenshell.api.run(
                 "spatial.assign_container",
                 ifc,
                 relating_structure=ifc.by_id(sid),
                 products=products,
             )
+            if rel_c:
+                rel_c.GlobalId = _fast_ifc_guid(f"CONTAIN:{sid}")
 
     for sid, spaces in storey_spaces.items():
         if spaces:
-            ifcopenshell.api.run(
+            rel_s = ifcopenshell.api.run(
                 "aggregate.assign_object",
                 ifc,
                 relating_object=ifc.by_id(sid),
                 products=spaces,
             )
+            if rel_s:
+                rel_s.GlobalId = _fast_ifc_guid(f"AGG_SPACE:{sid}")
+
+    # Real IfcOpeningElement + IfcRelVoidsElement for approved BWIC beam sleeves
+    for o_idx, op in enumerate(req.openings):
+        host_ent = element_entity_by_id.get(op.hostElementId)
+        if host_ent is None:
+            continue
+        dx = max(50.0, float(op.maxMm[0]) - float(op.minMm[0]))
+        dy = max(50.0, float(op.maxMm[1]) - float(op.minMm[1]))
+        dz = max(50.0, float(op.maxMm[2]) - float(op.minMm[2]))
+        cx = (float(op.minMm[0]) + float(op.maxMm[0])) * 0.5
+        cy = (float(op.minMm[1]) + float(op.maxMm[1])) * 0.5
+        cz = float(op.minMm[2])
+        op_pt = ifc.create_entity("IfcCartesianPoint", Coordinates=(cx, cy, cz))
+        op_axis = ifc.create_entity("IfcAxis2Placement3D", Location=op_pt)
+        op_lp = ifc.create_entity("IfcLocalPlacement", RelativePlacement=op_axis)
+        op_rep = _create_box_shape_fast(ifc, body_ctx, pos_2d, axis_3d, dir_z, dx, dy, dz, "RECT")
+        op_guid = op.globalId if (op.globalId and len(op.globalId) == 22) else _fast_ifc_guid(f"OP:{op.hostElementId}:{o_idx}")
+        op_ent = ifc.create_entity(
+            "IfcOpeningElement",
+            GlobalId=op_guid,
+            Name=op.name,
+            ObjectPlacement=op_lp,
+            Representation=op_rep,
+            PredefinedType="OPENING",
+        )
+        rel_guid = op.relVoidsGlobalId if (op.relVoidsGlobalId and len(op.relVoidsGlobalId) == 22) else _fast_ifc_guid(f"RELV:{op_guid}")
+        ifc.create_entity(
+            "IfcRelVoidsElement",
+            GlobalId=rel_guid,
+            RelatingBuildingElement=host_ent,
+            RelatedOpeningElement=op_ent,
+        )
+
+    # Real IfcDistributionSystem + IfcDistributionPort (SOURCE/SINK) + IfcRelConnectsPorts
+    for s_idx, sys_in in enumerate(req.distributionSystems):
+        sys_guid = sys_in.globalId if (sys_in.globalId and len(sys_in.globalId) == 22) else _fast_ifc_guid(f"SYS:{sys_in.id}:{s_idx}")
+        try:
+            sys_ent = ifc.create_entity(
+                "IfcDistributionSystem",
+                GlobalId=sys_guid,
+                Name=sys_in.name,
+                PredefinedType=sys_in.predefinedType,
+            )
+        except Exception:
+            sys_ent = ifc.create_entity("IfcDistributionSystem", GlobalId=sys_guid, Name=sys_in.name)
+        members = [element_entity_by_id[mid] for mid in sys_in.memberIds if mid in element_entity_by_id]
+        if members:
+            rel_guid = sys_in.relAssignsGlobalId if (sys_in.relAssignsGlobalId and len(sys_in.relAssignsGlobalId) == 22) else _fast_ifc_guid(f"RELSYS:{sys_in.id}")
+            ifc.create_entity(
+                "IfcRelAssignsToGroup",
+                GlobalId=rel_guid,
+                RelatedObjects=members,
+                RelatingGroup=sys_ent,
+            )
+
+    port_by_id: dict[str, Any] = {}
+    nested_by_owner: dict[int, list[Any]] = {}
+    owner_by_pid: dict[int, Any] = {}
+    for p_idx, p_in in enumerate(req.distributionPorts):
+        owner_ent = element_entity_by_id.get(p_in.ownerElementId)
+        if owner_ent is None:
+            continue
+        p_guid = p_in.globalId if (p_in.globalId and len(p_in.globalId) == 22) else _fast_ifc_guid(f"PORT:{p_in.id}:{p_idx}")
+        flow_dir = p_in.flowDirection if p_in.flowDirection in ("SOURCE", "SINK", "SOURCEANDSINK", "NOTDEFINED") else "SOURCE"
+        try:
+            p_ent = ifc.create_entity(
+                "IfcDistributionPort",
+                GlobalId=p_guid,
+                Name=p_in.id,
+                FlowDirection=flow_dir,
+            )
+        except Exception:
+            p_ent = ifc.create_entity("IfcDistributionPort", GlobalId=p_guid, Name=p_in.id)
+        port_by_id[p_in.id] = p_ent
+        nested_by_owner.setdefault(owner_ent.id(), []).append(p_ent)
+        owner_by_pid[owner_ent.id()] = owner_ent
+
+    for oid, plist in nested_by_owner.items():
+        ifc.create_entity(
+            "IfcRelNests",
+            GlobalId=_fast_ifc_guid(f"RELN:{oid}"),
+            RelatingObject=owner_by_pid[oid],
+            RelatedObjects=plist,
+        )
+
+    for c_idx, conn in enumerate(req.portConnections):
+        sp = port_by_id.get(conn.sourcePortId)
+        tp = port_by_id.get(conn.sinkPortId)
+        if sp is None or tp is None:
+            continue
+        c_guid = conn.globalId if (conn.globalId and len(conn.globalId) == 22) else _fast_ifc_guid(f"RELP:{conn.id}:{c_idx}")
+        ifc.create_entity(
+            "IfcRelConnectsPorts",
+            GlobalId=c_guid,
+            RelatingPort=sp,
+            RelatedPort=tp,
+        )
 
     ifc_text = ifc.to_string()
     return {

@@ -36,6 +36,7 @@ import type {
   BimElementMeta,
   BimPoint3D,
   ImportedIfcModel,
+  IndianCodeRegime,
 } from './bim-types';
 
 export interface BimMepWorkspaceProps {
@@ -65,6 +66,35 @@ function fmtMoney(amount: number, currency: 'INR' | 'USD'): string {
   return `INR ${Math.round(amount).toLocaleString('en-US')}`;
 }
 
+const CLASH_KIND_LABELS: Record<string, string> = {
+  MEP_VS_BEAM: 'MEP vs Beam',
+  MEP_VS_COLUMN: 'MEP vs Column',
+  MEP_VS_SLAB: 'MEP vs Slab',
+  MEP_VS_SHEAR_WALL: 'MEP vs Shear Wall',
+  PIPE_VS_PIPE: 'Pipe vs Pipe',
+  PIPE_VS_DUCT: 'Pipe vs Duct',
+  HVAC_VS_FIRE: 'HVAC vs Fire',
+  ELEC_VS_PLUMBING: 'Electrical vs Plumbing',
+  HV_VS_ELV: 'HV vs ELV Separation',
+  MAINTENANCE_CLEARANCE: 'Maintenance Clearance',
+  VAV_AHU_FILTER_PULL: 'AHU / IDU Service Access',
+  PANEL_DOOR_SWING: 'Panel Door Clearance',
+  FIRE_DAMPER_ACCESS: 'Fire Damper Access',
+  VALVE_HANDLE: 'Valve Handle Access',
+};
+
+function formatClashKindLabel(raw: string): string {
+  return CLASH_KIND_LABELS[raw] ?? raw.replace(/_/g, ' ');
+}
+
+function formatGroupKeyLabel(rawKey: string): string {
+  if (rawKey.startsWith('Maintenance · ')) {
+    const suffix = rawKey.slice('Maintenance · '.length);
+    return `Maintenance · ${formatClashKindLabel(suffix)}`;
+  }
+  return rawKey;
+}
+
 export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) => {
   const [model, setModel] = useState<BimApiResponse | null>(null);
   const [importedModel, setImportedModel] = useState<ImportedIfcModel | null>(null);
@@ -76,7 +106,9 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
   const [subView, setSubView] = useState<BimSubView>('3d');
   const [scheduleTab, setScheduleTab] = useState<ScheduleTab>('plumbing');
+  const [clashGrouping, setClashGrouping] = useState<'list' | 'byRun' | 'byLevelGrid' | 'byZone'>('list');
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
+  const [codeRegime, setCodeRegime] = useState<IndianCodeRegime>('NBC_2016');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [visibleDisciplines, setVisibleDisciplines] = useState<Record<BimDiscipline, boolean>>({
@@ -114,8 +146,14 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   const projectId = building.projectId || building.id || 'default-bim';
 
   const runBuild = useCallback(
-    async (opts?: { rerouteClashes?: boolean; targetCurrency?: 'INR' | 'USD'; forceRebuild?: boolean }) => {
+    async (opts?: {
+      rerouteClashes?: boolean;
+      targetCurrency?: 'INR' | 'USD';
+      targetCodeRegime?: IndianCodeRegime;
+      forceRebuild?: boolean;
+    }) => {
       const curr = opts?.targetCurrency ?? currency;
+      const regime = opts?.targetCodeRegime ?? codeRegime;
       const reroute = opts?.rerouteClashes ?? isCoordinated;
       const seq = ++requestSeqRef.current;
       abortRef.current?.abort();
@@ -139,6 +177,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
           body: JSON.stringify({
             building,
             currency: curr,
+            codeRegime: regime,
             rerouteClashes: reroute,
             forceRebuild: Boolean(opts?.forceRebuild),
             useIfcOpenShell: true,
@@ -235,7 +274,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
       setErrorMsg(null);
       try {
         const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/bim/${action}?currency=${currency}`,
+          `/api/projects/${encodeURIComponent(projectId)}/bim/${action}?currency=${currency}&codeRegime=${codeRegime}`,
           {
             method: 'GET',
             credentials: 'include',
@@ -261,7 +300,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         setIsDownloading(null);
       }
     },
-    [currency, projectId],
+    [codeRegime, currency, projectId],
   );
 
   const handleUploadIfc = useCallback(
@@ -381,6 +420,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         sectionRatio={sectionRatio}
         focusPoint={focusPoint}
         selectedId={selectedClash?.id ?? selectedElement?.id ?? null}
+        suppressTooltip={subView !== '3d'}
         onSelectElement={(el) => {
           setSelectedClash(null);
           setSelectedElement(el);
@@ -481,15 +521,44 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
               </div>
 
               <div
-                data-testid="bim-engine-pill"
-                className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md text-[11px] font-medium text-[#475569] shadow-sm"
+                data-testid="bim-revision-badge"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md text-[11px] font-medium text-[#475569] shadow-sm whitespace-nowrap"
+                title={`Compiler: ${model.ifcVerification.compilerEngine === 'ifcopenshell' ? 'IfcOpenShell IFC4' : 'IFC4 Parity'} · ${model.ifcVerification.entityCount} IFC entities`}
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
-                <span>
-                  {model.ifcVerification.compilerEngine === 'ifcopenshell' ? 'IfcOpenShell IFC4' : 'IFC4 Parity'} ·{' '}
-                  {model.ifcVerification.entityCount} entities
-                  {model.structuralSyncInfo ? ` · ${model.structuralSyncInfo.concreteGrade}/${model.structuralSyncInfo.columnType.split('_')[0]}` : ''}
+                <span className="font-mono text-[10px] font-bold text-slate-800">
+                  {model.revisionId ?? model.canonicalRevisionHash}
                 </span>
+                <span className="hidden xl:inline text-[10px] text-[#5C6672]">
+                  · {model.ifcVerification.compilerEngine === 'ifcopenshell' ? 'IfcOpenShell' : 'IFC4'}
+                </span>
+              </div>
+
+              <div
+                data-testid="bim-code-regime-toggle"
+                className="flex items-center rounded-xl border border-[#E2DDD5] bg-white/92 p-0.5 shadow-sm text-[10px] font-bold"
+                title="Switch Indian High-Rise Code Regime"
+              >
+                {(['NBC_2016', 'NBCS_2026'] as const).map(rg => (
+                  <button
+                    key={rg}
+                    type="button"
+                    data-testid={`bim-regime-${rg.toLowerCase()}`}
+                    onClick={() => {
+                      setCodeRegime(rg);
+                      void runBuild({
+                        targetCodeRegime: rg,
+                        rerouteClashes: isCoordinated,
+                        forceRebuild: true,
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-lg transition ${
+                      codeRegime === rg ? 'bg-slate-900 text-white' : 'text-[#5C6672] hover:text-[#181D23]'
+                    }`}
+                  >
+                    {rg === 'NBC_2016' ? 'NBC 2016 (15m)' : 'NBCS 2026 (24m)'}
+                  </button>
+                ))}
               </div>
 
               <button
@@ -605,7 +674,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
       {/* ── CENTERED FLOATING MODAL VIEWS OVER 3D CANVAS ── */}
       {subView !== '3d' && model && (
-        <div className="absolute inset-x-4 top-16 bottom-20 z-20 flex items-center justify-center pointer-events-none">
+        <div className="absolute inset-x-4 top-[104px] bottom-[104px] z-20 flex items-center justify-center pointer-events-none">
           <div className="pointer-events-auto w-full max-w-6xl max-h-full flex flex-col rounded-2xl border border-[#E2DDD5] bg-white/96 backdrop-blur-md shadow-2xl overflow-hidden">
             {/* Sheet Header */}
             <div className="flex items-center justify-between px-5 py-3 border-b border-[#E2DDD5] bg-[#FAF9F6] shrink-0">
@@ -613,10 +682,14 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                 <Boxes className="h-4 w-4 text-amber-700" />
                 <h2 className="text-sm font-bold text-[#181D23]">
                   {subView === 'clashes' && '3D Clash Matrix & Geometric Coordination'}
+                  {subView === 'bwic' && 'BWIC Structural Sleeves & Confining Stirrups'}
                   {subView === 'schedules' && 'Multi-Discipline MEP Engineering Schedules'}
                   {subView === 'ids' && 'OpenBIM IDS 5-Pillar Compliance Audit'}
                   {subView === 'boq' && 'Unified 6-Discipline 5D Quantity & Cost BOQ'}
                 </h2>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-[#E2DDD5] font-mono text-[10px] font-semibold text-slate-700 whitespace-nowrap">
+                  {model.revisionId ?? model.canonicalRevisionHash}
+                </span>
               </div>
               <button
                 type="button"
@@ -656,14 +729,60 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                         type="button"
                         onClick={() => void runBuild({ rerouteClashes: true })}
                         disabled={isRerouting}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px]"
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px] whitespace-nowrap shrink-0"
                       >
                         {isRerouting ? 'Solving...' : 'Auto-Reroute'}
                       </button>
                     </div>
                   </div>
 
-                  {model.clashes.length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([
+                      { id: 'list', label: `All Clashes (${model.clashes.length})` },
+                      { id: 'byRun', label: `By Run (${model.clashGroups?.byRun.length ?? 0})` },
+                      { id: 'byLevelGrid', label: `By Level+Grid (${model.clashGroups?.byLevelGrid.length ?? 0})` },
+                      { id: 'byZone', label: `By Zone (${model.clashGroups?.byZone.length ?? 0})` },
+                    ] as const).map(grp => (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        data-testid={`bim-clash-group-${grp.id}`}
+                        onClick={() => setClashGrouping(grp.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          clashGrouping === grp.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-[#FAF9F6] text-[#475569] border-[#E2DDD5] hover:bg-white'
+                        }`}
+                      >
+                        {grp.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {clashGrouping !== 'list' && model.clashGroups && model.clashGroups[clashGrouping].length > 0 ? (
+                    <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Group Key</th>
+                            <th className="py-2 px-3">Total</th>
+                            <th className="py-2 px-3">Hard</th>
+                            <th className="py-2 px-3">Clearance / Maintenance</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {model.clashGroups[clashGrouping].map(g => (
+                            <tr key={g.key} className="hover:bg-[#FAF9F6]">
+                              <td className="py-2 px-3 font-semibold">{formatGroupKeyLabel(g.key)}</td>
+                              <td className="py-2 px-3 font-mono font-bold">{g.total}</td>
+                              <td className="py-2 px-3 font-mono text-rose-700 font-bold">{g.hard}</td>
+                              <td className="py-2 px-3 font-mono text-amber-700">{g.clearance}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : model.clashes.length === 0 ? (
                     <div className="p-6 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-center space-y-1">
                       <CheckCircle2 className="h-7 w-7 text-emerald-600 mx-auto" />
                       <div className="font-bold text-sm">Zero Active Clashes Verified</div>
@@ -688,8 +807,8 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                         <tbody className="divide-y divide-[#F1EFEA]">
                           {model.clashes.map(c => (
                             <tr key={c.id} className="hover:bg-[#FAF9F6]">
-                              <td className="py-2 px-3 font-mono font-bold">{c.code}</td>
-                              <td className="py-2 px-3">
+                              <td className="py-2 px-3 font-mono font-bold whitespace-nowrap">{c.code}</td>
+                              <td className="py-2 px-3 whitespace-nowrap">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                     c.severity === 'HARD' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
@@ -698,14 +817,14 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                                   {c.severity}
                                 </span>
                               </td>
-                              <td className="py-2 px-3 font-medium">{c.pairKind}</td>
-                              <td className="py-2 px-3">{c.storyName}</td>
+                              <td className="py-2 px-3 font-medium whitespace-nowrap">{formatClashKindLabel(c.pairKind)}</td>
+                              <td className="py-2 px-3 whitespace-nowrap">{c.storyName}</td>
                               <td className="py-2 px-3">
                                 <div className="font-semibold">{c.elementAName}</div>
                                 <div className="text-[10px] text-[#5C6672]">vs {c.elementBName}</div>
                               </td>
-                              <td className="py-2 px-3 font-mono text-rose-700">{c.clearanceMm} mm</td>
-                              <td className="py-2 px-3 text-right">
+                              <td className="py-2 px-3 font-mono text-rose-700 whitespace-nowrap">{c.clearanceMm} mm</td>
+                              <td className="py-2 px-3 text-right whitespace-nowrap">
                                 <button
                                   type="button"
                                   data-testid={`focus-clash-${c.code}`}
@@ -714,7 +833,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                                     setSelectedClash(c);
                                     setSubView('3d');
                                   }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-semibold hover:bg-slate-800"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-semibold hover:bg-slate-800 whitespace-nowrap"
                                 >
                                   <Crosshair className="h-3 w-3" />
                                   Focus in 3D
@@ -907,23 +1026,35 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                   )}
 
                   {scheduleTab === 'fire' && (
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-                        <div className="text-[10px] text-rose-800 font-semibold">Hazard Class</div>
-                        <div className="text-sm font-extrabold text-rose-950 mt-1">{model.mep.schedules.fire.hazardClass}</div>
+                    <div className="space-y-3">
+                      <div className="p-3 rounded-xl bg-rose-50/50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-bold text-rose-950">Active Indian Code Regime: </span>
+                          <span className="font-semibold text-rose-800">{model.codeRegimeMeta?.label ?? model.codeRegime ?? 'State Byelaw / NBC 2016'}</span>
+                          <span className="ml-2 text-[#5C6672]">({model.codeRegimeMeta?.standardRef ?? model.mep.schedules.fire.codeReference ?? '15m threshold'})</span>
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${model.mep.schedules.fire.isHighRise ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'}`}>
+                          {model.mep.schedules.fire.isHighRise ? `HIGH-RISE (>= ${model.mep.schedules.fire.highRiseThresholdM ?? 15}m)` : `NON-HIGH-RISE (< ${model.mep.schedules.fire.highRiseThresholdM ?? 15}m)`}
+                        </span>
                       </div>
-                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-                        <div className="text-[10px] text-rose-800 font-semibold">Wet Riser & Hydrants</div>
-                        <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.wetRiserDiaMm}mm · {model.mep.schedules.fire.hydrantValveCount} Valves</div>
-                      </div>
-                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-                        <div className="text-[10px] text-rose-800 font-semibold">Sprinkler Coverage</div>
-                        <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.sprinklerHeadCount} Heads</div>
-                      </div>
-                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-                        <div className="text-[10px] text-rose-800 font-semibold">Fire Reserves + Pump</div>
-                        <div className="text-sm font-extrabold text-rose-950 mt-1">
-                          {(model.mep.schedules.fire.fireReserveUgwtLiters / 1000).toFixed(0)}kL UG / {model.mep.schedules.fire.firePumpFlowLpm} LPM
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                          <div className="text-[10px] text-rose-800 font-semibold">Hazard Class</div>
+                          <div className="text-sm font-extrabold text-rose-950 mt-1">{model.mep.schedules.fire.hazardClass}</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                          <div className="text-[10px] text-rose-800 font-semibold">Wet Riser & Hydrants</div>
+                          <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.wetRiserDiaMm}mm · {model.mep.schedules.fire.hydrantValveCount} Valves</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                          <div className="text-[10px] text-rose-800 font-semibold">Sprinkler Coverage</div>
+                          <div className="text-lg font-extrabold text-rose-950">{model.mep.schedules.fire.sprinklerHeadCount} Heads {model.mep.schedules.fire.voidSprinklersEnabled ? '(+ Void)' : ''}</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+                          <div className="text-[10px] text-rose-800 font-semibold">Fire Reserves + Pump</div>
+                          <div className="text-sm font-extrabold text-rose-950 mt-1">
+                            {(model.mep.schedules.fire.fireReserveUgwtLiters / 1000).toFixed(0)}kL UG / {model.mep.schedules.fire.firePumpFlowLpm} LPM
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -988,49 +1119,67 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                 <div data-testid="bim-bwic-schedule-panel" className="space-y-4">
                   <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5] flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-[#181D23]">BWIC Structural Sleeve & Builders-Work Schedule</div>
+                      <div className="text-sm font-bold text-[#181D23]">Honest BWIC Structural Sleeve & Confining Stirrup Schedule</div>
                       <div className="text-xs text-[#5C6672]">
-                        Coordinated beam & shear-wall penetrations checked against 1.5d support shear zones · {model.structuralSyncInfo?.columnType ?? 'rectangular_rcc'} / {model.structuralSyncInfo?.foundationType ?? 'isolated_pad'}
+                        IS 456 / SP 34 / IS 13920 (&gt;= 2.0D clear from column face, &lt;= 0.28D, neutral axis, &gt;= 150mm gap) · Rev {model.revisionId ?? model.canonicalRevisionHash}
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 text-xs font-bold">
-                      {(model.bwicSleeves ?? []).length} Sleeves Scheduled
+                      {(model.bwicSleeves ?? []).length} Crossings ({(model.bwicSleeves ?? []).filter(b => b.status === 'APPROVED').length} Approved)
                     </span>
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
-                        <tr>
-                          <th className="py-2 px-3">Sleeve ID</th>
-                          <th className="py-2 px-3">Story</th>
-                          <th className="py-2 px-3">Host Member</th>
-                          <th className="py-2 px-3">Discipline</th>
-                          <th className="py-2 px-3">Opening</th>
-                          <th className="py-2 px-3">Support Dist</th>
-                          <th className="py-2 px-3">Status</th>
-                          <th className="py-2 px-3">Engineering Note</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1EFEA]">
-                        {(model.bwicSleeves ?? []).map((bw) => (
-                          <tr key={bw.sleeveId} className="hover:bg-[#FAF9F6]">
-                            <td className="py-2 px-3 font-mono font-bold">{bw.sleeveId}</td>
-                            <td className="py-2 px-3">{bw.storyName}</td>
-                            <td className="py-2 px-3 font-mono">{bw.hostMemberId} ({bw.hostMemberType})</td>
-                            <td className="py-2 px-3">{bw.discipline}</td>
-                            <td className="py-2 px-3 font-mono">{bw.openingMm}</td>
-                            <td className="py-2 px-3 font-mono">{bw.distanceFromSupportMm} mm (min {bw.minRequiredMm})</td>
-                            <td className="py-2 px-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${bw.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                                {bw.status}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 text-[11px] text-[#475569]">{bw.note}</td>
+                  {(model.bwicSleeves ?? []).length === 0 ? (
+                    <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-center space-y-1">
+                      <CheckCircle2 className="h-6 w-6 text-emerald-600 mx-auto" />
+                      <div className="font-bold text-sm">0 Beam Penetrations Detected (No Synthetic Fallback Sleeves)</div>
+                      <p className="text-xs text-emerald-800">
+                        All horizontal Plumbing, HVAC, Fire, and Electrical runs pass cleanly below structural beam soffits while preserving &gt;= 2400mm headroom.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
+                          <tr>
+                            <th className="py-2 px-3">Sleeve ID</th>
+                            <th className="py-2 px-3">Story</th>
+                            <th className="py-2 px-3">Host Member</th>
+                            <th className="py-2 px-3">Discipline</th>
+                            <th className="py-2 px-3">Opening</th>
+                            <th className="py-2 px-3">Support Dist</th>
+                            <th className="py-2 px-3">Status</th>
+                            <th className="py-2 px-3">Engineering Note</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1EFEA]">
+                          {(model.bwicSleeves ?? []).map((bw) => (
+                            <tr key={bw.sleeveId} className="hover:bg-[#FAF9F6]">
+                              <td className="py-2 px-3 font-mono font-bold">{bw.sleeveId}</td>
+                              <td className="py-2 px-3">{bw.storyName}</td>
+                              <td className="py-2 px-3 font-mono">{bw.hostMemberId} ({bw.hostMemberType})</td>
+                              <td className="py-2 px-3">{bw.discipline}</td>
+                              <td className="py-2 px-3 font-mono">{bw.openingMm}</td>
+                              <td className="py-2 px-3 font-mono">{bw.distanceFromSupportMm} mm (min {bw.minRequiredMm})</td>
+                              <td className="py-2 px-3">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${bw.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                  {bw.status}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-[11px] text-[#475569]">{bw.note}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {(model.bwicConfiningStirrups ?? []).length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
+                      <div className="text-xs font-bold text-amber-950">IS 456 Cl. 40.4 Extra Confining Stirrups Synced to Structural BBS</div>
+                      <div className="text-[11px] text-amber-900">
+                        {(model.bwicConfiningStirrups ?? []).map(st => `${st.barMark}: ${st.barCount} Nos ${st.diameterMm}mm (${st.totalWeightKg} kg)`).join(' · ')}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1140,7 +1289,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
       {/* ── FLOATING STATUS TOAST / ERROR BANNER ── */}
       {(toastMsg || errorMsg || isLoading || isRerouting) && (
-        <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
+        <div className="pointer-events-none absolute top-[108px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
           {(isLoading || isRerouting) && (
             <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold shadow-lg">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />

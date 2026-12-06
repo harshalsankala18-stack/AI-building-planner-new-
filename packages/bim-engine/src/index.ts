@@ -1,4 +1,6 @@
 export * from './types.js';
+export * from './global-id.js';
+export * from './mep-physics.js';
 export * from './mep-3d-router.js';
 export * from './clash-engine.js';
 export * from './bcf-exporter.js';

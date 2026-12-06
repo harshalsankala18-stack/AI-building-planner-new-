@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { verifyIfcWithIfcLite } from '../packages/bim-engine/dist/index.js';
+import { verifyIfcWithIfcLite } from '../packages/bim-engine/dist/ifc-verify.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('../packages/frontend/node_modules/playwright');

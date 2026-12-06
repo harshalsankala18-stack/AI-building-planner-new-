@@ -701,6 +701,7 @@ export interface CanonicalConsultantDrawingPack {
  */
 export interface CanonicalStructuralDesign {
   readonly architectureGeometryHash: string;
+  readonly revisionId?: string;
   readonly structuralStoryCount: number;
   readonly activeBuildingStructuralLevelCount: number;
   readonly storyCountDelta: number;
@@ -746,6 +747,38 @@ export interface CanonicalStructuralDesign {
     readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
     readonly tieBeams: readonly { readonly tag: string; readonly kind?: 'PLINTH_TIE' | 'GRADE_BEAM' | 'STRAP'; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm?: number }[];
   };
+  readonly bwicSleeves?: readonly {
+    readonly sleeveId: string;
+    readonly storyName: string;
+    readonly hostMemberId: string;
+    readonly sourceSegmentId: string;
+    readonly discipline: string;
+    readonly diameterMm: number;
+    readonly distanceFromSupportMm: number;
+    readonly minRequiredMm: number;
+    readonly status: 'APPROVED' | 'REROUTE_REQUIRED';
+    readonly openingGlobalId?: string;
+  }[];
+  readonly bwicConfiningStirrups?: readonly {
+    readonly barMark: string;
+    readonly sleeveId: string;
+    readonly hostMemberId: string;
+    readonly story: string;
+    readonly description: string;
+    readonly shapeCode: 'CLOSED_STIRRUP_135';
+    readonly diameterMm: 8 | 10;
+    readonly legs: 2 | 4;
+    readonly spacingMm: number;
+    readonly zoneLengthEachSideMm: number;
+    readonly barCount: number;
+    readonly cutLengthMm: number;
+    readonly totalLengthM: number;
+    readonly unitWeightKgM: number;
+    readonly totalWeightKg: number;
+    readonly designShearKn: number;
+    readonly amplifiedShearKn: number;
+    readonly fyCappedMpa: number;
+  }[];
   readonly consultantDrawingPack?: CanonicalConsultantDrawingPack;
   readonly professionalReviewRequired: true;
 }

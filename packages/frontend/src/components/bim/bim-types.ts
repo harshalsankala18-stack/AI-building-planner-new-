@@ -1,9 +1,11 @@
 export type BimDiscipline = 'ARCH' | 'STRUCT' | 'PLUMBING' | 'ELECTRICAL' | 'HVAC' | 'FIRE';
 export type BimPoint3D = readonly [number, number, number];
+export type IndianCodeRegime = 'NBC_2016' | 'NBCS_2026';
 
 export interface BimSegment3D {
   readonly id: string;
   readonly tag: string;
+  readonly humanLabel?: string;
   readonly discipline: Exclude<BimDiscipline, 'ARCH' | 'STRUCT'>;
   readonly kind: string;
   readonly ifcClass: string;
@@ -16,6 +18,11 @@ export interface BimSegment3D {
   readonly heightMm: number;
   readonly diameterMm: number;
   readonly slopeRatio?: number;
+  readonly isGravityDrainage?: boolean;
+  readonly manningVelocityMs?: number;
+  readonly bendAngleDeg?: 0 | 45 | 90;
+  readonly bendRadiusMm?: number;
+  readonly bandClassification?: 'HV_BAND_II' | 'ELV_BAND_I';
   readonly flowLabel?: string;
   readonly rerouted?: boolean;
   readonly rerouteReason?: string;
@@ -25,6 +32,7 @@ export interface BimSegment3D {
 export interface BimEquipmentNode3D {
   readonly id: string;
   readonly tag: string;
+  readonly humanLabel?: string;
   readonly discipline: Exclude<BimDiscipline, 'ARCH' | 'STRUCT'>;
   readonly kind: string;
   readonly ifcClass: string;
@@ -41,6 +49,7 @@ export interface BimElementMeta {
   readonly id: string;
   readonly globalId: string;
   readonly ifcClass: string;
+  readonly predefinedType?: string;
   readonly discipline: BimDiscipline;
   readonly name: string;
   readonly storyIndex: number;
@@ -58,9 +67,13 @@ export interface BimClashItem {
   readonly id: string;
   readonly code: string;
   readonly severity: 'HARD' | 'CLEARANCE';
+  readonly phase?: 'CORE_AND_SHELL' | 'INTERIOR_FIT_OUT' | 'MAINTENANCE';
   readonly pairKind: string;
   readonly storyIndex: number;
   readonly storyName: string;
+  readonly runKey?: string;
+  readonly levelGridKey?: string;
+  readonly zoneKey?: string;
   readonly elementAId: string;
   readonly elementAName: string;
   readonly elementADiscipline: BimDiscipline;
@@ -73,6 +86,20 @@ export interface BimClashItem {
   readonly requiredClearanceMm: number;
   readonly description: string;
   readonly suggestedFix: string;
+}
+
+export interface BimClashGroupSummaryUi {
+  readonly key: string;
+  readonly total: number;
+  readonly hard: number;
+  readonly clearance: number;
+  readonly clashIds: readonly string[];
+}
+
+export interface BimClashGroupsUi {
+  readonly byRun: readonly BimClashGroupSummaryUi[];
+  readonly byLevelGrid: readonly BimClashGroupSummaryUi[];
+  readonly byZone: readonly BimClashGroupSummaryUi[];
 }
 
 export interface BimAutoRerouteResult {
@@ -100,6 +127,8 @@ export interface IdsCheckItem {
 
 export interface BimScorecard {
   readonly bimScore: number;
+  readonly revisionId?: string;
+  readonly codeRegime?: IndianCodeRegime;
   readonly grade: 'EXCELLENT' | 'GOOD' | 'NEEDS_COORDINATION' | 'CRITICAL';
   readonly badgeColor: 'emerald' | 'amber' | 'rose';
   readonly checks: readonly IdsCheckItem[];
@@ -120,6 +149,8 @@ export interface Boq5dLineItem {
 }
 
 export interface Boq5dSummary {
+  readonly revisionId?: string;
+  readonly architectureGeometryHash?: string;
   readonly currency: 'INR' | 'USD';
   readonly totalProjectCost: number;
   readonly builtUpAreaSqM: number;
@@ -136,16 +167,38 @@ export interface Boq5dSummary {
 
 export interface BwicSleeveItemUi {
   readonly sleeveId: string;
+  readonly globalId?: string;
   readonly storyName: string;
   readonly hostMemberId: string;
   readonly hostMemberType: 'BEAM' | 'SHEAR_WALL';
   readonly discipline: Exclude<BimDiscipline, 'ARCH' | 'STRUCT'>;
   readonly systemName: string;
+  readonly diameterMm?: number;
+  readonly actualDepthRatio?: number;
   readonly openingMm: string;
   readonly distanceFromSupportMm: number;
   readonly minRequiredMm: number;
-  readonly status: 'APPROVED' | 'REROUTE';
+  readonly status: 'APPROVED' | 'REROUTE_REQUIRED' | 'REROUTE';
   readonly note: string;
+}
+
+export interface BwicConfiningStirrupUi {
+  readonly barMark: string;
+  readonly sleeveId: string;
+  readonly hostMemberId: string;
+  readonly story: string;
+  readonly description: string;
+  readonly shapeCode: string;
+  readonly diameterMm: number;
+  readonly legs: number;
+  readonly spacingMm: number;
+  readonly zoneLengthEachSideMm: number;
+  readonly barCount: number;
+  readonly cutLengthMm: number;
+  readonly totalLengthM: number;
+  readonly totalWeightKg: number;
+  readonly amplifiedShearKn: number;
+  readonly fyCappedMpa: number;
 }
 
 export interface EmbodiedCarbonSummaryUi {
@@ -163,7 +216,16 @@ export interface BimApiResponse {
   readonly projectId: string;
   readonly buildingId: string;
   readonly buildingName: string;
+  readonly revisionId?: string;
+  readonly architectureGeometryHash?: string;
   readonly canonicalRevisionHash: string;
+  readonly codeRegime?: IndianCodeRegime;
+  readonly codeRegimeMeta?: {
+    readonly regime: IndianCodeRegime;
+    readonly label: string;
+    readonly residentialHighRiseThresholdM: 15 | 24;
+    readonly standardRef: string;
+  };
   readonly generatedAt: string;
   readonly structuralSyncInfo?: {
     readonly columnType: string;
@@ -193,6 +255,9 @@ export interface BimApiResponse {
         readonly totalWsfu: number;
         readonly totalPeakFlowLpm: number;
         readonly riserCount: number;
+        readonly flatSlopeGravityRuns?: number;
+        readonly minManningVelocityMs?: number;
+        readonly maxManningVelocityMs?: number;
         readonly rows: readonly {
           readonly unitId: string;
           readonly storyName: string;
@@ -214,6 +279,8 @@ export interface BimApiResponse {
         readonly recommendedTransformerKva: number;
         readonly recommendedDgSetKva: number;
         readonly risingMainBusbarRatingA: number;
+        readonly hvElvSeparationMm?: number;
+        readonly minTrayBendRadiusMm?: number;
         readonly rows: readonly {
           readonly unitId: string;
           readonly storyName: string;
@@ -246,6 +313,11 @@ export interface BimApiResponse {
       };
       readonly fire: {
         readonly buildingHeightM: number;
+        readonly codeRegime?: IndianCodeRegime;
+        readonly highRiseThresholdM?: 15 | 24;
+        readonly isHighRise?: boolean;
+        readonly codeReference?: string;
+        readonly voidSprinklersEnabled?: boolean;
         readonly hazardClass: string;
         readonly wetRiserCount: number;
         readonly wetRiserDiaMm: number;
@@ -261,11 +333,27 @@ export interface BimApiResponse {
     };
   };
   readonly clashes: readonly BimClashItem[];
+  readonly clashGroups?: BimClashGroupsUi;
   readonly bwicSleeves?: readonly BwicSleeveItemUi[];
+  readonly bwicConfiningStirrups?: readonly BwicConfiningStirrupUi[];
   readonly embodiedCarbon?: EmbodiedCarbonSummaryUi;
   readonly rerouteSummary: BimAutoRerouteResult;
   readonly idsAudit: BimScorecard;
   readonly boq5d: Boq5dSummary;
+  readonly metrics?: {
+    readonly flatSlopeGravityRuns: number;
+    readonly fakeSyntheticSleeves: number;
+    readonly shaftMixingViolations: number;
+    readonly hvElvMinSeparationMm: number;
+    readonly minElectricalTrayBendRadiusMm: number;
+    readonly voidSprinklerStories: number;
+    readonly distributionSystemCount: number;
+    readonly distributionPortCount: number;
+    readonly portConnectionCount: number;
+    readonly approvedSleeveCount: number;
+    readonly rerouteRequiredSleeveCount: number;
+    readonly floatingExteriorArtifacts: number;
+  };
   readonly ifcVerification: {
     readonly compilerEngine: string;
     readonly schema: string;

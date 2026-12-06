@@ -1,29 +1,24 @@
-import { createHash } from 'node:crypto';
 import { getStaircaseStyle, type Building } from '@ai-floor-planner/core';
 import type { StructuralEvaluationResult } from '@ai-floor-planner/structural-engine';
 import { computeModelStats, openModel } from '@ifc-lite/sdk/headless';
+import { verifyIfcWithIfcLite } from './ifc-verify.js';
+export { verifyIfcWithIfcLite } from './ifc-verify.js';
+import { deriveProjectNamespaceUuid, uuidv5ToIfcGlobalId } from './global-id.js';
 import type {
   BimElementMeta,
   BimPoint3D,
+  BwicSleeveItem,
+  IfcDistributionPortMeta,
+  IfcDistributionSystemMeta,
+  IfcRelConnectsPortsMeta,
   IfcVerificationReport,
   ImportedIfcElement,
   ImportedIfcModel,
+  IndianCodeRegime,
   MepSystem3DModel,
 } from './types.js';
 
-const IFC_BASE64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
 const SOLVER_PORT_URL = process.env.STRUCTURAL_SOLVER_URL || 'http://127.0.0.1:8100';
-
-/** Deterministic valid 22-char IFC4 GlobalId encoded in IFC Base64. */
-export function deterministicGlobalId(seed: string): string {
-  const hash = createHash('sha256').update(seed).digest();
-  let out = '';
-  for (let i = 0; i < 22; i++) {
-    const byte = hash[i % hash.length]!;
-    out += i === 0 ? IFC_BASE64[byte & 3]! : IFC_BASE64[byte & 63]!;
-  }
-  return out;
-}
 
 function r3(n: number): number {
   return Math.round(n * 1000) / 1000;
@@ -48,11 +43,13 @@ function buildStoryMap(building: Building, structural: StructuralEvaluationResul
   return building.floors.map((floor, fi) => {
     const st = structural.stories[fi];
     const topMm = st ? Math.round(st.elevationM * 1000) : (fi + 1) * (floor.floorHeight || 3000);
-    const prevTopMm = fi > 0 && structural.stories[fi - 1]
-      ? Math.round(structural.stories[fi - 1]!.elevationM * 1000)
-      : fi * (floor.floorHeight || 3000);
+    const prevTopMm =
+      fi > 0 && structural.stories[fi - 1]
+        ? Math.round(structural.stories[fi - 1]!.elevationM * 1000)
+        : fi * (floor.floorHeight || 3000);
     return {
       storyIndex: fi,
+      storyId: floor.id || `L${floor.level}`,
       storyName: floor.name || `Level ${fi + 1}`,
       baseMm: prevTopMm,
       topMm,
@@ -62,16 +59,19 @@ function buildStoryMap(building: Building, structural: StructuralEvaluationResul
 }
 
 /**
- * Extracts unified multi-discipline BIM elements (Architecture + Structure + MEP + Fire)
- * with complete IFC4 classes, 22-char GlobalIds, bounding envelopes, quantities & PropertySets.
+ * Extracts unified multi-discipline BIM elements (Architecture + Structure + MEP + Fire + Approved BWIC Voids)
+ * using deterministic UUIDv5 22-char IFC4 GlobalIds keyed strictly by stable entity identity
+ * (never mutable thickness, offset, coordinate, or total floor count).
  */
 export function collectFederatedBimElements(
   building: Building,
   structural: StructuralEvaluationResult,
   mep: MepSystem3DModel,
+  approvedSleeves: readonly BwicSleeveItem[] = [],
 ): readonly BimElementMeta[] {
   const elements: BimElementMeta[] = [];
   const stories = buildStoryMap(building, structural);
+  const projectNs = deriveProjectNamespaceUuid(building.id || building.projectId || 'vanto');
 
   // 1. Structural RCC & Composite Elements (Columns, Beams, Shear Walls, Slabs, Footings, Bored Piles)
   for (const el of structural.structural3dModel.concreteElements) {
@@ -106,7 +106,7 @@ export function collectFederatedBimElements(
     const shapeProfile = isPile ? 'CIRCLE' : (el.columnShapeProfile ?? 'RECT');
     elements.push({
       id: el.id,
-      globalId: deterministicGlobalId(`${building.id}:STRUCT:${el.id}`),
+      globalId: uuidv5ToIfcGlobalId(projectNs, `STRUCT:${el.memberType}:${el.id}`),
       ifcClass,
       discipline: 'STRUCT',
       name: `${el.memberType} ${el.id}`,
@@ -140,10 +140,11 @@ export function collectFederatedBimElements(
     });
   }
 
-  // 2. Architectural Elements (Walls, Doors, Windows, Stairs, Spaces)
+  // 2. Architectural Elements (Walls, Doors, Windows, Stairs, Spaces) — keyed stably by floor.id + entity.id
   for (let fi = 0; fi < building.floors.length; fi++) {
     const floor = building.floors[fi]!;
     const st = stories[fi]!;
+    const fKey = floor.id || `L${floor.level}`;
 
     for (const wall of floor.walls) {
       const halfT = Math.max(50, (wall.thickness || 150) / 2);
@@ -156,12 +157,18 @@ export function collectFederatedBimElements(
       const maxMm: BimPoint3D = [Math.round(maxX), Math.round(maxY), st.baseMm + h];
       const m = boxMetrics(minMm, maxMm);
       const lenM = r2(Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y) / 1000);
+      const wallRoleLabel =
+        wall.wallUse === 'EXTERNAL' || wall.type === 'external'
+          ? 'Exterior Wall'
+          : wall.loadBearing
+            ? 'Load-Bearing Wall'
+            : 'Interior Partition Wall';
       elements.push({
         id: wall.id,
-        globalId: deterministicGlobalId(`${building.id}:WALL:${fi}:${wall.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `WALL:${fKey}:${wall.id}`),
         ifcClass: 'IfcWall',
         discipline: 'ARCH',
-        name: `Arch Wall ${wall.id}`,
+        name: `${wallRoleLabel} (${Math.round(wall.thickness || 150)}mm · ${lenM}m · ${st.storyName})`,
         storyIndex: fi,
         storyName: st.storyName,
         minMm,
@@ -190,7 +197,7 @@ export function collectFederatedBimElements(
       const m = boxMetrics(minMm, maxMm);
       elements.push({
         id: door.id,
-        globalId: deterministicGlobalId(`${building.id}:DOOR:${fi}:${door.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `DOOR:${fKey}:${door.id}`),
         ifcClass: 'IfcDoor',
         discipline: 'ARCH',
         name: `Door ${door.id} (${Math.round(w)}x${Math.round(h)})`,
@@ -206,7 +213,10 @@ export function collectFederatedBimElements(
             IsExternal: door.placement === 'exterior',
             WidthMm: w,
             HeightMm: h,
-            FireRating: String(door.type).toUpperCase().includes('ENTRY') || String(door.type).toUpperCase().includes('MAIN') ? '60 min' : 'None',
+            FireRating:
+              String(door.type).toUpperCase().includes('ENTRY') || String(door.type).toUpperCase().includes('MAIN')
+                ? '60 min'
+                : 'None',
           },
         },
       });
@@ -221,7 +231,7 @@ export function collectFederatedBimElements(
       const m = boxMetrics(minMm, maxMm);
       elements.push({
         id: win.id,
-        globalId: deterministicGlobalId(`${building.id}:WIN:${fi}:${win.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `WIN:${fKey}:${win.id}`),
         ifcClass: 'IfcWindow',
         discipline: 'ARCH',
         name: `Window ${win.id} (${Math.round(w)}x${Math.round(h)})`,
@@ -252,7 +262,7 @@ export function collectFederatedBimElements(
       const sm = boxMetrics(sMin, sMax);
       elements.push({
         id: `${stair.id}_flight`,
-        globalId: deterministicGlobalId(`${building.id}:STAIR:${fi}:${stair.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `STAIR:${fKey}:${stair.id}`),
         ifcClass: 'IfcStairFlight',
         discipline: 'ARCH',
         name: `${stairStyle.shortName} Flight (${floor.name})`,
@@ -276,7 +286,7 @@ export function collectFederatedBimElements(
       });
       elements.push({
         id: `${stair.id}_railing`,
-        globalId: deterministicGlobalId(`${building.id}:RAIL:${fi}:${stair.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `RAIL:${fKey}:${stair.id}`),
         ifcClass: 'IfcRailing',
         discipline: 'ARCH',
         name: `${stairStyle.shortName} Balustrade`,
@@ -304,7 +314,7 @@ export function collectFederatedBimElements(
       const areaM2 = r2(room.area > 1000 ? room.area / 1_000_000 : room.area);
       elements.push({
         id: room.id,
-        globalId: deterministicGlobalId(`${building.id}:SPACE:${fi}:${room.id}`),
+        globalId: uuidv5ToIfcGlobalId(projectNs, `SPACE:${fKey}:${room.id}`),
         ifcClass: 'IfcSpace',
         discipline: 'ARCH',
         name: room.name || room.type,
@@ -328,7 +338,7 @@ export function collectFederatedBimElements(
     }
   }
 
-  // 3. MEP Distribution Segments (Plumbing, Electrical, HVAC, Fire, Sleeves)
+  // 3. MEP Distribution Segments (human-readable names + Psets)
   for (const seg of mep.segments) {
     const hw = Math.max(15, seg.widthMm / 2);
     const hh = Math.max(15, seg.heightMm / 2);
@@ -360,10 +370,10 @@ export function collectFederatedBimElements(
 
     elements.push({
       id: seg.id,
-      globalId: deterministicGlobalId(`${building.id}:MEP:${seg.id}`),
+      globalId: uuidv5ToIfcGlobalId(projectNs, `MEP:${seg.id}`),
       ifcClass: seg.ifcClass,
       discipline: seg.discipline,
-      name: `${seg.tag} · ${seg.systemName}`,
+      name: seg.humanLabel || `${seg.tag} · ${seg.systemName}`,
       storyIndex: seg.storyIndex,
       storyName: seg.storyName,
       minMm,
@@ -377,7 +387,9 @@ export function collectFederatedBimElements(
             ? 'CPVC PN20'
             : 'uPVC SWR Class-B'
           : seg.discipline === 'ELECTRICAL'
-            ? 'FRLS PVC / Galvanized Trunking'
+            ? seg.kind === 'ELEC_ELV_CONDUIT'
+              ? 'LSZH Partitioned ELV Conduit'
+              : 'FRLS PVC / Galvanized Trunking'
             : seg.discipline === 'HVAC'
               ? 'Insulated Copper / GI Sheet'
               : 'MS Heavy Class C Pipe',
@@ -389,6 +401,8 @@ export function collectFederatedBimElements(
           LengthM: runLengthM,
           Flow: seg.flowLabel ?? 'Standard Design Flow',
           Slope: seg.slopeRatio ? `1:${Math.round(1 / seg.slopeRatio)}` : '0',
+          PlenumTier: seg.plenumTier ?? 5,
+          ShaftFireRatingMin: seg.shaftFireRatingMin ?? 0,
           Rerouted: Boolean(seg.rerouted),
         },
       },
@@ -400,10 +414,10 @@ export function collectFederatedBimElements(
     const m = boxMetrics(eq.minMm, eq.maxMm);
     elements.push({
       id: eq.id,
-      globalId: deterministicGlobalId(`${building.id}:EQ:${eq.id}`),
+      globalId: uuidv5ToIfcGlobalId(projectNs, `EQ:${eq.id}`),
       ifcClass: eq.ifcClass,
       discipline: eq.discipline,
-      name: `${eq.tag} · ${eq.name}`,
+      name: eq.humanLabel || `${eq.tag} · ${eq.name}`,
       storyIndex: eq.storyIndex,
       storyName: eq.storyName,
       minMm: eq.minMm,
@@ -416,6 +430,37 @@ export function collectFederatedBimElements(
           Kind: eq.kind,
           Capacity: eq.capacityLabel,
           DesignLoad: eq.loadLabel,
+        },
+      },
+    });
+  }
+
+  // 5. Verified APPROVED BWIC Provision-For-Void Proxies (never synthetic/unapproved)
+  for (const slv of approvedSleeves) {
+    if (slv.status !== 'APPROVED') continue;
+    const m = boxMetrics(slv.minMm, slv.maxMm);
+    elements.push({
+      id: slv.sleeveId,
+      globalId: slv.globalId,
+      ifcClass: 'IfcBuildingElementProxy',
+      predefinedType: 'PROVISIONFORVOID',
+      discipline: slv.discipline,
+      name: `${slv.storyName} · Approved Beam Sleeve Ø${slv.diameterMm} (${slv.hostMemberId})`,
+      storyIndex: slv.storyIndex,
+      storyName: slv.storyName,
+      minMm: slv.minMm,
+      maxMm: slv.maxMm,
+      ...m,
+      material: 'Cast-In MS Puddle Sleeve (IS 456 Cl. 40.4 Confined)',
+      psets: {
+        Pset_BuildingElementProxyProvisionForVoid: {
+          OpeningId: slv.sleeveId,
+          Discipline: slv.discipline,
+          Dimensions: `${slv.diameterMm}x${slv.diameterMm}mm`,
+          Status: slv.status,
+          Installation: slv.installationMethod,
+          HostBeamId: slv.hostMemberId,
+          SupportClearanceMm: slv.distanceFromSupportMm,
         },
       },
     });
@@ -434,27 +479,44 @@ function ifcStepValue(v: string | number | boolean): string {
   return `IFCLABEL('${escapeStepStr(String(v))}')`;
 }
 
+export interface SerializeIfc4Options {
+  readonly projectKey?: string;
+  readonly revisionId?: string;
+  readonly architectureGeometryHash?: string;
+  readonly codeRegime?: IndianCodeRegime;
+  readonly approvedSleeves?: readonly BwicSleeveItem[];
+  readonly distributionSystems?: readonly IfcDistributionSystemMeta[];
+  readonly distributionPorts?: readonly IfcDistributionPortMeta[];
+  readonly portConnections?: readonly IfcRelConnectsPortsMeta[];
+}
+
 /**
- * Pure TypeScript deterministic semantic IFC4 STEP compiler (offline parity fallback).
+ * Pure TypeScript deterministic semantic IFC4 STEP compiler (offline parity & exact GlobalId preservation).
+ * Includes real `IfcOpeningElement`/`IfcRelVoidsElement` for approved sleeves and
+ * `IfcDistributionSystem`/`IfcDistributionPort` (`SOURCE -> SINK` + `IfcRelConnectsPorts`).
  */
 export function serializeBimToIfc4Step(
   projectName: string,
   buildingName: string,
   storeys: readonly { storyIndex: number; storyName: string; elevationMm: number }[],
   elements: readonly BimElementMeta[],
+  opts: SerializeIfc4Options = {},
 ): { ifcStepContent: string; entityCount: number } {
   const lines: string[] = [];
   let eid = 10;
   const nextId = () => `#${eid++}`;
 
-  const projectGuid = deterministicGlobalId(`${projectName}:PROJECT`);
-  const siteGuid = deterministicGlobalId(`${projectName}:SITE`);
-  const bldgGuid = deterministicGlobalId(`${projectName}:BUILDING`);
+  const projectNs = deriveProjectNamespaceUuid(opts.projectKey || projectName);
+  const projectGuid = uuidv5ToIfcGlobalId(projectNs, 'PROJECT');
+  const siteGuid = uuidv5ToIfcGlobalId(projectNs, 'SITE');
+  const bldgGuid = uuidv5ToIfcGlobalId(projectNs, 'BUILDING');
 
   lines.push('ISO-10303-21;');
   lines.push('HEADER;');
   lines.push(`FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]'),'2;1');`);
-  lines.push(`FILE_NAME('${escapeStepStr(buildingName)}.ifc','${new Date().toISOString()}',('BIM Coordinator'),('Architectural BIM Studio'),'IfcOpenShell-Parity-TS','BIM Engine 1.0','');`);
+  lines.push(
+    `FILE_NAME('${escapeStepStr(buildingName)}.ifc','2026-01-01T00:00:00',('BIM Coordinator'),('Vanto OpenBIM Studio'),'IfcOpenShell-Parity-TS','Vanto BIM Engine ${opts.revisionId ?? '1.0'}','${opts.codeRegime ?? 'NBC_2016'}');`,
+  );
   lines.push(`FILE_SCHEMA(('IFC4'));`);
   lines.push('ENDSEC;');
   lines.push('DATA;');
@@ -465,9 +527,9 @@ export function serializeBimToIfc4Step(
   const idApp = nextId();
   const idOwner = nextId();
   lines.push(`${idPerson}=IFCPERSON($,'Coordinator','BIM',$,$,$,$,$);`);
-  lines.push(`${idOrg}=IFCORGANIZATION($,'Architectural BIM Studio',$,$,$);`);
+  lines.push(`${idOrg}=IFCORGANIZATION($,'Vanto OpenBIM Studio',$,$,$);`);
   lines.push(`${idPersonOrg}=IFCPERSONANDORGANIZATION(${idPerson},${idOrg},$);`);
-  lines.push(`${idApp}=IFCAPPLICATION(${idOrg},'1.0','Pro BIM & MEP Studio','BIMStudio');`);
+  lines.push(`${idApp}=IFCAPPLICATION(${idOrg},'1.0','Vanto OpenBIM & MEP Studio','VantoBIM');`);
   lines.push(`${idOwner}=IFCOWNERHISTORY(${idPersonOrg},${idApp},$,.ADDED.,$,${idPersonOrg},${idApp},0);`);
 
   const idOrigin = nextId();
@@ -503,8 +565,20 @@ export function serializeBimToIfc4Step(
   lines.push(`${idSite}=IFCSITE('${siteGuid}',${idOwner},'Project Site',$,$,${idSitePlace},$,$,.ELEMENT.,$,$,$,$,$);`);
   lines.push(`${idBldgPlace}=IFCLOCALPLACEMENT(${idSitePlace},${idAxis3D});`);
   lines.push(`${idBuilding}=IFCBUILDING('${bldgGuid}',${idOwner},'${escapeStepStr(buildingName)}',$,$,${idBldgPlace},$,$,.ELEMENT.,$,$,$);`);
-  lines.push(`${nextId()}=IFCRELAGGREGATES('${deterministicGlobalId('REL_PROJ_SITE')}',${idOwner},$,$,${idProject},(${idSite}));`);
-  lines.push(`${nextId()}=IFCRELAGGREGATES('${deterministicGlobalId('REL_SITE_BLDG')}',${idOwner},$,$,${idSite},(${idBuilding}));`);
+  lines.push(`${nextId()}=IFCRELAGGREGATES('${uuidv5ToIfcGlobalId(projectNs, 'REL_PROJ_SITE')}',${idOwner},$,$,${idProject},(${idSite}));`);
+  lines.push(`${nextId()}=IFCRELAGGREGATES('${uuidv5ToIfcGlobalId(projectNs, 'REL_SITE_BLDG')}',${idOwner},$,$,${idSite},(${idBuilding}));`);
+
+  if (opts.revisionId || opts.architectureGeometryHash || opts.codeRegime) {
+    const pv1 = nextId();
+    const pv2 = nextId();
+    const pv3 = nextId();
+    const psetProj = nextId();
+    lines.push(`${pv1}=IFCPROPERTYSINGLEVALUE('RevisionId',$,${ifcStepValue(opts.revisionId ?? 'REV-1')},$);`);
+    lines.push(`${pv2}=IFCPROPERTYSINGLEVALUE('ArchitectureGeometryHash',$,${ifcStepValue(opts.architectureGeometryHash ?? '')},$);`);
+    lines.push(`${pv3}=IFCPROPERTYSINGLEVALUE('CodeRegime',$,${ifcStepValue(opts.codeRegime ?? 'NBC_2016')},$);`);
+    lines.push(`${psetProj}=IFCPROPERTYSET('${uuidv5ToIfcGlobalId(projectNs, 'PSET_PROJ_PROV')}',${idOwner},'Pset_VantoProjectProvenance',$,(${pv1},${pv2},${pv3}));`);
+    lines.push(`${nextId()}=IFCRELDEFINESBYPROPERTIES('${uuidv5ToIfcGlobalId(projectNs, 'REL_PSET_PROJ_PROV')}',${idOwner},$,$,(${idProject}),${psetProj});`);
+  }
 
   const storeyEntityIds = new Map<number, string>();
   const storeyProducts = new Map<number, string[]>();
@@ -517,20 +591,23 @@ export function serializeBimToIfc4Step(
     lines.push(`${pt}=IFCCARTESIANPOINT((0.,0.,${st.elevationMm.toFixed(1)}));`);
     lines.push(`${ax}=IFCAXIS2PLACEMENT3D(${pt},${idDirZ},${idDirX});`);
     lines.push(`${lp}=IFCLOCALPLACEMENT(${idBldgPlace},${ax});`);
-    lines.push(`${sEnt}=IFCBUILDINGSTOREY('${deterministicGlobalId(`STOREY:${st.storyIndex}`)}',${idOwner},'${escapeStepStr(st.storyName)}',$,$,${lp},$,$,.ELEMENT.,${st.elevationMm.toFixed(1)});`);
+    lines.push(`${sEnt}=IFCBUILDINGSTOREY('${uuidv5ToIfcGlobalId(projectNs, `STOREY:L${st.storyIndex}`)}',${idOwner},'${escapeStepStr(st.storyName)}',$,$,${lp},$,$,.ELEMENT.,${st.elevationMm.toFixed(1)});`);
     storeyEntityIds.set(st.storyIndex, sEnt);
     storeyProducts.set(st.storyIndex, []);
   }
 
   const allStoreyIds = Array.from(storeyEntityIds.values());
   if (allStoreyIds.length > 0) {
-    lines.push(`${nextId()}=IFCRELAGGREGATES('${deterministicGlobalId('REL_BLDG_STOREYS')}',${idOwner},$,$,${idBuilding},(${allStoreyIds.join(',')}));`);
+    lines.push(`${nextId()}=IFCRELAGGREGATES('${uuidv5ToIfcGlobalId(projectNs, 'REL_BLDG_STOREYS')}',${idOwner},$,$,${idBuilding},(${allStoreyIds.join(',')}));`);
   }
 
   const p2dOrigin = nextId();
   const p2dAxis = nextId();
   lines.push(`${p2dOrigin}=IFCCARTESIANPOINT((0.,0.));`);
   lines.push(`${p2dAxis}=IFCAXIS2PLACEMENT2D(${p2dOrigin},$);`);
+
+  const productRefByElementId = new Map<string, string>();
+  const productPlacementByElementId = new Map<string, string>();
 
   for (const el of elements) {
     const dx = Math.max(10, el.maxMm[0] - el.minMm[0]);
@@ -568,12 +645,22 @@ export function serializeBimToIfc4Step(
     lines.push(`${shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}));`);
 
     const stepClass = el.ifcClass.toUpperCase();
-    lines.push(`${prod}=${stepClass}('${el.globalId}',${idOwner},'${escapeStepStr(el.name)}','${escapeStepStr(el.discipline)}','${escapeStepStr(el.material)}',${lp},${shape},'${escapeStepStr(el.id)}');`);
+    if (stepClass === 'IFCBUILDINGELEMENTPROXY' && el.predefinedType) {
+      lines.push(
+        `${prod}=IFCBUILDINGELEMENTPROXY('${el.globalId}',${idOwner},'${escapeStepStr(el.name)}','${escapeStepStr(el.discipline)}','${escapeStepStr(el.material)}',${lp},${shape},'${escapeStepStr(el.id)}',.${el.predefinedType}.);`,
+      );
+    } else {
+      lines.push(
+        `${prod}=${stepClass}('${el.globalId}',${idOwner},'${escapeStepStr(el.name)}','${escapeStepStr(el.discipline)}','${escapeStepStr(el.material)}',${lp},${shape},'${escapeStepStr(el.id)}');`,
+      );
+    }
+
+    productRefByElementId.set(el.id, prod);
+    productPlacementByElementId.set(el.id, lp);
 
     const bucket = storeyProducts.get(el.storyIndex) ?? storeyProducts.get(0);
     if (bucket) bucket.push(prod);
 
-    // PropertySet
     for (const [psetName, pObj] of Object.entries(el.psets)) {
       const propRefs: string[] = [];
       for (const [k, v] of Object.entries(pObj)) {
@@ -583,8 +670,8 @@ export function serializeBimToIfc4Step(
       }
       if (propRefs.length > 0) {
         const psetId = nextId();
-        lines.push(`${psetId}=IFCPROPERTYSET('${deterministicGlobalId(`PS:${el.id}:${psetName}`)}',${idOwner},'${escapeStepStr(psetName)}',$,(${propRefs.join(',')}));`);
-        lines.push(`${nextId()}=IFCRELDEFINESBYPROPERTIES('${deterministicGlobalId(`RELP:${el.id}:${psetName}`)}',${idOwner},$,$,(${prod}),${psetId});`);
+        lines.push(`${psetId}=IFCPROPERTYSET('${uuidv5ToIfcGlobalId(projectNs, `PS:${el.id}:${psetName}`)}',${idOwner},'${escapeStepStr(psetName)}',$,(${propRefs.join(',')}));`);
+        lines.push(`${nextId()}=IFCRELDEFINESBYPROPERTIES('${uuidv5ToIfcGlobalId(projectNs, `RELP:${el.id}:${psetName}`)}',${idOwner},$,$,(${prod}),${psetId});`);
       }
     }
   }
@@ -592,8 +679,76 @@ export function serializeBimToIfc4Step(
   for (const [sIdx, prodRefs] of storeyProducts.entries()) {
     const sEnt = storeyEntityIds.get(sIdx);
     if (sEnt && prodRefs.length > 0) {
-      lines.push(`${nextId()}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${deterministicGlobalId(`CONTAIN:${sIdx}`)}',${idOwner},$,$,(${prodRefs.join(',')}),${sEnt});`);
+      lines.push(`${nextId()}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${uuidv5ToIfcGlobalId(projectNs, `CONTAIN:${sIdx}`)}',${idOwner},$,$,(${prodRefs.join(',')}),${sEnt});`);
     }
+  }
+
+  // Real IfcOpeningElement + IfcRelVoidsElement for genuinely APPROVED BWIC beam sleeves
+  for (const slv of opts.approvedSleeves ?? []) {
+    if (slv.status !== 'APPROVED') continue;
+    const hostRef = productRefByElementId.get(slv.hostMemberId);
+    if (!hostRef) continue;
+    const dx = Math.max(50, slv.maxMm[0] - slv.minMm[0]);
+    const dy = Math.max(50, slv.maxMm[1] - slv.minMm[1]);
+    const dz = Math.max(50, slv.maxMm[2] - slv.minMm[2]);
+    const cx = (slv.minMm[0] + slv.maxMm[0]) / 2;
+    const cy = (slv.minMm[1] + slv.maxMm[1]) / 2;
+    const cz = slv.minMm[2];
+    const pt = nextId();
+    const ax = nextId();
+    const lp = nextId();
+    const prof = nextId();
+    const ext = nextId();
+    const rep = nextId();
+    const shape = nextId();
+    const opId = nextId();
+    lines.push(`${pt}=IFCCARTESIANPOINT((${cx.toFixed(1)},${cy.toFixed(1)},${cz.toFixed(1)}));`);
+    lines.push(`${ax}=IFCAXIS2PLACEMENT3D(${pt},${idDirZ},${idDirX});`);
+    lines.push(`${lp}=IFCLOCALPLACEMENT(${idBldgPlace},${ax});`);
+    lines.push(`${prof}=IFCRECTANGLEPROFILEDEF(.AREA.,$,${p2dAxis},${dx.toFixed(1)},${dy.toFixed(1)});`);
+    lines.push(`${ext}=IFCEXTRUDEDAREASOLID(${prof},${idAxis3D},${idDirZ},${dz.toFixed(1)});`);
+    lines.push(`${rep}=IFCSHAPEREPRESENTATION(${idSubCtx},'Body','SweptSolid',(${ext}));`);
+    lines.push(`${shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}));`);
+    const opGuid = slv.openingGlobalId || uuidv5ToIfcGlobalId(projectNs, `OP:${slv.sleeveId}`);
+    const relGuid = slv.relVoidsGlobalId || uuidv5ToIfcGlobalId(projectNs, `RELV:${slv.sleeveId}`);
+    lines.push(`${opId}=IFCOPENINGELEMENT('${opGuid}',${idOwner},'BWIC Opening ${escapeStepStr(slv.sleeveId)}',$,$,${lp},${shape},'${escapeStepStr(slv.sleeveId)}',.OPENING.);`);
+    lines.push(`${nextId()}=IFCRELVOIDSELEMENT('${relGuid}',${idOwner},$,$,${hostRef},${opId});`);
+  }
+
+  // Real IfcDistributionSystem + IfcRelAssignsToGroup
+  for (const sys of opts.distributionSystems ?? []) {
+    const memberRefs = sys.memberIds.map(id => productRefByElementId.get(id)).filter((r): r is string => Boolean(r));
+    const sysRef = nextId();
+    lines.push(`${sysRef}=IFCDISTRIBUTIONSYSTEM('${sys.globalId}',${idOwner},'${escapeStepStr(sys.name)}',$,'${sys.discipline}',$,.${sys.predefinedType}.);`);
+    if (memberRefs.length > 0) {
+      lines.push(`${nextId()}=IFCRELASSIGNSTOGROUP('${uuidv5ToIfcGlobalId(projectNs, `RELSYS:${sys.id}`)}',${idOwner},$,$,(${memberRefs.join(',')}),$,${sysRef});`);
+    }
+  }
+
+  // Real IfcDistributionPort (SOURCE / SINK) + IfcRelNests + IfcRelConnectsPorts
+  const portRefById = new Map<string, string>();
+  const portsByOwner = new Map<string, string[]>();
+  for (const port of opts.distributionPorts ?? []) {
+    const ownerRef = productRefByElementId.get(port.ownerElementId);
+    if (!ownerRef) continue;
+    const ownerLp = productPlacementByElementId.get(port.ownerElementId) ?? idBldgPlace;
+    const pRef = nextId();
+    lines.push(`${pRef}=IFCDISTRIBUTIONPORT('${port.globalId}',${idOwner},'${escapeStepStr(port.id)}',$,'${port.systemType}',${ownerLp},$,.${port.flowDirection}.,$);`);
+    portRefById.set(port.id, pRef);
+    const list = portsByOwner.get(ownerRef) ?? [];
+    list.push(pRef);
+    portsByOwner.set(ownerRef, list);
+  }
+
+  for (const [ownerRef, pRefs] of portsByOwner.entries()) {
+    lines.push(`${nextId()}=IFCRELNESTS('${uuidv5ToIfcGlobalId(projectNs, `RELN:${ownerRef}`)}',${idOwner},$,$,${ownerRef},(${pRefs.join(',')}));`);
+  }
+
+  for (const conn of opts.portConnections ?? []) {
+    const srcRef = portRefById.get(conn.sourcePortId);
+    const snkRef = portRefById.get(conn.sinkPortId);
+    if (!srcRef || !snkRef) continue;
+    lines.push(`${nextId()}=IFCRELCONNECTSPORTS('${conn.globalId}',${idOwner},$,$,${srcRef},${snkRef},$);`);
   }
 
   lines.push('ENDSEC;');
@@ -610,51 +765,6 @@ function mapClassForPythonIfcOpenShell(ifcClass: string): string {
 }
 
 /** Verifies an IFC4 STEP string using `@ifc-lite/sdk/headless` `openModel()`. */
-export async function verifyIfcWithIfcLite(
-  ifcStepContent: string,
-  fallbackStoreyCount: number,
-  fallbackClassCounts: Record<string, number>,
-): Promise<{
-  verified: boolean;
-  completeness: 'complete' | 'partial' | 'failed';
-  schema: string;
-  entityCount: number;
-  storeyCount: number;
-  classCounts: Record<string, number>;
-  diagnostics: string[];
-}> {
-  let session: Awaited<ReturnType<typeof openModel>> | null = null;
-  try {
-    const bytes = new TextEncoder().encode(ifcStepContent);
-    session = await openModel(bytes, { modelId: 'federated-verify', modelName: 'Federated BIM' });
-    const stats = computeModelStats(session.bim, session.store, session.report.scannedRecords);
-    const diag: string[] = [];
-    if (session.report.malformedRecordDetected) diag.push('Malformed STEP record detected');
-    if ((session.report.oversizedIdCount ?? 0) > 0) diag.push(`Oversized ID count: ${session.report.oversizedIdCount}`);
-    return {
-      verified: true,
-      completeness: session.report.completeness === 'complete' ? 'complete' : 'partial',
-      schema: stats.schema || 'IFC4',
-      entityCount: stats.entityCount || session.report.scannedRecords,
-      storeyCount: Math.max(fallbackStoreyCount, stats.storeyCount || 0),
-      classCounts: Object.keys(stats.elements || {}).length > 0 ? stats.elements : fallbackClassCounts,
-      diagnostics: diag,
-    };
-  } catch (err) {
-    return {
-      verified: false,
-      completeness: 'failed',
-      schema: 'IFC4',
-      entityCount: 0,
-      storeyCount: fallbackStoreyCount,
-      classCounts: fallbackClassCounts,
-      diagnostics: [err instanceof Error ? err.message : String(err)],
-    };
-  } finally {
-    session?.close();
-  }
-}
-
 /**
  * Compiles federated BIM elements into valid IFC4 STEP using Python `IfcOpenShell` (port 8100)
  * when online, falling back seamlessly to our deterministic TypeScript IFC4 compiler,
@@ -663,22 +773,24 @@ export async function verifyIfcWithIfcLite(
 export async function compileIfcWithEngine(
   projectName: string,
   buildingName: string,
-  storeys: readonly { storyIndex: number; storyName: string; elevationMm: number; heightMm: number }[],
+  storeys: readonly { storyIndex: number; storyName: string; elevationMm: number; heightMm: number; storyId?: string }[],
   elements: readonly BimElementMeta[],
   useIfcOpenShell = true,
+  opts: SerializeIfc4Options = {},
 ): Promise<{ ifcStepContent: string; report: IfcVerificationReport }> {
   const fallbackClassCounts: Record<string, number> = {};
   for (const el of elements) {
     fallbackClassCounts[el.ifcClass] = (fallbackClassCounts[el.ifcClass] ?? 0) + 1;
   }
 
+  const projectNs = deriveProjectNamespaceUuid(opts.projectKey || projectName);
   let ifcStepContent = '';
   let compilerEngine: IfcVerificationReport['compilerEngine'] = 'typescript-ifc4-fallback';
   let compiledEntities = 0;
 
   if (useIfcOpenShell) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const resp = await fetch(`${SOLVER_PORT_URL}/bim/compile-ifc`, {
         method: 'POST',
@@ -687,9 +799,18 @@ export async function compileIfcWithEngine(
           projectName,
           siteName: 'Project Site',
           buildingName,
+          projectGlobalId: uuidv5ToIfcGlobalId(projectNs, 'PROJECT'),
+          siteGlobalId: uuidv5ToIfcGlobalId(projectNs, 'SITE'),
+          buildingGlobalId: uuidv5ToIfcGlobalId(projectNs, 'BUILDING'),
+          relProjSiteGlobalId: uuidv5ToIfcGlobalId(projectNs, 'REL_PROJ_SITE'),
+          relSiteBldgGlobalId: uuidv5ToIfcGlobalId(projectNs, 'REL_SITE_BLDG'),
+          relBldgStoreysGlobalId: uuidv5ToIfcGlobalId(projectNs, 'REL_BLDG_STOREYS'),
+          revisionId: opts.revisionId,
+          codeRegime: opts.codeRegime,
           storeys: storeys.map(s => ({
             id: `L${s.storyIndex}`,
             name: s.storyName,
+            globalId: uuidv5ToIfcGlobalId(projectNs, `STOREY:${s.storyId || `L${s.storyIndex}`}`),
             elevationMm: s.elevationMm,
             heightMm: s.heightMm,
           })),
@@ -699,6 +820,7 @@ export async function compileIfcWithEngine(
               globalId: el.globalId,
               id: el.id,
               ifcClass: mapClassForPythonIfcOpenShell(el.ifcClass),
+              predefinedType: el.predefinedType,
               name: el.name,
               storeyId: `L${el.storyIndex}`,
               discipline: el.discipline,
@@ -709,6 +831,36 @@ export async function compileIfcWithEngine(
               properties: firstPsetEntry?.[1] ?? {},
             };
           }),
+          openings: (opts.approvedSleeves ?? [])
+            .filter(s => s.status === 'APPROVED')
+            .map(s => ({
+              globalId: s.openingGlobalId,
+              relVoidsGlobalId: s.relVoidsGlobalId,
+              hostElementId: s.hostMemberId,
+              name: `BWIC Opening ${s.sleeveId}`,
+              minMm: s.minMm,
+              maxMm: s.maxMm,
+            })),
+          distributionSystems: (opts.distributionSystems ?? []).map(sys => ({
+            globalId: sys.globalId,
+            id: sys.id,
+            name: sys.name,
+            predefinedType: sys.predefinedType,
+            memberIds: sys.memberIds,
+          })),
+          distributionPorts: (opts.distributionPorts ?? []).map(p => ({
+            globalId: p.globalId,
+            id: p.id,
+            ownerElementId: p.ownerElementId,
+            flowDirection: p.flowDirection,
+            systemType: p.systemType,
+          })),
+          portConnections: (opts.portConnections ?? []).map(c => ({
+            globalId: c.globalId,
+            id: c.id,
+            sourcePortId: c.sourcePortId,
+            sinkPortId: c.sinkPortId,
+          })),
         }),
         signal: controller.signal,
       });
@@ -729,7 +881,7 @@ export async function compileIfcWithEngine(
   }
 
   if (!ifcStepContent) {
-    const tsCompiled = serializeBimToIfc4Step(projectName, buildingName, storeys, elements);
+    const tsCompiled = serializeBimToIfc4Step(projectName, buildingName, storeys, elements, opts);
     ifcStepContent = tsCompiled.ifcStepContent;
     compiledEntities = tsCompiled.entityCount;
     compilerEngine = 'typescript-ifc4-fallback';
@@ -759,7 +911,7 @@ export async function compileIfcWithEngine(
  */
 export async function parseExternalIfc(fileName: string, ifcText: string): Promise<ImportedIfcModel> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const resp = await fetch(`${SOLVER_PORT_URL}/bim/inspect-ifc`, {
       method: 'POST',

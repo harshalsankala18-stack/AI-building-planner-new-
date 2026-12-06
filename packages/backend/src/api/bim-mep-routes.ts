@@ -5,9 +5,10 @@ import {
   parseExternalIfc,
   type BimCurrencyCode,
   type BimFederatedModel,
+  type IndianCodeRegime,
 } from '@ai-floor-planner/bim-engine';
 import type { Building } from '@ai-floor-planner/core';
-import type { BuildingToFrameOptions } from '@ai-floor-planner/structural-engine';
+import { architectureGeometryHash, type BuildingToFrameOptions } from '@ai-floor-planner/structural-engine';
 import { renderBimCoordinationPdf } from '../services/bim-coordination-pdf.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
@@ -19,8 +20,11 @@ type SendJson = (response: ServerResponse, status: number, payload: unknown) => 
 
 interface CachedBimEntry {
   revision: string;
+  revisionId: string;
+  architectureGeometryHash: string;
   rerouted: boolean;
   currency: BimCurrencyCode;
+  codeRegime: IndianCodeRegime;
   model: BimFederatedModel;
 }
 
@@ -39,13 +43,14 @@ function serializeCompactBimResponse(model: BimFederatedModel) {
 }
 
 /**
- * OpenBIM IFC4 & 3D MEP Coordination Routes:
+ * OpenBIM IFC4 & 3D MEP Coordination Routes (Phase 1 Atomic Single-Revision Sync):
  * - POST /api/projects/:id/bim/build
  * - POST /api/projects/:id/bim/auto-reroute
  * - POST /api/projects/:id/bim/import-ifc
  * - GET  /api/projects/:id/bim/export.ifc
  * - GET  /api/projects/:id/bim/clashes.bcfzip
  * - GET  /api/projects/:id/bim/boq-5d.csv
+ * - GET  /api/projects/:id/bim/cobie.csv
  * - GET  /api/projects/:id/bim/report.pdf
  */
 export function createBimMepRoutes() {
@@ -54,7 +59,7 @@ export function createBimMepRoutes() {
   const setCache = (key: string, entry: CachedBimEntry) => {
     cache.delete(key);
     cache.set(key, entry);
-    if (cache.size > 12) {
+    if (cache.size > 16) {
       const oldest = cache.keys().next().value;
       if (oldest) cache.delete(oldest);
     }
@@ -96,6 +101,7 @@ export function createBimMepRoutes() {
     let payload: {
       building?: Building;
       currency?: BimCurrencyCode;
+      codeRegime?: IndianCodeRegime;
       rerouteClashes?: boolean;
       forceRebuild?: boolean;
       useIfcOpenShell?: boolean;
@@ -116,7 +122,6 @@ export function createBimMepRoutes() {
       }
     }
 
-    // External .ifc inspection / round-trip route works cleanly on uploaded STEP payloads
     if (action === 'import-ifc') {
       const ifcText = typeof payload.ifcText === 'string' ? payload.ifcText : '';
       const fileName = typeof payload.fileName === 'string' && payload.fileName.trim() ? payload.fileName.trim() : 'imported-model.ifc';
@@ -131,11 +136,19 @@ export function createBimMepRoutes() {
 
     const fallback = await repository.getProjectSnapshot(projectId);
     let building = getProjectBuilding(projectId, false) ?? fallback?.building;
-    if ((!building || building.projectId !== projectId) && payload.building && Array.isArray(payload.building.floors)) {
-      building =
-        payload.building.projectId === projectId
-          ? payload.building
-          : { ...payload.building, projectId };
+    const posted = payload.building && Array.isArray(payload.building.floors) ? payload.building : undefined;
+    if (
+      posted &&
+      building &&
+      building.projectId === projectId &&
+      (posted.projectId ?? projectId) === projectId &&
+      canonicalRevisionHash(posted) !== canonicalRevisionHash(building)
+    ) {
+      building = { ...posted, projectId };
+      registerProjectBuilding(projectId, building);
+    }
+    if ((!building || building.projectId !== projectId) && posted) {
+      building = posted.projectId === projectId ? posted : { ...posted, projectId };
       registerProjectBuilding(projectId, building);
     }
     if (!building || building.projectId !== projectId) {
@@ -143,10 +156,54 @@ export function createBimMepRoutes() {
       return true;
     }
 
-    const revision = canonicalRevisionHash(building);
-    const cacheKey = `${session.token}:${projectId}`;
+    const archOnlyBuilding: Building = { ...building, structuralDesign: undefined };
+    const revision = canonicalRevisionHash(archOnlyBuilding);
+    const archGeomHash = architectureGeometryHash(archOnlyBuilding);
     const currency: BimCurrencyCode =
       payload.currency === 'USD' || url.searchParams.get('currency') === 'USD' ? 'USD' : 'INR';
+    const rawRegime = payload.codeRegime ?? url.searchParams.get('codeRegime');
+    const codeRegime: IndianCodeRegime = rawRegime === 'NBCS_2026' ? 'NBCS_2026' : 'NBC_2016';
+    const cacheKey = `${session.token}:${projectId}:${codeRegime}`;
+
+    /** Atomically commits derived BIM + BWIC structuralDesign/BBS feedback only after full build succeeds. */
+    const commitAtomicBimRevision = (model: BimFederatedModel, rerouted: boolean): CachedBimEntry => {
+      if (building!.structuralDesign) {
+        const syncedBuilding: Building = {
+          ...building!,
+          structuralDesign: {
+            ...building!.structuralDesign,
+            revisionId: model.revisionId,
+            architectureGeometryHash: model.architectureGeometryHash,
+            bwicSleeves: model.bwicSleeves.map(s => ({
+              sleeveId: s.sleeveId,
+              storyName: s.storyName,
+              hostMemberId: s.hostMemberId,
+              sourceSegmentId: s.sourceSegmentId,
+              discipline: s.discipline,
+              diameterMm: s.diameterMm,
+              distanceFromSupportMm: s.distanceFromSupportMm,
+              minRequiredMm: s.minRequiredMm,
+              status: s.status,
+              openingGlobalId: s.openingGlobalId,
+            })),
+            bwicConfiningStirrups: model.bwicConfiningStirrups,
+          },
+        };
+        building = syncedBuilding;
+        registerProjectBuilding(projectId, syncedBuilding);
+      }
+      const entry: CachedBimEntry = {
+        revision,
+        revisionId: model.revisionId,
+        architectureGeometryHash: model.architectureGeometryHash,
+        rerouted,
+        currency,
+        codeRegime,
+        model,
+      };
+      setCache(cacheKey, entry);
+      return entry;
+    };
 
     if (action === 'build' || action === 'auto-reroute') {
       const existing = cache.get(cacheKey);
@@ -157,7 +214,8 @@ export function createBimMepRoutes() {
         existing &&
         existing.revision === revision &&
         existing.rerouted &&
-        existing.currency === currency
+        existing.currency === currency &&
+        existing.codeRegime === codeRegime
       ) {
         sendJson(response, 200, serializeCompactBimResponse(existing.model));
         return true;
@@ -171,26 +229,28 @@ export function createBimMepRoutes() {
       const model = await buildFederatedBimModel({
         building,
         currency,
+        codeRegime,
         rerouteClashes: reroute,
         useIfcOpenShell: payload.useIfcOpenShell ?? true,
-        structuralEvaluation: existing?.revision === revision ? existing.model.structuralEvaluation : undefined,
+        structuralEvaluation:
+          existing?.architectureGeometryHash === archGeomHash ? existing.model.structuralEvaluation : undefined,
       });
-      setCache(cacheKey, { revision, rerouted: reroute, currency, model });
+      commitAtomicBimRevision(model, reroute);
       sendJson(response, 200, serializeCompactBimResponse(model));
       return true;
     }
 
-    // Binary/file GET downloads reuse coordinated cache if matching revision, else build on demand
+    // Binary/file GET downloads reuse coordinated cache matching (revision, codeRegime), else build atomically
     let cached = cache.get(cacheKey);
-    if (!cached || cached.revision !== revision) {
+    if (!cached || cached.revision !== revision || cached.codeRegime !== codeRegime) {
       const model = await buildFederatedBimModel({
         building,
         currency,
-        rerouteClashes: false,
+        codeRegime,
+        rerouteClashes: true,
         useIfcOpenShell: true,
       });
-      cached = { revision, rerouted: false, currency, model };
-      setCache(cacheKey, cached);
+      cached = commitAtomicBimRevision(model, true);
     }
 
     const slug = safeFileSlug(cached.model.buildingName);

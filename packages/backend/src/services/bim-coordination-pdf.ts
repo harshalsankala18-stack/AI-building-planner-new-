@@ -183,11 +183,11 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
   });
 
   // IFC4 Schema Verification Telemetry Box
-  drawSectionHeading(p1, bold, 42, 668, '1. OpenBIM Schema Verification & Model Provenance');
+  drawSectionHeading(p1, bold, 42, 668, '1. OpenBIM Schema Verification & Single-Revision Provenance');
   const metaRows = [
     ['Project / Building ID', `${model.buildingName} (${model.buildingId})`, 'IFC4 Compiler Engine', model.ifcVerification.compilerEngine],
-    ['Canonical Revision Hash', model.canonicalRevisionHash, '@ifc-lite/sdk Status', `${model.ifcVerification.schema} · ${model.ifcVerification.completeness.toUpperCase()}`],
-    ['Spatial Storeys Contained', `${model.storeys.length} Building Storeys`, 'Total STEP Entities', `${model.ifcVerification.entityCount} Entities (${model.elements.length} Federated Elements)`],
+    ['Revision / Arch Hash', `${model.revisionId ?? 'REV-1'} (${model.architectureGeometryHash?.slice(0, 12) ?? model.canonicalRevisionHash})`, 'Code Regime', model.codeRegimeMeta?.label ?? model.codeRegime ?? 'NBC 2016 (15m)'],
+    ['Spatial Storeys Contained', `${model.storeys.length} Building Storeys`, '@ifc-lite/sdk Status', `${model.ifcVerification.schema} - ${model.ifcVerification.completeness.toUpperCase()} (${model.ifcVerification.entityCount} Entities)`],
     ['MEP Segments / Equipment', `${model.mep.segments.length} 3D Runs / ${model.mep.equipment.length} Plant Nodes`, 'Generated Timestamp', model.generatedAt],
   ];
   let my = 640;

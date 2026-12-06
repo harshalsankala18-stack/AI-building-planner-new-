@@ -386,11 +386,29 @@ describe('@ai-floor-planner/bim-engine', () => {
     expect(mep.schedules.fire.hazardClass).toBe('ORDINARY_HAZARD_STILT_PARKING');
   });
 
-  it('08. detects genuine pre-coordination 3D clashes between ceiling MEP runs and beams/disciplines', async () => {
+  it('08. detects genuine 3D clashes between beam-piercing MEP runs and structural beams/disciplines', async () => {
     const b = createSampleBuilding(4, 3200);
     const { derived, structural } = await analyzeBuilding(b);
     const mep = buildMepSystem3D(b, derived);
-    const clashes = detectBimClashes(mep.segments, structural);
+    const sampleBeam = structural.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!;
+    const midZ = Math.round((sampleBeam.minMm[2] + sampleBeam.maxMm[2]) * 0.5);
+    const beamCrossingSeg = {
+      ...mep.segments[0]!,
+      id: 'FIXTURE_BEAM_CLASH_08',
+      tag: 'FIX-08',
+      humanLabel: 'L1 · Test Clash Pipe',
+      discipline: 'HVAC' as const,
+      kind: 'HVAC_SUPPLY_DUCT' as const,
+      ifcClass: 'IfcDuctSegment' as const,
+      storyIndex: sampleBeam.storyIndex,
+      storyName: sampleBeam.storyName,
+      startMm: [Math.round(sampleBeam.minMm[0] - 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      endMm: [Math.round(sampleBeam.maxMm[0] + 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      widthMm: 200,
+      heightMm: 90,
+      diameterMm: 160,
+    };
+    const clashes = detectBimClashes([...mep.segments, beamCrossingSeg], structural);
     expect(clashes.length).toBeGreaterThan(0);
     expect(clashes.some(c => c.severity === 'HARD')).toBe(true);
     expect(clashes.some(c => c.pairKind === 'MEP_VS_BEAM')).toBe(true);
@@ -400,7 +418,25 @@ describe('@ai-floor-planner/bim-engine', () => {
     const b = createSampleBuilding(4, 3200);
     const { derived, structural } = await analyzeBuilding(b);
     const mep = buildMepSystem3D(b, derived);
-    const rerouted = autoRerouteClashes(mep.segments, structural);
+    const sampleBeam = structural.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!;
+    const midZ = Math.round((sampleBeam.minMm[2] + sampleBeam.maxMm[2]) * 0.5);
+    const beamCrossingSeg = {
+      ...mep.segments[0]!,
+      id: 'FIXTURE_BEAM_CLASH_09',
+      tag: 'FIX-09',
+      humanLabel: 'L1 · Test Reroute Pipe',
+      discipline: 'PLUMBING' as const,
+      kind: 'CWS_BRANCH' as const,
+      ifcClass: 'IfcPipeSegment' as const,
+      storyIndex: sampleBeam.storyIndex,
+      storyName: sampleBeam.storyName,
+      startMm: [Math.round(sampleBeam.minMm[0] - 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      endMm: [Math.round(sampleBeam.maxMm[0] + 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      widthMm: 40,
+      heightMm: 40,
+      diameterMm: 40,
+    };
+    const rerouted = autoRerouteClashes([...mep.segments, beamCrossingSeg], structural);
     expect(rerouted.summary.hardClashesBefore).toBeGreaterThan(0);
     const remaining = detectBimClashes(rerouted.segments, structural);
     expect(
@@ -447,7 +483,25 @@ describe('@ai-floor-planner/bim-engine', () => {
     const b = createSampleBuilding(3, 3200);
     const { derived, structural } = await analyzeBuilding(b);
     const mep = buildMepSystem3D(b, derived);
-    const pass1 = autoRerouteClashes(mep.segments, structural);
+    const sampleBeam = structural.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!;
+    const midZ = Math.round((sampleBeam.minMm[2] + sampleBeam.maxMm[2]) * 0.5);
+    const beamCrossingSeg = {
+      ...mep.segments[0]!,
+      id: 'FIXTURE_BEAM_CLASH_13',
+      tag: 'FIX-13',
+      humanLabel: 'L1 · Test Drop Stub Pipe',
+      discipline: 'PLUMBING' as const,
+      kind: 'CWS_BRANCH' as const,
+      ifcClass: 'IfcPipeSegment' as const,
+      storyIndex: sampleBeam.storyIndex,
+      storyName: sampleBeam.storyName,
+      startMm: [Math.round(sampleBeam.minMm[0] - 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      endMm: [Math.round(sampleBeam.maxMm[0] + 400), Math.round((sampleBeam.minMm[1] + sampleBeam.maxMm[1]) * 0.5), midZ] as const,
+      widthMm: 40,
+      heightMm: 40,
+      diameterMm: 40,
+    };
+    const pass1 = autoRerouteClashes([...mep.segments, beamCrossingSeg], structural);
     expect(pass1.segments.some(s => s.id.includes('_DROP_'))).toBe(true);
     expect(pass1.summary.reroutedLog.length).toBeGreaterThan(0);
   });
