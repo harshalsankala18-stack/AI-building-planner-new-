@@ -82,7 +82,12 @@ export function curveBalconies(
       })
       .sort((a, b) => b.len - a.len);
     const edge = choices[0];
-    if (!edge) return r;
+    if (!edge) {
+      // A serpentine balcony can have its only exterior edge occupied by its
+      // access door. Preserve the requested geometry intent until the CAD
+      // editor can split that hosted opening and redraw the parapet safely.
+      return { ...r, balconyCurve: { geometry, arcBulgeMm: 0, arcs: [] } };
+    }
     const { a, b, i, len, wall } = edge,
       ux = (b.x - a.x) / len,
       uy = (b.y - a.y) / len;

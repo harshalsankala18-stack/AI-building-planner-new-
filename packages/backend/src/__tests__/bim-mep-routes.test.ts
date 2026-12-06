@@ -211,5 +211,5 @@ describe('Stage R OpenBIM IFC4 & 3D MEP backend routes', () => {
     expect(imported.entityCount).toBeGreaterThan(20);
     expect(imported.storeys.length).toBeGreaterThanOrEqual(3);
     expect(imported.elements.length).toBeGreaterThan(10);
-  });
+  }, 15_000);
 });

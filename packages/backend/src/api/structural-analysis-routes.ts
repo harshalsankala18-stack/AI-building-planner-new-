@@ -38,9 +38,11 @@ import {
   buildConsultantDrawingPack,
   buildStoreyRebarCage,
   optimizeLeastMaterialStructure,
+  convergeStructuralDesignTo85Plus,
   simulateSeismicScenario,
   upgradeStructureForScenario,
   type AnalyzedFrameResult,
+  type ConvergenceAudit,
   type DerivedBuildingFrame,
   type LeastMaterialResult,
   validSettlementProfile,
@@ -84,6 +86,7 @@ type WorkbenchResult = Awaited<ReturnType<typeof analyzeFrame>> &
     architectureGeometryHash?: string;
     part2?: Omit<Part2StructuralOutputs, 'jointBbsCsv'>;
     leastMaterial?: Omit<LeastMaterialResult, 'derived' | 'analysis' | 'evaluation' | 'rating' | 'options'>;
+    optimizerAudit?: ConvergenceAudit;
   };
 
 type AnyAnalysisResult = ReviewedResult | WorkbenchResult;
@@ -295,48 +298,89 @@ async function runWorkbenchAnalysis(
   let analysis = await analyzeFrame(derived.frame, selected.solverBackend ?? 'auto');
   let evaluation = evaluateStructuralDesign(derived, analysis);
   let structuralRating = scoreStructuralDesign(evaluation, building);
-  const irregularPlan = building.floors.some(f => f.buildingShape && f.buildingShape !== 'rectangular');
+  let optimizerAudit: ConvergenceAudit = {
+    triggered: false,
+    optimizerPasses: 0,
+    beforeScore: structuralRating.totalScore,
+    finalScore: structuralRating.totalScore,
+    converged: structuralRating.totalScore >= 86,
+    actionsApplied: ['baseline_pass'],
+  };
   const userSizedMembers = options.upsizedMembers && Object.keys(options.upsizedMembers).length;
-  if (irregularPlan && !userSizedMembers && (structuralRating.totalScore < 85 || evaluation.maxDcRatio > 1)) {
-    // Size members for the loads on the clipped tributary areas. Verify the
-    // selected sections with the requested analysis backend and material grade.
+  const needsAutoConvergence =
+    structuralRating.totalScore <= 85 ||
+    evaluation.maxDcRatio > 0.90 ||
+    evaluation.maxDriftRatio > 0.0040 ||
+    evaluation.ductileAudit.strongColumnWeakBeamPassPct < 100 ||
+    evaluation.softStoreyAudit.status === 'FAIL';
+  if (!userSizedMembers && needsAutoConvergence) {
     const explicitGrade = Boolean((options as { explicitConcreteGrade?: boolean }).explicitConcreteGrade);
     const hasExplicitThickness = options.slabThicknessMm !== undefined || options.shearWallThicknessMm !== undefined;
-    const baseCGrade = derived.concreteGrade as ConcreteGrade;
-    const baseSGrade = derived.steelGrade as SteelGrade;
-    const candidateGrades: ConcreteGrade[] = explicitGrade
-      ? [baseCGrade]
-      : (['M30', 'M35', 'M40', 'M50'] as const).filter(
-          g => Number(g.slice(1)) >= Number(baseCGrade.slice(1)),
-        );
-    const candidateSteels: SteelGrade[] = explicitGrade ? [baseSGrade] : ['Fe500', 'Fe550'];
-    const sizingOptions = {
-      baseOptions: options,
-      concreteGrades: candidateGrades.length ? candidateGrades : [baseCGrade],
-      steelGrades: candidateSteels,
-      maxIterations: 16,
-      minimumScore: 80,
-      preserveExplicitThickness: hasExplicitThickness,
-      verifyBackend: options.solverBackend ?? 'auto',
-    };
-    let sized = await optimizeLeastMaterialStructure(building, sizingOptions);
-    if (!sized.feasible) {
-      const alternative = await optimizeLeastMaterialStructure(building, { ...sizingOptions, maxMemberDc: 0.96 });
-      if (alternative.feasible || alternative.rating.totalScore > sized.rating.totalScore) sized = alternative;
-    }
-    if (sized.feasible && (sized.rating.totalScore > structuralRating.totalScore || evaluation.maxDcRatio > 1)) {
-      selected = { ...options, ...sized.options,
-        ...(options.slabThicknessMm !== undefined ? { slabThicknessMm: options.slabThicknessMm } : {}),
-        ...(options.shearWallThicknessMm !== undefined ? { shearWallThicknessMm: options.shearWallThicknessMm } : {}) };
-      if ((sized.rating.totalScore > structuralRating.totalScore || evaluation.maxDcRatio > 1) && sized.evaluation.maxDcRatio <= 0.98 &&
+    const conv = await convergeStructuralDesignTo85Plus(
+      building,
+      { options: selected, derived, analysis, evaluation, rating: structuralRating },
+      {
+        maxPasses: 6,
+        targetMinScore: 86,
+        verifyBackend: options.solverBackend ?? 'auto',
+        preserveExplicitGrade: explicitGrade,
+        preserveExplicitThickness: hasExplicitThickness,
+      },
+    );
+    selected = conv.options;
+    derived = conv.derived;
+    analysis = conv.analysis;
+    evaluation = conv.evaluation;
+    structuralRating = conv.rating;
+    optimizerAudit = conv.audit;
+
+    // Fallback multi-grade search if score still <= 85 on extreme high-rise / irregular plates
+    if (structuralRating.totalScore <= 85 || evaluation.maxDcRatio > 0.98) {
+      const baseCGrade = derived.concreteGrade as ConcreteGrade;
+      const baseSGrade = derived.steelGrade as SteelGrade;
+      const candidateGrades: ConcreteGrade[] = explicitGrade
+        ? [baseCGrade]
+        : (['M30', 'M35', 'M40', 'M50'] as const).filter(
+            g => Number(g.slice(1)) >= Number(baseCGrade.slice(1)),
+          );
+      const candidateSteels: SteelGrade[] = explicitGrade ? [baseSGrade] : ['Fe500', 'Fe550'];
+      const sizingOptions = {
+        baseOptions: options,
+        concreteGrades: candidateGrades.length ? candidateGrades : [baseCGrade],
+        steelGrades: candidateSteels,
+        maxIterations: 12,
+        minimumScore: 86,
+        preserveExplicitThickness: hasExplicitThickness,
+        verifyBackend: options.solverBackend ?? 'auto',
+      };
+      let sized = await optimizeLeastMaterialStructure(building, sizingOptions);
+      if (!sized.feasible) {
+        const alternative = await optimizeLeastMaterialStructure(building, { ...sizingOptions, maxMemberDc: 0.96 });
+        if (alternative.feasible || alternative.rating.totalScore > sized.rating.totalScore) sized = alternative;
+      }
+      if (sized.rating.totalScore > structuralRating.totalScore && sized.evaluation.maxDcRatio <= 0.98 &&
           sized.evaluation.maxDriftRatio <= 0.004 && sized.evaluation.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
           sized.evaluation.softStoreyAudit.status !== 'FAIL') {
+        selected = { ...options, ...sized.options,
+          ...(options.slabThicknessMm !== undefined ? { slabThicknessMm: options.slabThicknessMm } : {}),
+          ...(options.shearWallThicknessMm !== undefined ? { shearWallThicknessMm: options.shearWallThicknessMm } : {}) };
         derived = sized.derived; analysis = sized.analysis; evaluation = sized.evaluation; structuralRating = sized.rating;
-      } else selected = options;
+        optimizerAudit = {
+          triggered: true,
+          optimizerPasses: optimizerAudit.optimizerPasses + 1,
+          beforeScore: optimizerAudit.beforeScore,
+          finalScore: structuralRating.totalScore,
+          converged: structuralRating.totalScore >= 86,
+          actionsApplied: [...optimizerAudit.actionsApplied, 'least_material_grade_escalation'],
+        };
+      }
     }
+    console.info(
+      `[structural:auto-converge] ${optimizerAudit.beforeScore} -> ${optimizerAudit.finalScore} (${optimizerAudit.optimizerPasses} passes): ${optimizerAudit.actionsApplied.join(', ')}`,
+    );
   }
   const { result, jointBbsCsv } = workbenchFromParts(building, revision, derived, analysis, evaluation, structuralRating, p2opts);
-  return { result, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv, options: selected };
+  return { result: { ...result, optimizerAudit }, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv, options: selected };
 
 }
 
@@ -520,11 +564,39 @@ export function createStructuralAnalysisRoutes() {
       if (action === 'detailing.dxf') {
         const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
         const wbRes = wbRecord.result as WorkbenchResult;
-        const dxfOut = structuralDetailingToDxf(wbRecord.building, {
+        const dxfPayload = {
           ...wbRes,
+          buildingName: wbRecord.buildingName,
           shearWallSegments: wbRecord.shearWallSegments,
           structuralRating: wbRes.structuralRating,
-        });
+          foundations: wbRes.part2?.canonical.foundations,
+          part2Foundations: wbRes.part2?.canonical.foundations,
+        };
+        let dxfOut = structuralDetailingToDxf(wbRecord.building, dxfPayload);
+        const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
+        if (solverBase) {
+          try {
+            const pyResp = await fetch(`${solverBase.replace(/\/$/, '')}/cad/structural-dxf`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(dxfPayload),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (pyResp.ok) {
+              const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[] };
+              if (pyJson.dxfText && pyJson.dxfText.includes('SECTION')) {
+                dxfOut = {
+                  dxfText: pyJson.dxfText,
+                  entityCount: pyJson.entityCount ?? dxfOut.entityCount,
+                  layerCount: pyJson.layerCount ?? dxfOut.layerCount,
+                  layerNames: pyJson.layerNames ?? dxfOut.layerNames,
+                };
+              }
+            }
+          } catch {
+            // Fall back cleanly to upgraded TS DXF output
+          }
+        }
         const bytes = Buffer.from(dxfOut.dxfText, 'utf8');
         response.writeHead(200, {
           ...cors,
@@ -589,11 +661,39 @@ export function createStructuralAnalysisRoutes() {
     if (action === 'open-in-cad') {
       const wbRecord = await ensureCachedWorkbench();
       const wbRes = wbRecord.result as WorkbenchResult;
-      const dxfOut = structuralDetailingToDxf(wbRecord.building, {
+      const dxfPayload = {
         ...wbRes,
+        buildingName: wbRecord.buildingName,
         shearWallSegments: wbRecord.shearWallSegments,
         structuralRating: wbRes.structuralRating,
-      });
+        foundations: wbRes.part2?.canonical.foundations,
+        part2Foundations: wbRes.part2?.canonical.foundations,
+      };
+      let dxfOut = structuralDetailingToDxf(wbRecord.building, dxfPayload);
+      const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
+      if (solverBase) {
+        try {
+          const pyResp = await fetch(`${solverBase.replace(/\/$/, '')}/cad/structural-dxf`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(dxfPayload),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (pyResp.ok) {
+            const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[] };
+            if (pyJson.dxfText && pyJson.dxfText.includes('SECTION')) {
+              dxfOut = {
+                dxfText: pyJson.dxfText,
+                entityCount: pyJson.entityCount ?? dxfOut.entityCount,
+                layerCount: pyJson.layerCount ?? dxfOut.layerCount,
+                layerNames: pyJson.layerNames ?? dxfOut.layerNames,
+              };
+            }
+          }
+        } catch {
+          // Fall back cleanly to upgraded TS DXF output
+        }
+      }
       const cadRevision = canonicalRevisionHash({
         ...wbRecord.building,
         createdAt: '',

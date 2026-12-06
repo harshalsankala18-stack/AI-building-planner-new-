@@ -528,6 +528,9 @@ export interface Column {
   readonly position: Point;
   readonly width: number;
   readonly depth: number;
+  /** Orientation angle in degrees [0, 180): 0 = depth along Y (vertical wall), 90 = depth along X (horizontal wall). */
+  readonly orientationDeg?: number;
+  readonly flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
   readonly shape: ColumnShape;
   readonly isStructural: boolean;
   readonly gridReference?: string;
@@ -707,17 +710,41 @@ export interface CanonicalStructuralDesign {
   readonly score: number;
   readonly maxMemberDc: number;
   readonly maxDriftRatio: number;
-  readonly columns: readonly { readonly id: string; readonly tag: string; readonly storyIndex: number; readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm: number; readonly heightMm: number }[];
+  readonly columns: readonly { readonly id: string; readonly tag: string; readonly storyIndex: number; readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly depthMm: number; readonly orientationDeg?: number; readonly topElevationMm: number; readonly heightMm: number }[];
   readonly beams: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm: number }[];
   readonly shearWalls: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly thicknessMm: number; readonly baseElevationMm: number; readonly heightMm: number }[];
   readonly foundations: {
     readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap';
     readonly sbcKnM2: number;
     readonly anchorElevationMm: number;
-    readonly items: readonly { readonly tag: string; readonly kind: string; readonly centreMm: readonly [number, number]; readonly lengthMm: number; readonly widthMm: number; readonly depthMm: number; readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED' }[];
-    readonly raft?: { readonly footprintMm?: [number, number][][][]; readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number };
+    readonly uniformPccBottomElevationMm?: number;
+    readonly uniformPccTopElevationMm?: number;
+    readonly plinthBeamTopElevationMm?: number;
+    readonly footingBottomVarianceMm?: number;
+    readonly items: readonly {
+      readonly tag: string;
+      readonly kind: string;
+      readonly centreMm: readonly [number, number];
+      readonly lengthMm: number;
+      readonly widthMm: number;
+      readonly depthMm: number;
+      readonly orientationDeg?: number;
+      readonly pccBottomElevationMm?: number;
+      readonly pccTopElevationMm?: number;
+      readonly baseBottomElevationMm?: number;
+      readonly baseTopElevationMm?: number;
+      readonly baseDepthMm?: number;
+      readonly pedestalLengthMm?: number;
+      readonly pedestalWidthMm?: number;
+      readonly pedestalDepthMm?: number;
+      readonly pedestalTopElevationMm?: number;
+      readonly columnWidthMm?: number;
+      readonly columnDepthMm?: number;
+      readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
+    }[];
+    readonly raft?: { readonly footprintMm?: [number, number][][][]; readonly tag: string; readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number; readonly thicknessMm: number; readonly bottomElevationMm?: number; readonly pccBottomElevationMm?: number };
     readonly piles: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
-    readonly tieBeams: readonly { readonly tag: string; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number }[];
+    readonly tieBeams: readonly { readonly tag: string; readonly kind?: 'PLINTH_TIE' | 'GRADE_BEAM' | 'STRAP'; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm?: number }[];
   };
   readonly consultantDrawingPack?: CanonicalConsultantDrawingPack;
   readonly professionalReviewRequired: true;

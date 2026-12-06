@@ -173,5 +173,6 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     ifcVerification,
     ifcStepContent,
     minHeadroomMm,
+    structuralEvaluation: structural,
   };
 }

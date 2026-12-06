@@ -650,21 +650,65 @@ export function measureUnitCarpetAreas(
         w.wall.roomIds.every((id) => owned.has(id)),
     );
     let internalWallAreaMm2 = 0;
-    const polys = [u.boundary, ...walls.map((w) => w.polygon)];
-    const partitionIndices = new Set(partitions.map(w => walls.indexOf(w) + 1));
-    // Integrate the clipped union, subtracting non-partition walls once.
-    // The former Cartesian vertex grid was quadratic in both axes, and
-    // midpoint sampling was not exact for angled wall strips.
-    const integrated = visitPlanarCells(polys, (_x, _y, area, inside) => {
-      if (!inside.has(0)) return;
-      let hasPartition = false;
-      for (const index of inside) {
-        if (index === 0) continue;
-        if (!partitionIndices.has(index)) return;
-        hasPartition = true;
+    const unitRect = rectangularBounds(u.boundary);
+    const partitionRects = partitions.map((w) => rectangularBounds(w.polygon));
+    let integrated = true;
+    if (unitRect && partitionRects.every((rect): rect is NonNullable<typeof rect> => rect !== null)) {
+      // Canonical apartment walls are axis-aligned rectangles. A small
+      // interval sweep computes their exact clipped union without constructing
+      // the full arrangement of every wall on every repeated floor.
+      const clipped = partitionRects
+        .map((rect) => ({
+          minX: Math.max(unitRect.minX, rect.minX),
+          maxX: Math.min(unitRect.maxX, rect.maxX),
+          minY: Math.max(unitRect.minY, rect.minY),
+          maxY: Math.min(unitRect.maxY, rect.maxY),
+        }))
+        .filter((rect) => rect.maxX > rect.minX && rect.maxY > rect.minY);
+      const xs = [...new Set(clipped.flatMap((rect) => [rect.minX, rect.maxX]))].sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i++) {
+        const left = xs[i - 1]!;
+        const right = xs[i]!;
+        if (right <= left) continue;
+        const intervals = clipped
+          .filter((rect) => rect.minX < right && rect.maxX > left)
+          .map((rect) => [rect.minY, rect.maxY] as const)
+          .sort((a, b) => a[0] - b[0]);
+        let covered = 0;
+        let start: number | undefined;
+        let end: number | undefined;
+        for (const [minY, maxY] of intervals) {
+          if (start === undefined) {
+            start = minY;
+            end = maxY;
+          } else if (minY > end!) {
+            covered += end! - start;
+            start = minY;
+            end = maxY;
+          } else {
+            end = Math.max(end!, maxY);
+          }
+        }
+        if (start !== undefined) covered += end! - start;
+        internalWallAreaMm2 += (right - left) * covered;
       }
-      if (hasPartition) internalWallAreaMm2 += area;
-    });
+    } else {
+      const polys = [u.boundary, ...walls.map((w) => w.polygon)];
+      const partitionIndices = new Set(partitions.map(w => walls.indexOf(w) + 1));
+      // Integrate the clipped union, subtracting non-partition walls once.
+      // The former Cartesian vertex grid was quadratic in both axes, and
+      // midpoint sampling was not exact for angled wall strips.
+      integrated = visitPlanarCells(polys, (_x, _y, area, inside) => {
+        if (!inside.has(0)) return;
+        let hasPartition = false;
+        for (const index of inside) {
+          if (index === 0) continue;
+          if (!partitionIndices.has(index)) return;
+          hasPartition = true;
+        }
+        if (hasPartition) internalWallAreaMm2 += area;
+      });
+    }
     return {
       unitId: u.id,
       areaMm2: usable + internalWallAreaMm2,

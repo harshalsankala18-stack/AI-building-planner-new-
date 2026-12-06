@@ -1,5 +1,12 @@
 import { clipBay, plateMeasure, supportsBeam, type Plate } from './structural-plate.js';
-import { consolidateStructuralAxes, occupiedColumnGrid, plateContains, type GridColumnPoint } from '@ai-floor-planner/geometry-engine';
+import {
+  auditColumnGeometry,
+  consolidateStructuralAxes,
+  occupiedColumnGrid,
+  plateContains,
+  type ColumnGeometryAudit,
+  type GridColumnPoint,
+} from '@ai-floor-planner/geometry-engine';
 import {
   getBuildingArchetype,
   type Building,
@@ -103,6 +110,7 @@ export interface FrameColumnMeta {
   readonly baseNodeId: string;
   readonly columnGridIndex: number;
   readonly tributaryAreaM2: number;
+  readonly orientationDeg: number;
   readonly columnGroupId?: 'CG1' | 'CG2' | 'CG3';
   readonly flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
   readonly stepFromBelowMm?: number;
@@ -224,7 +232,8 @@ export interface DerivedBuildingFrame {
   readonly beams: readonly FrameBeamMeta[];
   readonly slabs: readonly FrameSlabPanelMeta[];
   readonly shearWalls: readonly FrameShearWallMeta[];
-  readonly baseColumnNodes: readonly { readonly columnTag: string; readonly baseNodeId: string; readonly widthMm: number; readonly depthMm: number; readonly xMm: number; readonly yMm: number }[];
+  readonly baseColumnNodes: readonly { readonly columnTag: string; readonly baseNodeId: string; readonly widthMm: number; readonly depthMm: number; readonly orientationDeg: number; readonly xMm: number; readonly yMm: number }[];
+  readonly geometryAudit: ColumnGeometryAudit;
 }
 
 export function normalizeDesignCode(raw?: string): DesignCodeId {
@@ -620,21 +629,41 @@ function buildCoreWallSegments(
       closedSides.length >= 4 ? 'BOX_CORE' : closedSides.length === 3 ? 'C_CORE' : 'L_CORE';
 
     for (const seg of closedSides) {
-      if (!supportsBeam(plate, {x: seg.p1[0], y: seg.p1[1]}, {x: seg.p2[0], y: seg.p2[1]})) continue;
-      swCounter++;
-      const tag = `SW${swCounter}`;
-      const id = `${tag}_L${levelIdx}`;
-      const lengthMm = Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]);
-      if (lengthMm < 900) continue;
+      let sp1: [number, number] = [seg.p1[0], seg.p1[1]];
+      let sp2: [number, number] = [seg.p2[0], seg.p2[1]];
+      const rawLengthMm = Math.hypot(sp2[0] - sp1[0], sp2[1] - sp1[1]);
+      if (rawLengthMm < 900) continue;
 
+      const predTag = `SW${swCounter + 1}`;
       const thicknessMm = clampNum(
-        shearWallOverrides[id] ?? shearWallOverrides[tag] ?? shearWallThicknessMm,
+        shearWallOverrides[`${predTag}_L${levelIdx}`] ?? shearWallOverrides[predTag] ?? shearWallThicknessMm,
         shearWallThicknessMm,
         200,
         450,
       );
-      const dx = Math.abs(seg.p2[0] - seg.p1[0]);
-      const dy = Math.abs(seg.p2[1] - seg.p1[1]);
+      if (core.coreType === 'LIFT_CORE') {
+        const cxCore = (core.minX + core.maxX) / 2;
+        const cyCore = (core.minY + core.maxY) / 2;
+        const mxSeg = (sp1[0] + sp2[0]) / 2;
+        const mySeg = (sp1[1] + sp2[1]) / 2;
+        const nxUnit = -(sp2[1] - sp1[1]) / rawLengthMm;
+        const nyUnit = (sp2[0] - sp1[0]) / rawLengthMm;
+        const outSign = (mxSeg - cxCore) * nxUnit + (mySeg - cyCore) * nyUnit >= 0 ? 1 : -1;
+        const shift = outSign * (thicknessMm / 2);
+        const candP1: [number, number] = [Math.round(sp1[0] + nxUnit * shift), Math.round(sp1[1] + nyUnit * shift)];
+        const candP2: [number, number] = [Math.round(sp2[0] + nxUnit * shift), Math.round(sp2[1] + nyUnit * shift)];
+        if (supportsBeam(plate, { x: candP1[0], y: candP1[1] }, { x: candP2[0], y: candP2[1] })) {
+          sp1 = candP1;
+          sp2 = candP2;
+        }
+      }
+      if (!supportsBeam(plate, { x: sp1[0], y: sp1[1] }, { x: sp2[0], y: sp2[1] })) continue;
+      swCounter++;
+      const tag = `SW${swCounter}`;
+      const id = `${tag}_L${levelIdx}`;
+      const lengthMm = Math.hypot(sp2[0] - sp1[0], sp2[1] - sp1[1]);
+      const dx = Math.abs(sp2[0] - sp1[0]);
+      const dy = Math.abs(sp2[1] - sp1[1]);
       const cosA = dx / lengthMm;
       const sinA = dy / lengthMm;
 
@@ -665,9 +694,9 @@ function buildCoreWallSegments(
         heightMm: hMm,
         lengthMm: Math.round(lengthMm),
         thicknessMm: Math.round(thicknessMm),
-        startMm: seg.p1,
-        endMm: seg.p2,
-        supportNodeIds: nearestTwoCols((seg.p1[0] + seg.p2[0]) / 2, (seg.p1[1] + seg.p2[1]) / 2),
+        startMm: sp1,
+        endMm: sp2,
+        supportNodeIds: nearestTwoCols((sp1[0] + sp2[0]) / 2, (sp1[1] + sp2[1]) / 2),
         stiffnessXKnMm,
         stiffnessYKnMm,
         selfWeightKn,
@@ -982,9 +1011,16 @@ export function buildingToFrame(
       const baseNodeId = nodeId(0, c);
       floorNodeIds.push(endNodeId);
 
-      // Lateral column stiffness 12EI / h^3 in kN/mm along X and Y using true section Ixx / Iyy & composite E
-      colStiffnessesX.push(((12 * colEMpa * colIx) / Math.pow(hMm, 3)) / 1000);
-      colStiffnessesY.push(((12 * colEMpa * colIy) / Math.pow(hMm, 3)) / 1000);
+      const orientationDeg = col.orientationDeg ?? 0;
+      const oriRad = (orientationDeg * Math.PI) / 180;
+      const oriC2 = Math.cos(oriRad) ** 2;
+      const oriS2 = Math.sin(oriRad) ** 2;
+      const effIxAlongX = colIy * oriC2 + colIx * oriS2;
+      const effIyAlongY = colIx * oriC2 + colIy * oriS2;
+
+      // Lateral column stiffness 12EI / h^3 in kN/mm along X and Y respecting true column orientationDeg
+      colStiffnessesX.push(((12 * colEMpa * effIxAlongX) / Math.pow(hMm, 3)) / 1000);
+      colStiffnessesY.push(((12 * colEMpa * effIyAlongY) / Math.pow(hMm, 3)) / 1000);
 
       elements.push({
         id: colId,
@@ -992,6 +1028,7 @@ export function buildingToFrame(
         end: endNodeId,
         widthMm,
         depthMm,
+        localAxisAngleDeg: orientationDeg,
         elasticModulusMpa: colEMpa,
         poissonRatio: pebColProps ? pebColProps.sectionGeometry.poissonRatio : 0.2,
         memberRole: 'COLUMN',
@@ -1021,8 +1058,9 @@ export function buildingToFrame(
         baseNodeId,
         columnGridIndex: c,
         tributaryAreaM2: tribAreas[c]!,
+        orientationDeg,
         columnGroupId,
-        flushFace,
+        flushFace: col.flushFace ?? flushFace,
         stepFromBelowMm,
         offsetTerminationMode,
         crankSlopeOk,
@@ -1198,11 +1236,13 @@ export function buildingToFrame(
       });
     }
 
-    // Synthesize explicit Slab Panels (bounded by structural column X/Y grid lines)
+    // Synthesize explicit Slab Panels (bounded by structural column X/Y grid lines + secondary-beam sub-bays when short span > 5.8m)
     const edges = plate.slab.flatMap(poly => poly[0] ?? []);
     const slabAxes = (coords: number[], axis: 0 | 1) => {
+      if (edges.length === 0) return [];
       const lo = Math.min(...edges.map(p => p[axis]));
       const hi = Math.max(...edges.map(p => p[axis]));
+      if (!(hi > lo)) return [lo, hi];
       return [lo, ...consolidateStructuralAxes(coords, 1200).filter(v => v > lo && v < hi), hi];
     };
     const bayXAxes = slabAxes(cols.map(c => c.x), 0);
@@ -1223,52 +1263,82 @@ export function buildingToFrame(
     for (let ix = 0; ix < nxBays; ix++) {
       for (let iy = 0; iy < nyBays; iy++) {
         const cell = bayGrid[ix]![iy]!;
-        const { x1, x2, y1, y2, footprintMm, areaM2 } = cell;
-        if (!areaM2) continue;
-        panelIdx++;
-        const wM = (x2 - x1) / 1000;
-        const dM = (y2 - y1) / 1000;
-        const lxM = Math.round(Math.min(wM, dM) * 100) / 100;
-        const lyM = Math.round(Math.max(wM, dM) * 100) / 100;
-        const continuousEdges = {
-          left: ix > 0 && bayGrid[ix - 1]![iy]!.areaM2 > 0.2,
-          right: ix + 1 < nxBays && bayGrid[ix + 1]![iy]!.areaM2 > 0.2,
-          bottom: iy > 0 && bayGrid[ix]![iy - 1]!.areaM2 > 0.2,
-          top: iy + 1 < nyBays && bayGrid[ix]![iy + 1]!.areaM2 > 0.2,
-        };
+        if (!cell.areaM2) continue;
+        const cellW = cell.x2 - cell.x1;
+        const cellD = cell.y2 - cell.y1;
+        const needsSubdiv = Math.min(cellW, cellD) > 5800;
+        const nxSub = needsSubdiv ? Math.max(1, Math.ceil(cellW / 5200)) : 1;
+        const nySub = needsSubdiv ? Math.max(1, Math.ceil(cellD / 5200)) : 1;
+        for (let sxIdx = 0; sxIdx < nxSub; sxIdx++) {
+          for (let syIdx = 0; syIdx < nySub; syIdx++) {
+            const x1 = Math.round(cell.x1 + (cellW * sxIdx) / nxSub);
+            const x2 = sxIdx + 1 === nxSub ? cell.x2 : Math.round(cell.x1 + (cellW * (sxIdx + 1)) / nxSub);
+            const y1 = Math.round(cell.y1 + (cellD * syIdx) / nySub);
+            const y2 = syIdx + 1 === nySub ? cell.y2 : Math.round(cell.y1 + (cellD * (syIdx + 1)) / nySub);
+            const footprintMm = needsSubdiv ? clipBay(plate.slab, x1, y1, x2, y2) : cell.footprintMm;
+            const areaM2 = needsSubdiv ? plateMeasure(footprintMm).areaM2 : cell.areaM2;
+            if (!areaM2) continue;
+            panelIdx++;
+            const fpPts = footprintMm.flatMap(poly => poly[0] ?? []);
+            let fpMinX = x1, fpMaxX = x2, fpMinY = y1, fpMaxY = y2;
+            if (fpPts.length > 0) {
+              fpMinX = Math.max(x1, Math.min(...fpPts.map(p => p[0])));
+              fpMaxX = Math.min(x2, Math.max(...fpPts.map(p => p[0])));
+              fpMinY = Math.max(y1, Math.min(...fpPts.map(p => p[1])));
+              fpMaxY = Math.min(y2, Math.max(...fpPts.map(p => p[1])));
+              if (!(fpMaxX > fpMinX)) { fpMinX = x1; fpMaxX = x2; }
+              if (!(fpMaxY > fpMinY)) { fpMinY = y1; fpMaxY = y2; }
+            }
+            const rawW = Math.max(0.5, (fpMaxX - fpMinX) / 1000);
+            const rawD = Math.max(0.5, (fpMaxY - fpMinY) / 1000);
+            const minSide = Math.min(rawW, rawD);
+            const maxSide = Math.max(rawW, rawD);
+            const effShortM = areaM2 < 0.65 * rawW * rawD
+              ? Math.min(minSide, Math.max(1.2, areaM2 / Math.max(0.5, maxSide)))
+              : minSide;
+            const lxM = Math.round(effShortM * 100) / 100;
+            const lyM = Math.round(Math.max(effShortM, maxSide) * 100) / 100;
+            const continuousEdges = {
+              left: sxIdx > 0 || (ix > 0 && bayGrid[ix - 1]![iy]!.areaM2 > 0.2),
+              right: sxIdx + 1 < nxSub || (ix + 1 < nxBays && bayGrid[ix + 1]![iy]!.areaM2 > 0.2),
+              bottom: syIdx > 0 || (iy > 0 && bayGrid[ix]![iy - 1]!.areaM2 > 0.2),
+              top: syIdx + 1 < nySub || (iy + 1 < nyBays && bayGrid[ix]![iy + 1]!.areaM2 > 0.2),
+            };
 
-        const factoredUdlKnM2 = Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100;
-        const supportingColumnIds = cols
-          .map((c, cIdx) => ({ c, cId: `C${cIdx + 1}_L${l}` }))
-          .filter((item, idx) => activeColumns[s]![idx] &&
-            item.c.x >= x1 - 400 && item.c.x <= x2 + 400 &&
-            item.c.y >= y1 - 400 && item.c.y <= y2 + 400,
-          )
-          .slice(0, 4)
-          .map(item => item.cId);
+            const factoredUdlKnM2 = Math.round(1.5 * (slabSelfKnM2 + floorFinishKnM2 + llIntensityKpa) * 100) / 100;
+            const supportingColumnIds = cols
+              .map((c, cIdx) => ({ c, cId: `C${cIdx + 1}_L${l}` }))
+              .filter((item, idx) => activeColumns[s]![idx] &&
+                item.c.x >= fpMinX - 400 && item.c.x <= fpMaxX + 400 &&
+                item.c.y >= fpMinY - 400 && item.c.y <= fpMaxY + 400,
+              )
+              .slice(0, 4)
+              .map(item => item.cId);
 
-        slabMetas.push({
-          id: `S${panelIdx}_L${l}`,
-          tag: `S${panelIdx}`,
-          floorIndex: s,
-          floorName: fName,
-          levelElevationMm: zMm,
-          footprintMm,
-          xMinMm: x1,
-          xMaxMm: x2,
-          yMinMm: y1,
-          yMaxMm: y2,
-          lxM,
-          lyM,
-          thicknessMm: slabThicknessMm,
-          areaM2,
-          selfWeightKnM2: Math.round(slabSelfKnM2 * 100) / 100,
-          floorFinishKnM2,
-          liveLoadKnM2: llIntensityKpa,
-          factoredUdlKnM2,
-          supportingColumnIds,
-          continuousEdges,
-        });
+            slabMetas.push({
+              id: `S${panelIdx}_L${l}`,
+              tag: `S${panelIdx}`,
+              floorIndex: s,
+              floorName: fName,
+              levelElevationMm: zMm,
+              footprintMm,
+              xMinMm: fpMinX,
+              xMaxMm: fpMaxX,
+              yMinMm: fpMinY,
+              yMaxMm: fpMaxY,
+              lxM,
+              lyM,
+              thicknessMm: slabThicknessMm,
+              areaM2,
+              selfWeightKnM2: Math.round(slabSelfKnM2 * 100) / 100,
+              floorFinishKnM2,
+              liveLoadKnM2: llIntensityKpa,
+              factoredUdlKnM2,
+              supportingColumnIds,
+              continuousEdges,
+            });
+          }
+        }
       }
     }
     const levelSeismicWeightKn = nodeWeightsKn.reduce((sum, w) => sum + w, 0);
@@ -1439,9 +1509,24 @@ export function buildingToFrame(
     baseNodeId: nodeId(0, idx),
     widthMm: sortedFloors.length >= 4 ? Math.max(350, col.widthMm) : Math.max(300, col.widthMm),
     depthMm: sortedFloors.length >= 4 ? Math.max(500, col.depthMm) : Math.max(450, col.depthMm),
+    orientationDeg: col.orientationDeg ?? 0,
     xMm: col.x,
     yMm: col.y,
   }));
+  const geometryAudit = auditColumnGeometry(
+    cols.map(c => {
+      const m = columnMetas.find(cm => cm.floorIndex === 0 && Math.hypot(cm.xMm - c.x, cm.yMm - c.y) < 5);
+      return {
+        x: c.x,
+        y: c.y,
+        widthMm: m?.widthMm ?? c.widthMm,
+        depthMm: m?.depthMm ?? c.depthMm,
+        orientationDeg: m?.orientationDeg ?? c.orientationDeg ?? 0,
+        flushFace: m?.flushFace ?? c.flushFace,
+      };
+    }),
+    sortedFloors,
+  );
 
   const repResFloor = sortedFloors.find(f => f.floorUse === 'RESIDENTIAL') ?? sortedFloors[0]!;
   const buildingShape = String(
@@ -1543,5 +1628,6 @@ export function buildingToFrame(
     slabs: slabMetas,
     shearWalls,
     baseColumnNodes,
+    geometryAudit,
   };
 }

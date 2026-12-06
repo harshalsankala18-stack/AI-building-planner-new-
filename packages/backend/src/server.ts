@@ -265,9 +265,11 @@ function serveStaticFile(
     if (!stats.isFile()) return false;
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+    const isHtml = ext === '.html';
     response.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': stats.size,
+      ...(isHtml ? { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' } : {}),
       ...corsHeaders,
     });
     fs.createReadStream(filePath).pipe(response);

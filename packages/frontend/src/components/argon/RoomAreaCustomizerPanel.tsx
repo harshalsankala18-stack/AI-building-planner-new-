@@ -796,6 +796,7 @@ const CandidatePreviewModal: React.FC<CandidatePreviewModalProps> = ({
                   y={col.position.y - col.depth / 2}
                   width={col.width}
                   height={col.depth}
+                  transform={col.orientationDeg ? `rotate(${col.orientationDeg} ${col.position.x} ${col.position.y})` : undefined}
                   fill="#ef4444"
                   stroke="#991b1b"
                   strokeWidth="30"

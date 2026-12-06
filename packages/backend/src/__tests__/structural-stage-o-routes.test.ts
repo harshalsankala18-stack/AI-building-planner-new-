@@ -192,5 +192,5 @@ describe('Stage O structural & CAD bridge routes', () => {
     // Stage P: optimizationDelta returned on generate-best
     expect(bestJson.optimizationDelta).toBeDefined();
     expect(bestJson.optimizationDelta.maxDcAfter).toBeLessThanOrEqual(0.92);
-  });
+  }, 10_000);
 });

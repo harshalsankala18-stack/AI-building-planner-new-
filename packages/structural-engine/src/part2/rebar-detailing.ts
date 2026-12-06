@@ -1,4 +1,4 @@
-import { clipPlateSegment } from '@ai-floor-planner/geometry-engine';
+import { clipPlateSegment, rotateColumnOffset } from '@ai-floor-planner/geometry-engine';
 import type { DerivedBuildingFrame } from '../building-to-frame.js';
 import type { StructuralEvaluationResult } from '../code-checks.js';
 import {
@@ -188,7 +188,12 @@ function columnCage(
   spiral: boolean,
   cover = 40,
   detailing?: ColumnSiteDetailing,
+  orientationDeg = 0,
 ) {
+  const rotXY = (dx: number, dy: number): [number, number] => {
+    const r = rotateColumnOffset(dx, dy, orientationDeg);
+    return [x + r.x, y + r.y];
+  };
   const list = parseBars(bars);
   const n = Math.max(4, list.reduce((s, b) => s + b.n, 0));
   const dia = list[0]?.dia ?? 16;
@@ -228,7 +233,8 @@ function columnCage(
     });
 
   for (const pt of siteCol.barsXY) {
-    out.push({ kind: 'column_long', memberId: id, a: [x + pt.xMm, y + pt.yMm, z0], b: [x + pt.xMm, y + pt.yMm, z1], diaMm: dia });
+    const [bx, by] = rotXY(pt.xMm, pt.yMm);
+    out.push({ kind: 'column_long', memberId: id, a: [bx, by, z0], b: [bx, by, z1], diaMm: dia });
   }
 
   // Optional SRC embedded cruciform / I-section core in 3D (#F59E0B)
@@ -236,16 +242,23 @@ function columnCage(
     const sw = siteCol.srcCore.coreWidthMm / 2;
     const sd = siteCol.srcCore.coreDepthMm / 2;
     for (const [cx, cy] of [[-sw, -sd], [sw, -sd], [sw, sd], [-sw, sd], [0, -sd], [0, sd], [-sw, 0], [sw, 0]] as const) {
-      out.push({ kind: 'dowel', memberId: id, a: [x + cx, y + cy, z0], b: [x + cx, y + cy, z1], diaMm: Math.max(16, siteCol.srcCore.flangeMm) });
+      const [bx, by] = rotXY(cx, cy);
+      out.push({ kind: 'dowel', memberId: id, a: [bx, by, z0], b: [bx, by, z1], diaMm: Math.max(16, siteCol.srcCore.flangeMm) });
     }
     for (let z = z0 + 180; z < z1 - 120; z += 450) {
-      out.push({ kind: 'dowel', memberId: id, a: [x - sw, y - sd, z], b: [x + sw, y - sd, z], diaMm: 12 });
-      out.push({ kind: 'dowel', memberId: id, a: [x - sw, y + sd, z], b: [x + sw, y + sd, z], diaMm: 12 });
-      out.push({ kind: 'dowel', memberId: id, a: [x, y - sd, z], b: [x, y + sd, z], diaMm: 10 });
+      const [x1, y1] = rotXY(-sw, -sd);
+      const [x2, y2] = rotXY(sw, -sd);
+      const [x3, y3] = rotXY(-sw, sd);
+      const [x4, y4] = rotXY(sw, sd);
+      const [x5, y5] = rotXY(0, -sd);
+      const [x6, y6] = rotXY(0, sd);
+      out.push({ kind: 'dowel', memberId: id, a: [x1, y1, z], b: [x2, y2, z], diaMm: 12 });
+      out.push({ kind: 'dowel', memberId: id, a: [x3, y3, z], b: [x4, y4, z], diaMm: 12 });
+      out.push({ kind: 'dowel', memberId: id, a: [x5, y5, z], b: [x6, y6, z], diaMm: 10 });
     }
   }
 
-  // Confining hoops + diamond ties + 135° cross-ties (IS 13920 Cl. 7.3 & ABBAD foundation sheet)
+  // Confining hoops + diamond ties + 135° cross-ties (IS 13920 Cl. 7.3)
   const lo = siteCol.confiningZoneLoMm || Math.max(Math.max(w, d), h / 6, 450);
   const loStep = siteCol.hoopSpacingLoMm || 100;
   const midStep = siteCol.hoopSpacingMidMm || Math.min(200, Math.max(150, Math.floor(Math.min(w, d) / 2 / 25) * 25));
@@ -254,12 +267,16 @@ function columnCage(
       const pts = link.pointsMm;
       if (link.kind === 'CROSSTIE_X' || link.kind === 'CROSSTIE_Y') {
         if (pts.length >= 2) {
-          out.push({ kind: 'column_tie', memberId: id, a: [x + pts[0]![0], y + pts[0]![1], z], b: [x + pts[1]![0], y + pts[1]![1], z], diaMm: tieDia });
+          const [ax, ay] = rotXY(pts[0]![0], pts[0]![1]);
+          const [bx, by] = rotXY(pts[1]![0], pts[1]![1]);
+          out.push({ kind: 'column_tie', memberId: id, a: [ax, ay, z], b: [bx, by, z], diaMm: tieDia });
         }
       } else {
         for (let k = 0; k < pts.length; k++) {
           const p0 = pts[k]!, p1 = pts[(k + 1) % pts.length]!;
-          out.push({ kind: 'column_tie', memberId: id, a: [x + p0[0], y + p0[1], z], b: [x + p1[0], y + p1[1], z], diaMm: tieDia });
+          const [ax, ay] = rotXY(p0[0], p0[1]);
+          const [bx, by] = rotXY(p1[0], p1[1]);
+          out.push({ kind: 'column_tie', memberId: id, a: [ax, ay, z], b: [bx, by, z], diaMm: tieDia });
         }
       }
     }
@@ -290,32 +307,41 @@ export function buildStoreyRebarCage(derived: DerivedBuildingFrame, evaluation: 
       c.columnType === 'circular_spiral_rcc',
       derived.clearCoverColumnMm || 40,
       dsg?.crossSection?.columnDetailing ?? dsg?.columnDetailing,
+      c.orientationDeg ?? 0,
     );
     if (storyIndex === 0) {
-      // Starter dowels (46d min) + stepped footing bottom mat + 150mm vertical L-hooks
+      // Starter dowels (46d min) + stepped footing bottom mat + 150mm vertical L-hooks anchored at uniform PCC top datum
       const z = c.levelElevationMm - c.lengthMm;
       const ft = evaluation.footings.find(f => f.columnTag === c.id || f.columnTag === c.tag || Math.hypot(f.xMm - c.xMm, f.yMm - c.yMm) < 50);
+      const colDeg = c.orientationDeg ?? 0;
+      const halfB = ((ft?.widthM ?? 1.6) * 1000) / 2 - 50;
       const halfL = ((ft?.lengthM ?? 1.8) * 1000) / 2 - 50;
-      const halfW = ((ft?.widthM ?? 1.6) * 1000) / 2 - 50;
-      const baseD = ft?.steppedPedestal?.baseThicknessMm ?? ft?.depthMm ?? 450;
-      const zMat = z - Math.max(350, baseD - 50);
+      const depthBelowPlinth = ft?.steppedPedestal ? Math.max(1500, 450 + ft.steppedPedestal.baseThicknessMm + ft.steppedPedestal.pedestalDropMm + 300) : Math.max(1500, (ft?.depthMm ?? 550) + 950);
+      const zMat = z - Math.ceil(depthBelowPlinth / 100) * 100 + 60;
       const fId = ft?.footingId ?? `FT_${c.id}`;
+      const ftRot = (dx: number, dy: number): [number, number] => {
+        const r = rotateColumnOffset(dx, dy, colDeg);
+        return [c.xMm + r.x, c.yMm + r.y];
+      };
       for (const [ox, oy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-        const px = c.xMm + ox * (c.widthMm / 2 - 50), py = c.yMm + oy * (c.depthMm / 2 - 50);
+        const [px, py] = ftRot(ox * (c.widthMm / 2 - 50), oy * (c.depthMm / 2 - 50));
+        const [lx, ly] = ftRot(ox * (c.widthMm / 2 + 250), oy * (c.depthMm / 2 + 250));
         out.push({ kind: 'dowel', memberId: c.id, a: [px, py, z + 740], b: [px, py, zMat], diaMm: 16 });
-        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, zMat], b: [px + ox * 300, py + oy * 300, zMat], diaMm: 16 });
+        out.push({ kind: 'dowel', memberId: c.id, a: [px, py, zMat], b: [lx, ly, zMat], diaMm: 16 });
       }
       const nMat = 4;
       for (let i = 0; i <= nMat; i++) {
         const u = -1 + (2 * i) / nMat;
-        const yBar = c.yMm + u * halfW;
-        const xBar = c.xMm + u * halfL;
-        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm - halfL, yBar, zMat], b: [c.xMm + halfL, yBar, zMat], diaMm: 12 });
-        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm - halfL, yBar, zMat], b: [c.xMm - halfL, yBar, zMat + 150], diaMm: 12 });
-        out.push({ kind: 'dowel', memberId: fId, a: [c.xMm + halfL, yBar, zMat], b: [c.xMm + halfL, yBar, zMat + 150], diaMm: 12 });
-        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm - halfW, zMat + 14], b: [xBar, c.yMm + halfW, zMat + 14], diaMm: 12 });
-        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm - halfW, zMat + 14], b: [xBar, c.yMm - halfW, zMat + 164], diaMm: 12 });
-        out.push({ kind: 'dowel', memberId: fId, a: [xBar, c.yMm + halfW, zMat + 14], b: [xBar, c.yMm + halfW, zMat + 164], diaMm: 12 });
+        const [ax1, ay1] = ftRot(-halfB, u * halfL);
+        const [bx1, by1] = ftRot(halfB, u * halfL);
+        const [ax2, ay2] = ftRot(u * halfB, -halfL);
+        const [bx2, by2] = ftRot(u * halfB, halfL);
+        out.push({ kind: 'dowel', memberId: fId, a: [ax1, ay1, zMat], b: [bx1, by1, zMat], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [ax1, ay1, zMat], b: [ax1, ay1, zMat + 150], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [bx1, by1, zMat], b: [bx1, by1, zMat + 150], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [ax2, ay2, zMat + 14], b: [bx2, by2, zMat + 14], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [ax2, ay2, zMat + 14], b: [ax2, ay2, zMat + 164], diaMm: 12 });
+        out.push({ kind: 'dowel', memberId: fId, a: [bx2, by2, zMat + 14], b: [bx2, by2, zMat + 164], diaMm: 12 });
       }
     }
   }

@@ -1,0 +1,92 @@
+# Harness v1 Simplified Pipeline for Vanto Structural, Planning & Production Verification
+# Generated with Harness create-pipeline-v1 skill guidelines.
+pipeline:
+  name: Vanto Universal Structural & CAD CI
+  on:
+    - push:
+        branches: [main]
+    - pull_request:
+        branches: [main]
+  env:
+    NODE_ENV: production
+    STRUCTURAL_SOLVER_URL: http://127.0.0.1:8100
+  inputs:
+    targetBranch:
+      type: string
+      default: main
+  stages:
+    - name: build_and_bundle
+      runtime: cloud
+      platform:
+        os: linux
+        arch: amd64
+      cache:
+        path: node_modules
+        key: pnpm.${{ inputs.targetBranch }}
+      steps:
+        - action:
+            uses: git-clone
+            with:
+              depth: 1
+        - id: build_packages
+          run:
+            shell: bash
+            script: |
+              corepack enable
+              pnpm install --frozen-lockfile
+              pnpm build:all
+              node scripts/bundle-backend.mjs
+    - name: structural_and_planning_verification
+      runtime: cloud
+      platform:
+        os: linux
+        arch: amd64
+      steps:
+        - id: python_sidecar_and_suites
+          run:
+            shell: bash
+            script: |
+              python3 -m venv packages/structural-engine/python-solver/.venv
+              packages/structural-engine/python-solver/.venv/bin/pip install -r packages/structural-engine/python-solver/requirements.txt
+              (cd packages/structural-engine/python-solver && .venv/bin/uvicorn app:app --host 127.0.0.1 --port 8100 &)
+              sleep 3
+              pnpm --filter @ai-floor-planner/geometry-engine test
+              pnpm --filter @ai-floor-planner/planning-engine test
+              pnpm --filter @ai-floor-planner/structural-engine test -- --fileParallelism=false
+              pnpm --filter @ai-floor-planner/backend test
+    - name: ui_e2e_and_hard_locks
+      runtime: cloud
+      platform:
+        os: linux
+        arch: amd64
+      steps:
+        - id: e2e_hard_locks
+          run:
+            shell: bash
+            script: |
+              PORT=3005 STRUCTURAL_SOLVER_URL=http://127.0.0.1:8100 node packages/backend/dist-server/server.cjs &
+              sleep 3
+              node scripts/verify-ui-production.mjs
+              pnpm test:e2e:prod
+              node scripts/verify-part2-structural-master.mjs
+              node scripts/verify-stage-r2-5-shape-synced-structure-and-2d.mjs --all-footprints
+    - name: security_and_hygiene_gate
+      runtime: cloud
+      platform:
+        os: linux
+        arch: amd64
+      steps:
+        - template:
+            uses: gitleaksStep
+        - id: bundle_hygiene_check
+          run:
+            shell: bash
+            script: |
+              if [ -n "$(git ls-files .env)" ]; then
+                echo "ERROR: .env file is tracked in git"
+                exit 1
+              fi
+              if grep -rn "AIzaSy" packages/frontend/dist packages/backend/dist-server 2>/dev/null; then
+                echo "ERROR: API key pattern leaked into build artifacts"
+                exit 1
+              fi

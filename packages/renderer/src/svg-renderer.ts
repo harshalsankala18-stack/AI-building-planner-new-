@@ -1469,11 +1469,15 @@ function renderColumns(floor: Floor, transform: ViewTransform): string {
     const sd = Math.max(5, scaleToScreen(col.depth || 450, transform));
     const x = sc.x - sw / 2;
     const y = sc.y - sd / 2;
+    const ori = col.orientationDeg ?? 0;
+    const rotAttr = Math.abs(ori) > 0.1 ? ` transform="rotate(${ori.toFixed(1)} ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';
     const tagText = col.tag ?? col.gridReference ?? 'C';
     elements.push(
-      `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${sw.toFixed(1)}" height="${sd.toFixed(1)}" fill="#334155" fill-opacity="0.92" stroke="#0f172a" stroke-width="0.9" data-entity-type="column" data-entity-id="${escapeXml(col.id)}" data-column-tag="${escapeXml(tagText)}"><title>${escapeXml(tagText)} (${col.gridReference || 'GRID'}) ${col.width}x${col.depth}mm</title></rect>`,
+      `<g${rotAttr}>`,
+      `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${sw.toFixed(1)}" height="${sd.toFixed(1)}" fill="#334155" fill-opacity="0.92" stroke="#0f172a" stroke-width="0.9" data-entity-type="column" data-entity-id="${escapeXml(col.id)}" data-column-tag="${escapeXml(tagText)}"><title>${escapeXml(tagText)} (${col.gridReference || 'GRID'}) ${col.width}x${col.depth}mm @${Math.round(ori)}°</title></rect>`,
       `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + sw).toFixed(1)}" y2="${(y + sd).toFixed(1)}" stroke="#ffffff" stroke-width="0.65" pointer-events="none"/>`,
       `<line x1="${(x + sw).toFixed(1)}" y1="${y.toFixed(1)}" x2="${x.toFixed(1)}" y2="${(y + sd).toFixed(1)}" stroke="#ffffff" stroke-width="0.65" pointer-events="none"/>`,
+      `</g>`,
     );
     if (showTags && sw >= 4) {
       elements.push(

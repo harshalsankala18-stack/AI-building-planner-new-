@@ -282,6 +282,10 @@ export function squarePrivateEntrances(floor: Floor): Floor {
   return result;
 }
 
+function isOutdoorSpace(other: Room): boolean {
+  return other.spaceUse === 'OUTDOOR' || other.openToSky === true;
+}
+
 function exposure(w: Wall, r: Room, rooms: Map<string, Room>): boolean {
   if (
     !w.roomIds.includes(r.id) ||
@@ -292,27 +296,36 @@ function exposure(w: Wall, r: Room, rooms: Map<string, Room>): boolean {
   const others = w.roomIds
     .filter((id) => id !== r.id)
     .map((id) => rooms.get(id));
-  return (
-    (!others.length && (w.wallUse === 'EXTERNAL' || w.type === 'external')) ||
-    others.some(
+  if (!others.length && (w.wallUse === 'EXTERNAL' || w.type === 'external')) return true;
+  if (w.wallUse === 'BALCONY' && w.boundaryRole === 'FULL_HEIGHT_WALL') {
+    return others.some(
       (other) =>
         other &&
-        ((other.tags.includes('circulation:open-gallery') && w.wallUse==='EXTERNAL') ||
-          (other.spaceUse === 'OUTDOOR' &&
-          (!other.unitId || other.unitId === r.unitId)) ||
+        other.spaceUse === 'OUTDOOR' &&
+        (!other.unitId || other.unitId === r.unitId),
+    );
+  }
+  if (w.wallUse === 'EXTERNAL' || w.wallUse === 'SHAFT') {
+    return others.some(
+      (other) =>
+        other &&
+        ((other.tags.includes('circulation:open-gallery') && other.spaceUse === 'COMMON') ||
+          isOutdoorSpace(other) && (!other.unitId || other.unitId === r.unitId) ||
           architecturalSpaceRole(other) === 'OPEN_TO_SKY_VOID' ||
           (r.type === RoomType.Bathroom &&
             architecturalSpaceRole(other) === 'SERVICE_SHAFT')),
-    )
-  );
+    );
+  }
+  return false;
 }
 
 export function sizeResidentialOpenings(
   floor: Floor,
   noInterflatCourt = false,
+  preserveDoorSwings = false,
 ): Floor {
   const byId = new Map(floor.rooms.map((r) => [r.id, r]));
-  const backed = backPrivateDoors(floor);
+  const backed = preserveDoorSwings ? { doors: [...floor.doors], pct: 100 } : backPrivateDoors(floor);
   const pct = backed.pct;
   const doors = backed.doors.map((d) => {
     if (
@@ -320,10 +333,11 @@ export function sizeResidentialOpenings(
       (d.category && d.category !== 'balcony_sliding_glass')
     )
       return d;
-    const connectsOutdoor = d.connectsRooms.some(
-      (id) => byId.get(id)?.spaceUse === 'OUTDOOR',
-    );
-    const needsCasementBay = d.connectsRooms.some(id => [RoomType.Kitchen, RoomType.Living].includes(byId.get(id)?.type as RoomType));
+    const connectsOutdoor = d.connectsRooms.some((id) => {
+      const target = byId.get(id);
+      return target ? isOutdoorSpace(target) : false;
+    });
+    const needsCasementBay = d.connectsRooms.some(id => [RoomType.Kitchen, RoomType.Living, RoomType.Dining, RoomType.FamilyLiving].includes(byId.get(id)?.type as RoomType));
     const host = floor.walls.find(w => w.id === d.wallId);
     // Leave one continuous casement bay alongside the utility door instead
     // of two unusable half-gaps on either side of a centred sliding leaf.
@@ -352,11 +366,12 @@ export function sizeResidentialOpenings(
     return { ...opening, position: frame.at(at) };
   });
   const angledWing = floor.rooms.some(r=>r.id==='triwing-hub' || r.id==='triangle-atrium');
-  const rooms = floor.rooms.map((r) => {
+  const roomTotals = new Map<string, { area: number; glass: number; open: number; aspects: number[] }>();
+  const roomsInitial = floor.rooms.map((r) => {
     if (!r.unitId || !unitRooms.has(r.type)) return r;
     const area = polygonArea(r.boundary);
     const bath = r.type === RoomType.Bathroom,
-      living = r.type === RoomType.Living,
+      living = r.type === RoomType.Living || r.type === RoomType.Dining || r.type === RoomType.FamilyLiving,
       kitchen = r.type === RoomType.Kitchen;
     const glazedTarget = bath
       ? 0
@@ -505,10 +520,60 @@ export function sizeResidentialOpenings(
     const crossVentilated = aspects.some((a) =>
       aspects.some((b) => Math.cos(a - b) < 0.75),
     );
+    const isSocialHall = r.type === RoomType.Living;
+    // Fallback daylighting ONLY when a living hall still has insufficient WFR on true outdoor/balcony/open-gallery/void walls (never enclosed corridors).
+    if (isSocialHall && (glass < area * 0.12 || open < area * 0.085)) {
+      const fallbackHosts = floor.walls
+        .filter((w) => exposure(w, r, byId))
+        .sort((a, b) => axis(b).length - axis(a).length);
+      for (const host of fallbackHosts) {
+        if (glass >= area * 0.18 && open >= area * 0.085) break;
+        const frame = axis(host);
+        if (frame.length < 900) continue;
+        const occupied = [...doors, ...windows]
+          .filter((o) => o.wallId === host.id)
+          .map((o) => ({
+            lo: frame.project(o.position) - o.width / 2 - 150,
+            hi: frame.project(o.position) + o.width / 2 + 150,
+          }))
+          .sort((a, b) => a.lo - b.lo);
+        let previous = 150;
+        for (const o of [...occupied, { lo: frame.length - 150, hi: frame.length }]) {
+          const gapLo = previous;
+          const gapHi = o.lo;
+          previous = Math.max(previous, o.hi);
+          const avail = gapHi - gapLo;
+          if (avail < 600) continue;
+          const need = Math.max(area * 0.18 - glass, (area * 0.09 - open) / ratio);
+          if (need <= 0) break;
+          const width = Math.min(Math.floor(avail / 10) * 10, Math.max(600, Math.ceil(need / height / 10) * 10));
+          windows.push({
+            id: `${r.id}::operable_fb::${host.id}::${Math.round(gapLo)}`,
+            roomId: r.id,
+            floorId: floor.id,
+            wallId: host.id,
+            position: frame.at((gapLo + gapHi) / 2),
+            openingGeometryVersion: 1,
+            positionReference: 'CENTER',
+            width,
+            height,
+            sillHeight: 300,
+            type: WindowType.Sliding,
+            category: 'sliding_wide',
+            operabilityType: 'sliding_3track',
+            fixedOnly: false,
+            leafCount: 3,
+          });
+          glass += width * height;
+          open += width * height * ratio;
+          hasOperableWindow = true;
+          recordAspect(host);
+        }
+      }
+    }
     const minimumGlass = bath
       ? 0
-      : area *
-        (living ? (noInterflatCourt ? 0.2 : 0.18) : kitchen ? 0.12 : 0.15);
+      : area * (living ? (noInterflatCourt ? 0.2 : 0.18) : kitchen ? 0.12 : 0.15);
     const minimumOpen = bath
       ? 370000
       : kitchen || (living && noInterflatCourt)
@@ -517,6 +582,7 @@ export function sizeResidentialOpenings(
           ? area * 0.08
           : Math.max(1e6, area * 0.06);
     const meetsOpeningTargets = hasOperableWindow && glass >= minimumGlass && open >= minimumOpen;
+    roomTotals.set(r.id, { area, glass, open, aspects: [...aspects] });
     return {
       ...r,
       ventilation: {
@@ -528,6 +594,150 @@ export function sizeResidentialOpenings(
         nbc2016Compliant: meetsOpeningTargets,
       },
     };
+  });
+  // Pool open-passage connected Living + Dining & Family Hall daylight/ventilation (NBC 2016 Sec 4.1)
+  const rooms = roomsInitial.map((r) => {
+    if (!r.unitId || !r.ventilation || r.type !== RoomType.Living) {
+      return r;
+    }
+    if (r.ventilation.wfrPct >= 18 && r.ventilation.operablePct >= 8 && r.ventilation.meetsOpeningTargets) {
+      return r;
+    }
+    const diningPartners = roomsInitial.filter(
+      (other) =>
+        other.id !== r.id &&
+        other.unitId === r.unitId &&
+        (other.type === RoomType.Dining || other.type === RoomType.FamilyLiving) &&
+        doors.some(
+          (d) =>
+            (d.type === DoorType.OpenPassage || d.width >= 1500) &&
+            d.connectsRooms.includes(r.id) &&
+            d.connectsRooms.includes(other.id),
+        ),
+    );
+    if (!diningPartners.length) return r;
+
+    const livingArea = roomTotals.get(r.id)?.area ?? polygonArea(r.boundary);
+    const livingGlass = roomTotals.get(r.id)?.glass ?? 0;
+    const livingOpen = roomTotals.get(r.id)?.open ?? 0;
+    const sumDpArea = diningPartners.reduce((s, dp) => s + polygonArea(dp.boundary), 0);
+    const combinedArea = Math.max(1, livingArea + sumDpArea);
+
+    const computePooled = () => {
+      let totalGlass = livingGlass;
+      let totalOpen = livingOpen;
+      for (const dp of diningPartners) {
+        for (const w of windows.filter((w) => w.roomId === dp.id)) {
+          const opFrac = w.operabilityType ? fraction[w.operabilityType] : 0.66;
+          totalGlass += w.width * w.height;
+          totalOpen += w.width * w.height * opFrac;
+        }
+        for (const d of doors.filter((d) => d.category === 'balcony_sliding_glass' && d.connectsRooms.includes(dp.id))) {
+          totalGlass += d.width * d.height;
+          totalOpen += d.width * d.height * fraction.sliding_2track;
+        }
+      }
+      return {
+        totalGlass,
+        totalOpen,
+        pooledWfr: (100 * totalGlass) / combinedArea,
+        pooledOpen: (100 * totalOpen) / combinedArea,
+      };
+    };
+
+    let pooled = computePooled();
+    if (pooled.pooledWfr < 16 || pooled.pooledOpen < 9) {
+      const fullHeight = Math.min(2450, floor.floorHeight - 550);
+      const targetGlass = combinedArea * 0.18;
+      const targetOpen = combinedArea * 0.095;
+      const partnerIds = new Set(diningPartners.map((dp) => dp.id));
+      for (let i = windows.length - 1; i >= 0; i--) {
+        const w = windows[i]!;
+        if (
+          partnerIds.has(w.roomId) &&
+          w.kind !== 'corner_window' &&
+          w.category !== 'curved_panoramic_glazing' &&
+          w.height < fullHeight
+        ) {
+          windows.splice(i, 1);
+        }
+      }
+      pooled = computePooled();
+
+      for (const dp of diningPartners) {
+        if (pooled.totalGlass >= targetGlass && pooled.totalOpen >= targetOpen) break;
+        const dpExposedWalls = floor.walls
+          .filter((w) => exposure(w, dp, byId))
+          .sort((a, b) => axis(b).length - axis(a).length);
+        for (const host of dpExposedWalls) {
+          if (pooled.totalGlass >= targetGlass && pooled.totalOpen >= targetOpen) break;
+          const frame = axis(host);
+          if (frame.length < 900) continue;
+          const occupied = [...doors, ...windows]
+            .filter((o) => o.wallId === host.id)
+            .map((o) => ({
+              lo: frame.project(o.position) - o.width / 2 - 150,
+              hi: frame.project(o.position) + o.width / 2 + 150,
+            }))
+            .sort((a, b) => a.lo - b.lo);
+          const endMargin = frame.length >= 1800 ? 250 : 150;
+          let previous = endMargin;
+          for (const o of [...occupied, { lo: frame.length - endMargin, hi: frame.length }]) {
+            const gapLo = previous;
+            const gapHi = o.lo;
+            previous = Math.max(previous, o.hi);
+            const avail = gapHi - gapLo;
+            if (avail < 600) continue;
+            const glassGap = targetGlass - pooled.totalGlass;
+            const openGap = targetOpen - pooled.totalOpen;
+            if (glassGap <= 0 && openGap <= 0) break;
+            const maxGapWidth = Math.floor(avail / 10) * 10;
+            const useCasement =
+              openGap / Math.max(1, fullHeight * maxGapWidth) > fraction.sliding_3track;
+            const opType: 'casement' | 'sliding_3track' = useCasement ? 'casement' : 'sliding_3track';
+            const opFrac = fraction[opType];
+            const needWidth = Math.max(glassGap / fullHeight, openGap / (fullHeight * opFrac));
+            const width = Math.min(maxGapWidth, Math.max(600, Math.ceil(needWidth / 10) * 10));
+            windows.push({
+              id: `${dp.id}::pool_win::${host.id}::${Math.round(gapLo)}`,
+              roomId: dp.id,
+              floorId: floor.id,
+              wallId: host.id,
+              position: frame.at((gapLo + gapHi) / 2),
+              openingGeometryVersion: 1,
+              positionReference: 'CENTER',
+              width,
+              height: fullHeight,
+              sillHeight: 300,
+              type: useCasement ? WindowType.Casement : WindowType.Sliding,
+              category: useCasement ? 'casement_glazing' : 'sliding_wide',
+              operabilityType: opType,
+              fixedOnly: false,
+              leafCount: useCasement ? 2 : 3,
+            });
+            pooled = computePooled();
+          }
+        }
+      }
+    }
+
+    if (pooled.pooledWfr > r.ventilation.wfrPct || pooled.pooledOpen > r.ventilation.operablePct) {
+      const nextWfr = Math.max(r.ventilation.wfrPct, pooled.pooledWfr);
+      const nextOpen = Math.max(r.ventilation.operablePct, pooled.pooledOpen);
+      const pooledOk = nextWfr >= 10 && nextOpen >= 8;
+      return {
+        ...r,
+        ventilation: {
+          ...r.ventilation,
+          wfrPct: nextWfr,
+          operablePct: nextOpen,
+          operableAreaSqm: Math.max(r.ventilation.operableAreaSqm, pooled.totalOpen / 1e6),
+          meetsOpeningTargets: r.ventilation.meetsOpeningTargets || pooledOk,
+          nbc2016Compliant: r.ventilation.nbc2016Compliant || pooledOk,
+        },
+      };
+    }
+    return r;
   });
   const living = rooms.filter(
     (r) => r.type === RoomType.Living && r.ventilation,

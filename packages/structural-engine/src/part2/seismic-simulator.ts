@@ -256,12 +256,13 @@ export async function upgradeStructureForScenario(
   const swScenarioFactor = Math.max(1, seismicDemandScale(designZone, scenario));
   const optimizer = await optimizeLeastMaterialStructure(building, {
     baseOptions: { ...baseOptions, seismicZone: designZone, shearWallDemandFactor: swScenarioFactor },
+    minimumScore: 80,
     maxIterations: 14,
     extraCheck: ({ derived, analysis, evaluation }) => {
       const k = seismicDemandScale(derived.seismicZone as SimZone, scenario);
       const sim = simulateSeismicScenario(derived, analysis, evaluation, scenario, designFoundationSystem(derived, analysis, { sbcKnM2: baseOptions.sbcKnM2, direction, eqScale: k }));
       const ratios = Object.fromEntries(sim.members.filter(m => m.governingRatio > 0.85).map(m => [m.id, m.governingRatio]));
-      return { failingIds: [...sim.failing.beams, ...sim.failing.columns], failingWallIds: sim.failing.walls, ratios };
+      return { failingIds: [...sim.failing.beams, ...sim.failing.columns], failingWallIds: sim.failing.walls, driftFail: sim.maxDriftRatio > 0.004, ratios };
     },
   });
   const foundation = designFoundationSystem(optimizer.derived, optimizer.analysis, { sbcKnM2: baseOptions.sbcKnM2, direction, eqScale: seismicDemandScale(designZone, scenario) });

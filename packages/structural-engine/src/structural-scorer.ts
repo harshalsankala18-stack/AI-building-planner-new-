@@ -59,21 +59,52 @@ export function countColumnDoorWindowClashes(
     const fl = sortedFloors[col.floorIndex];
     if (!fl) continue;
     const radiusMm = Math.max(col.widthMm, col.depthMm) / 2;
-    for (const door of fl.doors ?? []) {
-      const clearDist = Math.hypot(col.xMm - door.position.x, col.yMm - door.position.y);
-      if (clearDist < (door.width || 900) * 0.35 + radiusMm * 0.45) {
-        clashes++;
+    const wallMap = new Map((fl.walls ?? []).map(w => [w.id, w]));
+    const hitsOpening = (
+      op: { wallId?: string; position: { x: number; y: number }; width?: number },
+      widthDefault: number,
+      spanFactor: number,
+    ): boolean => {
+      const opW = op.width || widthDefault;
+      const w = op.wallId ? wallMap.get(op.wallId) : undefined;
+      if (w) {
+        const dx = w.endPoint.x - w.startPoint.x;
+        const dy = w.endPoint.y - w.startPoint.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 10) {
+          const ux = dx / len;
+          const uy = dy / len;
+          const rad = ((col.orientationDeg ?? 0) * Math.PI) / 180;
+          const hw = col.widthMm / 2;
+          const hd = col.depthMm / 2;
+          const vxX = Math.cos(rad), vxY = Math.sin(rad);
+          const vyX = -Math.sin(rad), vyY = Math.cos(rad);
+          const halfAlong = Math.abs(ux * vxX + uy * vxY) * hw + Math.abs(ux * vyX + uy * vyY) * hd;
+          const halfPerp = Math.abs(-uy * vxX + ux * vxY) * hw + Math.abs(-uy * vyX + ux * vyY) * hd;
+          const perp = Math.abs((col.xMm - w.startPoint.x) * uy - (col.yMm - w.startPoint.y) * ux);
+          const wallHalf = (w.thickness || 230) / 2;
+          if (perp > wallHalf + halfPerp * 0.65 + 40) return false;
+          const alongOp = (op.position.x - w.startPoint.x) * ux + (op.position.y - w.startPoint.y) * uy;
+          const alongCol = (col.xMm - w.startPoint.x) * ux + (col.yMm - w.startPoint.y) * uy;
+          return Math.abs(alongCol - alongOp) < opW * 0.40 + halfAlong * 0.50;
+        }
       }
+      const clearDist = Math.hypot(col.xMm - op.position.x, col.yMm - op.position.y);
+      return clearDist < opW * spanFactor + radiusMm * 0.4;
+    };
+    for (const door of fl.doors ?? []) {
+      if (hitsOpening(door, 900, 0.35)) clashes++;
     }
     for (const win of fl.windows ?? []) {
-      const clearDist = Math.hypot(col.xMm - win.position.x, col.yMm - win.position.y);
-      if (clearDist < (win.width || 1000) * 0.30 + radiusMm * 0.4) {
-        clashes++;
-      }
+      if (hitsOpening(win, 1000, 0.30)) clashes++;
     }
-    // Check wall corridor/aisle overlap only when strictly obstructing opening centerlines
+    // Check narrow dedicated vehicular ramps only when strictly obstructing centerline
     for (const room of fl.rooms ?? []) {
-      if (room.architecturalRole === 'VEHICLE_AISLE') {
+      if (
+        room.architecturalRole === 'VEHICLE_AISLE' &&
+        Math.min(room.width, room.height) <= 4200 &&
+        /ramp/i.test(room.name ?? '')
+      ) {
         const insideX = col.xMm > room.x + 250 && col.xMm < room.x + room.width - 250;
         const insideY = col.yMm > room.y + 250 && col.yMm < room.y + room.height - 250;
         if (insideX && insideY) clashes++;

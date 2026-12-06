@@ -501,6 +501,73 @@ export function synthesizeMepEngineering(building: Building): CoordinatedMepEngi
   const floors = [...building.floors].sort((a, b) => a.level - b.level);
   const residential = floors.filter(isResidential);
   const reference = residential[0];
+  const repeatedFloorPlans = new Map<string, FloorMepEngineeringPlan>();
+  const floorGeometryKey = (floor: Floor) => JSON.stringify({
+    floorUse: floor.floorUse,
+    boundary: floor.boundary.points,
+    rooms: floor.rooms.map((room) => ({
+      type: room.type,
+      spaceUse: room.spaceUse,
+      architecturalRole: room.architecturalRole,
+      unitId: room.unitId,
+      boundary: room.boundary.points,
+    })),
+    walls: floor.walls.map((wall) => ({
+      wallUse: wall.wallUse,
+      type: wall.type,
+      thickness: wall.thickness,
+      roomIds: wall.roomIds.map((id) => id.replace(`${floor.id}::`, "")),
+      startPoint: wall.startPoint,
+      endPoint: wall.endPoint,
+    })),
+    doors: floor.doors.map((door) => ({
+      type: door.type,
+      position: door.position,
+      width: door.width,
+      wallId: door.wallId.replace(`${floor.id}::`, ""),
+      connectsRooms: door.connectsRooms.map((id) => id.replace(`${floor.id}::`, "")),
+    })),
+    windows: floor.windows.map((window) => ({
+      type: window.type,
+      position: window.position,
+      width: window.width,
+      height: window.height,
+      wallId: window.wallId.replace(`${floor.id}::`, ""),
+      roomId: window.roomId?.replace(`${floor.id}::`, ""),
+    })),
+  });
+  const cloneFloorPlan = (plan: FloorMepEngineeringPlan, floor: Floor): FloorMepEngineeringPlan => {
+    const replaceFloorId = (value: string) => value.replaceAll(plan.floorId, floor.id);
+    return {
+      floorId: floor.id,
+      floorLevel: floor.level,
+      symbols: plan.symbols.map((symbol) => ({
+        ...symbol,
+        id: replaceFloorId(symbol.id),
+        roomId: symbol.roomId ? replaceFloorId(symbol.roomId) : undefined,
+      })),
+      runs: plan.runs.map((run) => ({
+        ...run,
+        id: replaceFloorId(run.id),
+        roomId: run.roomId ? replaceFloorId(run.roomId) : undefined,
+        points: run.points.map((point) => ({ ...point })),
+      })),
+      ceilings: plan.ceilings.map((ceiling) => ({
+        ...ceiling,
+        id: replaceFloorId(ceiling.id),
+        roomId: replaceFloorId(ceiling.roomId),
+        outline: ceiling.outline.map((point) => ({ ...point })),
+        gridLines: ceiling.gridLines?.map(([start, end]) => [{ ...start }, { ...end }] as const),
+      })),
+      cantileverBeams: plan.cantileverBeams.map((beam) => ({
+        ...beam,
+        id: replaceFloorId(beam.id),
+        balconyRoomId: replaceFloorId(beam.balconyRoomId),
+        start: { ...beam.start },
+        end: { ...beam.end },
+      })),
+    };
+  };
 
   // Vertical stacks are fixed from the first typical floor and repeated on every
   // residential floor, so wet cores stack and drop to the stilt collector line.
@@ -519,6 +586,12 @@ export function synthesizeMepEngineering(building: Building): CoordinatedMepEngi
   for (const floor of floors) {
     const fb = new FloorBuilder(floor);
     if (isResidential(floor)) {
+      const repeatedKey = floorGeometryKey(floor);
+      const cachedPlan = repeatedFloorPlans.get(repeatedKey);
+      if (cachedPlan) {
+        plans.push(cloneFloorPlan(cachedPlan, floor));
+        continue;
+      }
       stackBoxes.clear();
       for (const bath of floor.rooms.filter(isBath)) {
         const own = shaftForBath(floor, bath);
@@ -603,7 +676,9 @@ export function synthesizeMepEngineering(building: Building): CoordinatedMepEngi
         fb.run('RWP_PIPE', [{ x: minX + 350, y: minY + 350 }, { x: maxX - 350, y: minY + 350 }], { label: 'Ø100 RWP' });
       }
     }
-    plans.push(fb.build());
+    const plan = fb.build();
+    if (isResidential(floor)) repeatedFloorPlans.set(floorGeometryKey(floor), plan);
+    plans.push(plan);
   }
 
   const all = plans.flatMap(p => p.symbols);

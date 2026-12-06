@@ -54,11 +54,30 @@ export function occupiedFloorPlate(floor: Floor, support?: MultiPolygon): MultiP
   if (support) plate=clip.intersection(plate,support);
   return holes.length ? clip.difference(plate, ...holes) : plate;
   }
+  const roundRings = (rings: Ring[], stepMm: number): Ring[] =>
+    rings.map((r) => {
+      const cleaned: Ring = [];
+      for (const [x, y] of r) {
+        const pt: [number, number] = [Math.round(x / stepMm) * stepMm, Math.round(y / stepMm) * stepMm];
+        const prev = cleaned[cleaned.length - 1];
+        if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) cleaned.push(pt);
+      }
+      return cleaned;
+    });
   // Preserve exact canonical coordinates, including the outermost edge of an
   // angled slab. Snap coincident intersections only for ill-conditioned unions.
-  if (!angular) return combine(source);
-  try { return combine(source); }
-  catch { return combine(alignWingRings(source)); }
+  try {
+    return combine(angular ? source : source);
+  } catch {
+    for (const candidate of [alignWingRings(source), roundRings(source, 1), roundRings(source, 5)]) {
+      try {
+        return combine(candidate);
+      } catch {
+        // try coarser grid snap
+      }
+    }
+    return source[0]!.length >= 3 ? [[source[0]!]] : [];
+  }
 }
 export function plateContains(
   plate: MultiPolygon,

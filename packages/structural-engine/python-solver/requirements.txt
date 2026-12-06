@@ -7,3 +7,4 @@ structural-lib-is456==0.31.1
 concreteproperties>=0.7.0,<1
 sectionproperties>=3.10.0,<4
 ifcopenshell>=0.8.0,<1
+ezdxf>=1.3,<2

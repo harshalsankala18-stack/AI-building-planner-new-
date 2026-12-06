@@ -496,7 +496,7 @@ export function buildExteriorBuildingGroup(
     [{x:minX, y:minY}, {x:maxX, y:minY}, {x:maxX, y:maxY}, {x:minX, y:maxY}]) : undefined;
   const columnsByStory = new Map(stories.map((story, i) => [story.id,
     grid?.cols.filter((_, j) => grid.activeColumns[i]![j]).map(c => ({
-      x: c.x, y: c.y, w: c.widthMm / 1000, d: c.depthMm / 1000,
+      x: c.x, y: c.y, w: c.widthMm / 1000, d: c.depthMm / 1000, orientationDeg: c.orientationDeg ?? 0,
     })) ?? [],
   ]));
   // Raised Granite Site Plinth under built footprint
@@ -690,12 +690,13 @@ export function buildExteriorBuildingGroup(
         const colGeo = useCircularColumns
           ? new THREE.CylinderGeometry(Math.max(pierW, pierD) * 0.5, Math.max(pierW, pierD) * 0.5, floorHM, editSpec?.podiumColumnShape === 'fluted_classical' ? 12 : 20)
           : new THREE.BoxGeometry(pierW, floorHM, pierD);
+        const rotY = -((c.orientationDeg ?? 0) * Math.PI) / 180;
         const m = addBox(
           tagGroups.stilt,
           colGeo,
           resolveMatForElement(elemId, primaryWallMat),
           [colX, currentBaseYM + floorHM / 2, colZ],
-          undefined,
+          rotY ? [0, rotY, 0] : undefined,
           true,
           true,
         );
@@ -710,7 +711,7 @@ export function buildExteriorBuildingGroup(
           collarGeo,
           plinthMat,
           [colX, currentBaseYM + 0.17, colZ],
-          undefined,
+          rotY ? [0, rotY, 0] : undefined,
           true,
           false,
         );
@@ -722,7 +723,7 @@ export function buildExteriorBuildingGroup(
           capGeo,
           slabMat,
           [colX, currentBaseYM + floorHM - slabThickM - 0.11, colZ],
-          undefined,
+          rotY ? [0, rotY, 0] : undefined,
           false,
           false,
         );
@@ -731,7 +732,7 @@ export function buildExteriorBuildingGroup(
           new THREE.BoxGeometry(pierW + 0.04, 0.06, pierD + 0.04),
           stiltWarmLightMat,
           [colX, currentBaseYM + 0.36, colZ],
-          undefined,
+          rotY ? [0, rotY, 0] : undefined,
           false,
           false,
         );
@@ -765,6 +766,7 @@ export function buildExteriorBuildingGroup(
       const colId = `${floor.id}__col_${cIdx}`;
       const pushExtra = overrides?.pushPullOffsets?.[colId] ?? 0;
       structuralPillarCount++;
+      const rotY = -((c.orientationDeg ?? 0) * Math.PI) / 180;
       const colMesh = addBox(
         root,
         useCircularColumns
@@ -772,7 +774,7 @@ export function buildExteriorBuildingGroup(
           : new THREE.BoxGeometry(c.w + 0.036 + pushExtra, clearWallH, c.d + 0.036 + pushExtra),
         resolveMatForElement(colId, slabMat),
         [colX, currentBaseYM + slabThickM + clearWallH / 2, colZ],
-        undefined,
+        rotY ? [0, rotY, 0] : undefined,
         true,
         true,
       );

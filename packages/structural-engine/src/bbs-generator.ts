@@ -1,4 +1,4 @@
-import { clipPlateSegment } from '@ai-floor-planner/geometry-engine';
+import { clipPlateSegment, orientedColumnCorners, rotateColumnOffset } from '@ai-floor-planner/geometry-engine';
 import type { Plate } from './structural-plate.js';
 import type { DerivedBuildingFrame, FrameColumnMeta, FrameBeamMeta, FrameShearWallMeta } from './building-to-frame.js';
 
@@ -70,6 +70,7 @@ export interface Structural3DConcreteElement {
   readonly status: 'PASS' | 'WARN' | 'FAIL';
   readonly summary: string;
   readonly footprintMm?: Plate;
+  readonly orientationDeg?: number;
   readonly columnShapeProfile?: 'RECT' | 'SQUARE' | 'CIRCLE' | 'L_SHAPE' | 'SRC_I' | 'CFST';
   readonly foundationKind?: 'ISOLATED' | 'COMBINED' | 'MAT_RAFT' | 'PILE_CAP' | 'PILE';
 }
@@ -114,6 +115,7 @@ export interface BbsMemberDesignInput {
     readonly floorName: string;
     readonly widthMm: number;
     readonly depthMm: number;
+    readonly orientationDeg?: number;
     readonly xMm: number;
     readonly yMm: number;
     readonly bars: string;
@@ -684,18 +686,26 @@ export function generateStructural3DModel(
     const zBot = col.floorIndex === 0 ? Math.max(frameBaseZ, zBotRaw) : zBotRaw;
     const hw = col.widthMm / 2;
     const hd = col.depthMm / 2;
+    const oriDeg = col.orientationDeg ?? meta?.orientationDeg ?? 0;
+    const corners2d = orientedColumnCorners(col.xMm, col.yMm, col.widthMm, col.depthMm, oriDeg);
+    const minColX = Math.min(...corners2d.map(p => p.x));
+    const maxColX = Math.max(...corners2d.map(p => p.x));
+    const minColY = Math.min(...corners2d.map(p => p.y));
+    const maxColY = Math.max(...corners2d.map(p => p.y));
 
     concreteElements.push({
       id: col.id,
       memberType: 'COLUMN',
       storyIndex: col.floorIndex,
       storyName: col.floorName,
-      minMm: [col.xMm - hw, col.yMm - hd, zBot],
-      maxMm: [col.xMm + hw, col.yMm + hd, zTop],
+      footprintMm: [[[...corners2d, corners2d[0]!].map(p => [Math.round(p.x), Math.round(p.y)] as [number, number])]],
+      orientationDeg: oriDeg,
+      minMm: [minColX, minColY, zBot],
+      maxMm: [maxColX, maxColY, zTop],
       dcRatio: col.dcRatio,
       status: col.status,
       columnShapeProfile: col.shapeProfile ?? 'RECT',
-      summary: `${col.id} (${col.shapeProfile ?? 'RECT'} ${col.widthMm}x${col.depthMm}mm) ${col.bars} D/C=${col.dcRatio}`,
+      summary: `${col.id} (${col.shapeProfile ?? 'RECT'} ${col.widthMm}x${col.depthMm}mm @${Math.round(oriDeg)}°) ${col.bars} D/C=${col.dcRatio}`,
     });
 
     if (colRebarRendered < maxRebarCapMembers) {
@@ -703,12 +713,17 @@ export function generateStructural3DModel(
       const cov = derived.clearCoverColumnMm;
       const rx = Math.max(40, hw - cov);
       const ry = Math.max(40, hd - cov);
-      const corners: [number, number][] = [
-        [col.xMm - rx, col.yMm - ry],
-        [col.xMm + rx, col.yMm - ry],
-        [col.xMm + rx, col.yMm + ry],
-        [col.xMm - rx, col.yMm + ry],
-      ];
+      const corners: [number, number][] = (
+        [
+          [-rx, -ry],
+          [rx, -ry],
+          [rx, ry],
+          [-rx, ry],
+        ] as const
+      ).map(([dx, dy]) => {
+        const rot = rotateColumnOffset(dx, dy, oriDeg);
+        return [col.xMm + rot.x, col.yMm + rot.y];
+      });
       corners.forEach(([px, py], idx) => {
         rebarElements.push({
           id: `${col.id}_BAR_${idx}`,
@@ -732,11 +747,11 @@ export function generateStructural3DModel(
           diameterMm: 8,
           storyIndex: col.floorIndex,
           pointsMm: [
-            [col.xMm - rx, col.yMm - ry, tz],
-            [col.xMm + rx, col.yMm - ry, tz],
-            [col.xMm + rx, col.yMm + ry, tz],
-            [col.xMm - rx, col.yMm + ry, tz],
-            [col.xMm - rx, col.yMm - ry, tz],
+            [corners[0]![0], corners[0]![1], tz],
+            [corners[1]![0], corners[1]![1], tz],
+            [corners[2]![0], corners[2]![1], tz],
+            [corners[3]![0], corners[3]![1], tz],
+            [corners[0]![0], corners[0]![1], tz],
           ],
         });
       }

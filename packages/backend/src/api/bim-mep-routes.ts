@@ -31,7 +31,7 @@ const safeFileSlug = (name: string) =>
     .replace(/^-|-$/g, '') || 'project';
 
 function serializeCompactBimResponse(model: BimFederatedModel) {
-  const { ifcStepContent, ...rest } = model;
+  const { ifcStepContent, structuralEvaluation: _structuralEvaluation, ...rest } = model;
   return {
     ...rest,
     ifcByteLength: Buffer.byteLength(ifcStepContent, 'utf8'),
@@ -173,6 +173,7 @@ export function createBimMepRoutes() {
         currency,
         rerouteClashes: reroute,
         useIfcOpenShell: payload.useIfcOpenShell ?? true,
+        structuralEvaluation: existing?.revision === revision ? existing.model.structuralEvaluation : undefined,
       });
       setCache(cacheKey, { revision, rerouted: reroute, currency, model });
       sendJson(response, 200, serializeCompactBimResponse(model));

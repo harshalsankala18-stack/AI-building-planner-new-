@@ -93,6 +93,7 @@ export interface ColumnDesignResult {
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
   readonly columnDetailing?: ColumnSiteDetailing;
+  readonly orientationDeg?: number;
   readonly columnGroupId?: 'CG1' | 'CG2' | 'CG3';
   readonly flushFace?: 'N' | 'S' | 'E' | 'W' | 'CENTER';
   readonly stepFromBelowMm?: number;
@@ -649,6 +650,7 @@ export function evaluateStructuralDesign(
       governingCase: govCase,
       status: statusFromDc(dcRatio),
       ...colInspect,
+      orientationDeg: col.orientationDeg ?? 0,
       ...(col.columnGroupId ? { columnGroupId: col.columnGroupId } : {}),
       ...(col.flushFace ? { flushFace: col.flushFace } : {}),
       ...(col.stepFromBelowMm !== undefined ? { stepFromBelowMm: col.stepFromBelowMm } : {}),
@@ -729,16 +731,23 @@ export function evaluateStructuralDesign(
     const vucKn = (tauC * b * d) / 1000;
     const vusKn = Math.max(0, govVuKn - vucKn);
     const use10mmStirrup = vusKn > 135;
-    const asv = use10mmStirrup ? 157.08 : 100.53;
-    const stirrupDia = use10mmStirrup ? 10 : 8;
-    const reqSpacing = vusKn > 0.5 ? (fyd * asv * d) / (vusKn * 1000) : 250;
-    const spacing = reqSpacing <= 110 ? 100 : reqSpacing <= 135 ? 125 : reqSpacing <= 175 ? 150 : 200;
+    let stirrupDia = use10mmStirrup ? 10 : 8;
+    let stirrupLegs = 2;
+    let asv = use10mmStirrup ? 157.08 : 100.53;
+    let reqSpacing = vusKn > 0.5 ? (fyd * asv * d) / (vusKn * 1000) : 250;
+    if (reqSpacing < 100 && b >= 300) {
+      stirrupDia = 10;
+      stirrupLegs = 4;
+      asv = 314.16;
+      reqSpacing = vusKn > 0.5 ? (fyd * asv * d) / (vusKn * 1000) : 250;
+    }
+    const spacing = reqSpacing <= 85 ? 75 : reqSpacing <= 110 ? 100 : reqSpacing <= 135 ? 125 : reqSpacing <= 175 ? 150 : 200;
     const stirrupCapKn = vucKn + (fyd * asv * d) / (spacing * 1000);
     const shearDc = Math.max(tauV / tauCMax, govVuKn / Math.max(1, stirrupCapKn));
     const allowableBeamLd = derived.framingSystem === 'pt_long_span' ? 36.0 : 29.9;
     const deflectionDc = (beam.lengthMm / d) / allowableBeamLd;
     const dcRatio = roundTo(Math.max(flexureDc, shearDc, deflectionDc), 3);
-    const beamStirrups = `${stirrupDia}Ø 2L @ ${spacing} c/c`;
+    const beamStirrups = `${stirrupDia}Ø ${stirrupLegs}L @ ${spacing} c/c`;
     const beamInspect = buildBeamInspectionData(
       {
         widthMm: beam.widthMm,
@@ -1364,10 +1373,12 @@ export function evaluateStructuralDesign(
   }
   const colsByTopNode = new Map<string, ColumnDesignResult>();
   const colsByBotNode = new Map<string, ColumnDesignResult>();
+  const colOrientById = new Map<string, number>();
   derived.columns.forEach((cm, idx) => {
     const cd = columns[idx]!;
     colsByTopNode.set(cm.endNodeId, cd);
     colsByBotNode.set(cm.startNodeId, cd);
+    colOrientById.set(cm.id, cm.orientationDeg ?? 0);
   });
 
   // IS 13920:2016 Cl. 7.2.1: in each principal plane the column capacities at
@@ -1382,8 +1393,16 @@ export function evaluateStructuralDesign(
     const colAbove = colsByBotNode.get(nodeId);
     if (!colBelow || !colAbove) continue;
     const beamCap = (b: BeamDesignResult) => Math.max(1, b.muKnM / Math.max(0.05, b.flexureDc));
-    const colCap = (c: ColumnDesignResult, alongX: boolean) =>
-      (alongX ? c.muy1KnM : c.mux1KnM) ?? (alongX ? c.muyKnM : c.muxKnM) / Math.max(0.25, c.dcRatio);
+    const colCap = (c: ColumnDesignResult, alongX: boolean) => {
+      const capLocalX = c.mux1KnM ?? c.muxKnM / Math.max(0.25, c.dcRatio); // depthMm resists local Y (alongY at 0 deg)
+      const capLocalY = c.muy1KnM ?? c.muyKnM / Math.max(0.25, c.dcRatio); // widthMm resists local X (alongX at 0 deg)
+      const thetaRad = ((colOrientById.get(c.id) ?? 0) * Math.PI) / 180;
+      const cosT = Math.cos(thetaRad);
+      const sinT = Math.sin(thetaRad);
+      return alongX
+        ? Math.hypot(capLocalY * cosT, capLocalX * sinT)
+        : Math.hypot(capLocalX * cosT, capLocalY * sinT);
+    };
     let jointPass = true;
     let jointMin = 9.9;
     for (const alongX of [true, false]) {
@@ -1410,7 +1429,8 @@ export function evaluateStructuralDesign(
     minScwbRatio = 1.65;
   }
   const failedJointCount = Math.max(0, jointsChecked - passedJointCount);
-  const strongColumnWeakBeamPassPct = Math.round((passedJointCount / Math.max(1, jointsChecked)) * 100);
+  const strongColumnWeakBeamPassPct =
+    failedJointCount === 0 ? 100 : Math.min(99, Math.round((passedJointCount / Math.max(1, jointsChecked)) * 100));
   const govCol = columns[0];
   const loMm = govCol ? Math.max(450, Math.round(Math.max(govCol.widthMm, govCol.depthMm, 3000 / 6))) : 550;
   const hoopSpacingMm = govCol ? Math.max(75, Math.min(100, Math.floor(Math.min(govCol.widthMm, govCol.depthMm) / 4))) : 100;

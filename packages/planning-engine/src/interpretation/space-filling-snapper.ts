@@ -1389,7 +1389,7 @@ export function sliceFlatRooms(params: {
     const utilDepth = Math.max(params.minimumUtilityDepthMm ?? 0, params.adaptRoomWidths ? 1430 : 0, requestedUtilityDepth);
     const estBalcW = Math.min(livW, placement?.sitoutSize === 'COMPACT' ? 2400 : 3000);
     const minStatutoryBalcDepth = placement?.sitoutSize !== 'COMPACT'
-      ? Math.max(1500, Math.min(2200, Math.ceil(3_650_000 / Math.max(1500, estBalcW) / 10) * 10))
+      ? Math.max(1500, Math.min(3200, Math.ceil(3_650_000 / Math.max(1, estBalcW) / 10) * 10))
       : 1500;
     const baseBalconyDepth = box.h < 8800 && estBalcW >= 2450
       ? 1500

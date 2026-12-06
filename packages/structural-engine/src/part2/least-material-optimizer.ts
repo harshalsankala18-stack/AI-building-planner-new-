@@ -35,6 +35,7 @@ export interface LeastMaterialOptions {
   readonly extraCheck?: (ctx: OptimizerContext) => {
     readonly failingIds: readonly string[];
     readonly failingWallIds?: readonly string[];
+    readonly driftFail?: boolean;
     /** Scenario demand/capacity ratios (> 0.85) used to size members for the extra check. */
     readonly ratios?: Readonly<Record<string, number>>;
   };
@@ -154,10 +155,11 @@ function stateOptions(base: BuildingToFrameOptions, grade: ConcreteGrade, steel:
   };
 }
 
-function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard }, maxDc: number, extraFails: number, minimumScore: number): boolean {
+function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard }, maxDc: number, extraFails: number, minimumScore: number, extraDriftFail = false): boolean {
   const e = ctx.evaluation;
   const mx = Math.max(0, ...memberDcList(e).map(m => m.dc), ...e.slabs.map(s => s.dcRatio));
   return (
+    !extraDriftFail &&
     mx <= maxDc &&
     e.maxDriftRatio <= 0.004 &&
     e.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
@@ -172,7 +174,7 @@ function resize(
   st: SizingState,
   ctx: OptimizerContext,
   limits: { target: number; maxDc: number; minDc: number },
-  extra: { failingIds: ReadonlySet<string>; wallFail: boolean; ratios: Readonly<Record<string, number>> },
+  extra: { failingIds: ReadonlySet<string>; wallFail: boolean; driftFail?: boolean; ratios: Readonly<Record<string, number>> },
 ): boolean {
   const { derived, evaluation: e } = ctx;
   let changed = false;
@@ -185,7 +187,7 @@ function resize(
   };
   const failingJoints = new Set(e.ductileAudit.failingJointNodeIds ?? []);
   const metaById = new Map(derived.columns.map(c => [c.id, c]));
-  const driftFail = e.maxDriftRatio > 0.004;
+  const driftFail = e.maxDriftRatio > 0.004 || Boolean(extra.driftFail);
 
   for (const col of e.columns) {
     const meta = metaById.get(col.id);
@@ -201,16 +203,17 @@ function resize(
       w = Math.max(MIN_COL, down50(w * f));
       d = Math.max(MIN_COL, down50(d * f));
     }
-    // Orientation: put the deeper dimension against the governing moment axis.
+    // Orientation: preserve explicit architectural wall-flush alignment; only flip unpinned columns.
+    const pinnedToWall = Boolean(meta.flushFace && meta.flushFace !== 'CENTER') || (meta.orientationDeg ?? 0) !== 0;
     const rx = col.muxKnM / Math.max(1, col.mux1KnM ?? 1), ry = col.muyKnM / Math.max(1, col.muy1KnM ?? 1);
-    if (!st.oriented.has(col.id) && ((ry > 1.5 * rx && d > w) || (rx > 1.5 * ry && w > d))) {
+    if (!pinnedToWall && !st.oriented.has(col.id) && ((ry > 1.5 * rx && d > w) || (rx > 1.5 * ry && w > d))) {
       [w, d] = [d, w];
       st.oriented.add(col.id);
     }
     if (failingJoints.has(meta.endNodeId) || failingJoints.has(meta.startNodeId)) {
       st.locked.add(col.id);
-      w = Math.min(1200, w + 100);
-      d = Math.min(1500, d + 100);
+      w = Math.min(1200, up50(w + 100));
+      d = Math.min(1500, up50(d + 100));
     }
     if (driftFail) {
       w = Math.min(1200, w + 50);
@@ -244,10 +247,14 @@ function resize(
     const isSecondaryPlinth = beam.beamRole === 'SECONDARY_PARTITION_PLINTH';
     const dc = Math.max(beam.dcRatio, extra.ratios[beam.id] ?? 0, extra.failingIds.has(beam.id) ? limits.maxDc + 0.1 : 0);
     if (dc > limits.target) {
-      if (beam.shearDc > beam.flexureDc && beam.shearDc > limits.target) w = Math.min(450, w + 50);
-      else if (d >= 900) w = Math.min(450, w + 50);
+      if (beam.shearDc > beam.flexureDc && beam.shearDc > limits.target) {
+        w = Math.min(500, w + 50);
+        if (beam.shearDc > 0.95 && d < 900) d = Math.min(900, d + 50);
+      } else if (d >= 900) w = Math.min(500, w + 50);
       else d = Math.min(900, Math.max(d + 50, up50(d * Math.sqrt(dc / (limits.target - 0.05)))));
-    } else if (dc < limits.minDc && beam.deflectionDc < 0.6 && !isSecondaryPlinth) {
+    } else if (extra.driftFail && !isSecondaryPlinth && d < 650) {
+      d = Math.min(650, d + 50);
+    } else if (dc < limits.minDc && beam.deflectionDc < 0.6 && !isSecondaryPlinth && !driftFail) {
       d = Math.max(350, Math.ceil((beam.spanM * 1000) / 15 / 50) * 50, d - 50);
     }
     if (!isSecondaryPlinth || dc > limits.target) {
@@ -305,7 +312,7 @@ const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 export async function optimizeLeastMaterialStructure(building: Building, options: LeastMaterialOptions = {}): Promise<LeastMaterialResult> {
   const base: BuildingToFrameOptions = { designCode: 'IS_456_2000', seismicZone: 'III', concreteGrade: 'M30', steelGrade: 'Fe500', ...options.baseOptions };
   const iterBackend = options.iterationBackend ?? 'builtin-fea';
-  const minimumScore = options.minimumScore ?? 80;
+  const minimumScore = options.minimumScore ?? 86;
   const maxDc = options.maxMemberDc ?? 0.92;
   const minDc = options.minMemberDc ?? 0.35;
   const limits = { target: maxDc - 0.04, maxDc, minDc };
@@ -334,7 +341,7 @@ export async function optimizeLeastMaterialStructure(building: Building, options
   };
   const clone = (s: SizingState): SizingState => ({ cols: { ...s.cols }, beams: { ...s.beams }, wallT: s.wallT, slabT: s.slabT, oriented: new Set(s.oriented), locked: new Set(s.locked) });
 
-  type Best = { ctx: OptimizerContext & { rating: StructuralRatingScorecard }; st: SizingState; grade: ConcreteGrade; steel: SteelGrade; totals: MaterialTotals; feasible: boolean };
+  type Best = { ctx: OptimizerContext & { rating: StructuralRatingScorecard }; st: SizingState; grade: ConcreteGrade; steel: SteelGrade; totals: MaterialTotals; feasible: boolean; failCount: number };
   let best: Best | undefined;
   const candidates: LeastMaterialCandidate[] = [];
 
@@ -346,9 +353,10 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     for (let i = 0; i < iterations; i++) {
       const extra = options.extraCheck?.(ctx);
       const extraIds = new Set(extra?.failingIds ?? []);
-      const feasible = isFeasible(ctx, maxDc, extraIds.size + (extra?.failingWallIds?.length ?? 0), minimumScore);
+      const extraDriftFail = Boolean(extra?.driftFail);
+      const feasible = isFeasible(ctx, maxDc, extraIds.size + (extra?.failingWallIds?.length ?? 0), minimumScore, extraDriftFail);
       if (feasible) lastFeasible = { ctx, st: clone(st) };
-      const changed = resize(st, ctx, limits, { failingIds: extraIds, wallFail: Boolean(extra?.failingWallIds?.length), ratios: extra?.ratios ?? {} });
+      const changed = resize(st, ctx, limits, { failingIds: extraIds, wallFail: Boolean(extra?.failingWallIds?.length) || extraDriftFail, driftFail: extraDriftFail, ratios: extra?.ratios ?? {} });
       if (options.preserveExplicitThickness) {
         st.slabT = base.slabThicknessMm ?? st.slabT;
         st.wallT = base.shearWallThicknessMm ?? st.wallT;
@@ -358,16 +366,18 @@ export async function optimizeLeastMaterialStructure(building: Building, options
       used++;
     }
     const extra = options.extraCheck?.(ctx);
-    if (isFeasible(ctx, maxDc, (extra?.failingIds.length ?? 0) + (extra?.failingWallIds?.length ?? 0), minimumScore)) lastFeasible = { ctx, st: clone(st) };
+    if (isFeasible(ctx, maxDc, (extra?.failingIds.length ?? 0) + (extra?.failingWallIds?.length ?? 0), minimumScore, Boolean(extra?.driftFail))) lastFeasible = { ctx, st: clone(st) };
     const chosen = lastFeasible ?? { ctx, st };
+    const chosenExtra = chosen.ctx === ctx ? extra : options.extraCheck?.(chosen.ctx);
+    const failCount = failingMemberCount(chosen.ctx.evaluation) + (chosenExtra?.failingIds.length ?? 0) + (chosenExtra?.failingWallIds?.length ?? 0) + (chosenExtra?.driftFail ? 1 : 0);
     const totals = materialTotals(chosen.ctx.evaluation, grade, steel);
     const sum = summarize(chosen.ctx, minDc);
     candidates.push({ concreteGrade: grade, steelGrade: steel, feasible: Boolean(lastFeasible), iterations: used, score: chosen.ctx.rating.totalScore, maxMemberDc: sum.maxMemberDc, maxDriftRatio: chosen.ctx.evaluation.maxDriftRatio, totals });
-    const cand: Best = { ...chosen, grade, steel, totals, feasible: Boolean(lastFeasible) };
+    const cand: Best = { ...chosen, grade, steel, totals, feasible: Boolean(lastFeasible), failCount };
     const better = !best
       || (cand.feasible && !best.feasible)
       || (cand.feasible === best.feasible && cand.feasible && cand.totals.costInr < best.totals.costInr)
-      || (!cand.feasible && !best.feasible && cand.ctx.rating.totalScore > best.ctx.rating.totalScore);
+      || (!cand.feasible && !best.feasible && (cand.failCount < best.failCount || (cand.failCount === best.failCount && cand.ctx.rating.totalScore > best.ctx.rating.totalScore)));
     if (better) best = cand;
     return chosen.st;
   };
@@ -439,5 +449,294 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     evaluation: final.evaluation,
     rating: final.rating,
     professionalReviewRequired: true,
+  };
+}
+
+export interface ConvergenceAudit {
+  readonly triggered: boolean;
+  readonly optimizerPasses: number;
+  readonly beforeScore: number;
+  readonly finalScore: number;
+  readonly converged: boolean;
+  readonly actionsApplied: readonly string[];
+}
+
+export interface AutoConvergeResult {
+  readonly options: BuildingToFrameOptions;
+  readonly derived: DerivedBuildingFrame;
+  readonly analysis: AnalyzedFrameResult;
+  readonly evaluation: StructuralEvaluationResult;
+  readonly rating: StructuralRatingScorecard;
+  readonly audit: ConvergenceAudit;
+}
+
+/**
+ * Fast bounded convergence loop (max 6 passes) across ALL building shapes.
+ * Uses only real engineering adjustments (section sizing, wall stiffening, concrete/steel grade)
+ * until totalScore >= 86 (> 85), maxDc <= 0.90, drift <= 0.0040 and SCWB = 100%.
+ */
+export async function convergeStructuralDesignTo85Plus(
+  building: Building,
+  initial: {
+    readonly options: BuildingToFrameOptions;
+    readonly derived: DerivedBuildingFrame;
+    readonly analysis: AnalyzedFrameResult;
+    readonly evaluation: StructuralEvaluationResult;
+    readonly rating: StructuralRatingScorecard;
+  },
+  params: {
+    readonly maxPasses?: number;
+    readonly targetMinScore?: number;
+    readonly verifyBackend?: SolverBackend;
+    readonly preserveExplicitGrade?: boolean;
+    readonly preserveExplicitThickness?: boolean;
+  } = {},
+): Promise<AutoConvergeResult> {
+  const maxPasses = Math.min(6, Math.max(1, params.maxPasses ?? 6));
+  const targetMinScore = params.targetMinScore ?? 86;
+  const verifyBackend = params.verifyBackend ?? 'auto';
+  const beforeScore = initial.rating.totalScore;
+  const actionsApplied: string[] = [];
+
+  const isTargetMet = (
+    ev: StructuralEvaluationResult,
+    rt: StructuralRatingScorecard,
+  ): boolean =>
+    rt.totalScore >= targetMinScore &&
+    ev.maxDcRatio <= 0.92 &&
+    ev.maxDriftRatio <= 0.0040 &&
+    ev.ductileAudit.failedJointCount === 0 &&
+    ev.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
+    ev.softStoreyAudit.status !== 'FAIL';
+
+  if (isTargetMet(initial.evaluation, initial.rating)) {
+    return {
+      ...initial,
+      audit: {
+        triggered: false,
+        optimizerPasses: 0,
+        beforeScore,
+        finalScore: beforeScore,
+        converged: true,
+        actionsApplied: ['baseline_already_passed_85plus'],
+      },
+    };
+  }
+
+  let curOpts: BuildingToFrameOptions = { ...initial.options };
+  let curCtx = {
+    derived: initial.derived,
+    analysis: initial.analysis,
+    evaluation: initial.evaluation,
+    rating: initial.rating,
+  };
+  let best = { opts: curOpts, ...curCtx };
+  let passes = 0;
+
+  const st: SizingState = {
+    cols: Object.fromEntries(curCtx.derived.columns.map(c => [c.id, { widthMm: c.widthMm, depthMm: c.depthMm }])),
+    beams: Object.fromEntries(curCtx.derived.beams.map(b => [b.id, { widthMm: b.widthMm, depthMm: b.depthMm }])),
+    wallT: curCtx.derived.shearWallThicknessMm || 230,
+    slabT: curCtx.derived.slabThicknessMm || 150,
+    oriented: new Set(),
+    locked: new Set(),
+  };
+
+  const gradeLadder: ConcreteGrade[] = ['M25', 'M30', 'M35', 'M40', 'M45', 'M50'];
+  const nextGrade = (g: ConcreteGrade): ConcreteGrade => {
+    const idx = gradeLadder.indexOf(g);
+    return idx >= 0 && idx < gradeLadder.length - 1 ? gradeLadder[idx + 1]! : g;
+  };
+
+  let curGrade = (curCtx.derived.concreteGrade as ConcreteGrade) || 'M30';
+  let curSteel = ((curCtx.derived.steelGrade as string).replace(/D$/i, '') as SteelGrade) || 'Fe500';
+
+  for (let p = 1; p <= maxPasses; p++) {
+    passes = p;
+    const ev = curCtx.evaluation;
+    const rt = curCtx.rating;
+
+    // 1. Targeted member resizing
+    const driftHigh = ev.maxDriftRatio > 0.0038;
+    const dcHigh = ev.maxDcRatio > 0.88 || ev.columns.some(c => c.steelRatioPct > 3.2);
+    const scwbLow = ev.ductileAudit.strongColumnWeakBeamPassPct < 100;
+    const wallLow = !params.preserveExplicitThickness && (ev.shearWalls.some(w => w.dcRatio > 0.88) || driftHigh);
+
+    const changed = resize(
+      st,
+      { derived: curCtx.derived, analysis: curCtx.analysis, evaluation: ev },
+      { target: 0.82, maxDc: 0.90, minDc: 0 },
+      { failingIds: new Set(), wallFail: wallLow, ratios: {} },
+    );
+    void changed;
+
+    const maxAllowedWall = ev.maxDriftRatio > 0.0040 ? 500 : 350;
+    if (wallLow && st.wallT < maxAllowedWall && !params.preserveExplicitThickness) {
+      const extraWallSteps = [230, 300, 350, 400, 450, 500];
+      const nxt =
+        ev.maxDriftRatio > 0.0050 && st.wallT < 350
+          ? 350
+          : extraWallSteps.find(w => w > st.wallT);
+      if (nxt) {
+        st.wallT = nxt;
+        actionsApplied.push(`pass${p}:shear_wall_${nxt}mm`);
+      }
+    }
+
+    if (!params.preserveExplicitGrade && (dcHigh || driftHigh || rt.totalScore < targetMinScore || (scwbLow && ev.ductileAudit.strongColumnWeakBeamPassPct < 92))) {
+      const upgraded = nextGrade(curGrade);
+      if (upgraded !== curGrade) {
+        curGrade = upgraded;
+        actionsApplied.push(`pass${p}:concrete_${curGrade}`);
+      } else if (curSteel !== 'Fe550') {
+        curSteel = 'Fe550';
+        actionsApplied.push(`pass${p}:steel_Fe550`);
+      }
+    }
+
+    const failingJointSet = new Set(ev.ductileAudit.failingJointNodeIds ?? []);
+    const metaById = new Map(curCtx.derived.columns.map(cm => [cm.id, cm]));
+    const scwbStepMm = p >= 2 && scwbLow ? 150 : 100;
+    const colsToBoost = ev.columns.filter(col => {
+      if (col.steelRatioPct > 3.2) return true;
+      if (!scwbLow) return false;
+      if (failingJointSet.size === 0) return true;
+      const cm = metaById.get(col.id);
+      return cm ? failingJointSet.has(cm.startNodeId) || failingJointSet.has(cm.endNodeId) : false;
+    });
+    if (colsToBoost.length > 0) {
+      for (const col of colsToBoost) {
+        const curDim = st.cols[col.id] ?? { widthMm: col.widthMm, depthMm: col.depthMm };
+        st.locked.add(col.id);
+        st.cols[col.id] = {
+          widthMm: Math.min(1200, up50(curDim.widthMm + (scwbLow ? scwbStepMm : 50))),
+          depthMm: Math.min(1500, up50(curDim.depthMm + (scwbLow ? scwbStepMm : 50))),
+        };
+      }
+      actionsApplied.push(`pass${p}:upsize_columns_scwb_ratio`);
+    }
+
+    if (scwbLow && failingJointSet.size > 0) {
+      const beamMetaById = new Map(curCtx.derived.beams.map(bm => [bm.id, bm]));
+      for (const b of ev.beams) {
+        const bm = beamMetaById.get(b.id);
+        if (!bm) continue;
+        if (!(failingJointSet.has(bm.startNodeId) || failingJointSet.has(bm.endNodeId))) continue;
+        if (b.flexureDc < 0.60 && b.depthMm > 450) {
+          const curB = st.beams[b.id] ?? { widthMm: b.widthMm, depthMm: b.depthMm };
+          const minBeamDepth = Math.max(400, Math.ceil((b.spanM * 1000) / 15 / 50) * 50);
+          if (curB.depthMm > minBeamDepth) {
+            st.beams[b.id] = {
+              widthMm: curB.widthMm,
+              depthMm: Math.max(minBeamDepth, curB.depthMm - 50),
+            };
+          }
+        }
+      }
+    }
+
+    if (driftHigh) {
+      const maxDriftingFloor = Math.max(
+        1,
+        ...ev.stories.filter(s => s.driftRatio > 0.0035).map(s => s.storyIndex),
+      );
+      const stepMm = ev.maxDriftRatio > 0.0042 ? 150 : 100;
+      for (const col of ev.columns.filter(c => c.floorIndex <= maxDriftingFloor)) {
+        const curDim = st.cols[col.id] ?? { widthMm: col.widthMm, depthMm: col.depthMm };
+        st.locked.add(col.id);
+        st.cols[col.id] = {
+          widthMm: Math.min(1200, up50(curDim.widthMm + stepMm)),
+          depthMm: Math.min(1500, up50(curDim.depthMm + stepMm)),
+        };
+      }
+      // Stiffen primary girders in drifting storeys (portal frame drift depends equally on ΣIb/L and ΣIc/h)
+      if (ev.maxDriftRatio > 0.0039) {
+        const scwbSafeMargin = ev.ductileAudit.strongColumnWeakBeamPassPct === 100 && ev.ductileAudit.failedJointCount === 0;
+        for (const beam of ev.beams) {
+          if (beam.beamRole === 'SECONDARY_PARTITION_PLINTH') continue;
+          if (beam.floorIndex > maxDriftingFloor) continue;
+          const curB = st.beams[beam.id] ?? { widthMm: beam.widthMm, depthMm: beam.depthMm };
+          const maxD = scwbSafeMargin ? 750 : 650;
+          if (curB.depthMm < maxD) {
+            const nextD = Math.min(maxD, curB.depthMm + 50);
+            st.beams[beam.id] = {
+              widthMm: Math.max(curB.widthMm, Math.ceil((0.3 * nextD) / 10) * 10),
+              depthMm: nextD,
+            };
+          }
+        }
+      }
+      actionsApplied.push(`pass${p}:drift_stiffen_stories_0_to_${maxDriftingFloor}`);
+    }
+
+    // Re-enforce monotonic downward column stack continuity (IS 13920: lower >= upper)
+    const stackCols = new Map<number, string[]>();
+    for (const cm of curCtx.derived.columns) {
+      stackCols.set(cm.columnGridIndex, [...(stackCols.get(cm.columnGridIndex) ?? []), cm.id]);
+    }
+    for (const ids of stackCols.values()) {
+      const ordered = ids.sort((a, b) => metaById.get(b)!.floorIndex - metaById.get(a)!.floorIndex);
+      for (let i = 1; i < ordered.length; i++) {
+        const upper = st.cols[ordered[i - 1]!]!;
+        const lower = st.cols[ordered[i]!]!;
+        if (upper && lower && (upper.widthMm > lower.widthMm || upper.depthMm > lower.depthMm)) {
+          st.cols[ordered[i]!] = {
+            widthMm: Math.max(lower.widthMm, upper.widthMm),
+            depthMm: Math.max(lower.depthMm, upper.depthMm),
+          };
+        }
+      }
+    }
+
+    if (params.preserveExplicitThickness) {
+      if (initial.options.slabThicknessMm !== undefined) st.slabT = initial.options.slabThicknessMm;
+      if (initial.options.shearWallThicknessMm !== undefined) st.wallT = initial.options.shearWallThicknessMm;
+    }
+
+    curOpts = stateOptions(initial.options, curGrade, curSteel, st);
+    curCtx = await run(building, curOpts, 'builtin-fea');
+
+    const failCount = (evCheck: StructuralEvaluationResult, rtCheck: StructuralRatingScorecard) =>
+      failingMemberCount(evCheck) +
+      evCheck.slabs.filter(s => s.dcRatio > 1.0).length +
+      Number(evCheck.maxDriftRatio > 0.0040) +
+      Number(evCheck.ductileAudit.strongColumnWeakBeamPassPct < 100) +
+      Number(evCheck.maxDcRatio > 0.92) +
+      Number(rtCheck.totalScore < targetMinScore);
+    const curFails = failCount(curCtx.evaluation, curCtx.rating);
+    const bestFails = failCount(best.evaluation, best.rating);
+    const betterScore = curCtx.rating.totalScore > best.rating.totalScore;
+    const nowMet = isTargetMet(curCtx.evaluation, curCtx.rating);
+    const bestMet = isTargetMet(best.evaluation, best.rating);
+    if (
+      (nowMet && !bestMet) ||
+      (nowMet && bestMet && betterScore) ||
+      (!nowMet && !bestMet && (curFails < bestFails || (curFails === bestFails && betterScore)))
+    ) {
+      best = { opts: curOpts, ...curCtx };
+    }
+    if (nowMet) break;
+  }
+
+  // Final verification on requested verifyBackend if different from builtin-fea
+  if (verifyBackend !== 'builtin-fea') {
+    const verified = await run(building, best.opts, verifyBackend);
+    best = { opts: best.opts, ...verified };
+  }
+
+  return {
+    options: best.opts,
+    derived: best.derived,
+    analysis: best.analysis,
+    evaluation: best.evaluation,
+    rating: best.rating,
+    audit: {
+      triggered: true,
+      optimizerPasses: passes,
+      beforeScore,
+      finalScore: best.rating.totalScore,
+      converged: isTargetMet(best.evaluation, best.rating),
+      actionsApplied: actionsApplied.length ? actionsApplied : ['section_tuning'],
+    },
   };
 }

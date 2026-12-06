@@ -17,7 +17,9 @@ async function callPythonPyNite(
 ): Promise<AnalyzedFrameResult | null> {
   if (solverBackend === 'builtin-fea') return null;
   const controller = new AbortController();
-  const timeoutMs = solverBackend === 'pynite' ? 45_000 : 25_000;
+  // Automatic workbench calls need a bounded fallback window. Explicit PyNite
+  // requests keep the longer engineering verification timeout.
+  const timeoutMs = solverBackend === 'pynite' ? 45_000 : solverBackend === 'opensees' ? 25_000 : 3_000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const endpoint = solverBackend === 'opensees' ? `${SOLVER_PORT_URL}/analyze` : `${SOLVER_PORT_URL}/solve`;

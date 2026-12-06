@@ -124,6 +124,29 @@ export function evaluateUDCPRCompliance(
   }
   const measured = measureRegulatoryFloors(building);
   const physical = measured.filter((m) => m.floor.floorUse !== "ROOF");
+  // Typical floors are often exact vertical repeats. The RERA carpet-area
+  // integration is intentionally exact, but it is also the most expensive
+  // measurement in this report. Reuse a result when the measured geometry is
+  // identical while keeping the per-floor rule rows and IDs intact.
+  const unitCarpetCache = new Map<string, ReturnType<typeof measureUnitCarpetAreas>>();
+  const unitCarpetKey = (floor: Building["floors"][number]) => JSON.stringify({
+    boundary: floor.boundary.points,
+    units: (floor.apartmentUnits ?? []).map((unit) => unit.boundary.points),
+    rooms: floor.rooms.map((room) => ({
+      unitId: room.unitId,
+      type: room.type,
+      spaceUse: room.spaceUse,
+      boundary: room.boundary.points,
+    })),
+    walls: floor.walls.map((wall) => ({
+      wallUse: wall.wallUse,
+      type: wall.type,
+      thickness: wall.thickness,
+      roomIds: wall.roomIds.map((id) => id.replace(`${floor.id}::`, "")),
+      startPoint: wall.startPoint,
+      endPoint: wall.endPoint,
+    })),
+  });
   const rolesKnown =
     building.floors.length > 0 && building.floors.every((f) => f.floorUse);
   add(
@@ -410,7 +433,12 @@ export function evaluateUDCPRCompliance(
     unitCount = 0;
   for (const m of physical.filter((v) => v.floor.floorUse === "RESIDENTIAL")) {
     if (!m.floor.apartmentUnits?.length) unitsKnown = false;
-    const carpets = measureUnitCarpetAreas(m.floor, m.ledger);
+    const carpetKey = unitCarpetKey(m.floor);
+    let carpets = unitCarpetCache.get(carpetKey);
+    if (!carpets) {
+      carpets = measureUnitCarpetAreas(m.floor, m.ledger);
+      unitCarpetCache.set(carpetKey, carpets);
+    }
     add(
       `parking.carpet.${m.floor.id}`,
       "parking",

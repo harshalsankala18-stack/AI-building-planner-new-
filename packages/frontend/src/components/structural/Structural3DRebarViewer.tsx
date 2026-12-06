@@ -32,6 +32,7 @@ export interface Structural3DConcreteElement {
   storyIndex: number;
   storyName: string;
   footprintMm?: [number, number][][][];
+  orientationDeg?: number;
   minMm: [number, number, number];
   maxMm: [number, number, number];
   dcRatio: number;
@@ -101,10 +102,34 @@ export interface Part2ViewerOverlay {
   foundations?: {
     type: string;
     anchorElevationMm: number;
-    items: ReadonlyArray<{ tag: string; kind: string; centreMm: readonly [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>;
-    raft?: { footprintMm?: [number, number][][][]; tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number };
+    uniformPccBottomElevationMm?: number;
+    uniformPccTopElevationMm?: number;
+    plinthBeamTopElevationMm?: number;
+    footingBottomVarianceMm?: number;
+    items: ReadonlyArray<{
+      tag: string;
+      kind: string;
+      centreMm: readonly [number, number];
+      lengthMm: number;
+      widthMm: number;
+      depthMm: number;
+      orientationDeg?: number;
+      pccBottomElevationMm?: number;
+      pccTopElevationMm?: number;
+      baseBottomElevationMm?: number;
+      baseTopElevationMm?: number;
+      baseDepthMm?: number;
+      pedestalLengthMm?: number;
+      pedestalWidthMm?: number;
+      pedestalDepthMm?: number;
+      pedestalTopElevationMm?: number;
+      columnWidthMm?: number;
+      columnDepthMm?: number;
+      status: string;
+    }>;
+    raft?: { footprintMm?: [number, number][][][]; tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number; bottomElevationMm?: number; pccBottomElevationMm?: number };
     piles: ReadonlyArray<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>;
-    tieBeams: ReadonlyArray<{ tag: string; startMm: readonly [number, number]; endMm: readonly [number, number]; widthMm: number; depthMm: number }>;
+    tieBeams: ReadonlyArray<{ tag: string; kind?: 'PLINTH_TIE' | 'GRADE_BEAM' | 'STRAP'; startMm: readonly [number, number]; endMm: readonly [number, number]; widthMm: number; depthMm: number; topElevationMm?: number }>;
   };
   rebarCage?: {
     storyIndex: number;
@@ -488,6 +513,9 @@ export const Structural3DRebarViewer = forwardRef<
 
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(mx, mz, my);
+      if (!el.footprintMm?.length && el.orientationDeg) {
+        mesh.rotation.y = -(el.orientationDeg * Math.PI) / 180;
+      }
       mesh.userData = { element: el };
       if (el.memberType === 'SHEAR_WALL' && effDc <= 1 && (!seismicActive || simMember?.state === 'ELASTIC')) {
         verifiedWallMeshes++;
@@ -518,6 +546,7 @@ export const Structural3DRebarViewer = forwardRef<
         disposables.push(lineMat);
         const wire = new THREE.LineSegments(edges, lineMat);
         wire.position.copy(mesh.position);
+        wire.rotation.copy(mesh.rotation);
         grp.add(wire);
       }
     }
@@ -564,59 +593,165 @@ export const Structural3DRebarViewer = forwardRef<
       }
     }
 
-    // ── Part 2: mandatory foundations anchored at the lowest column base ──
+    // ── Part 2: Single-Datum Level PCC + 3-Tier IS 456 Stepped Footings Rotated 1:1 With Columns + Clean Plinth Tie Beams ──
     const toV = (xMm: number, yMm: number, zMm: number) => new THREE.Vector3(xMm / 1000 - cx, zMm / 1000, yMm / 1000 - cy);
     let foundationMeshCount = 0;
     const fdn = part2Overlay?.foundations;
     if (fdn) {
       const baseZ = frameBaseZM * 1000 + (fdn.anchorElevationMm ?? 0);
+      const uniformPccTopZ = baseZ + (fdn.uniformPccTopElevationMm ?? -1500);
+      const uniformPccBotZ = baseZ + (fdn.uniformPccBottomElevationMm ?? (fdn.uniformPccTopElevationMm ?? -1500) - 125);
       const grp = getStoryGroup(-1);
-      const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.96, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.05 : 0.10) : 1, depthWrite: !isDarkBg });
-      const earthDark = earth;
+      const pccMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.98, transparent: isDarkBg, opacity: isDarkBg ? 0.09 : 0.96, depthWrite: !isDarkBg });
+      const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.94, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.05 : 0.12) : 1, depthWrite: !isDarkBg });
+      const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x788392, map: scan, roughness: 0.90, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.06 : 0.14) : 1, depthWrite: !isDarkBg });
+      const neckMat = new THREE.MeshStandardMaterial({ color: finishes.COLUMN.color, map: scan, roughness: 0.92, transparent: isDarkBg, opacity: isDarkBg ? 0.12 : 1, depthWrite: !isDarkBg });
+      const plinthMat = new THREE.MeshStandardMaterial({ color: finishes.BEAM.color, map: scan, roughness: 0.92, transparent: isDarkBg, opacity: isDarkBg ? 0.12 : 1, depthWrite: !isDarkBg });
       const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
-      disposables.push(earth, failMat);
-      const addBox = (xMm: number, yMm: number, lx: number, ly: number, depth: number, mat: THREE.Material, tag: string, status: string, footprint?: [number, number][][][]) => {
-        const geo = footprint?.length ? extrudeFootprint(footprint, xMm / 1000, yMm / 1000, depth / 1000) : new THREE.BoxGeometry(lx / 1000, depth / 1000, ly / 1000);
+      const stepEdgeMat = new THREE.LineBasicMaterial({ color: isDarkBg ? 0x475569 : 0x334155, transparent: true, opacity: isDarkBg ? 0.18 : 0.55 });
+      disposables.push(pccMat, earth, pedestalMat, neckMat, plinthMat, failMat, stepEdgeMat);
+
+      const addSteppedTier = (
+        xMm: number,
+        yMm: number,
+        wLocalMm: number,
+        lLocalMm: number,
+        zBotMm: number,
+        zTopMm: number,
+        rotDeg: number,
+        mat: THREE.Material,
+        tag: string,
+        status: string,
+        selectable = true,
+        footprint?: [number, number][][][],
+      ) => {
+        const hMm = Math.max(40, zTopMm - zBotMm);
+        const geo = footprint?.length
+          ? extrudeFootprint(footprint, xMm / 1000, yMm / 1000, hMm / 1000)
+          : new THREE.BoxGeometry(wLocalMm / 1000, hMm / 1000, lLocalMm / 1000);
         disposables.push(geo);
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(toV(xMm, yMm, baseZ - depth / 2));
+        mesh.position.copy(toV(xMm, yMm, (zBotMm + zTopMm) / 2));
+        if (!footprint?.length && rotDeg) {
+          mesh.rotation.y = -(rotDeg * Math.PI) / 180;
+        }
         if (scan) setConcreteUVs(geo, mesh.position.x, mesh.position.y, mesh.position.z);
-        mesh.userData = { element: { id: tag, memberType: 'FOOTING', storyIndex: -1, storyName: 'FOUNDATION', minMm: [xMm - lx / 2, yMm - ly / 2, baseZ - depth], maxMm: [xMm + lx / 2, yMm + ly / 2, baseZ], status, summary: tag } };
+        if (selectable) {
+          mesh.userData = {
+            element: {
+              id: tag,
+              memberType: 'FOOTING',
+              storyIndex: -1,
+              storyName: 'FOUNDATION',
+              minMm: [xMm - wLocalMm / 2, yMm - lLocalMm / 2, zBotMm],
+              maxMm: [xMm + wLocalMm / 2, yMm + lLocalMm / 2, zTopMm],
+              status,
+              summary: tag,
+            },
+          };
+          selectableMeshes.push(mesh);
+        }
         grp.add(mesh);
-        selectableMeshes.push(mesh);
+        const edges = new THREE.EdgesGeometry(geo);
+        disposables.push(edges);
+        const wire = new THREE.LineSegments(edges, stepEdgeMat);
+        wire.position.copy(mesh.position);
+        wire.rotation.copy(mesh.rotation);
+        grp.add(wire);
         foundationMeshCount++;
       };
+
       if (fdn.raft) {
         const r = fdn.raft;
-        addBox((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, r.maxX - r.minX, r.maxY - r.minY, r.thicknessMm, earth, r.tag, fdn.items.some(i => i.status === 'FAIL') ? 'FAIL'
-          : fdn.items.length && fdn.items.every(i => i.status === 'PASS') ? 'PASS' : 'NOT_VERIFIED', r.footprintMm);
+        const rBotZ = baseZ + (r.bottomElevationMm ?? fdn.uniformPccTopElevationMm ?? -1500);
+        const pccBotZ = baseZ + (r.pccBottomElevationMm ?? rBotZ - 125);
+        const rW = r.maxX - r.minX;
+        const rL = r.maxY - r.minY;
+        const rCx = (r.minX + r.maxX) / 2;
+        const rCy = (r.minY + r.maxY) / 2;
+        // Uniform PCC bed under mat/raft
+        addSteppedTier(rCx, rCy, rW + 200, rL + 200, pccBotZ, rBotZ, 0, pccMat, `${r.tag}_PCC`, 'PASS', false);
+        addSteppedTier(
+          rCx,
+          rCy,
+          rW,
+          rL,
+          rBotZ,
+          rBotZ + r.thicknessMm,
+          0,
+          earth,
+          r.tag,
+          fdn.items.some(i => i.status === 'FAIL') ? 'FAIL' : fdn.items.length && fdn.items.every(i => i.status === 'PASS') ? 'PASS' : 'NOT_VERIFIED',
+          true,
+          r.footprintMm,
+        );
       }
+
       const failingFootings = new Set((part2Overlay?.seismic?.members ?? []).filter(m => m.kind === 'FOOTING' && m.state === 'FAILED').map(m => m.id));
       for (const it of fdn.items) {
-        if (it.kind === 'RAFT_ZONE') continue;
-        addBox(it.centreMm[0], it.centreMm[1], it.lengthMm, it.widthMm, it.depthMm, failingFootings.has(it.tag) || it.status === 'FAIL' ? failMat : earth, it.tag, it.status ?? 'NOT_VERIFIED');
+        const oriDeg = it.orientationDeg ?? 0;
+        const itFail = failingFootings.has(it.tag) || it.status === 'FAIL';
+        const matBase = itFail ? failMat : earth;
+        if (it.kind === 'RAFT_ZONE') {
+          // Column neck connecting plinth (baseZ) down to raft top
+          const rTopZ = baseZ + (fdn.raft?.bottomElevationMm ?? fdn.uniformPccTopElevationMm ?? -1500) + (fdn.raft?.thicknessMm ?? it.depthMm);
+          if (baseZ - rTopZ > 60 && it.columnWidthMm && it.columnDepthMm) {
+            addSteppedTier(it.centreMm[0], it.centreMm[1], it.columnWidthMm, it.columnDepthMm, rTopZ, baseZ, oriDeg, neckMat, `${it.tag}_NECK`, it.status ?? 'PASS', false);
+          }
+          continue;
+        }
+
+        const pccBotZ = baseZ + (it.pccBottomElevationMm ?? uniformPccBotZ - baseZ);
+        const pccTopZ = baseZ + (it.pccTopElevationMm ?? uniformPccTopZ - baseZ);
+        const baseBotZ = baseZ + (it.baseBottomElevationMm ?? pccTopZ - baseZ);
+        const baseD = it.baseDepthMm ?? it.depthMm;
+        const baseTopZ = baseZ + (it.baseTopElevationMm ?? (baseBotZ - baseZ + baseD));
+        const pedD = it.pedestalDepthMm ?? 0;
+        const pedTopZ = baseZ + (it.pedestalTopElevationMm ?? (baseTopZ - baseZ + pedD));
+
+        // Tier 1: Uniform Level PCC 1:2:4 Bed
+        addSteppedTier(it.centreMm[0], it.centreMm[1], it.widthMm + 200, it.lengthMm + 200, pccBotZ, pccTopZ, oriDeg, pccMat, `${it.tag}_PCC`, 'PASS', false);
+        // Tier 2: Lower RCC Base Flange (bottom strictly anchored on uniformPccTopElevationMm)
+        addSteppedTier(it.centreMm[0], it.centreMm[1], it.widthMm, it.lengthMm, baseBotZ, baseTopZ, oriDeg, matBase, it.tag, it.status ?? 'NOT_VERIFIED', true);
+        // Tier 3: Concentric Upper Stepped Pedestal
+        if (pedD >= 50 && it.pedestalWidthMm && it.pedestalLengthMm) {
+          addSteppedTier(it.centreMm[0], it.centreMm[1], it.pedestalWidthMm, it.pedestalLengthMm, baseTopZ, pedTopZ, oriDeg, itFail ? failMat : pedestalMat, `${it.tag}_PED`, it.status ?? 'PASS', false);
+        }
+        // Tier 4: Column Neck up to plinth datum (baseZ = 0)
+        if (baseZ - pedTopZ > 40 && it.columnWidthMm && it.columnDepthMm) {
+          addSteppedTier(it.centreMm[0], it.centreMm[1], it.columnWidthMm, it.columnDepthMm, pedTopZ, baseZ, oriDeg, neckMat, `${it.tag}_NECK`, 'PASS', false);
+        }
       }
+
+      // Uniform Plinth / Tie Beams at Plinth Level (strictly clear above all stepped footings)
       for (const tb of fdn.tieBeams) {
         const len = Math.hypot(tb.endMm[0] - tb.startMm[0], tb.endMm[1] - tb.startMm[1]);
         if (len < 1) continue;
+        const tbTopZ = baseZ + (tb.topElevationMm ?? 0);
         const geo = new THREE.BoxGeometry(len / 1000, tb.depthMm / 1000, tb.widthMm / 1000);
         disposables.push(geo);
-        const mesh = new THREE.Mesh(geo, earthDark);
-        mesh.position.copy(toV((tb.startMm[0] + tb.endMm[0]) / 2, (tb.startMm[1] + tb.endMm[1]) / 2, baseZ - tb.depthMm / 2));
+        const mesh = new THREE.Mesh(geo, plinthMat);
+        mesh.position.copy(toV((tb.startMm[0] + tb.endMm[0]) / 2, (tb.startMm[1] + tb.endMm[1]) / 2, tbTopZ - tb.depthMm / 2));
         mesh.rotation.y = -Math.atan2(tb.endMm[1] - tb.startMm[1], tb.endMm[0] - tb.startMm[0]);
         if (scan) setConcreteUVs(geo, mesh.position.x, mesh.position.y, mesh.position.z);
         grp.add(mesh);
+        const edges = new THREE.EdgesGeometry(geo);
+        disposables.push(edges);
+        const wire = new THREE.LineSegments(edges, stepEdgeMat);
+        wire.position.copy(mesh.position);
+        wire.rotation.copy(mesh.rotation);
+        grp.add(wire);
         foundationMeshCount++;
       }
+
       if (fdn.piles.length) {
-        // Visible bored-pile cylinders below the caps (one instanced draw call).
+        // Visible bored-pile cylinders below the uniform PCC + pile caps
         const pileGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
         disposables.push(pileGeo);
-        const piles = new THREE.InstancedMesh(pileGeo, earthDark, fdn.piles.length);
+        const piles = new THREE.InstancedMesh(pileGeo, earth, fdn.piles.length);
         const m = new THREE.Matrix4();
-        const capDepth = Math.max(0, ...fdn.items.map(i => i.depthMm));
         fdn.piles.forEach((p, i) => {
-          m.compose(toV(p.xMm, p.yMm, baseZ - capDepth - p.lengthMm / 2), new THREE.Quaternion(), new THREE.Vector3(p.diameterMm / 1000, p.lengthMm / 1000, p.diameterMm / 1000));
+          m.compose(toV(p.xMm, p.yMm, uniformPccBotZ - p.lengthMm / 2), new THREE.Quaternion(), new THREE.Vector3(p.diameterMm / 1000, p.lengthMm / 1000, p.diameterMm / 1000));
           piles.setMatrixAt(i, m);
         });
         grp.add(piles);

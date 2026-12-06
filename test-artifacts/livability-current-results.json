@@ -2175,14 +2175,14 @@
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 8.3167,
-      "livingSqm": 46.644,
+      "kitchenSqm": 9.635,
+      "livingSqm": 42.196,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.563587962962963
+      "carpetRatio": 0.5770648148148149
     },
     {
       "label": "30x30 3x4BHK",
@@ -2231,14 +2231,14 @@
       "concepts": 2,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 6.8888,
-      "livingSqm": 13.064,
+      "kitchenSqm": 6.9325,
+      "livingSqm": 12.397,
       "bathsNoVent": 0,
       "bathsTotal": 8,
-      "carpetRatio": 0.5509814814814815
+      "carpetRatio": 0.5651851851851852
     },
     {
       "label": "30x30 4x4BHK",
@@ -2847,14 +2847,14 @@
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.7175,
-      "livingSqm": 42.318,
+      "kitchenSqm": 9.2575,
+      "livingSqm": 38.817,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5585604087357243
+      "carpetRatio": 0.5635794429973953
     },
     {
       "label": "40x50 3x4BHK",
@@ -3855,14 +3855,14 @@
       "concepts": 3,
       "usedFallback": false,
       "planned": true,
-      "maxStairW": 4500,
-      "maxStairH": 3000,
+      "maxStairW": 3000,
+      "maxStairH": 4500,
       "floorStairsEmpty": false,
-      "kitchenSqm": 7.7175,
-      "livingSqm": 42.318,
+      "kitchenSqm": 9.2575,
+      "livingSqm": 38.817,
       "bathsNoVent": 0,
       "bathsTotal": 6,
-      "carpetRatio": 0.5585604087357243
+      "carpetRatio": 0.5635794429973953
     },
     {
       "label": "50x50 3x4BHK",

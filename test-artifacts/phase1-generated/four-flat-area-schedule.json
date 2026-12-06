@@ -264,7 +264,7 @@
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 101 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__dining",
@@ -348,7 +348,7 @@
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 102 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__dining",
@@ -432,7 +432,7 @@
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 103 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__dining",
@@ -516,7 +516,7 @@
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 104 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__dining",
@@ -676,30 +676,6 @@
         "type": "service_shaft",
         "name": "Flat 04 Plumbing DUCT",
         "areaM2": 1.87
-      },
-      {
-        "id": "floor_typical_01::apt-room:flat_01__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_typical_01::apt-room:flat_02__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_typical_01::apt-room:flat_03__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_typical_01::apt-room:flat_04__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
       }
     ],
     "windows": [
@@ -1055,7 +1031,7 @@
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 201 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_02::apt-room:flat_01__dining",
@@ -1139,7 +1115,7 @@
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 202 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_02::apt-room:flat_02__dining",
@@ -1223,7 +1199,7 @@
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 203 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_02::apt-room:flat_03__dining",
@@ -1307,7 +1283,7 @@
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 204 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_02::apt-room:flat_04__dining",
@@ -1467,30 +1443,6 @@
         "type": "service_shaft",
         "name": "Flat 204 Plumbing DUCT",
         "areaM2": 1.87
-      },
-      {
-        "id": "floor_level_02::apt-room:flat_01__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_02::apt-room:flat_02__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_02::apt-room:flat_03__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_02::apt-room:flat_04__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
       }
     ],
     "windows": [
@@ -1846,7 +1798,7 @@
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 301 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_03::apt-room:flat_01__dining",
@@ -1930,7 +1882,7 @@
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 302 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_03::apt-room:flat_02__dining",
@@ -2014,7 +1966,7 @@
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 303 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_03::apt-room:flat_03__dining",
@@ -2098,7 +2050,7 @@
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 304 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_03::apt-room:flat_04__dining",
@@ -2258,30 +2210,6 @@
         "type": "service_shaft",
         "name": "Flat 304 Plumbing DUCT",
         "areaM2": 1.87
-      },
-      {
-        "id": "floor_level_03::apt-room:flat_01__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_03::apt-room:flat_02__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_03::apt-room:flat_03__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_03::apt-room:flat_04__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
       }
     ],
     "windows": [
@@ -2637,7 +2565,7 @@
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 401 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_04::apt-room:flat_01__dining",
@@ -2721,7 +2649,7 @@
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 402 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_04::apt-room:flat_02__dining",
@@ -2805,7 +2733,7 @@
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 403 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_04::apt-room:flat_03__dining",
@@ -2889,7 +2817,7 @@
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 404 Sit-out Balcony",
-        "areaM2": 4.56
+        "areaM2": 5.5632
       },
       {
         "id": "floor_level_04::apt-room:flat_04__dining",
@@ -3049,30 +2977,6 @@
         "type": "service_shaft",
         "name": "Flat 404 Plumbing DUCT",
         "areaM2": 1.87
-      },
-      {
-        "id": "floor_level_04::apt-room:flat_01__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_04::apt-room:flat_02__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_04::apt-room:flat_03__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
-      },
-      {
-        "id": "floor_level_04::apt-room:flat_04__balcony-open-setback-0",
-        "type": "garden",
-        "name": "Open facade setback",
-        "areaM2": 1.0032
       }
     ],
     "windows": [

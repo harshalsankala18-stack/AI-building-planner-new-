@@ -304,6 +304,37 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
     }
   };
 
+  const downloadStructuralDetailingDxf = async () => {
+    const key = 'structural-detailing-dxf';
+    setBusy(key);
+    setError('');
+    try {
+      const token = authService.getSession()?.token;
+      const pid = building.projectId || building.id;
+      const response = await fetch(`/api/projects/${encodeURIComponent(pid)}/structural/detailing.dxf`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: controller.current.signal,
+      });
+      if (!response.ok) {
+        const errPayload = await response.json().catch(() => null);
+        throw new Error(errPayload?.error?.message ?? `Structural DXF export failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${(building.name || 'vanto-structural').replace(/[^\w.-]+/g, '_')}-detailing.dxf`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <section
       className="h-full overflow-auto bg-slate-950 p-6 text-slate-100"
@@ -623,6 +654,15 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
               className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
             >
               {busy === 'construction-drawings-s01-s04' ? 'Rendering A3 Vector PDF...' : 'Download Construction Pack (PDF)'}
+            </button>
+            <button
+              type="button"
+              data-testid="export-structural-detailing-dxf-btn"
+              disabled={busy !== null}
+              onClick={() => void downloadStructuralDetailingDxf()}
+              className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {busy === 'structural-detailing-dxf' ? 'Generating CAD DXF...' : 'Download Structural CAD (.DXF)'}
             </button>
           </div>
         </article>

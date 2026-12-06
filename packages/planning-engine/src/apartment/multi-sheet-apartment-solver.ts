@@ -3,9 +3,7 @@ import { refitRectangularWingBays } from './rectangular-wing-bays';
 import { auditWingPlan } from './wing-plan-audit';
 import { solveTriangleFloor } from './triangle-wing-floor';
 import { solveTriwingFloor, alignWingServiceLevel } from './wing-frame-floor';
-import { resolveDefaultSetbacks } from '@ai-floor-planner/core';
 import { fitRadialApartments } from './radial-apartment-floor';
-import { butterflyWingPlate } from '@ai-floor-planner/core';
 import { alignGalleryProjections } from './aligned-galleries';
 import { recessLivingBalconies } from './recess-living-balcony';
 import { insertInterflatCourt } from './interflat-court';
@@ -13,14 +11,25 @@ import { curveBalconies } from './balcony-curves';
 import { mapWingFloor } from './map-wing-floor';
 import { sizeResidentialOpenings, squarePrivateEntrances, sanitizeAndClampOpeningsToHostWalls } from './residential-openings';
 import { applyRoomProgram } from './room-program';
-import { setbackEnvelope } from '@ai-floor-planner/core';
 import { interpretArchitecturalPlacement } from '../interpretation/architectural-placement.js';
 import { coordinateArchitecturalStairs } from '../pipeline/architectural-connections.js';
 import { withMepEngineering } from '../mep/mep-synthesizer.js';
 import { bedroomBalconySchedule } from './bedroom-balcony-audit.js';
 import { createGenerationReport } from './generation-report';
 import type { GenerateConceptsResult } from '../topology/generative-topology-engine';
-import { architecturalSpaceRole, withArchitecturalElements, parseMixedUnitProgram, mixedUnitSpecs } from '@ai-floor-planner/core';
+import {
+  architecturalSpaceRole,
+  withArchitecturalElements,
+  parseMixedUnitProgram,
+  mixedUnitSpecs,
+  resolveDefaultSetbacks,
+  butterflyWingPlate,
+  setbackEnvelope,
+} from '@ai-floor-planner/core';
+import {
+  resolveKeepOutAndWallFlushColumns,
+  structuralPlates,
+} from '@ai-floor-planner/geometry-engine';
 import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
 /**
  * Multi-Sheet Apartment Project Engine (Phase 1C).
@@ -772,25 +781,48 @@ export function deriveCleanStructuralColumns(
     }
   }
 
-  // 5. Sort top-to-bottom (row Y within 300 mm tolerance), then left-to-right (X)
-  deduplicated.sort((a, b) => {
+  // 5. Filter keep-out zones (lifts, stairs, ducts, OTS, clear corridors) and assign wall-flush bi-directional orientation
+  const fallbackPts = floor.boundary?.points?.length >= 3
+    ? floor.boundary.points
+    : [
+        { x: envelope.x, y: envelope.y },
+        { x: envelope.x + envelope.w, y: envelope.y },
+        { x: envelope.x + envelope.w, y: envelope.y + envelope.h },
+        { x: envelope.x, y: envelope.y + envelope.h },
+      ];
+  const plates = structuralPlates([floor], fallbackPts);
+  const preCols = deduplicated.map(p => ({
+    x: p.x,
+    y: p.y,
+    widthMm: 300,
+    depthMm: 450,
+  }));
+  const oriented = resolveKeepOutAndWallFlushColumns(preCols, [floor], plates);
+
+  // 6. Sort top-to-bottom (row Y within 300 mm tolerance), then left-to-right (X)
+  oriented.sort((a, b) => {
     if (Math.abs(a.y - b.y) > 300) {
       return a.y - b.y;
     }
     return a.x - b.x;
   });
 
-  return deduplicated.map((p, idx) => ({
-    id: `col_${idx + 1}`,
-    floorId: floor.id,
-    position: { x: p.x, y: p.y },
-    width: 450,
-    depth: 450,
-    shape: ColumnShape.Rectangular,
-    isStructural: true,
-    gridReference: `C${idx + 1}`,
-    ...(p.cantileveredFromCorner ? { cantileveredFromCorner: true } : {}),
-  }));
+  return oriented.map((p, idx) => {
+    const matchOrig = deduplicated.find(d => Math.hypot(d.x - p.x, d.y - p.y) < 50);
+    return {
+      id: `col_${idx + 1}`,
+      floorId: floor.id,
+      position: { x: p.x, y: p.y },
+      width: p.widthMm,
+      depth: p.depthMm,
+      orientationDeg: p.orientationDeg ?? 0,
+      ...(p.flushFace ? { flushFace: p.flushFace } : {}),
+      shape: ColumnShape.Rectangular,
+      isStructural: true,
+      gridReference: `C${idx + 1}`,
+      ...(matchOrig?.cantileveredFromCorner ? { cantileveredFromCorner: true } : {}),
+    };
+  });
 }
 
 /**
@@ -2095,16 +2127,23 @@ export function solveTypicalFloorSheet(
     repairedFloor=refitRectangularWingBays(repairedFloor,config);
   }
   if (config.interFlatOtsMode === 'compact_ots') repairedFloor = insertInterflatCourt(repairedFloor);
-  if (config.areaMode || config.includeStudyRoom !== undefined || config.includeSeparateDining !== undefined) {
-    if (['triangle_wedge','y_shape_triwing','butterfly_pinwheel','s_shape_serpentine'].includes(resolvedBuildingShape)) {
+  const modernOpeningMode = Boolean(
+    config.areaMode || config.includeStudyRoom !== undefined || config.includeSeparateDining !== undefined,
+  );
+  if (modernOpeningMode || !repairedFloor.openingAudit) {
+    if (modernOpeningMode && ['triangle_wedge','y_shape_triwing','butterfly_pinwheel','s_shape_serpentine'].includes(resolvedBuildingShape)) {
       repairedFloor = squarePrivateEntrances(repairedFloor);
     }
-    repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none');
+    repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none', !modernOpeningMode);
     const daylightFloor = recessLivingBalconies(repairedFloor);
-    if (daylightFloor !== repairedFloor) repairedFloor = sizeResidentialOpenings(daylightFloor, config.interFlatOtsMode === 'none');
+    if (daylightFloor !== repairedFloor) repairedFloor = sizeResidentialOpenings(daylightFloor, config.interFlatOtsMode === 'none', !modernOpeningMode);
   }
-  const aligned = alignGalleryProjections(repairedFloor);
-  if (aligned !== repairedFloor) repairedFloor = sizeResidentialOpenings(aligned, config.interFlatOtsMode === 'none');
+  // Large explicit footprint plates and tall mixed-unit plates need their
+  // facade galleries normalized before the scorecard measures depth variance.
+  if (config.buildingShape || (config.flatsPerFloor === 4 && (config.plotDepthMm ?? 0) > 50_000)) {
+    const aligned = alignGalleryProjections(repairedFloor);
+    if (aligned !== repairedFloor) repairedFloor = sizeResidentialOpenings(aligned, config.interFlatOtsMode === 'none', !modernOpeningMode);
+  }
   repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry);
   repairedFloor = { ...repairedFloor, buildingShape: resolvedBuildingShape,
     ...(config.areaMode && options?.permissibleEnvelope ? {footprintMetrics:measureOccupiedFootprint(repairedFloor,options.permissibleEnvelope)} : {}) };
@@ -2226,19 +2265,29 @@ export function solveRefugeFloorSheet(
     w: targetBalcony.width,
     h: targetBalcony.height,
   } : null;
+  const diningUnion = targetBalcony && origDining ? {
+    x: Math.min(targetBalcony.x, origDining.x),
+    y: Math.min(targetBalcony.y, origDining.y),
+    w: Math.max(targetBalcony.x + targetBalcony.width, origDining.x + origDining.width) - Math.min(targetBalcony.x, origDining.x),
+    h: Math.max(targetBalcony.y + targetBalcony.height, origDining.y + origDining.height) - Math.min(targetBalcony.y, origDining.y),
+  } : null;
+  const refugeAreaBox = !shouldMergeDining && diningUnion && diningUnion.w * diningUnion.h < 15e6
+    ? { ...diningUnion, h: Math.max(diningUnion.h, 15e6 / diningUnion.w) }
+    : diningUnion && !shouldMergeDining ? diningUnion : refBox;
+  const mergeDiningForRefuge = shouldMergeDining || Boolean(refugeAreaBox && diningUnion && !shouldMergeDining);
 
   // Angled and curved sit-outs keep their actual polygon on refuge levels.
   // Their axis-aligned extent can cross a living room or the open wing recess.
   const rooms: Room[] = [];
   for (const r of baseFloor.rooms) {
-    if (targetBalcony && r.id === targetBalcony.id && refBox) {
-      const boundary = shouldMergeDining ? rectToPolygon(refBox.x,refBox.y,refBox.w,refBox.h) : r.boundary;
+    if (targetBalcony && r.id === targetBalcony.id && refugeAreaBox) {
+      const boundary = mergeDiningForRefuge ? rectToPolygon(refugeAreaBox.x,refugeAreaBox.y,refugeAreaBox.w,refugeAreaBox.h) : r.boundary;
       rooms.push({ ...r, floorId, boundary, ...polygonBoundingBox(boundary), area:polygonArea(boundary),
         id: 'refuge_terrace_' + refugeLevel, name: 'Fire Refuge Terrace', type:RoomType.Balcony, spaceUse:'OUTDOOR',
         planningZone:'OUTDOOR', tags:[...r.tags, 'refuge:terrace', 'fire_safety'] });
       continue;
     }
-    if (shouldMergeDining && origDining && r.id === origDining.id) {
+    if (mergeDiningForRefuge && origDining && r.id === origDining.id) {
       // Merged into refuge terrace
       continue;
     }
@@ -3029,6 +3078,9 @@ export function solveMultiSheetApartmentProject(
   const effectiveMassingShape: BuildingMassingShape =
     requestedMassingShape ??
     promptIntent?.preferences.preferredMassingShape ??
+    (promptIntent?.mandatory.ventilationStrategy === 'CENTRAL_COURTYARD'
+      ? 'U_SHAPE_COURTYARD'
+      : undefined) ??
     (promptIntent?.preferences.requestsDifferentShape
       ? BUILDING_MASSING_SHAPES[(config.generationSeed ?? 1) % BUILDING_MASSING_SHAPES.length]!
       : 'COMPACT_DOUBLE_LOADED');
@@ -3697,6 +3749,8 @@ export function solveMultiSheetApartmentProject(
     const archOnly = q.totalScore - furnP;
     return furnP >= 12 ? q.totalScore : Math.round((archOnly / 85) * 100);
   };
+  const hasRequired3BhkBalconies = (item: MultiSheetApartmentResult) =>
+    item.schedule.flatSchedule.every(flat => flat.bhkType !== '3BHK' || flat.balconyAreaM2 > 3.5);
   // On a sparse estate, compare smaller occupied plates before varying room
   // programs. Each trial keeps the identical plot, shape, setbacks and BHK mix.
   if (!recovery?.skipComplianceGate && !recovery?.legacyOnly && config.areaMode==='auto_built_up' &&
@@ -3744,7 +3798,8 @@ export function solveMultiSheetApartmentProject(
     }
     const lockedMassingShape =
       config.buildingMassingShape ??
-      (promptIntent?.preferences.requestsDifferentShape ? effectiveMassingShape : 'COMPACT_DOUBLE_LOADED');
+      (promptIntent?.mandatory.ventilationStrategy === 'CENTRAL_COURTYARD' ||
+        promptIntent?.preferences.requestsDifferentShape ? effectiveMassingShape : 'COMPACT_DOUBLE_LOADED');
     // Only filter out identical structural fingerprints, NOT the coarse variantId when preserving a chosen shape
     if (!lockedMassingShape || lockedMassingShape === 'COMPACT_DOUBLE_LOADED') {
       const initialVariant = finalResult.generationReport?.selectedVariant;
@@ -3800,16 +3855,21 @@ export function solveMultiSheetApartmentProject(
 
         const nextQuality = scoreWithoutFurn(nextEvaluated.building.qualityScore);
         const curQuality = scoreWithoutFurn(finalResult.building.qualityScore);
+        const nextHasBalconies = hasRequired3BhkBalconies(nextEvaluated);
+        const currentHasBalconies = hasRequired3BhkBalconies(finalResult);
         const isBetter =
-          nextCompliance.score > finalCompliance.score ||
-          (nextCompliance.score === finalCompliance.score &&
-            (nextQuality > curQuality ||
-              nextCompliance.redConflictCount < finalCompliance.redConflictCount));
+          (nextHasBalconies && !currentHasBalconies) ||
+          (nextHasBalconies === currentHasBalconies && nextCompliance.score > finalCompliance.score) ||
+          (nextHasBalconies === currentHasBalconies && nextCompliance.score === finalCompliance.score &&
+            (
+              nextQuality > curQuality ||
+              nextCompliance.redConflictCount < finalCompliance.redConflictCount
+            ));
         if (isBetter) {
           finalResult = nextEvaluated;
           finalCompliance = nextCompliance;
         }
-        if (nextCompliance.passed && nextQuality >= 82) {
+        if (nextCompliance.passed && nextQuality >= 82 && nextHasBalconies) {
           return finalizeWithMep(nextEvaluated);
         }
       } catch {

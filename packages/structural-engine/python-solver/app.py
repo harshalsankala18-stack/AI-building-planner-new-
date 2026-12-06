@@ -27,6 +27,17 @@ except Exception:
     CP_VERSION = None
 
 try:
+    import ezdxf
+    from dxf_generator import generate_consultant_structural_dxf
+    HAS_EZDXF = True
+    EZDXF_VERSION = getattr(ezdxf, "__version__", "1.4.0")
+except Exception:
+    ezdxf = None  # type: ignore[assignment]
+    generate_consultant_structural_dxf = None  # type: ignore[assignment]
+    HAS_EZDXF = False
+    EZDXF_VERSION = None
+
+try:
     import ifcopenshell
     import ifcopenshell.api
     import ifcopenshell.util.element
@@ -391,6 +402,8 @@ def health():
     return {
         "status": "ok",
         "backend": "pynite",
+        "ezdxf": HAS_EZDXF,
+        "ezdxfVersion": EZDXF_VERSION,
         "ifcopenshellAvailable": HAS_IFCOPENSHELL,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
         "concretepropertiesAvailable": HAS_CONCRETEPROPERTIES,
@@ -399,6 +412,7 @@ def health():
             "structural_lib_is456": "0.31.1",
             "concreteproperties": CP_VERSION,
             "ifcopenshell": IFCOPENSHELL_VERSION,
+            "ezdxf": EZDXF_VERSION,
         },
         "licenses": [
             "MIT",
@@ -908,3 +922,13 @@ def bim_inspect_ifc(req: BimInspectRequest):
         "elements": elements,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
     }
+
+
+@app.post("/cad/structural-dxf")
+def cad_structural_dxf(payload: dict[str, Any]):
+    if not HAS_EZDXF or generate_consultant_structural_dxf is None:
+        raise HTTPException(503, "ezdxf is not installed in this solver environment.")
+    try:
+        return generate_consultant_structural_dxf(payload)
+    except Exception as exc:
+        raise HTTPException(500, f"Structural DXF generation failed: {exc}") from exc

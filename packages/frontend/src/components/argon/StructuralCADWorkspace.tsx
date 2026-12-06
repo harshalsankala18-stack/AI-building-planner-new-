@@ -75,9 +75,10 @@ export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = 
       const isCorner =
         (c.position.x === gXs[0] || c.position.x === gXs[gXs.length - 1]) &&
         (c.position.y === gYs[0] || c.position.y === gYs[gYs.length - 1]);
-      const mark = isCorner ? 'C2' : 'C1';
-      const width = 300;
-      const depth = isCorner ? 400 : 450;
+      const mark = c.tag || c.gridReference || (isCorner ? 'C2' : 'C1');
+      const width = Math.max(230, c.width || 300);
+      const depth = Math.max(300, c.depth || (isCorner ? 400 : 450));
+      const orientationDeg = c.orientationDeg ?? 0;
       const tribArea = 18.5;
       const floorsAbove = numStoreys - floorIdx;
       const axialDemandKn = Math.round(1.5 * (tribArea * 10.5 * floorsAbove + tribArea * 2.5 * floorsAbove));
@@ -90,6 +91,7 @@ export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = 
         y: c.position.y,
         width,
         depth,
+        orientationDeg,
         axialDemandKn,
         axialCapKn,
         util,
@@ -113,6 +115,7 @@ export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = 
             y,
             width: 300,
             depth: isCorner ? 400 : 450,
+            orientationDeg: (xi + yi) % 2 === 0 ? 90 : 0,
             axialDemandKn,
             axialCapKn,
             util,
@@ -702,6 +705,7 @@ export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = 
                         y={col.y - col.depth / 2}
                         width={col.width}
                         height={col.depth}
+                        transform={col.orientationDeg ? `rotate(${col.orientationDeg} ${col.x} ${col.y})` : undefined}
                         fill={fillColor}
                         stroke={strokeColor}
                         strokeWidth="80"

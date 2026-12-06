@@ -58,6 +58,17 @@ export interface Part2FootingDesign {
   readonly pedestalDropMm?: number;
   readonly pedestalWidthMm?: number;
   readonly pedestalLengthMm?: number;
+  readonly pedestalDepthMm?: number;
+  readonly baseDepthMm?: number;
+  readonly orientationDeg?: number;
+  readonly pccBottomElevationMm?: number;
+  readonly pccTopElevationMm?: number;
+  readonly baseBottomElevationMm?: number;
+  readonly baseTopElevationMm?: number;
+  readonly pedestalTopElevationMm?: number;
+  readonly columnNeckTopElevationMm?: number;
+  readonly columnWidthMm?: number;
+  readonly columnDepthMm?: number;
   readonly overhangXMm?: number;
   readonly overhangYMm?: number;
   readonly overhangDiffMm?: number;
@@ -92,6 +103,10 @@ export interface Part2FoundationDesign {
   readonly selectionReason: string;
   readonly sbcKnM2: number;
   readonly anchorElevationMm: number;
+  readonly uniformPccBottomElevationMm: number;
+  readonly uniformPccTopElevationMm: number;
+  readonly plinthBeamTopElevationMm: number;
+  readonly footingBottomVarianceMm: number;
   readonly footprintCoveragePct: number;
   readonly footings: readonly Part2FootingDesign[];
   readonly tieBeams: readonly Part2TieBeam[];
@@ -106,6 +121,8 @@ export interface Part2FoundationDesign {
     readonly bottomMesh: FoundationRebarMesh;
     readonly topMesh: FoundationRebarMesh;
     readonly averagePressureKpa: number;
+    readonly bottomElevationMm?: number;
+    readonly pccBottomElevationMm?: number;
   };
   readonly shearWallTermination: readonly { readonly wallTag: string; readonly terminatesOn: string }[];
   readonly totalPileCount: number;
@@ -163,6 +180,7 @@ export interface BaseDemand {
   readonly yMm: number;
   readonly colW: number;
   readonly colD: number;
+  readonly orientationDeg: number;
   readonly serviceKn: number;
   readonly factoredKn: number;
   readonly mServiceKnM: number;
@@ -189,6 +207,7 @@ export function baseDemands(derived: DerivedBuildingFrame, analysis: AnalyzedFra
       yMm: base.yMm,
       colW: base.widthMm,
       colD: base.depthMm,
+      orientationDeg: base.orientationDeg ?? 0,
       serviceKn: Math.max(50, pd + pl),
       factoredKn: Math.max(75, 1.5 * (pd + pl), 1.2 * (pd + pl + pe)),
       mServiceKnM: me + 0.1 * (mom(dl) + mom(ll)),
@@ -300,9 +319,14 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
 
   return {
     tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: baseD,
+    baseDepthMm: baseD,
     pedestalDropMm: pedDropMm,
+    pedestalDepthMm: pedDropMm,
     pedestalWidthMm: pedWidthMm,
     pedestalLengthMm: pedLengthMm,
+    orientationDeg: d.orientationDeg,
+    columnWidthMm: d.colW,
+    columnDepthMm: d.colD,
     overhangXMm,
     overhangYMm,
     overhangDiffMm,
@@ -323,10 +347,18 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
   };
 }
 
-/** Rectangle overlap test for footing plan boxes. */
+/** Rectangle overlap test for rotated footing plan boxes. */
+const effSpanX = (f: Part2FootingDesign) => {
+  const rad = ((f.orientationDeg ?? 0) * Math.PI) / 180;
+  return Math.abs(f.widthMm * Math.cos(rad)) + Math.abs(f.lengthMm * Math.sin(rad));
+};
+const effSpanY = (f: Part2FootingDesign) => {
+  const rad = ((f.orientationDeg ?? 0) * Math.PI) / 180;
+  return Math.abs(f.widthMm * Math.sin(rad)) + Math.abs(f.lengthMm * Math.cos(rad));
+};
 const overlaps = (a: Part2FootingDesign, b: Part2FootingDesign, gap = 300) =>
-  Math.abs(a.centreMm[0] - b.centreMm[0]) * 2 < a.lengthMm + b.lengthMm + gap &&
-  Math.abs(a.centreMm[1] - b.centreMm[1]) * 2 < a.widthMm + b.widthMm + gap;
+  Math.abs(a.centreMm[0] - b.centreMm[0]) * 2 < effSpanX(a) + effSpanX(b) + gap &&
+  Math.abs(a.centreMm[1] - b.centreMm[1]) * 2 < effSpanY(a) + effSpanY(b) + gap;
 
 function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: number, tag: string, soil?: SettlementProfile): Part2FootingDesign {
   const P = group.reduce((s, g) => s + g.serviceKn, 0);
@@ -367,9 +399,20 @@ function combine(group: readonly BaseDemand[], sbc: number, fck: number, fy: num
   const settle = shallowSettlement((1.1 * P) / ((L * B) / 1e6), Math.min(L,B) / 1000, soil)?.totalMm ?? null;
   const mesh = chooseMesh((ast / B) * 1000);
   const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap ;
+  const combBaseD = Math.max(350, Math.floor((D * 0.65) / 50) * 50);
+  const combPedD = Math.max(150, D - combBaseD);
+  const combAngle = Math.round(((Math.atan2(-(group[group.length - 1]!.xMm - group[0]!.xMm), group[group.length - 1]!.yMm - group[0]!.yMm) * 180) / Math.PI + 360) % 180);
+  const colSpanAlign = along ? 90 : 0;
   return {
     tag, kind: 'COMBINED', columnTags: group.map(g => g.tag), centreMm: [cx, cy],
-    lengthMm: along ? L : B, widthMm: along ? B : L, depthMm: D, topElevationMm: 0,
+    lengthMm: L, widthMm: B, depthMm: combBaseD, baseDepthMm: combBaseD,
+    pedestalDropMm: combPedD, pedestalDepthMm: combPedD,
+    pedestalWidthMm: Math.min(B - 200, heaviest.colW + 300),
+    pedestalLengthMm: Math.min(L - 200, Math.round(L * 0.72 / 50) * 50),
+    orientationDeg: Number.isFinite(combAngle) && spanX > 500 && spanY > 500 ? combAngle : colSpanAlign,
+    columnWidthMm: heaviest.colW, columnDepthMm: heaviest.colD,
+    pccThicknessMm: 125, pccMix: '1:2:4', pccProjectionMm: 100,
+    topElevationMm: 0,
     serviceLoadKn: round(P, 1), factoredLoadKn: round(Pu, 1), sigmaMaxKpa: round(p.max, 1), sigmaMinKpa: round(p.min, 1),
     sbcKnM2: sbc, bearingOk: p.max <= 1.25 * sbc, upliftFree: p.min >= 0,
     oneWayShearTauVMpa: round(one.tauV, 3), oneWayShearTauCMpa: round(one.tauC, 3),
@@ -592,6 +635,65 @@ export function designFoundationSystem(
   const maxOneWayShearRatio = Math.max(0, ...footings.map(f => (f.oneWayShearTauCMpa > 0 ? f.oneWayShearTauVMpa / f.oneWayShearTauCMpa : 0)));
   const maxSettlementMm = footings.length && footings.every(f => f.settlementMm !== null)
     ? Math.max(...footings.map(f => f.settlementMm!)) : null;
+
+  // ── FIX 3 & FIX 4: Enforce ONE single level PCC founding datum (0 mm footing-bottom variance) ──
+  const plinthBeamTopElevationMm = 0;
+  const maxPlinthDepthMm = Math.max(450, ...tieBeams.map(t => t.depthMm));
+  const maxFootingHeightMm = Math.max(
+    600,
+    ...footings.map(f => (f.baseDepthMm ?? f.depthMm) + (f.pedestalDepthMm ?? f.pedestalDropMm ?? 0)),
+    raft ? raft.thicknessMm : 0,
+  );
+  const uniformPccTopElevationMm = -Math.max(
+    1500,
+    Math.ceil((maxPlinthDepthMm + maxFootingHeightMm + 300) / 100) * 100,
+  );
+  const uniformPccBottomElevationMm = uniformPccTopElevationMm - 125;
+
+  const leveledFootings: Part2FootingDesign[] = footings.map(f => {
+    const baseD = f.baseDepthMm ?? f.depthMm;
+    const pedD = f.kind === 'CORE_MAT' || f.kind === 'PILE_CAP' ? 0 : (f.pedestalDepthMm ?? f.pedestalDropMm ?? 0);
+    const pccTopElevationMm = uniformPccTopElevationMm;
+    const pccBottomElevationMm = uniformPccBottomElevationMm;
+    const baseBottomElevationMm = pccTopElevationMm; // 0 mm variance!
+    const baseTopElevationMm = baseBottomElevationMm + baseD;
+    const pedestalTopElevationMm = baseTopElevationMm + pedD;
+    return {
+      ...f,
+      baseDepthMm: baseD,
+      pedestalDepthMm: pedD,
+      pccThicknessMm: f.pccThicknessMm ?? 125,
+      pccMix: f.pccMix ?? '1:2:4',
+      pccProjectionMm: f.pccProjectionMm ?? 100,
+      pccBottomElevationMm,
+      pccTopElevationMm,
+      baseBottomElevationMm,
+      baseTopElevationMm,
+      pedestalTopElevationMm,
+      columnNeckTopElevationMm: plinthBeamTopElevationMm,
+      topElevationMm: pedestalTopElevationMm,
+      foundingDepthMm: Math.abs(pccBottomElevationMm),
+    };
+  });
+
+  const leveledRaft = raft
+    ? {
+        ...raft,
+        bottomElevationMm: uniformPccTopElevationMm,
+        pccBottomElevationMm: uniformPccBottomElevationMm,
+      }
+    : undefined;
+
+  const leveledTieBeams: Part2TieBeam[] = tieBeams.map(t => ({
+    ...t,
+    topElevationMm: plinthBeamTopElevationMm,
+  }));
+
+  const bottomElevs = leveledFootings.map(f => f.baseBottomElevationMm!);
+  const footingBottomVarianceMm = bottomElevs.length
+    ? Math.max(...bottomElevs) - Math.min(...bottomElevs)
+    : 0;
+
   return {
     selectedType: selected,
     eqScale, direction: options.direction,
@@ -600,10 +702,14 @@ export function designFoundationSystem(
     selectionReason: manual ? `Manual override: ${manual.replace(/_/g, ' ')} (auto: ${auto.replace(/_/g, ' ')}). ${reason}` : reason,
     sbcKnM2: sbc,
     anchorElevationMm: 0,
+    uniformPccBottomElevationMm,
+    uniformPccTopElevationMm,
+    plinthBeamTopElevationMm,
+    footingBottomVarianceMm,
     footprintCoveragePct: round(coverage, 1),
-    footings,
-    tieBeams,
-    raft,
+    footings: leveledFootings,
+    tieBeams: leveledTieBeams,
+    raft: leveledRaft,
     shearWallTermination,
     totalPileCount,
     maxBearingRatio: round(maxBearingRatio, 3),
@@ -613,7 +719,7 @@ export function designFoundationSystem(
     maxSettlementMm,
     concreteM3: round(concreteM3, 1),
     steelKg: round(concreteM3 * (selected === 'mat_raft' ? 95 : selected === 'bored_pile_cap' ? 80 : 70), 0),
-    allPass: footings.every(f => f.status === 'PASS') && maxSettlementMm !== null && maxSettlementMm <= 50,
+    allPass: leveledFootings.every(f => f.status === 'PASS') && maxSettlementMm !== null && maxSettlementMm <= 50,
     professionalReviewRequired: true,
   };
 }

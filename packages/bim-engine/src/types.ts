@@ -417,4 +417,6 @@ export interface BimFederatedModel {
   readonly ifcVerification: IfcVerificationReport;
   readonly ifcStepContent: string;
   readonly minHeadroomMm: number;
+  /** Internal reuse path for coordinated server-side rebuilds. Omitted from API responses. */
+  readonly structuralEvaluation?: StructuralEvaluationResult;
 }
