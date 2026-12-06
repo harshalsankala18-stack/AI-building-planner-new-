@@ -1,6 +1,61 @@
 export type BimDiscipline = 'ARCH' | 'STRUCT' | 'PLUMBING' | 'ELECTRICAL' | 'HVAC' | 'FIRE';
 export type BimPoint3D = readonly [number, number, number];
 export type IndianCodeRegime = 'NBC_2016' | 'NBCS_2026';
+export type BimSectionAxis = 'y' | 'x' | 'z';
+
+export interface BimLayerVisibility {
+  readonly ARCH: boolean;
+  readonly STRUCT: boolean;
+  readonly PLUMBING: boolean;
+  readonly ELECTRICAL_HV: boolean;
+  readonly ELECTRICAL_ELV: boolean;
+  readonly HVAC: boolean;
+  readonly FIRE: boolean;
+  readonly BWIC_SLEEVES: boolean;
+  readonly CLEARANCE_ZONES: boolean;
+  readonly BCF_ISSUES: boolean;
+}
+
+export interface BimViewerTelemetry {
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly instancedMeshes: number;
+  readonly batchedMeshes: number;
+  readonly bvhGeometries: number;
+  readonly sectionActive: boolean;
+  readonly sectionAxis: BimSectionAxis;
+}
+
+export interface FragStreamStatusUi {
+  readonly status: 'idle' | 'loading' | 'ready' | 'error';
+  readonly compressedByteLength: number;
+  readonly rawByteLength: number;
+  readonly guidCount: number;
+  readonly categoryCount: number;
+  readonly representationCount: number;
+  readonly elapsedMs: number;
+  readonly error?: string;
+}
+
+export interface BimMcpToolCallUi {
+  readonly tool: string;
+  readonly engine: 'ifcopenshell-mcp' | 'ifc-lite-sandbox';
+  readonly ok: boolean;
+  readonly resultSummary: string;
+}
+
+export interface BimCopilotResponseUi {
+  readonly revisionId?: string;
+  readonly summary: string;
+  readonly answer: string;
+  readonly costSavingOpportunities: readonly string[];
+  readonly mepOptimizations: readonly string[];
+  readonly toolCalls?: readonly BimMcpToolCallUi[];
+  readonly svgPreview?: string;
+  readonly sandboxUsed?: boolean;
+  readonly mcpServerAvailable?: boolean;
+  readonly model: string;
+}
 
 export interface BimSegment3D {
   readonly id: string;

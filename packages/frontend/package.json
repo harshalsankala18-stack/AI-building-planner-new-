@@ -22,6 +22,10 @@
     "@ai-floor-planner/planning-engine": "workspace:*",
     "@ai-floor-planner/projection-3d": "workspace:*",
     "@ai-floor-planner/renderer": "workspace:*",
+    "@ifc-lite/sandbox": "4.0.0",
+    "@thatopen/fragments": "3.6.1",
+    "camera-controls": "3.1.2",
+    "flatbuffers": "25.2.10",
     "gsap": "^3.15.1",
     "lucide-react": "^0.435.0",
     "react": "^18.3.1",
@@ -30,6 +34,7 @@
     "three": "^0.185.1",
     "three-gpu-pathtracer": "0.0.27",
     "three-mesh-bvh": "0.10.0",
+    "web-ifc": "0.0.81",
     "xatlas-web": "0.1.0"
   },
   "devDependencies": {

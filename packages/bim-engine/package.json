@@ -15,7 +15,14 @@
     "@ai-floor-planner/core": "workspace:*",
     "@ai-floor-planner/structural-engine": "workspace:*",
     "@ifc-lite/lists": "3.3.8",
+    "@ifc-lite/sandbox": "4.0.0",
     "@ifc-lite/sdk": "11.0.0",
-    "@ifc-lite/wasm": "14.1.1"
+    "@ifc-lite/wasm": "14.1.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@thatopen/fragments": "3.6.1",
+    "flatbuffers": "25.2.10",
+    "three": "^0.185.1",
+    "web-ifc": "0.0.81",
+    "zod": "4.6.7"
   }
 }

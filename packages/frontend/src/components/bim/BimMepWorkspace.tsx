@@ -32,12 +32,18 @@ import { EngineeringAiAdvisorDrawer } from '../shared-3d/EngineeringAiAdvisorDra
 import type {
   BimApiResponse,
   BimClashItem,
+  BimCopilotResponseUi,
   BimDiscipline,
   BimElementMeta,
+  BimLayerVisibility,
   BimPoint3D,
+  BimSectionAxis,
+  BimViewerTelemetry,
+  FragStreamStatusUi,
   ImportedIfcModel,
   IndianCodeRegime,
 } from './bim-types';
+import type { FragStreamWorkerResponse } from './fragStreamWorker';
 
 export interface BimMepWorkspaceProps {
   building: Building;
@@ -53,10 +59,10 @@ const DISCIPLINE_ITEMS: ReadonlyArray<{
 }> = [
   { id: 'ARCH', label: 'Arch', dotClass: 'bg-stone-400' },
   { id: 'STRUCT', label: 'Struct', dotClass: 'bg-slate-500' },
-  { id: 'PLUMBING', label: 'Plumbing', dotClass: 'bg-cyan-500' },
+  { id: 'PLUMBING', label: 'Plumbing', dotClass: 'bg-[#009e60]' },
   { id: 'ELECTRICAL', label: 'Electrical', dotClass: 'bg-amber-500' },
-  { id: 'HVAC', label: 'HVAC', dotClass: 'bg-emerald-500' },
-  { id: 'FIRE', label: 'Fire', dotClass: 'bg-rose-500' },
+  { id: 'HVAC', label: 'HVAC', dotClass: 'bg-sky-400' },
+  { id: 'FIRE', label: 'Fire', dotClass: 'bg-red-600' },
 ];
 
 function fmtMoney(amount: number, currency: 'INR' | 'USD'): string {
@@ -111,32 +117,43 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
   const [codeRegime, setCodeRegime] = useState<IndianCodeRegime>('NBC_2016');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const [visibleDisciplines, setVisibleDisciplines] = useState<Record<BimDiscipline, boolean>>({
+  const [layerVisibility, setLayerVisibility] = useState<BimLayerVisibility>({
     ARCH: true,
     STRUCT: true,
     PLUMBING: true,
-    ELECTRICAL: true,
+    ELECTRICAL_HV: true,
+    ELECTRICAL_ELV: true,
     HVAC: true,
     FIRE: true,
+    BWIC_SLEEVES: true,
+    CLEARANCE_ZONES: true,
+    BCF_ISSUES: true,
   });
   const [archMode, setArchMode] = useState<ArchShellMode>('ghost');
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [sectionRatio, setSectionRatio] = useState<number>(100);
+  const [sectionAxis, setSectionAxis] = useState<BimSectionAxis>('y');
+  const [fragStatus, setFragStatus] = useState<FragStreamStatusUi>({
+    status: 'idle',
+    compressedByteLength: 0,
+    rawByteLength: 0,
+    guidCount: 0,
+    categoryCount: 0,
+    representationCount: 0,
+    elapsedMs: 0,
+  });
+  const [viewerStats, setViewerStats] = useState<BimViewerTelemetry | null>(null);
+  const fragWorkerRef = useRef<Worker | null>(null);
+  const fragReqIdRef = useRef(0);
   const [focusPoint, setFocusPoint] = useState<BimPoint3D | null>(null);
   const [selectedElement, setSelectedElement] = useState<BimElementMeta | null>(null);
   const [selectedClash, setSelectedClash] = useState<BimClashItem | null>(null);
 
-  // Stage X: AI BIM & MEP Coordination Advisor (Gemini 4 Hydrogen)
+  // Stage X + Phase 3: Sandboxed IfcMCP + QuickJS BIM Copilot
   const [aiAdvisorOpen, setAiAdvisorOpen] = useState(false);
   const [aiAdvisorBusy, setAiAdvisorBusy] = useState(false);
   const [aiAdvisorError, setAiAdvisorError] = useState<string | null>(null);
-  const [aiAdvisorData, setAiAdvisorData] = useState<{
-    summary: string;
-    costSavingOpportunities: readonly string[];
-    mepOptimizations: readonly string[];
-    answer: string;
-    model: string;
-  } | null>(null);
+  const [aiAdvisorData, setAiAdvisorData] = useState<BimCopilotResponseUi | null>(null);
 
   // Phase 2: Native IfcOpenShell 4-layer Validation + IfcTester IDS 1.0 audit
   const [phase2AuditBusy, setPhase2AuditBusy] = useState(false);
@@ -407,44 +424,92 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
     [model],
   );
 
+  // Phase 3: Stream pre-compiled server FlatBuffers .frag in dedicated WebWorker whenever BIM revision changes
+  useEffect(() => {
+    if (!model?.revisionId) return;
+    if (typeof Worker === 'undefined') return;
+    const reqId = ++fragReqIdRef.current;
+    setFragStatus(prev => ({ ...prev, status: 'loading' }));
+
+    let worker = fragWorkerRef.current;
+    if (!worker) {
+      worker = new Worker(new URL('./fragStreamWorker.ts', import.meta.url), { type: 'module' });
+      fragWorkerRef.current = worker;
+    }
+
+    const onMessage = (ev: MessageEvent<FragStreamWorkerResponse>) => {
+      const msg = ev.data;
+      if (!msg || msg.requestId !== reqId) return;
+      if (msg.ok) {
+        setFragStatus({
+          status: 'ready',
+          compressedByteLength: msg.compressedByteLength,
+          rawByteLength: msg.rawByteLength,
+          guidCount: msg.guidCount,
+          categoryCount: msg.categoryCount,
+          representationCount: msg.representationCount,
+          elapsedMs: msg.elapsedMs,
+        });
+        const winMetrics = (window as unknown as { __STAGE_Y_BIM_METRICS__?: Record<string, unknown> }).__STAGE_Y_BIM_METRICS__;
+        if (winMetrics) {
+          winMetrics.fragByteLength = msg.compressedByteLength;
+          winMetrics.fragGuidCount = msg.guidCount;
+        }
+      } else {
+        setFragStatus(prev => ({ ...prev, status: 'error', error: msg.error }));
+      }
+    };
+
+    worker.addEventListener('message', onMessage);
+    const fragUrl = `/api/projects/${encodeURIComponent(projectId)}/bim/model.frag?codeRegime=${encodeURIComponent(codeRegime)}`;
+    worker.postMessage({
+      requestId: reqId,
+      url: fragUrl,
+      headers: authService.getAuthHeaders(),
+    });
+
+    return () => {
+      worker?.removeEventListener('message', onMessage);
+    };
+  }, [model?.revisionId, projectId, codeRegime]);
+
+  useEffect(() => {
+    return () => {
+      fragWorkerRef.current?.terminate();
+      fragWorkerRef.current = null;
+    };
+  }, []);
+
   const runBimAiAdvisor = useCallback(
     async (question?: string) => {
       setAiAdvisorBusy(true);
       setAiAdvisorError(null);
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/bim-advisor`, {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bim/copilot`, {
           method: 'POST',
           credentials: 'include',
           headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             question,
-            metrics: {
-              bimScore: model?.idsAudit.bimScore ?? 92,
-              hardClashes: hardClashesCount,
-              softWarnings: clearanceClashesCount,
-              electricalKw: model?.mep.schedules.electrical.totalConnectedLoadKw,
-              hvacTr: model?.mep.schedules.hvac.totalCoolingLoadTr,
-              waterTankLiters: model?.mep.schedules.plumbing.ugwtCapacityLiters,
-              totalBoqCost: model?.boq5d.totalProjectCost,
-              currency: model?.boq5d.currency ?? currency,
-              disciplineSummary: model?.boq5d.subtotals.map(s => ({
-                discipline: s.discipline,
-                cost: s.totalCost,
-                elementCount: s.itemCount,
-              })),
-              idsPassedCount: model?.idsAudit.checks.filter(c => c.status === 'PASS').length,
-              idsTotalCount: model?.idsAudit.checks.length,
-            },
+            codeRegime,
+            currency,
           }),
         });
-        const data = (await res.json().catch(() => ({}))) as any;
-        if (!res.ok) throw new Error(data?.error?.message || `AI BIM Advisor failed (${res.status})`);
+        const data = (await res.json().catch(() => ({}))) as Partial<BimCopilotResponseUi> & {
+          error?: { message?: string };
+        };
+        if (!res.ok) throw new Error(data?.error?.message || `OpenBIM Copilot failed (${res.status})`);
         setAiAdvisorData({
-          summary: data.summary,
+          revisionId: data.revisionId,
+          summary: data.summary || 'OpenBIM Copilot inspection complete.',
           costSavingOpportunities: data.costSavingOpportunities ?? [],
           mepOptimizations: data.mepOptimizations ?? [],
-          answer: data.answer,
-          model: data.model || 'gemini-4-hydrogen',
+          toolCalls: data.toolCalls ?? [],
+          svgPreview: data.svgPreview,
+          sandboxUsed: data.sandboxUsed,
+          mcpServerAvailable: data.mcpServerAvailable,
+          answer: data.answer || '',
+          model: data.model || 'vanto-ifcmcp+quickjs-sandbox',
         });
       } catch (err) {
         setAiAdvisorError(err instanceof Error ? err.message : String(err));
@@ -452,7 +517,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         setAiAdvisorBusy(false);
       }
     },
-    [projectId, model, hardClashesCount, clearanceClashesCount, currency],
+    [projectId, codeRegime, currency],
   );
 
   const scoreToneClass =
@@ -477,13 +542,15 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
       <Bim3DCoordinationViewer
         model={model}
         importedModel={importedModel}
-        visibleDisciplines={visibleDisciplines}
+        layerVisibility={layerVisibility}
         archMode={archMode}
         activeStoryIndex={activeStoryIndex}
         sectionRatio={sectionRatio}
+        sectionAxis={sectionAxis}
         focusPoint={focusPoint}
         selectedId={selectedClash?.id ?? selectedElement?.id ?? null}
         suppressTooltip={subView !== '3d'}
+        onViewerStats={setViewerStats}
         onSelectElement={(el) => {
           setSelectedClash(null);
           setSelectedElement(el);
@@ -496,16 +563,28 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
       {/* ── TOP FLOATING HUD: DISCIPLINES + LIVE KPIs + IMPORT + FULLSCREEN ── */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Discipline toggles & Arch Shell mode */}
+        {/* Left: Discipline + Granular Band/BWIC/BCF toggles & Arch Shell mode */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2 py-1.5 shadow-sm">
           {DISCIPLINE_ITEMS.map(d => {
-            const active = visibleDisciplines[d.id];
+            const active =
+              d.id === 'ELECTRICAL'
+                ? layerVisibility.ELECTRICAL_HV || layerVisibility.ELECTRICAL_ELV
+                : layerVisibility[d.id];
+            const toggleDisc = () => {
+              if (d.id === 'ELECTRICAL') {
+                const next = !(layerVisibility.ELECTRICAL_HV || layerVisibility.ELECTRICAL_ELV);
+                setLayerVisibility(prev => ({ ...prev, ELECTRICAL_HV: next, ELECTRICAL_ELV: next }));
+              } else {
+                const k = d.id;
+                setLayerVisibility(prev => ({ ...prev, [k]: !prev[k] }));
+              }
+            };
             return (
               <button
                 key={d.id}
                 type="button"
                 data-testid={`bim-disc-${d.id.toLowerCase()}`}
-                onClick={() => setVisibleDisciplines(prev => ({ ...prev, [d.id]: !prev[d.id] }))}
+                onClick={toggleDisc}
                 className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold transition border ${
                   active
                     ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
@@ -514,6 +593,33 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
               >
                 <span className={`h-2 w-2 rounded-full ${d.dotClass}`} />
                 <span>{d.label}</span>
+              </button>
+            );
+          })}
+          <span className="h-4 w-px bg-[#E2DDD5] mx-0.5" />
+          {(
+            [
+              { key: 'ELECTRICAL_HV', label: 'HV', testId: 'bim-layer-hv' },
+              { key: 'ELECTRICAL_ELV', label: 'ELV', testId: 'bim-layer-elv' },
+              { key: 'BWIC_SLEEVES', label: 'BWIC', testId: 'bim-layer-bwic' },
+              { key: 'CLEARANCE_ZONES', label: 'Clr', testId: 'bim-layer-clearance' },
+              { key: 'BCF_ISSUES', label: 'BCF', testId: 'bim-layer-bcf' },
+            ] as const
+          ).map(chip => {
+            const on = layerVisibility[chip.key];
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                data-testid={chip.testId}
+                onClick={() => setLayerVisibility(prev => ({ ...prev, [chip.key]: !prev[chip.key] }))}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                  on
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-[#F7F5F0] text-[#64748B] border-[#E2DDD5]'
+                }`}
+              >
+                {chip.label}
               </button>
             );
           })}
@@ -706,10 +812,27 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             ))}
           </div>
 
-          <div className="rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2.5 py-2 shadow-sm flex flex-col items-center gap-1 w-28">
+          <div className="rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2.5 py-2 shadow-sm flex flex-col items-center gap-1.5 w-32">
             <div className="w-full flex items-center justify-between text-[10px] font-bold text-[#475569]">
               <span>Section Cut</span>
               <span>{sectionRatio}%</span>
+            </div>
+            <div className="w-full grid grid-cols-3 gap-1">
+              {(['y', 'x', 'z'] as const).map(ax => (
+                <button
+                  key={ax}
+                  type="button"
+                  data-testid={`bim-section-axis-${ax}`}
+                  onClick={() => setSectionAxis(ax)}
+                  className={`py-0.5 rounded text-[9px] font-bold uppercase transition ${
+                    sectionAxis === ax
+                      ? 'bg-amber-700 text-white'
+                      : 'bg-[#F1EFEA] text-[#475569] hover:bg-[#E7E3DC]'
+                  }`}
+                >
+                  {ax}
+                </button>
+              ))}
             </div>
             <input
               type="range"
@@ -721,6 +844,22 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
               className="w-full accent-amber-700 cursor-pointer"
             />
           </div>
+          {fragStatus.status === 'ready' && (
+            <div
+              data-testid="bim-frag-status-pill"
+              className="rounded-xl border border-emerald-200 bg-white/92 backdrop-blur-md px-2.5 py-1.5 shadow-sm text-[10px] text-[#334155] w-32 space-y-0.5"
+            >
+              <div className="font-bold text-emerald-700">Fragments .frag Ready</div>
+              <div className="text-[9px] text-[#64748B]">
+                {(fragStatus.compressedByteLength / 1024).toFixed(1)} KB · {fragStatus.guidCount} GUIDs
+              </div>
+              {viewerStats && (
+                <div className="text-[9px] text-[#475569]">
+                  {viewerStats.drawCalls} draws · BVH · Stencil
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1586,6 +1725,8 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
               ]
             : undefined
         }
+        toolCalls={aiAdvisorData?.toolCalls}
+        svgPreview={aiAdvisorData?.svgPreview}
         answer={aiAdvisorData?.answer}
         onAskQuestion={(q) => void runBimAiAdvisor(q)}
       />

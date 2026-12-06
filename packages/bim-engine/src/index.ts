@@ -10,3 +10,5 @@ export * from './canonical-to-ifc4.js';
 export * from './federated-bim-builder.js';
 export * from './bwic-cobie.js';
 export * from './phase2-sidecar.js';
+export * from './fragments-compiler.js';
+export * from './bim-sandbox.js';

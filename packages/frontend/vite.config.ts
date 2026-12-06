@@ -22,6 +22,9 @@ const suppressEconnReset: Plugin = {
 
 export default defineConfig({
   plugins: [react(), suppressEconnReset],
+  worker: {
+    format: 'es',
+  },
   server: {
     port: 3000,
     host: true,

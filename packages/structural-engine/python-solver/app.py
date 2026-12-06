@@ -56,6 +56,13 @@ except Exception:
     bim_sidecar = None  # type: ignore[assignment]
     HAS_BIM_SIDECAR = False
 
+try:
+    import bim_mcp
+    HAS_BIM_MCP = True
+except Exception:
+    bim_mcp = None  # type: ignore[assignment]
+    HAS_BIM_MCP = False
+
 app = FastAPI(title="Pro Structural & OpenBIM IFC4 Engine", version="2.2.0")
 
 
@@ -415,6 +422,7 @@ def health():
         "ifcopenshellAvailable": HAS_IFCOPENSHELL,
         "ifcopenshellVersion": IFCOPENSHELL_VERSION,
         "phase2SidecarAvailable": HAS_BIM_SIDECAR,
+        "ifcmcpAvailable": HAS_BIM_MCP,
         "geometryKernel": "hybrid-cgal-simple-opencascade",
         "concretepropertiesAvailable": HAS_CONCRETEPROPERTIES,
         "engines": {
@@ -430,6 +438,7 @@ def health():
             "ifc5d": "0.9.0" if HAS_BIM_SIDECAR else None,
             "ifcpatch": "0.9.0" if HAS_BIM_SIDECAR else None,
             "bcf-client": "0.9.0" if HAS_BIM_SIDECAR else None,
+            "ifcmcp": "mcp-2.3.0+ifcopenshell" if HAS_BIM_MCP else None,
             "ezdxf": EZDXF_VERSION,
         },
         "licenses": [
@@ -1350,6 +1359,31 @@ def bim_patch_endpoint(req: BimPatchRequest):
         return sc.run_ifcpatch_recipe(req.ifcText, req.recipe, req.arguments)
     except Exception as exc:
         raise HTTPException(400, f"IfcPatch execution failed: {exc}") from exc
+
+
+class BimMcpCallRequest(StrictBase):
+    tool: str
+    ifcText: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/bim/mcp/tools")
+def bim_mcp_tools_endpoint():
+    if not HAS_BIM_MCP or bim_mcp is None:
+        raise HTTPException(503, "IfcMCP module is unavailable in this solver environment.")
+    return {"server": "vanto-ifcopenshell-mcp", "tools": bim_mcp.MCP_TOOL_CATALOG}
+
+
+@app.post("/bim/mcp/call")
+def bim_mcp_call_endpoint(req: BimMcpCallRequest):
+    if not HAS_BIM_MCP or bim_mcp is None:
+        raise HTTPException(503, "IfcMCP module is unavailable in this solver environment.")
+    try:
+        return bim_mcp.dispatch_mcp_tool(req.tool, req.ifcText, req.arguments)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(400, f"IfcMCP tool {req.tool} failed: {exc}") from exc
 
 
 @app.post("/cad/structural-dxf")

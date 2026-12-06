@@ -9,6 +9,13 @@ export interface EngineeringAdvisorRecommendation {
   readonly suggestedConcreteGrade?: 'M25' | 'M30' | 'M35' | 'M40';
 }
 
+export interface EngineeringAdvisorToolCall {
+  readonly tool: string;
+  readonly engine: string;
+  readonly ok: boolean;
+  readonly resultSummary: string;
+}
+
 export interface EngineeringAiAdvisorDrawerProps {
   readonly isOpen: boolean;
   readonly onClose: () => void;
@@ -21,6 +28,8 @@ export interface EngineeringAiAdvisorDrawerProps {
   readonly badgeText?: string;
   readonly recommendations?: readonly EngineeringAdvisorRecommendation[];
   readonly bulletLists?: ReadonlyArray<{ readonly title: string; readonly items: readonly string[] }>;
+  readonly toolCalls?: readonly EngineeringAdvisorToolCall[];
+  readonly svgPreview?: string;
   readonly answer?: string;
   readonly onAskQuestion: (question: string) => void;
   readonly onApplyRecommendation?: (rec: EngineeringAdvisorRecommendation) => void;
@@ -38,6 +47,8 @@ export const EngineeringAiAdvisorDrawer: React.FC<EngineeringAiAdvisorDrawerProp
   badgeText,
   recommendations,
   bulletLists,
+  toolCalls,
+  svgPreview,
   answer,
   onAskQuestion,
   onApplyRecommendation,
@@ -149,12 +160,57 @@ export const EngineeringAiAdvisorDrawer: React.FC<EngineeringAiAdvisorDrawerProp
             ) : null,
           )}
 
+        {toolCalls && toolCalls.length > 0 && (
+          <div data-testid={`${testIdPrefix}-tool-calls`} className="space-y-1.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-teal-300">
+              Verified IfcMCP &amp; QuickJS Sandbox Audit
+            </div>
+            <div className="space-y-1">
+              {toolCalls.map((tc, idx) => (
+                <div
+                  key={`${tc.tool}-${idx}`}
+                  className="p-2 rounded-lg bg-slate-900/95 border border-slate-700/80 text-[10px] flex flex-col gap-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-white">{tc.tool}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                        tc.ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                      }`}
+                    >
+                      {tc.engine}
+                    </span>
+                  </div>
+                  <div className="text-slate-300">{tc.resultSummary}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {svgPreview && (
+          <div data-testid={`${testIdPrefix}-svg-preview`} className="space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+              2D Orthographic Plan Slice (IfcMCP)
+            </div>
+            <div className="rounded-xl border border-slate-700 bg-slate-950 p-2 overflow-hidden">
+              <img
+                src={`data:image/svg+xml;utf8,${encodeURIComponent(svgPreview)}`}
+                alt="2D Orthographic IFC Plan Slice"
+                className="w-full max-h-44 object-contain"
+              />
+            </div>
+          </div>
+        )}
+
         {answer && (
           <div
             data-testid={`${testIdPrefix}-answer`}
             className="p-3 rounded-xl bg-indigo-950/50 border border-indigo-400/35 text-[11px] text-indigo-100 leading-relaxed"
           >
-            <div className="text-[10px] font-bold text-indigo-300 mb-1">Gemini 4 Engineering Answer</div>
+            <div className="text-[10px] font-bold text-indigo-300 mb-1">
+              {domain === 'bim' ? 'Grounded OpenBIM Copilot Answer' : 'Gemini 4 Engineering Answer'}
+            </div>
             {answer}
           </div>
         )}

@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   buildFederatedBimModel,
+  compileIfcToFragments,
   exportClashesToBcfZip,
   exportCobie19Workbook,
+  orchestrateBimCopilot,
   parseExternalIfc,
   runIfcDiffNative,
   runIfcTesterIds,
@@ -30,6 +32,16 @@ interface CachedBimEntry {
   currency: BimCurrencyCode;
   codeRegime: IndianCodeRegime;
   model: BimFederatedModel;
+  fragBytes?: Buffer;
+  fragMeta?: {
+    compressedByteLength: number;
+    rawByteLength: number;
+    compressionRatio: number;
+    guidCount: number;
+    categoryCount: number;
+    representationCount: number;
+    sampleCount: number;
+  };
 }
 
 const safeFileSlug = (name: string) =>
@@ -94,7 +106,7 @@ export function createBimMepRoutes() {
     _storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
     const match =
-      /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|diff|export\.ifc|clashes\.bcfzip|boq-5d\.csv|cobie\.csv|cobie-2-4\.xlsx|ids-audit\.json|validate\.json|report\.pdf)$/.exec(
+      /^\/api\/projects\/([^/]+)\/bim\/(build|auto-reroute|import-ifc|diff|copilot|mcp-tools|model\.frag|export\.ifc|clashes\.bcfzip|boq-5d\.csv|cobie\.csv|cobie-2-4\.xlsx|ids-audit\.json|validate\.json|report\.pdf)$/.exec(
         url.pathname,
       );
     if (!match) return false;
@@ -104,7 +116,7 @@ export function createBimMepRoutes() {
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
 
-    const postActions = new Set(['build', 'auto-reroute', 'import-ifc', 'diff']);
+    const postActions = new Set(['build', 'auto-reroute', 'import-ifc', 'diff', 'copilot']);
     const expectedMethod = postActions.has(action!) ? 'POST' : 'GET';
     if (request.method !== expectedMethod) {
       reply(405, 'METHOD_NOT_ALLOWED', `Use ${expectedMethod} for this BIM endpoint.`);
@@ -129,6 +141,8 @@ export function createBimMepRoutes() {
       ifcText?: string;
       oldIfcText?: string;
       newIfcText?: string;
+      question?: string;
+      sandboxScript?: string;
     } = {};
 
     if (request.method === 'POST') {
@@ -292,6 +306,91 @@ export function createBimMepRoutes() {
         currentRevisionId: activeModel.revisionId,
         previousRevisionId: previousCache.get(cacheKey)?.revisionId ?? activeModel.revisionId,
       });
+      return true;
+    }
+
+    if (action === 'mcp-tools') {
+      const solverBase = (process.env.STRUCTURAL_SOLVER_URL || 'http://127.0.0.1:8100').replace(/\/$/, '');
+      let pythonMcpTools: Array<{ name: string; description: string }> = [];
+      let ifcmcpAvailable = false;
+      try {
+        const res = await fetch(`${solverBase}/bim/mcp/tools`);
+        if (res.ok) {
+          const parsed = (await res.json()) as { tools?: Array<{ name: string; description: string }> };
+          pythonMcpTools = Array.isArray(parsed.tools) ? parsed.tools : [];
+          ifcmcpAvailable = pythonMcpTools.length > 0;
+        }
+      } catch {
+        ifcmcpAvailable = false;
+      }
+      sendJson(response, 200, {
+        revisionId: activeModel.revisionId,
+        ifcmcpAvailable,
+        sandboxAvailable: true,
+        sandboxEngine: '@ifc-lite/sandbox (QuickJS WASM, query:true, mutate:false)',
+        tools: [
+          {
+            name: 'ifc_sandbox_query',
+            description: 'Execute isolated QuickJS WASM JavaScript read-only query against live IFC4 STEP entities.',
+            engine: 'ifc-lite-sandbox',
+          },
+          ...pythonMcpTools.map(t => ({ ...t, engine: 'ifcopenshell-mcp' })),
+        ],
+      });
+      return true;
+    }
+
+    if (action === 'copilot') {
+      const copilotRes = await orchestrateBimCopilot({
+        question: typeof payload.question === 'string' ? payload.question : undefined,
+        sandboxScript: typeof payload.sandboxScript === 'string' ? payload.sandboxScript : undefined,
+        ifcStepContent: activeModel.ifcStepContent,
+        codeRegime,
+        metrics: {
+          bimScore: activeModel.idsAudit.bimScore,
+          hardClashes: activeModel.clashes.filter(c => c.severity === 'HARD').length,
+          softWarnings: activeModel.clashes.filter(c => c.severity === 'CLEARANCE').length,
+          totalBoqCost: activeModel.boq5d.totalProjectCost,
+          currency: activeModel.boq5d.currency,
+          electricalKw: activeModel.mep.schedules.electrical.totalConnectedLoadKw,
+          hvacTr: activeModel.mep.schedules.hvac.totalCoolingLoadTr,
+        },
+      });
+      sendJson(response, 200, {
+        ...copilotRes,
+        revisionId: activeModel.revisionId,
+        codeRegime,
+      });
+      return true;
+    }
+
+    if (action === 'model.frag') {
+      if (!cached.fragBytes || !cached.fragMeta) {
+        const compiled = await compileIfcToFragments(activeModel.ifcStepContent);
+        cached.fragBytes = Buffer.from(compiled.fragBytes);
+        cached.fragMeta = {
+          compressedByteLength: compiled.compressedByteLength,
+          rawByteLength: compiled.rawByteLength,
+          compressionRatio: compiled.compressionRatio,
+          guidCount: compiled.metadata.guidCount,
+          categoryCount: compiled.metadata.categoryCount,
+          representationCount: compiled.metadata.representationCount,
+          sampleCount: compiled.metadata.sampleCount,
+        };
+      }
+      response.writeHead(200, {
+        ...cors,
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `inline; filename="${slug}.frag"`,
+        'Content-Length': cached.fragBytes.length,
+        'Cache-Control': 'no-store',
+        'X-Fragments-Format': 'thatopen-fragments-3.6',
+        'X-Fragments-Revision': activeModel.revisionId,
+        'X-Fragments-Compression-Ratio': String(cached.fragMeta.compressionRatio),
+        'X-Fragments-Guid-Count': String(cached.fragMeta.guidCount),
+        'X-Fragments-Representation-Count': String(cached.fragMeta.representationCount),
+      });
+      response.end(cached.fragBytes);
       return true;
     }
 

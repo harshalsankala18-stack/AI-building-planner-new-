@@ -1963,3 +1963,18 @@ All `IfcOpenShell` packages (`ifcopenshell==0.9.0.post1`, `ifcclash==0.9.0`, `if
 ### Reference Standards & Open-Source BIM Validation Benchmarks
 - `buildingSMART/ifc-gherkin-rules` — MIT License (normative IFC4 Reference View 1.2 validation rules)
 - `NIBS Duplex Apartment` & `buildingSMART Simple-Scene` certification datasets — Creative Commons Attribution 4.0 International (CC BY 4.0), attributed to buildingSMART International.
+
+---
+
+## High-Speed OpenBIM Streaming, Stencil BVH Viewer & Sandboxed MCP Copilot (Phase 3)
+
+### Frontend & Node.js OpenBIM / 3D / Sandbox / MCP Packages (MIT / MPL-2.0 Only)
+- `@thatopen/fragments 3.6.1` — MIT License (FlatBuffers server-side `.frag` pre-compilation & streaming)
+- `web-ifc 0.0.81` — MPL-2.0 License (server-side IFC -> `.frag` WASM geometry extraction; self-hosted local WASM)
+- `camera-controls 3.1.2` — MIT License (cursor-targeted orbit, fit, and damped fly-to camera controls)
+- `three-mesh-bvh 0.10.0` — MIT License (BVH spatial acceleration for 60 FPS raycasting & slicing)
+- `@ifc-lite/sandbox 4.0.0` — MPL-2.0 License (QuickJS-in-WASM isolated script execution with memory/CPU limits)
+- `@modelcontextprotocol/sdk 1.32.2` — MIT License (Model Context Protocol server/tool schema & execution)
+
+### Python `:8100` MCP Server SDK (Isolated in `:8100` `.venv`)
+- `mcp 2.3.0` (`mcp-types 2.3.0`) — MIT License (Model Context Protocol tool server on `:8100` backed by `IfcOpenShell v0.9`)
