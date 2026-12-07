@@ -102,7 +102,7 @@ describe('Wave 1 Consultant Structural Engine Benchmarks', () => {
     const part2 = buildPart2Outputs(bld, derived, tsAnalysis, ev, rating, { sbcKnM2: 200 });
 
     // Dual-model Cracked vs Uncracked Drift Ratio check
-    expect(ev.stiffnessModifiersUsed).toEqual({ beam: 0.35, column: 0.70, wall: 0.35 });
+    expect(ev.stiffnessModifiersUsed).toEqual({ beam: 0.35, column: 0.70, wall: 0.70 });
     expect(ev.uncrackedDriftRatio).toBeGreaterThan(0);
     expect(ev.crackedDriftRatio).toBeGreaterThan(ev.uncrackedDriftRatio!);
     expect(ev.crackedDriftRatio! / ev.uncrackedDriftRatio!).toBeGreaterThanOrEqual(1.8);

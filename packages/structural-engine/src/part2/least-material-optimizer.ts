@@ -158,12 +158,15 @@ function stateOptions(base: BuildingToFrameOptions, grade: ConcreteGrade, steel:
 function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard }, maxDc: number, extraFails: number, minimumScore: number, extraDriftFail = false): boolean {
   const e = ctx.evaluation;
   const mx = Math.max(0, ...memberDcList(e).map(m => m.dc), ...e.slabs.map(s => s.dcRatio));
+  const isTall = e.tallBuildingAudit?.isTallBuilding ?? e.totalHeightM > 50;
   return (
     !extraDriftFail &&
     mx <= maxDc &&
     e.maxDriftRatio <= 0.004 &&
+    (!isTall || (e.windGlobalDriftRatio ?? 0) <= 0.0020) &&
     e.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
     e.softStoreyAudit.status !== 'FAIL' &&
+    ctx.rating.vetoFailureCount === 0 &&
     ctx.rating.totalScore >= minimumScore &&
     extraFails === 0
   );
@@ -188,6 +191,12 @@ function resize(
   const failingJoints = new Set(e.ductileAudit.failingJointNodeIds ?? []);
   const metaById = new Map(derived.columns.map(c => [c.id, c]));
   const driftFail = e.maxDriftRatio > 0.004 || Boolean(extra.driftFail);
+  const isTallOpt = e.tallBuildingAudit?.isTallBuilding ?? e.totalHeightM > 50;
+  const isMegaTallOpt = e.totalHeightM > 90;
+  const maxColW = isMegaTallOpt ? 1600 : isTallOpt ? 1400 : 1200;
+  const maxColD = isMegaTallOpt ? 2000 : isTallOpt ? 1750 : 1500;
+  const maxBeamW = isTallOpt ? 600 : 500;
+  const maxBeamD = isTallOpt ? 1050 : 900;
 
   for (const col of e.columns) {
     const meta = metaById.get(col.id);
@@ -196,8 +205,8 @@ function resize(
     const dc = Math.max(col.dcRatio, extra.ratios[col.id] ?? 0, extra.failingIds.has(col.id) ? limits.maxDc + 0.1 : 0);
     if (dc > limits.target) {
       const f = Math.sqrt(dc / (limits.target - 0.05));
-      w = Math.min(1200, up50(w * f));
-      d = Math.min(1500, up50(d * f));
+      w = Math.min(maxColW, up50(w * f));
+      d = Math.min(maxColD, up50(d * f));
     } else if (dc < limits.minDc && !st.locked.has(col.id) && !failingJoints.has(meta.endNodeId) && !failingJoints.has(meta.startNodeId) && !driftFail) {
       const f = Math.sqrt(dc / (limits.minDc + 0.2));
       w = Math.max(MIN_COL, down50(w * f));
@@ -212,12 +221,12 @@ function resize(
     }
     if (failingJoints.has(meta.endNodeId) || failingJoints.has(meta.startNodeId)) {
       st.locked.add(col.id);
-      w = Math.min(1200, up50(w + 100));
-      d = Math.min(1500, up50(d + 100));
+      w = Math.min(maxColW, up50(w + 100));
+      d = Math.min(maxColD, up50(d + 100));
     }
     if (driftFail) {
-      w = Math.min(1200, w + 50);
-      d = Math.min(1500, d + 50);
+      w = Math.min(maxColW, w + 50);
+      d = Math.min(maxColD, d + 50);
     }
     set(st.cols, col.id, w, d);
   }
@@ -248,10 +257,10 @@ function resize(
     const dc = Math.max(beam.dcRatio, extra.ratios[beam.id] ?? 0, extra.failingIds.has(beam.id) ? limits.maxDc + 0.1 : 0);
     if (dc > limits.target) {
       if (beam.shearDc > beam.flexureDc && beam.shearDc > limits.target) {
-        w = Math.min(500, w + 50);
-        if (beam.shearDc > 0.95 && d < 900) d = Math.min(900, d + 50);
-      } else if (d >= 900) w = Math.min(500, w + 50);
-      else d = Math.min(900, Math.max(d + 50, up50(d * Math.sqrt(dc / (limits.target - 0.05)))));
+        w = Math.min(maxBeamW, w + 50);
+        if (beam.shearDc > 0.95 && d < maxBeamD) d = Math.min(maxBeamD, d + 50);
+      } else if (d >= maxBeamD) w = Math.min(maxBeamW, w + 50);
+      else d = Math.min(maxBeamD, Math.max(d + 50, up50(d * Math.sqrt(dc / (limits.target - 0.05)))));
     } else if (extra.driftFail && !isSecondaryPlinth && d < 650) {
       d = Math.min(650, d + 50);
     } else if (dc < limits.minDc && beam.deflectionDc < 0.6 && !isSecondaryPlinth && !driftFail) {
@@ -502,9 +511,11 @@ export async function convergeStructuralDesignTo85Plus(
     ev: StructuralEvaluationResult,
     rt: StructuralRatingScorecard,
   ): boolean =>
+    rt.vetoFailureCount === 0 &&
     rt.totalScore >= targetMinScore &&
     ev.maxDcRatio <= 0.92 &&
     ev.maxDriftRatio <= 0.0040 &&
+    (!(ev.tallBuildingAudit?.isTallBuilding ?? ev.totalHeightM > 50) || (ev.windGlobalDriftRatio ?? 0) <= 0.0020) &&
     ev.ductileAudit.failedJointCount === 0 &&
     ev.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
     ev.softStoreyAudit.status !== 'FAIL';
@@ -542,7 +553,7 @@ export async function convergeStructuralDesignTo85Plus(
     locked: new Set(),
   };
 
-  const gradeLadder: ConcreteGrade[] = ['M25', 'M30', 'M35', 'M40', 'M45', 'M50'];
+  const gradeLadder: ConcreteGrade[] = ['M25', 'M30', 'M35', 'M40', 'M45', 'M50', 'M55', 'M60'];
   const nextGrade = (g: ConcreteGrade): ConcreteGrade => {
     const idx = gradeLadder.indexOf(g);
     return idx >= 0 && idx < gradeLadder.length - 1 ? gradeLadder[idx + 1]! : g;
@@ -557,10 +568,19 @@ export async function convergeStructuralDesignTo85Plus(
     const rt = curCtx.rating;
 
     // 1. Targeted member resizing
-    const driftHigh = ev.maxDriftRatio > 0.0038;
-    const dcHigh = ev.maxDcRatio > 0.88 || ev.columns.some(c => c.steelRatioPct > 3.2);
+    const isTall = ev.tallBuildingAudit?.isTallBuilding ?? ev.totalHeightM > 50;
+    const windDriftHigh = isTall && (ev.windGlobalDriftRatio ?? 0) > 0.0020;
+    const extShareLow = isTall && (ev.tallBuildingAudit?.exteriorLateralSharePct ?? 100) < 25;
+    const punchingFail = ev.slabs.some(s => s.punchingShearDc > 1.0 || (s.punchingCheck && s.punchingCheck.status === 'FAIL_VETO'));
+    const driftHigh = ev.maxDriftRatio > 0.0038 || windDriftHigh;
+    const dcHigh = ev.maxDcRatio > 0.88 || ev.columns.some(c => c.steelRatioPct > 3.2) || punchingFail;
     const scwbLow = ev.ductileAudit.strongColumnWeakBeamPassPct < 100;
-    const wallLow = !params.preserveExplicitThickness && (ev.shearWalls.some(w => w.dcRatio > 0.88) || driftHigh);
+    const wallLow = !params.preserveExplicitThickness && (ev.shearWalls.some(w => w.dcRatio > 0.88) || driftHigh || extShareLow);
+
+    if (punchingFail && !params.preserveExplicitThickness && st.slabT < 280) {
+      st.slabT = Math.min(280, st.slabT + 25);
+      actionsApplied.push(`pass${p}:slab_punching_${st.slabT}mm`);
+    }
 
     const changed = resize(
       st,
@@ -570,13 +590,18 @@ export async function convergeStructuralDesignTo85Plus(
     );
     void changed;
 
-    const maxAllowedWall = ev.maxDriftRatio > 0.0040 ? 500 : 350;
+    const swOverloaded = ev.shearWalls.some(w => w.dcRatio > 0.92);
+    const maxAllowedWall = isTall && (driftHigh || windDriftHigh || swOverloaded)
+      ? 650
+      : ev.maxDriftRatio > 0.0040 || swOverloaded
+        ? 500
+        : 350;
     if (wallLow && st.wallT < maxAllowedWall && !params.preserveExplicitThickness) {
-      const extraWallSteps = [230, 300, 350, 400, 450, 500];
+      const extraWallSteps = [230, 300, 350, 400, 450, 500, 550, 600, 650];
       const nxt =
         ev.maxDriftRatio > 0.0050 && st.wallT < 350
           ? 350
-          : extraWallSteps.find(w => w > st.wallT);
+          : extraWallSteps.find(w => w > st.wallT && w <= maxAllowedWall);
       if (nxt) {
         st.wallT = nxt;
         actionsApplied.push(`pass${p}:shear_wall_${nxt}mm`);
@@ -605,12 +630,15 @@ export async function convergeStructuralDesignTo85Plus(
       return cm ? failingJointSet.has(cm.startNodeId) || failingJointSet.has(cm.endNodeId) : false;
     });
     if (colsToBoost.length > 0) {
+      const isMega = ev.totalHeightM > 90;
+      const tallMaxW = isMega ? 1600 : isTall ? 1400 : 1200;
+      const tallMaxD = isMega ? 2000 : isTall ? 1750 : 1500;
       for (const col of colsToBoost) {
         const curDim = st.cols[col.id] ?? { widthMm: col.widthMm, depthMm: col.depthMm };
         st.locked.add(col.id);
         st.cols[col.id] = {
-          widthMm: Math.min(1200, up50(curDim.widthMm + (scwbLow ? scwbStepMm : 50))),
-          depthMm: Math.min(1500, up50(curDim.depthMm + (scwbLow ? scwbStepMm : 50))),
+          widthMm: Math.min(tallMaxW, up50(curDim.widthMm + (scwbLow ? scwbStepMm : 50))),
+          depthMm: Math.min(tallMaxD, up50(curDim.depthMm + (scwbLow ? scwbStepMm : 50))),
         };
       }
       actionsApplied.push(`pass${p}:upsize_columns_scwb_ratio`);
@@ -636,27 +664,32 @@ export async function convergeStructuralDesignTo85Plus(
     }
 
     if (driftHigh) {
-      const maxDriftingFloor = Math.max(
-        1,
-        ...ev.stories.filter(s => s.driftRatio > 0.0035).map(s => s.storyIndex),
-      );
-      const stepMm = ev.maxDriftRatio > 0.0042 ? 150 : 100;
+      const isMega = ev.totalHeightM > 90;
+      const tallMaxW = isMega ? 1600 : isTall ? 1400 : 1200;
+      const tallMaxD = isMega ? 2000 : isTall ? 1750 : 1500;
+      const maxDriftingFloor = windDriftHigh
+        ? Math.max(1, Math.ceil(ev.stories.length * 0.8))
+        : Math.max(
+            1,
+            ...ev.stories.filter(s => s.driftRatio > 0.0035).map(s => s.storyIndex),
+          );
+      const stepMm = ev.maxDriftRatio > 0.0042 || windDriftHigh ? 150 : 100;
       for (const col of ev.columns.filter(c => c.floorIndex <= maxDriftingFloor)) {
         const curDim = st.cols[col.id] ?? { widthMm: col.widthMm, depthMm: col.depthMm };
         st.locked.add(col.id);
         st.cols[col.id] = {
-          widthMm: Math.min(1200, up50(curDim.widthMm + stepMm)),
-          depthMm: Math.min(1500, up50(curDim.depthMm + stepMm)),
+          widthMm: Math.min(tallMaxW, up50(curDim.widthMm + stepMm)),
+          depthMm: Math.min(tallMaxD, up50(curDim.depthMm + stepMm)),
         };
       }
       // Stiffen primary girders in drifting storeys (portal frame drift depends equally on ΣIb/L and ΣIc/h)
-      if (ev.maxDriftRatio > 0.0039) {
+      if (ev.maxDriftRatio > 0.0039 || windDriftHigh) {
         const scwbSafeMargin = ev.ductileAudit.strongColumnWeakBeamPassPct === 100 && ev.ductileAudit.failedJointCount === 0;
         for (const beam of ev.beams) {
           if (beam.beamRole === 'SECONDARY_PARTITION_PLINTH') continue;
           if (beam.floorIndex > maxDriftingFloor) continue;
           const curB = st.beams[beam.id] ?? { widthMm: beam.widthMm, depthMm: beam.depthMm };
-          const maxD = scwbSafeMargin ? 750 : 650;
+          const maxD = scwbSafeMargin ? (isTall ? 850 : 750) : 650;
           if (curB.depthMm < maxD) {
             const nextD = Math.min(maxD, curB.depthMm + 50);
             st.beams[beam.id] = {
@@ -697,10 +730,11 @@ export async function convergeStructuralDesignTo85Plus(
     curCtx = await run(building, curOpts, 'builtin-fea');
 
     const failCount = (evCheck: StructuralEvaluationResult, rtCheck: StructuralRatingScorecard) =>
+      rtCheck.vetoFailureCount * 10 +
       failingMemberCount(evCheck) +
       evCheck.slabs.filter(s => s.dcRatio > 1.0).length +
       Number(evCheck.maxDriftRatio > 0.0040) +
-      Number(evCheck.ductileAudit.strongColumnWeakBeamPassPct < 100) +
+      evCheck.ductileAudit.failedJointCount +
       Number(evCheck.maxDcRatio > 0.92) +
       Number(rtCheck.totalScore < targetMinScore);
     const curFails = failCount(curCtx.evaluation, curCtx.rating);

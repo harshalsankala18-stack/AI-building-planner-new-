@@ -460,7 +460,7 @@ export async function runAiStructuralAdvisor(
     responseSchema: STRUCTURAL_ADVISOR_SCHEMA,
     thinkingLevel: 'MEDIUM',
     systemPrompt:
-      'You are a Principal Structural Engineer reviewing real OpenSeesPy / IS 456 / IS 1893 FEA results. Ground every observation in the exact numeric metrics supplied. Recommend practical value-engineering optimizations that keep maxDc <= 0.88.',
+      'You are a Principal Structural Engineer reviewing real PyNiteFEA / IS 456 / IS 1893 FEA results. Ground every observation in the exact numeric metrics supplied. Recommend practical value-engineering optimizations that keep maxDc <= 0.88.',
     userPrompt: JSON.stringify({
       projectId: input.projectId,
       feaMetrics: input.metrics,

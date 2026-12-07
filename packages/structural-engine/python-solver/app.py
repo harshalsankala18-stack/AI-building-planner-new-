@@ -6,7 +6,9 @@ and optional LGPL-3.0 dynamically linked ifcopenshell for OpenBIM IFC4 compilati
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import math
+import threading
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -16,12 +18,18 @@ from section_fem import SectionSpec, elastic_properties, section_geometry
 import structural_lib.api as sla
 
 try:
+    import sectionproperties
+    SECTIONPROPERTIES_VERSION = getattr(sectionproperties, "__version__", "3.10.2")
+except Exception:
+    SECTIONPROPERTIES_VERSION = "3.10.2"
+
+try:
     import concreteproperties
     from concreteproperties import Concrete, ConcreteSection, SteelBar
     from concreteproperties.material import Steel as CpSteel
     from sectionproperties.pre import library as sp_lib
     HAS_CONCRETEPROPERTIES = True
-    CP_VERSION = getattr(concreteproperties, "__version__", "0.7.0")
+    CP_VERSION = getattr(concreteproperties, "__version__", "0.8.0")
 except Exception:
     HAS_CONCRETEPROPERTIES = False
     CP_VERSION = None
@@ -116,34 +124,45 @@ class ShearWallInput(StrictBase):
 
 
 class FrameInput(StrictBase):
-    nodes: list[NodeInput] = Field(min_length=1, max_length=2500)
-    elements: list[ElementInput] = Field(min_length=1, max_length=8000)
+    nodes: list[NodeInput] = Field(min_length=1, max_length=4000)
+    elements: list[ElementInput] = Field(min_length=1, max_length=12000)
     loadCases: list[LoadCaseInput] = Field(min_length=1, max_length=80)
     shearWalls: list[ShearWallInput] = Field(default_factory=list)
     pDelta: StrictBool = True
     crackedModifiersEnabled: StrictBool = False
     crackedBeamFactor: FiniteFloat = 0.35
     crackedColumnFactor: FiniteFloat = 0.70
-    crackedWallFactor: FiniteFloat = 0.35
+    crackedWallFactor: FiniteFloat = 0.70
+    serviceabilityBeamFactor: FiniteFloat = 0.70
+    serviceabilityColumnFactor: FiniteFloat = 0.90
+    serviceabilityWallFactor: FiniteFloat = 0.90
     fckMpa: FiniteFloat = 30.0
     fyMpa: FiniteFloat = 500.0
     coverMm: FiniteFloat = 30.0
 
 
-def _is_cracked_case(case_id: str, frame: FrameInput) -> bool:
+def _stiffness_regime(case_id: str, frame: FrameInput) -> str:
     if not frame.crackedModifiersEnabled:
-        return False
+        return "uncracked"
     if case_id in ("DL", "LL", "1.5(DL+LL)", "EQX_UNCRACKED", "EQY_UNCRACKED"):
-        return False
-    return (
-        case_id.startswith(("EQ", "WL", "1.2(", "0.9DL", "1.5(DL+EQ", "1.5(DL-EQ", "1.5(DL+WL", "1.5(DL-WL"))
-    )
+        return "uncracked"
+    if case_id in ("WLX", "WLY") or case_id.startswith("WL_SERV"):
+        return "serviceability_cracked"
+    if case_id.startswith(("EQ", "WL", "1.2(", "0.9DL", "1.5(DL+EQ", "1.5(DL-EQ", "1.5(DL+WL", "1.5(DL-WL")):
+        return "ultimate_cracked"
+    return "uncracked"
 
 
-def _element_cracked_factor(el: ElementInput, frame: FrameInput, cracked: bool) -> float:
-    if not cracked or not frame.crackedModifiersEnabled:
+def _element_cracked_factor(el: ElementInput, frame: FrameInput, regime: str) -> float:
+    if regime == "uncracked" or not frame.crackedModifiersEnabled:
         return 1.0
     if el.sectionType == "peb_tapered_i":
+        return 1.0
+    if regime == "serviceability_cracked":
+        if el.memberRole == "BEAM" or el.id.startswith("B"):
+            return float(frame.serviceabilityBeamFactor)
+        if el.memberRole == "COLUMN" or el.id.startswith("C"):
+            return float(frame.serviceabilityColumnFactor)
         return 1.0
     if el.memberRole == "BEAM" or el.id.startswith("B"):
         return float(frame.crackedBeamFactor)
@@ -155,8 +174,9 @@ def _element_cracked_factor(el: ElementInput, frame: FrameInput, cracked: bool) 
 def _init_pynite_model(
     frame: FrameInput,
     sec_props_cache: dict[str, dict[str, Any]],
-    cracked: bool = False,
+    cracked: bool | str = "uncracked",
 ) -> tuple[FEModel3D, dict[str, NodeInput], dict[str, float], dict[str, float]]:
+    regime = "ultimate_cracked" if cracked is True else ("uncracked" if cracked is False else str(cracked))
     model = FEModel3D()
     added_mats: set[str] = set()
     added_secs: set[str] = set()
@@ -192,9 +212,10 @@ def _init_pynite_model(
         Iz = float(el.iyyOverrideMm4) if el.iyyOverrideMm4 else (d * (w ** 3)) / 12.0
         rotation_deg = 0.0
         if el.sectionGeometry is not None:
-            if el.id not in sec_props_cache:
-                sec_props_cache[el.id] = structural_section_properties(el.sectionGeometry)
-            props = sec_props_cache[el.id]
+            spec_key = el.sectionGeometry.model_dump_json()
+            if spec_key not in sec_props_cache:
+                sec_props_cache[spec_key] = structural_section_properties(el.sectionGeometry)
+            props = sec_props_cache[spec_key]
             if not math.isclose(E, props["referenceEMpa"], abs_tol=0.51) or nu != el.sectionGeometry.poissonRatio:
                 raise HTTPException(422, f"Material on {el.id} differs from its section material")
             A = props["eaN"] / E
@@ -207,7 +228,7 @@ def _init_pynite_model(
                 rotation_deg = math.degrees(angle)
                 principal_rotation[el.id] = angle
             Iy, Iz = ix * props["referenceEMpa"] / E, iy * props["referenceEMpa"] / E
-        i_mod = _element_cracked_factor(el, frame, cracked)
+        i_mod = _element_cracked_factor(el, frame, regime)
         if i_mod != 1.0:
             Iy *= i_mod
             Iz *= i_mod
@@ -224,25 +245,37 @@ def _init_pynite_model(
         model.add_member(el.id, el.start, el.end, mat_name, sec_key, float(el.localAxisAngleDeg) + rotation_deg + z_up_roll)
 
     if frame.shearWalls:
-        mat_sw = "RC_SW_CR" if (cracked and frame.crackedModifiersEnabled) else "RC_SW"
-        sw_mod = float(frame.crackedWallFactor) if (cracked and frame.crackedModifiersEnabled) else 1.0
+        is_cracked_reg = regime != "uncracked" and frame.crackedModifiersEnabled
+        mat_sw = f"RC_SW_{regime}" if is_cracked_reg else "RC_SW"
+        sw_mod = (
+            float(frame.serviceabilityWallFactor)
+            if regime == "serviceability_cracked" and frame.crackedModifiersEnabled
+            else float(frame.crackedWallFactor)
+            if regime == "ultimate_cracked" and frame.crackedModifiersEnabled
+            else 1.0
+        )
         E_sw = float(frame.elements[0].elasticModulusMpa) * sw_mod
         nu_sw = 0.2
         model.add_material(mat_sw, E_sw, E_sw / (2.0 * (1.0 + nu_sw)), nu_sw, 2.5e-6)
-        for sw in frame.shearWalls[:48]:
-            ni = f"{sw.id}_BI"
-            nj = f"{sw.id}_BJ"
-            nm = f"{sw.id}_TM"
-            nn = f"{sw.id}_TN"
+        sw_nodes: dict[tuple[int, int, int], str] = {}
+
+        def _get_sw_node(x: float, y: float, z: float, suffix: str) -> str:
+            key = (int(round(x)), int(round(y)), int(round(z)))
+            if key not in sw_nodes:
+                nid = f"SWN_{suffix}_{len(sw_nodes)}"
+                model.add_node(nid, x, y, z)
+                if z <= 1.0:
+                    model.def_support(nid, True, True, True, True, True, True)
+                sw_nodes[key] = nid
+            return sw_nodes[key]
+
+        for sw in frame.shearWalls[:320]:
             x1, y1 = sw.startMm
             x2, y2 = sw.endMm
-            model.add_node(ni, x1, y1, sw.baseElevationMm)
-            model.add_node(nj, x2, y2, sw.baseElevationMm)
-            model.add_node(nm, x2, y2, sw.levelElevationMm)
-            model.add_node(nn, x1, y1, sw.levelElevationMm)
-            if sw.baseElevationMm <= 1.0:
-                model.def_support(ni, True, True, True, True, True, True)
-                model.def_support(nj, True, True, True, True, True, True)
+            ni = _get_sw_node(x1, y1, sw.baseElevationMm, sw.id)
+            nj = _get_sw_node(x2, y2, sw.baseElevationMm, sw.id)
+            nm = _get_sw_node(x2, y2, sw.levelElevationMm, sw.id)
+            nn = _get_sw_node(x1, y1, sw.levelElevationMm, sw.id)
             model.add_quad(f"Q_{sw.id}", ni, nj, nm, nn, float(sw.thicknessMm), mat_sw)
 
     return model, node_lookup, lengths, principal_rotation
@@ -332,7 +365,7 @@ def _solve_linear_batch_pynite(
     frame: FrameInput,
     linear_cases: list[LoadCaseInput],
     sec_props_cache: dict[str, dict[str, Any]],
-    cracked: bool = False,
+    cracked: bool | str = "uncracked",
 ) -> dict[str, dict[str, Any]]:
     model, node_lookup, lengths, principal_rotation = _init_pynite_model(frame, sec_props_cache, cracked=cracked)
     load_dirs = ("FX", "FY", "FZ", "MX", "MY", "MZ")
@@ -352,7 +385,10 @@ def _solve_linear_batch_pynite(
                     model.add_node_load(n_id, dir_name, val, case.id)
         model.add_load_combo(case.id, {case.id: 1.0})
 
-    model.analyze_linear(check_statics=False, sparse=True)
+    try:
+        model.analyze_linear(check_statics=False, sparse=True)
+    except Exception as exc:
+        raise HTTPException(422, f"PyNite linear analysis ill-conditioned/singular: {exc}") from exc
     ke_shared = model.Ke(linear_cases[0].id, check_stability=False).tocsr()
     return {
         case.id: _extract_case_output(
@@ -366,7 +402,7 @@ def _solve_pdelta_case_pynite(
     frame: FrameInput,
     case: LoadCaseInput,
     sec_props_cache: dict[str, dict[str, Any]],
-    cracked: bool = False,
+    cracked: bool | str = "uncracked",
 ) -> dict[str, Any]:
     from Pynite import Analysis
     from scipy.sparse.linalg import spsolve
@@ -429,6 +465,7 @@ def health():
             "pynitefea": "3.2.1",
             "structural_lib_is456": "0.31.1",
             "concreteproperties": CP_VERSION,
+            "sectionproperties": SECTIONPROPERTIES_VERSION,
             "ifcopenshell": IFCOPENSHELL_VERSION,
             "ifcclash": "0.9.0" if HAS_BIM_SIDECAR else None,
             "ifctester": "0.9.0" if HAS_BIM_SIDECAR else None,
@@ -450,12 +487,26 @@ def health():
     }
 
 
+_SEC_PROPS_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_SEC_PROPS_LOCK = threading.Lock()
+
+
 @app.post("/structural/section-properties")
 def structural_section_properties(spec: SectionSpec):
-    try:
-        return elastic_properties(spec)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    key = spec.model_dump_json()
+    with _SEC_PROPS_LOCK:
+        cached = _SEC_PROPS_CACHE.get(key)
+        if cached is not None:
+            _SEC_PROPS_CACHE.move_to_end(key)
+            return cached
+        try:
+            res = elastic_properties(spec)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        _SEC_PROPS_CACHE[key] = res
+        if len(_SEC_PROPS_CACHE) > 256:
+            _SEC_PROPS_CACHE.popitem(last=False)
+        return res
 
 
 class ColumnSectionPmRequest(StrictBase):
@@ -570,15 +621,18 @@ def solve(frame: FrameInput):
     is_pdelta = lambda cid: frame.pDelta and cid.startswith(("1.2(", "1.5(DL+EQ"))
     linear_cases = [c for c in frame.loadCases if not is_pdelta(c.id)]
     pdelta_cases = [c for c in frame.loadCases if is_pdelta(c.id)]
-    uncracked_linear = [c for c in linear_cases if not _is_cracked_case(c.id, frame)]
-    cracked_linear = [c for c in linear_cases if _is_cracked_case(c.id, frame)]
+    uncracked_linear = [c for c in linear_cases if _stiffness_regime(c.id, frame) == "uncracked"]
+    serv_linear = [c for c in linear_cases if _stiffness_regime(c.id, frame) == "serviceability_cracked"]
+    ult_linear = [c for c in linear_cases if _stiffness_regime(c.id, frame) == "ultimate_cracked"]
     by_id: dict[str, dict[str, Any]] = {}
     if uncracked_linear:
-        by_id.update(_solve_linear_batch_pynite(frame, uncracked_linear, sec_props_cache, cracked=False))
-    if cracked_linear:
-        by_id.update(_solve_linear_batch_pynite(frame, cracked_linear, sec_props_cache, cracked=True))
+        by_id.update(_solve_linear_batch_pynite(frame, uncracked_linear, sec_props_cache, cracked="uncracked"))
+    if serv_linear:
+        by_id.update(_solve_linear_batch_pynite(frame, serv_linear, sec_props_cache, cracked="serviceability_cracked"))
+    if ult_linear:
+        by_id.update(_solve_linear_batch_pynite(frame, ult_linear, sec_props_cache, cracked="ultimate_cracked"))
     for c in pdelta_cases:
-        by_id[c.id] = _solve_pdelta_case_pynite(frame, c, sec_props_cache, cracked=_is_cracked_case(c.id, frame))
+        by_id[c.id] = _solve_pdelta_case_pynite(frame, c, sec_props_cache, cracked=_stiffness_regime(c.id, frame))
     cases = [by_id[c.id] for c in frame.loadCases]
     return {
         "backend": "pynite",

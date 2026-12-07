@@ -1,10 +1,10 @@
 import { solveFrame, type FrameModel } from './ts-fea-solver.js';
 
-export type SolverBackend = 'auto' | 'pynite' | 'builtin-fea' | 'opensees';
+export type SolverBackend = 'auto' | 'pynite' | 'builtin-fea';
 export type FrameCases = ReturnType<typeof solveFrame>['cases'];
 
 export interface AnalyzedFrameResult {
-  readonly backend: 'pynite' | 'builtin-fea' | 'opensees';
+  readonly backend: 'pynite' | 'builtin-fea';
   readonly cases: FrameCases;
   readonly pDeltaApplied: boolean;
 }
@@ -16,13 +16,18 @@ async function callPythonPyNite(
   solverBackend: SolverBackend,
 ): Promise<AnalyzedFrameResult | null> {
   if (solverBackend === 'builtin-fea') return null;
+  // In 'auto' mode (3s interactive timeout), skip frames too large for a 3s PyNite P-Delta solve
+  // so abandoned requests never jam the :8100 worker pool. Explicit 'pynite' always runs on :8100.
+  if (solverBackend === 'auto' && (model.nodes.length > 220 || model.elements.length > 500)) {
+    return null;
+  }
   const controller = new AbortController();
   // Automatic workbench calls need a bounded fallback window. Explicit PyNite
   // requests keep the longer engineering verification timeout.
-  const timeoutMs = solverBackend === 'pynite' ? 45_000 : solverBackend === 'opensees' ? 25_000 : 3_000;
+  const timeoutMs = solverBackend === 'pynite' ? 45_000 : 3_000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const endpoint = solverBackend === 'opensees' ? `${SOLVER_PORT_URL}/analyze` : `${SOLVER_PORT_URL}/solve`;
+    const endpoint = `${SOLVER_PORT_URL}/solve`;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -31,7 +36,7 @@ async function callPythonPyNite(
     });
     if (!response.ok) return null;
     const data = (await response.json()) as { backend?: string; cases?: FrameCases; pDeltaApplied?: boolean };
-    if ((data.backend === 'pynite' || data.backend === 'opensees') && Array.isArray(data.cases)) {
+    if (data.backend === 'pynite' && Array.isArray(data.cases)) {
       return {
         backend: data.backend,
         cases: data.cases,

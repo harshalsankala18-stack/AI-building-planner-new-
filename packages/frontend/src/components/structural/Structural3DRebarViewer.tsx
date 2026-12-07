@@ -222,7 +222,7 @@ export const Structural3DRebarViewer = forwardRef<
   },
   ref,
 ) {
-  const aimCamera = useRef<((view: "top" | "iso") => void) | null>(null);
+  const aimCamera = useRef<((view: 'top' | 'iso' | 'footings') => void) | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const [webglError, setWebglError] = useState('');
@@ -362,12 +362,22 @@ export const Structural3DRebarViewer = forwardRef<
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.update();
+    const frameBaseZM =
+      (model.concreteElements
+        .filter(e => e.memberType === 'COLUMN' && e.storyIndex === 0)
+        .reduce((minZ, e) => Math.min(minZ, e.minMm[2]), 0)) / 1000;
     aimCamera.current = view => {
-      controls.target.set(cx, model.boundsMm.maxZ / 2500, cy);
-      if (view === 'top') {
-        camera.position.set(cx, model.boundsMm.maxZ / 1000 + span * 1.6, cy + span * 0.0001);
+      if (view === 'footings') {
+        const ftgFocusY = frameBaseZM - 0.65;
+        controls.target.set(cx, ftgFocusY, cy);
+        camera.position.set(cx + span * 0.68, frameBaseZM - Math.max(3.2, span * 0.42), cy + span * 0.68);
       } else {
-        camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
+        controls.target.set(cx, model.boundsMm.maxZ / 2500, cy);
+        if (view === 'top') {
+          camera.position.set(cx, model.boundsMm.maxZ / 1000 + span * 1.6, cy + span * 0.0001);
+        } else {
+          camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
+        }
       }
       controls.update();
       renderer.render(scene, camera);
@@ -381,10 +391,6 @@ export const Structural3DRebarViewer = forwardRef<
     fill.position.set(cx - span, span * 0.8, cy - span);
     scene.add(fill);
 
-    const frameBaseZM =
-      (model.concreteElements
-        .filter(e => e.memberType === 'COLUMN' && e.storyIndex === 0)
-        .reduce((minZ, e) => Math.min(minZ, e.minMm[2]), 0)) / 1000;
     const gridHelper = new THREE.GridHelper(
       Math.ceil(span * 2.2),
       22,
@@ -1081,6 +1087,7 @@ export const Structural3DRebarViewer = forwardRef<
       {!hideOverlayHud && !webglError && <div className="absolute right-3 bottom-20 z-20 flex gap-1 rounded bg-slate-900/90 p-1 text-xs text-slate-100" aria-label="Camera view">
         <button type="button" data-testid="structural-view-top" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('top')}>Top-down</button>
         <button type="button" data-testid="structural-view-iso" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('iso')}>Isometric</button>
+        <button type="button" data-testid="structural-view-footings" className="rounded px-2 py-1 hover:bg-slate-700" onClick={() => aimCamera.current?.('footings')}>Footings</button>
       </div>}
       {!hideOverlayHud && <div className="absolute bottom-20 left-3 z-20 max-w-[calc(100%-10rem)] rounded-md border border-slate-600 bg-slate-950/95 text-[11px] leading-4 text-slate-100 shadow-lg">
         {part2Overlay?.seismic ? (

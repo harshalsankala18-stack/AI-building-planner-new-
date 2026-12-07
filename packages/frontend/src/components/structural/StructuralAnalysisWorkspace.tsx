@@ -59,7 +59,7 @@ type SubViewTab = '3d-rebar' | 'heatmap' | 'diagrams' | 'bbs' | 'shear-footings'
 /** Map the workspace foundation preference onto the Part 2 designer's types. */
 function part2FoundationType(pref: string): string {
   if (pref === 'isolated_pad') return 'pad_footing';
-  if (pref === 'combined_strap' || pref === 'mat_raft' || pref === 'bored_pile_cap') return pref;
+  if (pref === 'combined_strap' || pref === 'mat_raft' || pref === 'bored_pile_cap' || pref === 'piled_raft_cprf') return pref;
   return 'auto';
 }
 
@@ -131,11 +131,23 @@ interface RatingPillar {
   details: string[];
 }
 
+interface VetoGateItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  measuredValue: string;
+  threshold: string;
+  clause: string;
+}
+
 interface StructuralRatingScorecard {
   totalScore: number;
-  grade: 'A+' | 'A' | 'B' | 'C' | 'D';
+  grade: 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
   summary: string;
   pillars: RatingPillar[];
+  vetoGates?: VetoGateItem[];
+  vetoFailureCount?: number;
+  vetoPassed?: boolean;
 }
 
 interface PourStageItem {
@@ -192,7 +204,7 @@ interface OptimizationDelta {
 }
 
 type SolveResult = {
-  backend: 'pynite' | 'builtin-fea' | 'opensees';
+  backend: 'pynite' | 'builtin-fea';
   revision: string;
   columnsAnalyzed: number;
   beamsAnalyzed: number;
@@ -278,6 +290,47 @@ type SolveResult = {
     };
   };
   consultantDrawingPack?: Record<string, any>;
+  cityCode?: string;
+  codeRegime?: string;
+  totalHeightM?: number;
+  windGlobalDriftRatio?: number;
+  verticalEquilibriumErrorPct?: number;
+  footingBottomVarianceMm?: number;
+  tallBuildingAudit?: {
+    isTallBuilding: boolean;
+    exteriorLateralSharePct: number;
+    planAspectRatioLtBt: number;
+    torsionalPeriodRatio: number;
+    wallTransferInZoneIVOrV: boolean;
+    windTunnelRequired: boolean;
+    is16172CouplersRequired: boolean;
+    concretePuddlingRequired: boolean;
+    differentialShorteningMm: number;
+  };
+  regionalEnvelope?: {
+    city: string;
+    cityLabel: string;
+    codeRegime: string;
+    heightM: number;
+    highRiseTriggered: boolean;
+    reviewRoute: string;
+    is16700InScope: boolean;
+    windTunnelRequired: boolean;
+    is16172CouplersRequired: boolean;
+    refugeSchedule?: {
+      refugeRequired: boolean;
+      refugeHabitableFloors: number[];
+      fireCheckRequired: boolean;
+      fireCheckLevelsM: number[];
+    };
+    coastalDurability?: {
+      isCoastal: boolean;
+      exposureClass: string;
+      minConcreteGrade: string;
+      minCoverColumnMm: number;
+      minCoverBeamMm: number;
+    };
+  };
   elasticModulusMpa?: number;
   concreteDensityKnM3?: number;
   steelDensityKgM3?: number;
@@ -354,6 +407,8 @@ export function StructuralAnalysisWorkspace({
 }) {
   // Engineering Controls
   const [designCode, setDesignCode] = useState('IS_456_2000');
+  const [cityCode, setCityCode] = useState<'mumbai' | 'delhi' | 'chennai' | 'pune' | 'india_nbc'>('mumbai');
+  const [codeRegime, setCodeRegime] = useState<'STATE_BYELAW_NBC_2016' | 'NBCS_2026_SP7'>('STATE_BYELAW_NBC_2016');
   const [solverBackend, setSolverBackend] = useState('auto');
   const [columnType, setColumnType] = useState<ColumnSectionType>(
     building?.metadata?.structuralPreferences?.columnType ?? 'rectangular_rcc',
@@ -514,6 +569,8 @@ export function StructuralAnalysisWorkspace({
   const buildRequestPayload = useCallback(
     (includeBuilding = true) => ({
       designCode,
+      cityCode,
+      codeRegime,
       seismicZone,
       soilType,
       concreteGrade,
@@ -549,7 +606,7 @@ export function StructuralAnalysisWorkspace({
       ...(includeBuilding && building ? { building } : {}),
     }),
     [
-      designCode, seismicZone, soilType, concreteGrade, steelGrade,
+      designCode, cityCode, codeRegime, seismicZone, soilType, concreteGrade, steelGrade,
       columnType, columnCoreTier, framingSystem, floorBeamSystem, foundationPreference, waterTableDepthM,
       concreteDensityKnM3, steelDensityKgM3, masonryDensityKnM3,
       slabThicknessMm, shearWallThicknessMm, clearCoverBeamMm, clearCoverColumnMm,
@@ -1255,7 +1312,7 @@ export function StructuralAnalysisWorkspace({
             className="flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md hover:border-amber-400 transition"
           >
             <span className="font-mono text-amber-300 tabular-nums">{rating ? `${rating.totalScore}/100` : '—/100'}</span>
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+            <span className={`rounded px-1.5 py-0.5 text-[10px] ${rating?.grade === 'F' ? 'bg-red-500/25 text-red-200' : 'bg-amber-500/20 text-amber-200'}`}>
               {rating?.grade ?? '—'}
             </span>
           </button>
@@ -1273,10 +1330,10 @@ export function StructuralAnalysisWorkspace({
           {showScorecardPopover && rating && (
             <div
               data-testid="structural-scorecard-popover"
-              className="absolute right-0 top-11 z-40 w-[340px] rounded-xl border border-[#DDD6CC] bg-white p-3.5 shadow-2xl text-[#181D23]"
+              className="absolute right-20 top-11 z-40 w-[390px] max-h-[78vh] overflow-y-auto rounded-xl border border-[#DDD6CC] bg-white p-3.5 shadow-2xl text-[#181D23]"
             >
               <div className="flex items-center justify-between border-b border-[#EAE4DB] pb-2 mb-2.5">
-                <span className="text-xs font-bold">5-Pillar Structural Scorecard ({rating.totalScore}/100)</span>
+                <span className="text-xs font-bold">6-Pillar Structural Scorecard ({rating.totalScore}/100 · Grade {rating.grade})</span>
                 <button type="button" onClick={() => setShowScorecardPopover(false)} className="text-xs font-bold text-[#525866]">×</button>
               </div>
               <div className="space-y-2">
@@ -1295,8 +1352,41 @@ export function StructuralAnalysisWorkspace({
                   </div>
                 ))}
               </div>
+              {rating.vetoGates && rating.vetoGates.length > 0 && (
+                <div data-testid="structural-veto-gates" className="mt-3 pt-2 border-t border-[#EAE4DB]">
+                  <div className="flex items-center justify-between text-[10.5px] font-bold mb-1.5">
+                    <span>8 Hard-Fail Veto Gates</span>
+                    <span className={rating.vetoFailureCount === 0 ? 'text-emerald-700' : 'text-red-700'}>
+                      {rating.vetoFailureCount ?? 0}/8 Veto Failures
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1">
+                    {rating.vetoGates.map(v => (
+                      <div key={v.id} className="flex items-center justify-between text-[10px] rounded bg-[#FAF8F4] px-2 py-1">
+                        <span className="truncate pr-2 text-[#181D23]">{v.label}</span>
+                        <span className={`font-mono font-bold shrink-0 ${v.passed ? 'text-emerald-700' : 'text-red-700'}`}>
+                          {v.passed ? 'PASS' : 'FAIL'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {result?.regionalEnvelope && (
+                <div data-testid="structural-regional-envelope-card" className="mt-3 pt-2 border-t border-[#EAE4DB] text-[10.5px] text-[#525866] space-y-0.5">
+                  <p className="font-bold text-[#181D23]">{result.regionalEnvelope.cityLabel} · {result.regionalEnvelope.codeRegime === 'NBCS_2026_SP7' ? 'NBCS 2026 (SP 7:2026)' : 'State Byelaw / NBC 2016'}</p>
+                  <p>Route: <strong>{result.regionalEnvelope.reviewRoute}</strong></p>
+                  <p>Height: <strong>{result.regionalEnvelope.heightM.toFixed(2)} m</strong> · IS 16700 (&gt;50m): <strong>{result.regionalEnvelope.is16700InScope ? 'Active' : 'Standard'}</strong> · PCC Variance: <strong>{result.footingBottomVarianceMm ?? 0} mm</strong></p>
+                  {result.regionalEnvelope.refugeSchedule?.refugeRequired && (
+                    <p>Refuge Hab Floors: <strong>{result.regionalEnvelope.refugeSchedule.refugeHabitableFloors.join(', ') || 'None'}</strong>{result.regionalEnvelope.refugeSchedule.fireCheckRequired ? ` · Fire-Check: ${result.regionalEnvelope.refugeSchedule.fireCheckLevelsM.join(', ')}m` : ''}</p>
+                  )}
+                  {result.regionalEnvelope.coastalDurability && (
+                    <p>Durability ({result.regionalEnvelope.coastalDurability.exposureClass}): Min {result.regionalEnvelope.coastalDurability.minConcreteGrade} / Col Cover {result.regionalEnvelope.coastalDurability.minCoverColumnMm}mm</p>
+                  )}
+                </div>
+              )}
               {result?.irregularity && (
-                <div className="mt-3 pt-2 border-t border-[#EAE4DB] text-[10.5px] text-[#525866] space-y-0.5">
+                <div className="mt-2 pt-2 border-t border-[#EAE4DB] text-[10.5px] text-[#525866] space-y-0.5">
                   <p>Shape: <strong>{result.irregularity.buildingShape}</strong> · Max Torsion Ratio: <strong>{result.irregularity.maxTorsionRatio}</strong></p>
                   <p>Stilt Stiffness Ratio: <strong>{result.irregularity.stiltStiffnessRatio}</strong> ({result.irregularity.stiltSoftStorySafe ? 'Safe' : 'Soft Story Risk'})</p>
                 </div>
@@ -1478,7 +1568,45 @@ export function StructuralAnalysisWorkspace({
                   <option value="isolated_pad">Isolated Pad Footings</option>
                   <option value="combined_strap">Combined / Strap Footings</option>
                   <option value="mat_raft">Mat / Raft Foundation</option>
+                  <option value="piled_raft_cprf">Piled-Raft CPRF (&gt;50m IS 19117)</option>
                   <option value="bored_pile_cap">Bored Piles + Pile-Cap</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                City / Regional Envelope
+                <select
+                  data-testid="structural-city-envelope-selector"
+                  value={cityCode}
+                  onChange={e => {
+                    const nextC = e.target.value as 'mumbai' | 'delhi' | 'chennai' | 'pune' | 'india_nbc';
+                    setCityCode(nextC);
+                    void runAnalysis(false, { cityCode: nextC });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="mumbai">Mumbai (DCPR 2034 + Reg 19(2A))</option>
+                  <option value="delhi">Delhi (DDA UBBL / DFS Rule 27)</option>
+                  <option value="chennai">Chennai (TNCDBR G.O. 194 — 19.50 m)</option>
+                  <option value="pune">Pune (UDCPR)</option>
+                  <option value="india_nbc">Pan-India NBC Baseline</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                2026 Code Regime (IS 1893:2016 Active)
+                <select
+                  data-testid="structural-code-regime-selector"
+                  value={codeRegime}
+                  onChange={e => {
+                    const nextR = e.target.value as 'STATE_BYELAW_NBC_2016' | 'NBCS_2026_SP7';
+                    setCodeRegime(nextR);
+                    void runAnalysis(false, { codeRegime: nextR });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="STATE_BYELAW_NBC_2016">State Byelaw / SP 7:2016</option>
+                  <option value="NBCS_2026_SP7">NBCS 2026 (SP 7:2026 Apr 2026)</option>
                 </select>
               </label>
             </div>

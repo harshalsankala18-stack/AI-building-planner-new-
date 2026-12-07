@@ -1978,3 +1978,16 @@ All `IfcOpenShell` packages (`ifcopenshell==0.9.0.post1`, `ifcclash==0.9.0`, `if
 
 ### Python `:8100` MCP Server SDK (Isolated in `:8100` `.venv`)
 - `mcp 2.3.0` (`mcp-types 2.3.0`) — MIT License (Model Context Protocol tool server on `:8100` backed by `IfcOpenShell v0.9`)
+
+---
+
+## Indian Structural Engineering Engine & Solver Stack (Phase 4)
+
+### Python `:8100` Structural Solver, Section FEM, Code Checks & CAD Export (MIT Only)
+- `PyNiteFEA 3.2.1` — MIT License (3D finite-element frame & shear-wall solver with P-Delta and cracked stiffness modifiers)
+- `structural-lib-is456 0.31.1` — MIT License (IS 456:2000 / SP:16 / IS 13920:2016 RC beam & column checks and detailing)
+- `concreteproperties 0.8.0` — MIT License (gross, cracked, and ultimate RC/composite cross-sections and P-M-M interaction diagrams; requires Python 3.12+)
+- `sectionproperties 3.10.2` — MIT License (finite-element arbitrary cross-section properties for SRC, CFST, L/T-flush, and tapered steel sections)
+- `ezdxf 1.4.5` — MIT License (AutoCAD R2018 metric structural DXF drawing generation and CAD entity auditing)
+
+> **Commercial License Policy:** Non-commercial or copyleft desktop CAD/solver packages (`OpenSeesPy`/`OpenSees`, `Bonsai`, `IfcSverchok`, `xeokit-sdk`, `BIMserver`, `OsdagBridge`) are strictly excluded. `ifcopenshell 0.9.0.post1` (LGPL-3.0) remains isolated exclusively inside the standalone `:8100` FastAPI microservice over HTTP+JSON.

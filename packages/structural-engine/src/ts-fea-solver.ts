@@ -37,11 +37,12 @@ export interface FrameModel {
   readonly crackedBeamFactor?: number;
   readonly crackedColumnFactor?: number;
   readonly crackedWallFactor?: number;
+  readonly serviceabilityBeamFactor?: number;
+  readonly serviceabilityColumnFactor?: number;
+  readonly serviceabilityWallFactor?: number;
+  readonly serviceabilitySlabFactor?: number;
 }
 
-type Matrix = Float64Array[];
-
-const matrix = (size: number): Matrix => Array.from({ length: size }, () => new Float64Array(size));
 const cross = (a: Vector3, b: Vector3): Vector3 =>
   [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v: Vector3): Vector3 => {
@@ -61,12 +62,17 @@ export function frameLocalBasis(from: Vector3, to: Vector3, angleDeg: number) {
   return [x, yRot, zRot] as const;
 }
 
-function isCrackedLoadCase(caseId: string, model: FrameModel): boolean {
-  if (!model.crackedModifiersEnabled) return false;
+type StiffnessRegime = 'uncracked' | 'serviceability_cracked' | 'ultimate_cracked';
+
+function loadCaseStiffnessRegime(caseId: string, model: FrameModel): StiffnessRegime {
+  if (!model.crackedModifiersEnabled) return 'uncracked';
   if (caseId === 'DL' || caseId === 'LL' || caseId === '1.5(DL+LL)' || caseId === 'EQX_UNCRACKED' || caseId === 'EQY_UNCRACKED') {
-    return false;
+    return 'uncracked';
   }
-  return (
+  if (caseId === 'WLX' || caseId === 'WLY' || caseId.startsWith('WL_SERV')) {
+    return 'serviceability_cracked';
+  }
+  if (
     caseId.startsWith('EQ')
     || caseId.startsWith('WL')
     || caseId.startsWith('1.2(')
@@ -75,12 +81,24 @@ function isCrackedLoadCase(caseId: string, model: FrameModel): boolean {
     || caseId.startsWith('1.5(DL-EQ')
     || caseId.startsWith('1.5(DL+WL')
     || caseId.startsWith('1.5(DL-WL')
-  );
+  ) {
+    return 'ultimate_cracked';
+  }
+  return 'uncracked';
 }
 
-function elementCrackedFactor(element: FrameElement, model: FrameModel, cracked: boolean): number {
-  if (!cracked || !model.crackedModifiersEnabled) return 1;
+function elementCrackedFactor(element: FrameElement, model: FrameModel, regime: StiffnessRegime): number {
+  if (regime === 'uncracked' || !model.crackedModifiersEnabled) return 1;
   if (element.sectionType === 'peb_tapered_i') return 1;
+  if (regime === 'serviceability_cracked') {
+    // IS 16700:2023 Table 5 Serviceability cracked modifiers (Slab 0.35, Beam 0.70, Col 0.90, Wall 0.90)
+    if (element.memberRole === 'BEAM' || element.id.startsWith('B')) return model.serviceabilityBeamFactor ?? 0.70;
+    if (element.memberRole === 'COLUMN' || element.id.startsWith('C')) return model.serviceabilityColumnFactor ?? 0.90;
+    if (element.memberRole === 'WALL') return model.serviceabilityWallFactor ?? 0.90;
+    if (element.memberRole === 'SLAB') return model.serviceabilitySlabFactor ?? 0.35;
+    return 1;
+  }
+  // IS 16700:2023 Table 5 Ultimate cracked modifiers (Slab 0.25, Beam 0.35, Col 0.70, Wall 0.70)
   if (element.memberRole === 'BEAM' || element.id.startsWith('B')) {
     return model.crackedBeamFactor ?? 0.35;
   }
@@ -88,66 +106,89 @@ function elementCrackedFactor(element: FrameElement, model: FrameModel, cracked:
     return model.crackedColumnFactor ?? 0.70;
   }
   if (element.memberRole === 'WALL') {
-    return model.crackedWallFactor ?? 0.35;
+    return model.crackedWallFactor ?? 0.70;
+  }
+  if (element.memberRole === 'SLAB') {
+    return 0.25;
   }
   return 1;
 }
 
-function elementStiffness(element: FrameElement, from: Vector3, to: Vector3, inertiaFactor = 1) {
-  const axis: Vector3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-  const length = Math.hypot(...axis);
+function writeElementStiffness(
+  element: FrameElement,
+  from: Vector3,
+  to: Vector3,
+  inertiaFactor: number,
+  localOut: Float64Array,
+  globalOut: Float64Array,
+) {
+  const axisX = to[0] - from[0];
+  const axisY = to[1] - from[1];
+  const axisZ = to[2] - from[2];
+  const length = Math.hypot(axisX, axisY, axisZ);
   const { widthMm: width, depthMm: depth, elasticModulusMpa: young, poissonRatio: poisson } = element;
-  const roll = (element.localAxisAngleDeg ?? 0) * Math.PI / 180;
-  if (![length, width, depth, young].every(value => Number.isFinite(value) && value > 0)
-    || !Number.isFinite(roll) || !(poisson > -1 && poisson < 0.5)) {
+  const roll = ((element.localAxisAngleDeg ?? 0) * Math.PI) / 180;
+  if (
+    ![length, width, depth, young].every(value => Number.isFinite(value) && value > 0) ||
+    !Number.isFinite(roll) ||
+    !(poisson > -1 && poisson < 0.5)
+  ) {
     throw new Error('Invalid geometry or elastic properties for frame member ' + element.id + '.');
   }
 
   const basis = frameLocalBasis(from, to, element.localAxisAngleDeg ?? 0);
-  const local = matrix(12);
-  const global = matrix(12);
+  localOut.fill(0);
+  globalOut.fill(0);
 
-  function couple(i: number, j: number, stiffness: number) {
-    local[i]![i] = stiffness;
-    local[j]![j] = stiffness;
-    local[i]![j] = -stiffness;
-    local[j]![i] = -stiffness;
-  }
-  function bend(indices: readonly number[], inertia: number, sign: number) {
-    const a = 12 * young * inertia / length ** 3;
-    const b = sign * 6 * young * inertia / length ** 2;
-    const c = 4 * young * inertia / length;
-    const d = 2 * young * inertia / length;
-    const block = [[a, b, -a, b], [b, c, -b, d], [-a, -b, a, -b], [b, d, -b, c]];
-    indices.forEach((i, row) => indices.forEach((j, col) => {
-      local[i]![j] = block[row]![col]!;
-    }));
-  }
+  const couple = (i: number, j: number, stiffness: number) => {
+    localOut[i * 12 + i] = stiffness;
+    localOut[j * 12 + j] = stiffness;
+    localOut[i * 12 + j] = -stiffness;
+    localOut[j * 12 + i] = -stiffness;
+  };
+  const bend = (i0: number, i1: number, i2: number, i3: number, inertia: number, sign: number) => {
+    const a = (12 * young * inertia) / (length * length * length);
+    const b = (sign * 6 * young * inertia) / (length * length);
+    const c = (4 * young * inertia) / length;
+    const d = (2 * young * inertia) / length;
+    const idx = [i0, i1, i2, i3];
+    const row0 = [a, b, -a, b];
+    const row1 = [b, c, -b, d];
+    const row2 = [-a, -b, a, -b];
+    const row3 = [b, d, -b, c];
+    const rows = [row0, row1, row2, row3];
+    for (let r = 0; r < 4; r++) {
+      const base = idx[r]! * 12;
+      const rr = rows[r]!;
+      localOut[base + i0] = rr[0]!;
+      localOut[base + i1] = rr[1]!;
+      localOut[base + i2] = rr[2]!;
+      localOut[base + i3] = rr[3]!;
+    }
+  };
 
   const longSide = Math.max(width, depth);
   const shortSide = Math.min(width, depth);
   const ratio = shortSide / longSide;
-  const torsionConstant = element.jOverrideMm4 ?? longSide * shortSide ** 3 * (1 / 3 - 0.21 * ratio * (1 - ratio ** 4 / 12));
+  const torsionConstant =
+    element.jOverrideMm4 ?? longSide * shortSide ** 3 * (1 / 3 - 0.21 * ratio * (1 - ratio ** 4 / 12));
   const areaMm2 = element.areaOverrideMm2 ?? width * depth;
   const iyy = (element.iyyOverrideMm4 ?? (depth * width ** 3) / 12) * inertiaFactor;
   const ixx = (element.ixxOverrideMm4 ?? (width * depth ** 3) / 12) * inertiaFactor;
-  couple(0, 6, young * areaMm2 / length);
-  couple(3, 9, young / (2 * (1 + poisson)) * torsionConstant / length);
-  bend([1, 5, 7, 11], iyy, 1);
-  bend([2, 4, 8, 10], ixx, -1);
+  couple(0, 6, (young * areaMm2) / length);
+  couple(3, 9, ((young / (2 * (1 + poisson))) * torsionConstant) / length);
+  bend(1, 5, 7, 11, iyy, 1);
+  bend(2, 4, 8, 10, ixx, -1);
 
-  // Rotate translational and rotational triplets with the same orthonormal basis.
-  // Each global 3 × 3 block is Rᵀ times the corresponding local block times R.
   const b00 = basis[0]![0]!, b01 = basis[0]![1]!, b02 = basis[0]![2]!;
   const b10 = basis[1]![0]!, b11 = basis[1]![1]!, b12 = basis[1]![2]!;
   const b20 = basis[2]![0]!, b21 = basis[2]![1]!, b22 = basis[2]![2]!;
   for (let row = 0; row < 12; row += 3) {
-    const lr0 = local[row]!, lr1 = local[row + 1]!, lr2 = local[row + 2]!;
-    const gr0 = global[row]!, gr1 = global[row + 1]!, gr2 = global[row + 2]!;
+    const r0 = row * 12, r1 = (row + 1) * 12, r2 = (row + 2) * 12;
     for (let col = 0; col < 12; col += 3) {
-      const k00 = lr0[col]!, k01 = lr0[col + 1]!, k02 = lr0[col + 2]!;
-      const k10 = lr1[col]!, k11 = lr1[col + 1]!, k12 = lr1[col + 2]!;
-      const k20 = lr2[col]!, k21 = lr2[col + 1]!, k22 = lr2[col + 2]!;
+      const k00 = localOut[r0 + col]!, k01 = localOut[r0 + col + 1]!, k02 = localOut[r0 + col + 2]!;
+      const k10 = localOut[r1 + col]!, k11 = localOut[r1 + col + 1]!, k12 = localOut[r1 + col + 2]!;
+      const k20 = localOut[r2 + col]!, k21 = localOut[r2 + col + 1]!, k22 = localOut[r2 + col + 2]!;
       if (
         k00 === 0 && k01 === 0 && k02 === 0 &&
         k10 === 0 && k11 === 0 && k12 === 0 &&
@@ -162,18 +203,18 @@ function elementStiffness(element: FrameElement, from: Vector3, to: Vector3, ine
       const t20 = k20 * b00 + k21 * b10 + k22 * b20;
       const t21 = k20 * b01 + k21 * b11 + k22 * b21;
       const t22 = k20 * b02 + k21 * b12 + k22 * b22;
-      gr0[col] = b00 * t00 + b10 * t10 + b20 * t20;
-      gr0[col + 1] = b00 * t01 + b10 * t11 + b20 * t21;
-      gr0[col + 2] = b00 * t02 + b10 * t12 + b20 * t22;
-      gr1[col] = b01 * t00 + b11 * t10 + b21 * t20;
-      gr1[col + 1] = b01 * t01 + b11 * t11 + b21 * t21;
-      gr1[col + 2] = b01 * t02 + b11 * t12 + b21 * t22;
-      gr2[col] = b02 * t00 + b12 * t10 + b22 * t20;
-      gr2[col + 1] = b02 * t01 + b12 * t11 + b22 * t21;
-      gr2[col + 2] = b02 * t02 + b12 * t12 + b22 * t22;
+      globalOut[r0 + col] = b00 * t00 + b10 * t10 + b20 * t20;
+      globalOut[r0 + col + 1] = b00 * t01 + b10 * t11 + b20 * t21;
+      globalOut[r0 + col + 2] = b00 * t02 + b10 * t12 + b20 * t22;
+      globalOut[r1 + col] = b01 * t00 + b11 * t10 + b21 * t20;
+      globalOut[r1 + col + 1] = b01 * t01 + b11 * t11 + b21 * t21;
+      globalOut[r1 + col + 2] = b01 * t02 + b11 * t12 + b21 * t22;
+      globalOut[r2 + col] = b02 * t00 + b12 * t10 + b22 * t20;
+      globalOut[r2 + col + 1] = b02 * t01 + b12 * t11 + b22 * t21;
+      globalOut[r2 + col + 2] = b02 * t02 + b12 * t12 + b22 * t22;
     }
   }
-  return { length, basis, local, global };
+  return { length, basis };
 }
 
 interface SparseStiffness {
@@ -184,10 +225,10 @@ interface SparseStiffness {
   readonly blocks: readonly Float64Array[];
 }
 
-function buildSparseStiffness(
+function buildSparseGraph(
   nodeCount: number,
-  connectivity: readonly { startNode: number; endNode: number; global: Matrix }[],
-): SparseStiffness {
+  connectivity: readonly { startNode: number; endNode: number }[],
+) {
   const adjSets = Array.from({ length: nodeCount }, (_, u) => new Set<number>([u]));
   for (const conn of connectivity) {
     adjSets[conn.startNode]!.add(conn.endNode);
@@ -199,33 +240,17 @@ function buildSparseStiffness(
     for (let i = 0; i < arr.length; i++) map.set(arr[i]!, i);
     return map;
   });
-  const blocks = adjNodes.map(arr => new Float64Array(36 * arr.length));
-
-  for (const { startNode: u, endNode: v, global } of connectivity) {
-    const blockU = blocks[u]!;
-    const blockV = blocks[v]!;
-    const strideU = adjNodes[u]!.length * 6;
-    const strideV = adjNodes[v]!.length * 6;
-    const uSelf = adjIndex[u]!.get(u)! * 6;
-    const uToV = adjIndex[u]!.get(v)! * 6;
-    const vToU = adjIndex[v]!.get(u)! * 6;
-    const vSelf = adjIndex[v]!.get(v)! * 6;
-
-    for (let r = 0; r < 6; r++) {
-      const gRowU = global[r]!;
-      const gRowV = global[6 + r]!;
-      const uRowBase = r * strideU;
-      const vRowBase = r * strideV;
-      for (let c = 0; c < 6; c++) {
-        blockU[uRowBase + uSelf + c]! += gRowU[c]!;
-        blockU[uRowBase + uToV + c]! += gRowU[6 + c]!;
-        blockV[vRowBase + vToU + c]! += gRowV[c]!;
-        blockV[vRowBase + vSelf + c]! += gRowV[6 + c]!;
-      }
-    }
-  }
-
-  return { nodeCount, dofCount: nodeCount * 6, adjNodes, adjIndex, blocks };
+  const offsets = connectivity.map(conn => ({
+    u: conn.startNode,
+    v: conn.endNode,
+    strideU: adjNodes[conn.startNode]!.length * 6,
+    strideV: adjNodes[conn.endNode]!.length * 6,
+    uSelf: adjIndex[conn.startNode]!.get(conn.startNode)! * 6,
+    uToV: adjIndex[conn.startNode]!.get(conn.endNode)! * 6,
+    vToU: adjIndex[conn.endNode]!.get(conn.startNode)! * 6,
+    vSelf: adjIndex[conn.endNode]!.get(conn.endNode)! * 6,
+  }));
+  return { nodeCount, dofCount: nodeCount * 6, adjNodes, adjIndex, offsets };
 }
 
 function rcmNodeOrder(sparse: SparseStiffness, hasFreeDof: Uint8Array): number[] {
@@ -279,32 +304,45 @@ function rcmNodeOrder(sparse: SparseStiffness, hasFreeDof: Uint8Array): number[]
   return order;
 }
 
-function factorStiffness(sparse: SparseStiffness, free: readonly number[]) {
+function factorStiffness(
+  sparse: SparseStiffness,
+  free: readonly number[],
+  cachedOrdering?: { readonly orderedFree: Int32Array; readonly dofToPos: Int32Array },
+) {
   const size = free.length;
-  const hasFreeDof = new Uint8Array(sparse.nodeCount);
-  const nodeFreeDofs: number[][] = Array.from({ length: sparse.nodeCount }, () => []);
-  for (let i = 0; i < size; i++) {
-    const dof = free[i]!;
-    const nodeIdx = Math.floor(dof / 6);
-    hasFreeDof[nodeIdx] = 1;
-    nodeFreeDofs[nodeIdx]!.push(dof);
-  }
+  let orderedFree: Int32Array;
+  let dofToPos: Int32Array;
+  if (cachedOrdering) {
+    orderedFree = cachedOrdering.orderedFree;
+    dofToPos = cachedOrdering.dofToPos;
+  } else {
+    const hasFreeDof = new Uint8Array(sparse.nodeCount);
+    const nodeFreeDofs: number[][] = Array.from({ length: sparse.nodeCount }, () => []);
+    for (let i = 0; i < size; i++) {
+      const dof = free[i]!;
+      const nodeIdx = Math.floor(dof / 6);
+      hasFreeDof[nodeIdx] = 1;
+      nodeFreeDofs[nodeIdx]!.push(dof);
+    }
 
-  const nodeOrder = rcmNodeOrder(sparse, hasFreeDof);
-  const orderedFree = new Int32Array(size);
-  let cursor = 0;
-  for (let i = 0; i < nodeOrder.length; i++) {
-    const dofs = nodeFreeDofs[nodeOrder[i]!]!;
-    for (let j = 0; j < dofs.length; j++) {
-      orderedFree[cursor++] = dofs[j]!;
+    const nodeOrder = rcmNodeOrder(sparse, hasFreeDof);
+    orderedFree = new Int32Array(size);
+    let cursor = 0;
+    for (let i = 0; i < nodeOrder.length; i++) {
+      const dofs = nodeFreeDofs[nodeOrder[i]!]!;
+      for (let j = 0; j < dofs.length; j++) {
+        orderedFree[cursor++] = dofs[j]!;
+      }
+    }
+
+    dofToPos = new Int32Array(sparse.dofCount).fill(-1);
+    for (let p = 0; p < size; p++) {
+      dofToPos[orderedFree[p]!] = p;
     }
   }
-
-  const dofToPos = new Int32Array(sparse.dofCount).fill(-1);
   const scales = new Float64Array(size);
   for (let p = 0; p < size; p++) {
     const origDof = orderedFree[p]!;
-    dofToPos[origDof] = p;
     const u = Math.floor(origDof / 6);
     const r = origDof % 6;
     const stride = sparse.adjNodes[u]!.length * 6;
@@ -366,11 +404,24 @@ function factorStiffness(sparse: SparseStiffness, free: readonly number[]) {
       const rowJ = lower[j]!;
       const startJ = rowStart[j]!;
       const kStart = startI > startJ ? startI : startJ;
-      let value = rowI[j - startI]!;
       const jOff = j - startI;
-      const offDiff = startI - startJ;
-      for (let k = kStart; k < j; k++) {
-        value -= rowI[k - startI]! * rowJ[k - startI + offDiff]!;
+      let value = rowI[jOff]!;
+      let a = kStart - startI;
+      let b = kStart - startJ;
+      const end = jOff;
+      while (a + 3 < end) {
+        value -=
+          rowI[a]! * rowJ[b]! +
+          rowI[a + 1]! * rowJ[b + 1]! +
+          rowI[a + 2]! * rowJ[b + 2]! +
+          rowI[a + 3]! * rowJ[b + 3]!;
+        a += 4;
+        b += 4;
+      }
+      while (a < end) {
+        value -= rowI[a]! * rowJ[b]!;
+        a++;
+        b++;
       }
       if (i === j) {
         if (!(value > 1e-12)) throw new Error('The frame stiffness is singular or ill-conditioned.');
@@ -431,12 +482,6 @@ function computeResiduals(sparse: SparseStiffness, displacement: Float64Array, l
   return residuals;
 }
 
-function applyRow(row: Float64Array, vector: Float64Array): number {
-  let sum = 0;
-  for (let i = 0; i < row.length; i++) sum += row[i]! * vector[i]!;
-  return sum;
-}
-
 /**
  * Small-displacement, linear-elastic, prismatic 3D frame analysis. Input loads
  * are already assembled nodal forces (N) and moments (N·mm). Translations and
@@ -445,9 +490,9 @@ function applyRow(row: Float64Array, vector: Float64Array): number {
  */
 export function solveFrame(model: FrameModel) {
   const dofCount = model.nodes.length * 6;
-  if (dofCount === 0 || dofCount > 4200 || !model.elements.length || model.elements.length > 4000
+  if (dofCount === 0 || dofCount > 12000 || !model.elements.length || model.elements.length > 10000
     || !model.loadCases.length || model.loadCases.length > 60) {
-    throw new Error('Provide a connected frame with up to 700 nodes, 4,000 members and 60 explicit load cases.');
+    throw new Error('Provide a connected frame with up to 2,000 nodes, 10,000 members and 60 explicit load cases.');
   }
   const nodeDofs = new Map<string, number>();
   const free: number[] = [];
@@ -461,32 +506,91 @@ export function solveFrame(model: FrameModel) {
     });
   });
 
-  const assembleSystem = (cracked: boolean) => {
-    const elementIds = new Set<string>();
-    const connectivity: { startNode: number; endNode: number; global: Matrix }[] = [];
-    const members = model.elements.map(element => {
-      const start = nodeDofs.get(element.start);
-      const end = nodeDofs.get(element.end);
-      if (start === undefined || end === undefined || !element.id || elementIds.has(element.id)) {
-        throw new Error('Invalid frame member connectivity or repeated member ID.');
+  let cachedOrdering: { orderedFree: Int32Array; dofToPos: Int32Array } | undefined;
+  const parsedElements = model.elements.map((element, elIdx) => {
+    const start = nodeDofs.get(element.start);
+    const end = nodeDofs.get(element.end);
+    if (start === undefined || end === undefined || !element.id) {
+      throw new Error('Invalid frame member connectivity or repeated member ID.');
+    }
+    const startNode = start / 6;
+    const endNode = end / 6;
+    const dofs = [
+      start, start + 1, start + 2, start + 3, start + 4, start + 5,
+      end, end + 1, end + 2, end + 3, end + 4, end + 5,
+    ];
+    return { element, startNode, endNode, dofs, elIdx };
+  });
+
+  const elementIds = new Set<string>();
+  for (const pe of parsedElements) {
+    if (elementIds.has(pe.element.id)) throw new Error('Invalid frame member connectivity or repeated member ID.');
+    elementIds.add(pe.element.id);
+  }
+  const precomputedGraph = buildSparseGraph(model.nodes.length, parsedElements);
+
+  const scratchGlobal = new Float64Array(144);
+  const assembleSystem = (regime: StiffnessRegime) => {
+    const { nodeCount, dofCount: graphDofs, adjNodes, adjIndex, offsets } = precomputedGraph;
+    const blocks = adjNodes.map(arr => new Float64Array(36 * arr.length));
+    const members = parsedElements.map((pe, i) => {
+      const factor = elementCrackedFactor(pe.element, model, regime);
+      const local = new Float64Array(144);
+      const data = writeElementStiffness(
+        pe.element,
+        model.nodes[pe.startNode]!.positionMm,
+        model.nodes[pe.endNode]!.positionMm,
+        factor,
+        local,
+        scratchGlobal,
+      );
+      const off = offsets[i]!;
+      const blockU = blocks[off.u]!;
+      const blockV = blocks[off.v]!;
+      const { strideU, strideV, uSelf, uToV, vToU, vSelf } = off;
+      for (let r = 0; r < 6; r++) {
+        const gOffU = r * 12;
+        const gOffV = (6 + r) * 12;
+        const uRowBase = r * strideU;
+        const vRowBase = r * strideV;
+        for (let c = 0; c < 6; c++) {
+          blockU[uRowBase + uSelf + c]! += scratchGlobal[gOffU + c]!;
+          blockU[uRowBase + uToV + c]! += scratchGlobal[gOffU + 6 + c]!;
+          blockV[vRowBase + vToU + c]! += scratchGlobal[gOffV + c]!;
+          blockV[vRowBase + vSelf + c]! += scratchGlobal[gOffV + 6 + c]!;
+        }
       }
-      elementIds.add(element.id);
-      const startNode = start / 6;
-      const endNode = end / 6;
-      const factor = elementCrackedFactor(element, model, cracked);
-      const data = elementStiffness(element, model.nodes[startNode]!.positionMm, model.nodes[endNode]!.positionMm, factor);
-      const dofs = Array.from({ length: 12 }, (_, index) => index < 6 ? start + index : end + index - 6);
-      connectivity.push({ startNode, endNode, global: data.global });
-      return { length: data.length, basis: data.basis, local: data.local, id: element.id, dofs };
+      return { length: data.length, basis: data.basis, local, id: pe.element.id, dofs: pe.dofs };
     });
 
-    const sparse = buildSparseStiffness(model.nodes.length, connectivity);
-    const solve = factorStiffness(sparse, free);
+    const sparse: SparseStiffness = { nodeCount, dofCount: graphDofs, adjNodes, adjIndex, blocks };
+    if (!cachedOrdering) {
+      const hasFreeDof = new Uint8Array(sparse.nodeCount);
+      const nodeFreeDofs: number[][] = Array.from({ length: sparse.nodeCount }, () => []);
+      for (let i = 0; i < free.length; i++) {
+        const dof = free[i]!;
+        const nodeIdx = Math.floor(dof / 6);
+        hasFreeDof[nodeIdx] = 1;
+        nodeFreeDofs[nodeIdx]!.push(dof);
+      }
+      const nodeOrder = rcmNodeOrder(sparse, hasFreeDof);
+      const orderedFree = new Int32Array(free.length);
+      let cursor = 0;
+      for (let i = 0; i < nodeOrder.length; i++) {
+        const dofs = nodeFreeDofs[nodeOrder[i]!]!;
+        for (let j = 0; j < dofs.length; j++) orderedFree[cursor++] = dofs[j]!;
+      }
+      const dofToPos = new Int32Array(sparse.dofCount).fill(-1);
+      for (let p = 0; p < free.length; p++) dofToPos[orderedFree[p]!] = p;
+      cachedOrdering = { orderedFree, dofToPos };
+    }
+    const solve = factorStiffness(sparse, free, cachedOrdering);
     return { members, sparse, solve };
   };
 
   let grossSystem: ReturnType<typeof assembleSystem> | null = null;
-  let crackedSystem: ReturnType<typeof assembleSystem> | null = null;
+  let servCrackedSystem: ReturnType<typeof assembleSystem> | null = null;
+  let ultCrackedSystem: ReturnType<typeof assembleSystem> | null = null;
   const caseIds = new Set<string>();
   const localDispBuf = new Float64Array(12);
   return {
@@ -494,10 +598,13 @@ export function solveFrame(model: FrameModel) {
     cases: model.loadCases.map(loadCase => {
       if (!loadCase.id || caseIds.has(loadCase.id)) throw new Error('Invalid or repeated load case ID.');
       caseIds.add(loadCase.id);
-      const useCracked = isCrackedLoadCase(loadCase.id, model);
-      const system = useCracked
-        ? (crackedSystem ??= assembleSystem(true))
-        : (grossSystem ??= assembleSystem(false));
+      const regime = loadCaseStiffnessRegime(loadCase.id, model);
+      const system =
+        regime === 'ultimate_cracked'
+          ? (ultCrackedSystem ??= assembleSystem('ultimate_cracked'))
+          : regime === 'serviceability_cracked'
+            ? (servCrackedSystem ??= assembleSystem('serviceability_cracked'))
+            : (grossSystem ??= assembleSystem('uncracked'));
       const { members, sparse, solve } = system;
       const loads = new Float64Array(dofCount);
       for (const load of loadCase.nodalLoads) {
@@ -509,6 +616,10 @@ export function solveFrame(model: FrameModel) {
       }
       const displacement = solve(loads);
       let residuals = computeResiduals(sparse, displacement, loads);
+      let maxLengthMm = 1000;
+      for (let m = 0; m < members.length; m++) {
+        if (members[m]!.length > maxLengthMm) maxLengthMm = members[m]!.length;
+      }
       let forceScale = 1;
       let momentScale = 1000;
       for (let i = 0; i < loads.length; i++) {
@@ -516,6 +627,7 @@ export function solveFrame(model: FrameModel) {
         if (i % 6 < 3) { if (av > forceScale) forceScale = av; }
         else { if (av > momentScale) momentScale = av; }
       }
+      momentScale = Math.max(momentScale, forceScale * maxLengthMm);
       const calcMaxFreeRes = (res: Float64Array) => {
         let m = 0;
         for (let k = 0; k < free.length; k++) {
@@ -576,8 +688,19 @@ export function solveFrame(model: FrameModel) {
         const loc = member.local;
         const sf = new Array<number>(6);
         const ef = new Array<number>(6);
-        for (let r = 0; r < 6; r++) sf[r] = applyRow(loc[r]!, localDispBuf);
-        for (let r = 0; r < 6; r++) ef[r] = applyRow(loc[r + 6]!, localDispBuf);
+        for (let r = 0; r < 6; r++) {
+          let sumS = 0;
+          let sumE = 0;
+          const offS = r * 12;
+          const offE = (r + 6) * 12;
+          for (let c = 0; c < 12; c++) {
+            const v = localDispBuf[c]!;
+            sumS += loc[offS + c]! * v;
+            sumE += loc[offE + c]! * v;
+          }
+          sf[r] = sumS;
+          ef[r] = sumE;
+        }
         outMembers[m] = { id: member.id, lengthMm: member.length, startForces: sf, endForces: ef };
       }
       return {

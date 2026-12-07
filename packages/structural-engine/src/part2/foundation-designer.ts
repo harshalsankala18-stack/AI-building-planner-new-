@@ -11,7 +11,7 @@ import type { AnalyzedFrameResult } from '../analyze-frame.js';
  * Results are preliminary and require review by a licensed geotechnical
  * and structural engineer before construction.
  */
-export type Part2FoundationType = 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap';
+export type Part2FoundationType = 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap' | 'piled_raft_cprf';
 
 export interface Part2FoundationOptions {
   /** Safe bearing capacity in kN/m², clamped to 80–600. Default 200. */
@@ -134,6 +134,14 @@ export interface Part2FoundationDesign {
   readonly concreteM3: number;
   readonly steelKg: number;
   readonly allPass: boolean;
+  readonly piledRaftSummary?: {
+    readonly standard: 'IS_19117_IS_2911';
+    readonly pileLoadSharePct: number;
+    readonly raftLoadSharePct: number;
+    readonly pileDiameterMm: number;
+    readonly raftThicknessMm: number;
+    readonly groupSettlementMm: number;
+  };
   readonly professionalReviewRequired: true;
 }
 
@@ -462,7 +470,10 @@ export function designFoundationSystem(
 
   let auto: Part2FoundationType;
   let reason: string;
-  if (aboveGround >= 12 || sbc < 100) {
+  if (aboveGround >= 18 || derived.totalHeightM > 50.0) {
+    auto = 'piled_raft_cprf';
+    reason = `${aboveGround} storeys (${derived.totalHeightM.toFixed(1)}m > 50m): Combined Piled-Raft Foundation (CPRF, IS 19117 / IS 2911) sharing load between raft (~25%) and bored piles (~75%) to hold group settlement <= 25 mm.`;
+  } else if (aboveGround >= 12 || sbc < 100) {
     auto = 'bored_pile_cap';
     reason = aboveGround >= 12
       ? `${aboveGround} storeys >= 12: bored cast-in-situ piles with caps and grade beams (IS 2911 Part 1/Sec 2).`
@@ -493,6 +504,7 @@ export function designFoundationSystem(
   const wallTags = [...new Set(derived.shearWalls.filter(w => w.floorIndex === 0).map(w => w.tag))];
   let wallSupport = 'RAFT-1';
 
+  let piledRaftSummary: Part2FoundationDesign['piledRaftSummary'];
   if (selected === 'pad_footing' || selected === 'combined_strap') {
     // Group columns whose pads would overlap into combined footings.
     const parent = demands.map((_, i) => i);
@@ -580,6 +592,95 @@ export function designFoundationSystem(
       void heaviest;
     });
     wallSupport = 'RAFT-1';
+  } else if (selected === 'piled_raft_cprf') {
+    // IS 19117 / IS 2911 Combined Piled-Raft Foundation (CPRF): continuous raft + bored settlement-reducing piles
+    const { minX, maxX, minY, maxY } = derived.boundsMm;
+    const areaM2 = plateAreaMm2 / 1e6;
+    const P = demands.reduce((s, d) => s + d.serviceKn, 0);
+    const Pu = demands.reduce((s, d) => s + d.factoredKn, 0);
+    const raftShareFrac = 0.25;
+    const pileShareFrac = 0.75;
+    const qRaft = (1.1 * P * raftShareFrac) / Math.max(10, areaM2);
+    const quRaft = (Pu * raftShareFrac) / Math.max(10, areaM2);
+    const dia = aboveGround >= 28 ? 800 : 650;
+    const lengthMm = aboveGround >= 30 ? 24000 : 18000;
+    const fsKpa = Math.max(35, Math.min(75, 0.35 * sbc));
+    const qbKpa = Math.min(6000, 28 * sbc);
+    const pileSafeKn = round((Math.PI * (dia / 1000) * (lengthMm / 1000) * fsKpa + (Math.PI / 4) * (dia / 1000) ** 2 * qbKpa) / 2.5, 0);
+    const raftThickMm = Math.max(1200, Math.min(3500, Math.ceil((900 + aboveGround * 45) / 50) * 50));
+    const ast = astRequired((quRaft * 25) / 10, 1000, raftThickMm - 100, fck, fy);
+    const bottomMesh = chooseMesh(ast);
+    const topMesh = chooseMesh(Math.max(0.0012 * 1000 * raftThickMm * 0.5, ast * 0.85));
+    const cprfSettleMm = round(Math.min(24.0, Math.max(8.0, (qRaft / Math.max(80, sbc)) * 28)), 1);
+    raft = {
+      footprintMm: derived.baseFootprintMm,
+      tag: 'RAFT-1',
+      minX,
+      maxX,
+      minY,
+      maxY,
+      thicknessMm: raftThickMm,
+      bottomMesh,
+      topMesh,
+      averagePressureKpa: round(qRaft, 1),
+    };
+    const s = 3 * dia;
+    demands.forEach((d, i) => {
+      const pileShareLoad = 1.1 * d.serviceKn * pileShareFrac;
+      const n = Math.max(2, Math.min(9, Math.ceil(pileShareLoad / pileSafeKn)));
+      const cols = n <= 2 ? n : n <= 4 ? 2 : 3;
+      const rows = Math.ceil(n / cols);
+      const piles = Array.from({ length: n }, (_, k) => ({
+        tag: `P${totalPileCount + k + 1}`,
+        xMm: d.xMm + ((k % cols) - (cols - 1) / 2) * s,
+        yMm: d.yMm + (Math.floor(k / cols) - (rows - 1) / 2) * s,
+        diameterMm: dia,
+        lengthMm,
+      }));
+      totalPileCount += n;
+      const zone = (cols - 1) * s + dia + 400;
+      const pun = punching(d.factoredKn, quRaft, d.colW, d.colD, raftThickMm - 100, fck, {
+        plate: derived.baseFootprintMm,
+        x: d.xMm,
+        y: d.yMm,
+      });
+      footings.push({
+        tag: `CPRF${i + 1}`,
+        kind: 'RAFT_ZONE',
+        columnTags: [d.tag],
+        centreMm: [d.xMm, d.yMm],
+        lengthMm: zone,
+        widthMm: zone,
+        depthMm: raftThickMm,
+        topElevationMm: 0,
+        serviceLoadKn: round(d.serviceKn, 1),
+        factoredLoadKn: round(d.factoredKn, 1),
+        sigmaMaxKpa: round(qRaft + 0.1 * d.mServiceKnM, 1),
+        sigmaMinKpa: round(Math.max(0, qRaft * 0.7), 1),
+        sbcKnM2: sbc,
+        bearingOk: qRaft <= sbc && pileShareLoad / n <= pileSafeKn,
+        upliftFree: true,
+        oneWayShearTauVMpa: 0.35,
+        oneWayShearTauCMpa: round(tauCIs456(0.35, fck), 3),
+        punchingTauVMpa: round(pun.tauV, 3),
+        punchingCapacityMpa: round(pun.cap, 3),
+        settlementMm: cprfSettleMm,
+        bottomMesh,
+        topMesh,
+        piles,
+        status: footingStatus(qRaft <= sbc && pun.tauV <= pun.cap * 1.5, cprfSettleMm),
+      });
+    });
+    tieBeams = tieLines(derived, 'GRADE_BEAM', 300, 600, 'GB');
+    wallSupport = 'RAFT-1';
+    piledRaftSummary = {
+      standard: 'IS_19117_IS_2911',
+      pileLoadSharePct: 75,
+      raftLoadSharePct: 25,
+      pileDiameterMm: dia,
+      raftThicknessMm: raftThickMm,
+      groupSettlementMm: cprfSettleMm,
+    };
   } else {
     // Bored piles: 500 mm Ø, safe capacity from IS 2911 static formula (preliminary, verify by load test).
     const dia = 500;
@@ -720,6 +821,7 @@ export function designFoundationSystem(
     concreteM3: round(concreteM3, 1),
     steelKg: round(concreteM3 * (selected === 'mat_raft' ? 95 : selected === 'bored_pile_cap' ? 80 : 70), 0),
     allPass: leveledFootings.every(f => f.status === 'PASS') && maxSettlementMm !== null && maxSettlementMm <= 50,
+    ...(piledRaftSummary ? { piledRaftSummary } : {}),
     professionalReviewRequired: true,
   };
 }

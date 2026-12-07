@@ -3,16 +3,36 @@ import type { StructuralEvaluationResult } from './code-checks.js';
 
 export type StructuralRatingGrade = 'A+' | 'A' | 'B' | 'C' | 'F';
 
+export interface StructuralVetoGate {
+  readonly id:
+    | 'zero_intrusion'
+    | 'bidirectional_columns'
+    | 'uniform_pcc_datum'
+    | 'member_strength_punching'
+    | 'drift_wind_seismic'
+    | 'scwb_all_joints'
+    | 'no_wall_transfer_zone_iv_v'
+    | 'equilibrium_and_cad_audit';
+  readonly label: string;
+  readonly passed: boolean;
+  readonly measuredValue: string;
+  readonly threshold: string;
+  readonly clause: string;
+}
+
 export interface StructuralRatingPillar {
   readonly id:
-    | 'member_strength'
-    | 'seismic_drift_soft_story'
-    | 'shear_wall_irregularity'
-    | 'material_economy'
-    | 'architectural_clearance';
+    | 'arch_core_clearance'
+    | 'stiffness_drift_torsion'
+    | 'member_strength_ductility'
+    | 'foundation_uniform_datum'
+    | 'material_economy_constructability'
+    | 'detailing_regional_completeness';
+  readonly key: string;
   readonly label: string;
   readonly score: number;
   readonly maxScore: number;
+  readonly status: 'GOOD' | 'FAIR' | 'RISK';
   readonly details: readonly string[];
 }
 
@@ -20,13 +40,30 @@ export interface StructuralRatingScorecard {
   readonly totalScore: number;
   readonly grade: StructuralRatingGrade;
   readonly pillars: readonly StructuralRatingPillar[];
+  readonly vetoGates: readonly StructuralVetoGate[];
+  readonly vetoFailureCount: number;
+  readonly vetoPassed: boolean;
   readonly doorClashCount: number;
   readonly minGridSpacingMm: number;
   readonly summary: string;
 }
 
+export interface StructuralScoreOptions {
+  readonly dxfAuditErrors?: number;
+  readonly columnsIntrudingLifts?: number;
+  readonly columnsIntrudingStairs?: number;
+  readonly columnsInCourtyard?: number;
+  readonly singleDirectionOnly?: boolean;
+  readonly wallFlushAlignedPct?: number;
+}
+
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+function pillarStatus(score: number, maxScore: number): 'GOOD' | 'FAIR' | 'RISK' {
+  const ratio = score / Math.max(1, maxScore);
+  return ratio >= 0.85 ? 'GOOD' : ratio >= 0.65 ? 'FAIR' : 'RISK';
 }
 
 function pointToSegmentDistMm(
@@ -77,8 +114,10 @@ export function countColumnDoorWindowClashes(
           const rad = ((col.orientationDeg ?? 0) * Math.PI) / 180;
           const hw = col.widthMm / 2;
           const hd = col.depthMm / 2;
-          const vxX = Math.cos(rad), vxY = Math.sin(rad);
-          const vyX = -Math.sin(rad), vyY = Math.cos(rad);
+          const vxX = Math.cos(rad);
+          const vxY = Math.sin(rad);
+          const vyX = -Math.sin(rad);
+          const vyY = Math.cos(rad);
           const halfAlong = Math.abs(ux * vxX + uy * vxY) * hw + Math.abs(ux * vyX + uy * vyY) * hd;
           const halfPerp = Math.abs(-uy * vxX + ux * vxY) * hw + Math.abs(-uy * vyX + ux * vyY) * hd;
           const perp = Math.abs((col.xMm - w.startPoint.x) * uy - (col.yMm - w.startPoint.y) * ux);
@@ -98,7 +137,6 @@ export function countColumnDoorWindowClashes(
     for (const win of fl.windows ?? []) {
       if (hitsOpening(win, 1000, 0.30)) clashes++;
     }
-    // Check narrow dedicated vehicular ramps only when strictly obstructing centerline
     for (const room of fl.rooms ?? []) {
       if (
         room.architecturalRole === 'VEHICLE_AISLE' &&
@@ -122,115 +160,285 @@ export function computeMinColumnGridSpacingMm(evaluation: StructuralEvaluationRe
     for (let j = i + 1; j < level0Cols.length; j++) {
       const a = level0Cols[i]!;
       const b = level0Cols[j]!;
-      if (Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) > 50) {
-        minD = Math.min(minD, Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm));
+      const d = Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm);
+      if (d > 50) {
+        minD = Math.min(minD, d);
       }
     }
   }
-  // Check if points align closely on any common row/col axis
   void pointToSegmentDistMm;
   return Number.isFinite(minD) ? Math.round(minD) : 4000;
 }
 
 /**
- * Honest 5-Pillar 0–100 Structural Rating Engine evaluating Strength, Drift/Soft-Story,
- * Lift-Core Shear Walls & Irregularity, Material Economy, and Architectural Clearance.
+ * 6-Pillar 0-100 Structural Quality Scorecard + 8 Hard-Fail Veto Gates
+ * matching INDIAN_STRUCTURAL_ENGINE_BLUEPRINT.md.
  */
 export function scoreStructuralDesign(
   evaluation: StructuralEvaluationResult,
   building?: Building,
+  opts: StructuralScoreOptions = {},
 ): StructuralRatingScorecard {
-  // 1. Member Strength & Capacity (25 pts)
+  const audit = evaluation.geometryAudit;
+  const liftsIntr = opts.columnsIntrudingLifts ?? audit?.columnsIntrudingLifts ?? 0;
+  const stairsIntr = opts.columnsIntrudingStairs ?? audit?.columnsIntrudingStairs ?? 0;
+  const ductsIntr = audit?.columnsIntrudingDucts ?? 0;
+  const courtyardIntr = opts.columnsInCourtyard ?? audit?.columnsInCourtyard ?? 0;
+  const totalCoreIntrusions = liftsIntr + stairsIntr + ductsIntr + courtyardIntr;
+  const wallFlushPct = opts.wallFlushAlignedPct ?? audit?.wallFlushAlignedPct ?? 100;
+  const doorClashCount = building ? countColumnDoorWindowClashes(building, evaluation) : 0;
+  const minGridSpacingMm = computeMinColumnGridSpacingMm(evaluation);
+
+  // Global X/Y column stiffness split from local dimensions + orientationDeg
+  const lvl0Cols = evaluation.columns.filter(c => c.floorIndex === 0);
+  let sumColIxGlobal = 0;
+  let sumColIyGlobal = 0;
+  let rectCols = 0;
+  let xDirRect = 0;
+  let yDirRect = 0;
+  let angledRect = 0;
+  for (const col of lvl0Cols) {
+    const b = col.widthMm;
+    const d = col.depthMm;
+    const rad = ((col.orientationDeg ?? 0) * Math.PI) / 180;
+    const c2 = Math.cos(rad) ** 2;
+    const s2 = Math.sin(rad) ** 2;
+    const iLocalX = (d * Math.pow(b, 3)) / 12; // stiffness in local X
+    const iLocalY = (b * Math.pow(d, 3)) / 12; // stiffness in local Y
+    sumColIxGlobal += iLocalX * c2 + iLocalY * s2;
+    sumColIyGlobal += iLocalX * s2 + iLocalY * c2;
+    if (Math.abs(b - d) > 25) {
+      rectCols++;
+      const modDeg = ((col.orientationDeg ?? 0) % 180 + 180) % 180;
+      const majorIsX = d > b ? modDeg >= 60 && modDeg <= 120 : modDeg < 30 || modDeg > 150;
+      const majorIsY = d > b ? modDeg < 30 || modDeg > 150 : modDeg >= 60 && modDeg <= 120;
+      if (majorIsX) xDirRect++;
+      else if (majorIsY) yDirRect++;
+      else angledRect++;
+    }
+  }
+  const xStiffSharePct =
+    sumColIxGlobal + sumColIyGlobal > 0
+      ? (sumColIxGlobal / (sumColIxGlobal + sumColIyGlobal)) * 100
+      : 50;
+  const singleDirectionDetected =
+    rectCols >= 4 &&
+    angledRect === 0 &&
+    ((xDirRect === rectCols && yDirRect === 0) || (yDirRect === rectCols && xDirRect === 0));
+  const singleDirectionOnly = opts.singleDirectionOnly ?? singleDirectionDetected;
+
+  // 1. Architectural & Core Clearance (20 pts)
+  let s1 = 10;
+  if (totalCoreIntrusions > 0) {
+    s1 -= Math.min(10, totalCoreIntrusions * 4);
+  }
+  if (doorClashCount > 0) {
+    s1 -= Math.min(6, doorClashCount * 2);
+  }
+  s1 = Math.max(0, s1);
+  const s1WallFlush = Math.min(6, (Math.max(0, Math.min(100, wallFlushPct)) / 100) * 6);
+  const s1Spacing = minGridSpacingMm >= 1400 ? 4 : Math.max(0, 4 - ((1400 - minGridSpacingMm) / 400) * 3.5);
+  const p1Score = Math.max(0, Math.min(20, round1(s1 + s1WallFlush + s1Spacing)));
+
+  // 2. Bi-Directional Stiffness, Drift & Torsion (20 pts)
+  let p2Split = 5;
+  if (singleDirectionOnly) {
+    p2Split = 0;
+  } else if (xStiffSharePct < 35 || xStiffSharePct > 65) {
+    const dev = Math.max(35 - xStiffSharePct, xStiffSharePct - 65);
+    p2Split = Math.max(1.5, 5 - dev * 0.2);
+  }
+
+  let p2Drift = 6;
+  const windDrift = evaluation.windGlobalDriftRatio ?? 0;
+  const isTall = evaluation.tallBuildingAudit?.isTallBuilding ?? evaluation.totalHeightM > 50;
+  if (evaluation.maxDriftRatio > 0.0040) {
+    p2Drift -= Math.min(4.5, ((evaluation.maxDriftRatio - 0.0040) / 0.0020) * 4);
+  } else if (evaluation.maxDriftRatio > 0.0032) {
+    p2Drift -= ((evaluation.maxDriftRatio - 0.0032) / 0.0008) * 1.0;
+  }
+  if (isTall && windDrift > 0.0020) {
+    p2Drift -= Math.min(3, ((windDrift - 0.0020) / 0.0010) * 2.5);
+  }
+  p2Drift = Math.max(0, p2Drift);
+
+  let p2Torsion = 5;
+  const torsionPeriod = evaluation.tallBuildingAudit?.torsionalPeriodRatio ?? 0.78;
+  const extShare = evaluation.tallBuildingAudit?.exteriorLateralSharePct ?? 45;
+  if (evaluation.irregularity.torsionIrregular) {
+    p2Torsion -= evaluation.irregularity.extremeTorsion ? 2.5 : 1.0;
+  }
+  if (torsionPeriod > 0.90) {
+    p2Torsion -= Math.min(2.5, (torsionPeriod - 0.90) * 10);
+  }
+  if (isTall && extShare < 25) {
+    p2Torsion -= Math.min(2.5, (25 - extShare) * 0.15);
+  }
+  p2Torsion = Math.max(0, p2Torsion);
+
+  let p2Soft = 4;
+  if (!evaluation.irregularity.stiltSoftStorySafe) {
+    p2Soft -= Math.min(3.5, (0.70 - evaluation.irregularity.stiltStiffnessRatio) * 10);
+  }
+  p2Soft = Math.max(0, p2Soft);
+  const p2Score = Math.max(0, Math.min(20, round1(p2Split + p2Drift + p2Torsion + p2Soft)));
+
+  // 3. Member Strength & Ductile Detailing (20 pts)
   const failingMembers =
     evaluation.columns.filter(c => c.dcRatio > 1.0).length +
     evaluation.beams.filter(b => b.dcRatio > 1.0).length +
     evaluation.shearWalls.filter(w => w.dcRatio > 1.0).length +
     evaluation.slabs.filter(s => s.dcRatio > 1.0).length;
-  const nearLimitMembers =
-    evaluation.columns.filter(c => c.dcRatio > 0.92 && c.dcRatio <= 1.0).length +
-    evaluation.beams.filter(b => b.dcRatio > 0.92 && b.dcRatio <= 1.0).length;
   const avgColDc =
     evaluation.columns.reduce((s, c) => s + c.dcRatio, 0) / Math.max(1, evaluation.columns.length);
 
-  let s1 = 25;
+  let p3Strength = 7;
   if (failingMembers > 0) {
-    s1 = Math.max(0, 14 - Math.min(14, failingMembers * 3.5));
-  } else if (nearLimitMembers > 0) {
-    s1 -= Math.min(4, nearLimitMembers * 0.8);
+    p3Strength = Math.max(0, 3.5 - Math.min(3.5, failingMembers * 1.2));
+  } else if (evaluation.maxDcRatio > 0.92) {
+    p3Strength -= (evaluation.maxDcRatio - 0.92) * 20;
   }
-  if (evaluation.maxDcRatio > 0.90 && evaluation.maxDcRatio <= 1.0) {
-    s1 -= (evaluation.maxDcRatio - 0.90) * 30;
+  if (avgColDc < 0.22 && failingMembers === 0) {
+    p3Strength -= Math.min(1.5, (0.22 - avgColDc) * 10);
   }
-  if (avgColDc < 0.25 && failingMembers === 0) {
-    // Slight penalty for heavy gross over-design
-    s1 -= Math.min(3.5, (0.25 - avgColDc) * 18);
-  }
-  s1 = Math.max(0, Math.min(25, round1(s1)));
+  p3Strength = Math.max(0, p3Strength);
 
-  // 2. Seismic Drift, Soft-Story & Torsion (20 pts)
-  let s2 = 20;
-  if (evaluation.maxDriftRatio > 0.0040) {
-    s2 -= Math.min(14, ((evaluation.maxDriftRatio - 0.0040) / 0.0020) * 10);
-  } else if (evaluation.maxDriftRatio > 0.0032) {
-    s2 -= ((evaluation.maxDriftRatio - 0.0032) / 0.0008) * 2.5;
-  }
-  if (!evaluation.irregularity.stiltSoftStorySafe) {
-    s2 -= Math.min(5, (0.70 - evaluation.irregularity.stiltStiffnessRatio) * 14);
-  }
-  if (evaluation.irregularity.torsionIrregular) {
-    s2 -= evaluation.irregularity.extremeTorsion ? 4 : 2;
-  }
-  s2 = Math.max(0, Math.min(20, round1(s2)));
+  const scwbPct = evaluation.ductileAudit.strongColumnWeakBeamPassPct;
+  const p3Scwb = scwbPct >= 100 ? 5 : Math.max(0, (scwbPct / 100) * 4 - 0.5);
 
-  // 3. Lift-Core Shear Wall & Plan Irregularity / Foundation Bearing (20 pts)
-  let s3 = 20;
+  const punchingFailCount = evaluation.slabs.filter(
+    s =>
+      s.punchingShearDc > 1.0 ||
+      (s.punchingCheck && s.punchingCheck.status === 'FAIL_VETO'),
+  ).length;
+  let p3Ductile = 5;
+  if (punchingFailCount > 0) p3Ductile -= Math.min(3.5, punchingFailCount * 1.5);
+  if (evaluation.columns.some(c => c.puKn / Math.max(1, c.puzKn) > 0.40)) p3Ductile -= 1.0;
+  p3Ductile = Math.max(0, p3Ductile);
+
+  const p3Detailing = evaluation.ductileAudit.hookAngleDeg === 135 ? 3 : 1.5;
+  const p3Score = Math.max(0, Math.min(20, round1(p3Strength + p3Scwb + p3Ductile + p3Detailing)));
+
+  // 4. Foundation Integrity & Uniform Datum (15 pts)
+  const varianceMm = evaluation.footingBottomVarianceMm ?? 0;
+  const p4Datum = varianceMm === 0 ? 4 : 0;
+  const steppedOverhangIssues = evaluation.footings.filter(
+    f => f.steppedPedestal && f.steppedPedestal.overhangDiffMm > 50,
+  ).length;
+  const p4Pedestal = Math.max(0, 5 - Math.min(5, steppedOverhangIssues * 0.5));
   const maxBearingRatio = Math.max(0, ...evaluation.footings.map(f => f.bearingRatio));
-  const maxPunchDc = Math.max(0, ...evaluation.footings.map(f => f.punchingShearDc));
-  if (maxBearingRatio > 1.0) {
-    s3 -= Math.min(8, (maxBearingRatio - 1.0) * 25);
-  }
-  if (maxPunchDc > 1.0) {
-    s3 -= Math.min(6, (maxPunchDc - 1.0) * 15);
-  }
-  if (evaluation.shearWalls.length === 0 && evaluation.stories.length >= 4) {
-    s3 -= 3.5;
-  } else if (evaluation.shearWalls.some(w => w.dcRatio > 0.95)) {
-    s3 -= 5;
-  }
-  if (evaluation.irregularity.reEntrantIrregular && evaluation.shearWalls.length === 0) {
-    s3 -= 2.5;
-  }
-  s3 = Math.max(0, Math.min(20, round1(s3)));
+  const maxFootPunchDc = Math.max(0, ...evaluation.footings.map(f => f.punchingShearDc));
+  let p4Geotech = 6;
+  if (maxBearingRatio > 1.0) p4Geotech -= Math.min(3, (maxBearingRatio - 1.0) * 10);
+  if (maxFootPunchDc > 1.0) p4Geotech -= Math.min(2, (maxFootPunchDc - 1.0) * 8);
+  if (evaluation.foundationSummary.status === 'FAIL') p4Geotech -= 1.5;
+  p4Geotech = Math.max(0, p4Geotech);
+  const p4Score = Math.max(0, Math.min(15, round1(p4Datum + p4Pedestal + p4Geotech)));
 
-  // 4. Material Economy & Ductile Detailing (20 pts)
-  let s4 = 20;
+  // 5. Material Economy & Constructability (15 pts)
+  const colGroups = new Set(evaluation.columns.map(c => c.columnGroupId).filter(Boolean)).size;
+  const badTapers = evaluation.columns.filter(c => (c.stepFromBelowMm ?? 0) > 100).length;
+  let p5Groups = 5;
+  if (colGroups > 5) p5Groups -= 1.5;
+  if (badTapers > 0) p5Groups -= Math.min(3, badTapers * 0.5);
+  p5Groups = Math.max(0, p5Groups);
+
+  const congestedBeams = evaluation.beams.filter(b => b.pourability?.status === 'CONGESTED').length;
+  const p5Beams = Math.max(0, 5 - Math.min(3, congestedBeams * 0.5));
+
   const intensity = evaluation.boq.steelIntensityKgM3;
-  if (intensity > 155) {
-    s4 -= Math.min(8, (intensity - 155) * 0.14);
-  } else if (intensity < 65 && intensity > 0) {
-    s4 -= Math.min(5, (65 - intensity) * 0.20);
-  } else if (intensity >= 75 && intensity <= 135) {
-    s4 = 20;
-  }
-  const overReinforcedCols = evaluation.columns.filter(c => c.steelRatioPct > 3.5).length;
-  if (overReinforcedCols > 0) s4 -= Math.min(5, overReinforcedCols * 0.7);
-  s4 = Math.max(0, Math.min(20, round1(s4)));
+  let p5Steel = 5;
+  if (intensity > 165) p5Steel -= Math.min(3.5, (intensity - 165) * 0.08);
+  else if (intensity < 60 && intensity > 0) p5Steel -= Math.min(2.5, (60 - intensity) * 0.12);
+  p5Steel = Math.max(0, p5Steel);
+  const p5Score = Math.max(0, Math.min(15, round1(p5Groups + p5Beams + p5Steel)));
 
-  // 5. Architectural Clash-Free Alignment (15 pts)
-  const doorClashCount = building ? countColumnDoorWindowClashes(building, evaluation) : 0;
-  const minGridSpacingMm = computeMinColumnGridSpacingMm(evaluation);
-  let s5 = 15;
-  if (doorClashCount > 0) {
-    s5 -= Math.min(10, doorClashCount * 2.5);
-  }
-  if (minGridSpacingMm < 1400) {
-    s5 -= Math.min(5, ((1400 - minGridSpacingMm) / 400) * 4);
-  }
-  s5 = Math.max(0, Math.min(15, round1(s5)));
+  // 6. Detailing & Regional Code Completeness (10 pts)
+  const dxfErrors = opts.dxfAuditErrors ?? 0;
+  const p6Crank = evaluation.slabs.length > 0 ? 4 : 3;
+  const p6Sched = evaluation.bbs.entries.length > 0 && evaluation.beams.length > 0 ? 3 : 1.5;
+  const p6Reg =
+    dxfErrors === 0 && (evaluation.regionalEnvelope?.geometryValid ?? true)
+      ? 3
+      : Math.max(0, 3 - dxfErrors * 1.5);
+  const p6Score = Math.max(0, Math.min(10, round1(p6Crank + p6Sched + p6Reg)));
 
-  const totalScore = Math.max(0, Math.min(100, Math.round(s1 + s2 + s3 + s4 + s5)));
-  const grade: StructuralRatingGrade =
-    failingMembers === 0 && evaluation.maxDriftRatio <= 0.0040 && totalScore >= 90
+  // 8 Hard-Fail Veto Gates
+  const eqErrPct = evaluation.verticalEquilibriumErrorPct ?? 0;
+  const wallTransferZoneIVV = Boolean(evaluation.tallBuildingAudit?.wallTransferInZoneIVOrV);
+  const vetoGates: StructuralVetoGate[] = [
+    {
+      id: 'zero_intrusion',
+      label: 'Zero Column Intrusion (Lifts / Stairs / Ducts / Courtyard)',
+      passed: totalCoreIntrusions === 0 && (evaluation.regionalEnvelope?.geometryValid ?? true),
+      measuredValue: `${totalCoreIntrusions} intrusions`,
+      threshold: '0 intrusions',
+      clause: 'IS 456 / NBC Core Clearance',
+    },
+    {
+      id: 'bidirectional_columns',
+      label: 'Bi-Directional Column Orientation',
+      passed: !singleDirectionOnly,
+      measuredValue: singleDirectionOnly ? 'Single-direction only' : `${round1(xStiffSharePct)}% X / ${round1(100 - xStiffSharePct)}% Y`,
+      threshold: 'Multi-directional',
+      clause: 'IS 1893 Cl. 7.1',
+    },
+    {
+      id: 'uniform_pcc_datum',
+      label: 'Uniform Flat PCC Bottom Datum (0 mm Variance)',
+      passed: varianceMm === 0,
+      measuredValue: `${varianceMm} mm variance`,
+      threshold: '0 mm variance',
+      clause: 'IS 1904 / IS 456 Foundation Datum',
+    },
+    {
+      id: 'member_strength_punching',
+      label: 'All Member D/C <= 1.0 & Punching Shear Cap',
+      passed: failingMembers === 0 && punchingFailCount === 0,
+      measuredValue: `Max D/C ${evaluation.maxDcRatio.toFixed(3)}, Punching fails ${punchingFailCount}`,
+      threshold: 'D/C <= 1.000 & <= 1.5*tau_c',
+      clause: 'IS 456 Cl. 26 / Cl. 31.6',
+    },
+    {
+      id: 'drift_wind_seismic',
+      label: 'Cracked Seismic Drift (<= 0.0040h) & Tall Wind Drift (<= H/500)',
+      passed: evaluation.maxDriftRatio <= 0.0040 && (!isTall || windDrift <= 0.0020),
+      measuredValue: `EQ ${evaluation.maxDriftRatio.toFixed(5)} / WL ${windDrift.toFixed(5)}`,
+      threshold: '<= 0.00400 / <= 0.00200',
+      clause: 'IS 1893 Cl. 7.11.1 / IS 16700 Table 5',
+    },
+    {
+      id: 'scwb_all_joints',
+      label: 'SCWB Ratio >= 1.40 at 100% Non-Roof Joints',
+      passed: scwbPct === 100,
+      measuredValue: `${scwbPct}% (min ${evaluation.ductileAudit.minScwbRatio.toFixed(2)})`,
+      threshold: '100% >= 1.40',
+      clause: 'IS 13920:2016 Cl. 7.2',
+    },
+    {
+      id: 'no_wall_transfer_zone_iv_v',
+      label: 'No Discontinuous Structural Wall Transfer in Zones IV/V',
+      passed: !wallTransferZoneIVV,
+      measuredValue: wallTransferZoneIVV ? `Transfer in Zone ${evaluation.seismicZone}` : 'Continuous walls',
+      threshold: 'Zero transfer in Zone IV/V > 50 m',
+      clause: 'IS 16700:2023 Cl. 5.1',
+    },
+    {
+      id: 'equilibrium_and_cad_audit',
+      label: 'Vertical Equilibrium (<= 1.0%) & DXF CAD Audit (0 Errors)',
+      passed: eqErrPct <= 1.0 && dxfErrors === 0,
+      measuredValue: `Eq err ${eqErrPct.toFixed(2)}% / DXF ${dxfErrors} err`,
+      threshold: '<= 1.00% / 0 err',
+      clause: '3D FEA Equilibrium / AutoCAD R2018 Audit',
+    },
+  ];
+
+  const vetoFailureCount = vetoGates.filter(v => !v.passed).length;
+  const vetoPassed = vetoFailureCount === 0;
+  const totalScore = Math.max(0, Math.min(100, Math.round(p1Score + p2Score + p3Score + p4Score + p5Score + p6Score)));
+  const grade: StructuralRatingGrade = !vetoPassed
+    ? 'F'
+    : totalScore >= 90
       ? 'A+'
       : totalScore >= 82
         ? 'A'
@@ -242,53 +450,75 @@ export function scoreStructuralDesign(
 
   const pillars: StructuralRatingPillar[] = [
     {
-      id: 'member_strength',
-      label: 'Member Strength & Capacity',
-      score: s1,
-      maxScore: 25,
-      details: [
-        `Max D/C = ${evaluation.maxDcRatio.toFixed(3)} (Failing members: ${failingMembers})`,
-        `Avg Column D/C = ${avgColDc.toFixed(2)} under ${evaluation.designCode}`,
-      ],
-    },
-    {
-      id: 'seismic_drift_soft_story',
-      label: 'Seismic Drift, Soft-Story & Torsion',
-      score: s2,
+      id: 'arch_core_clearance',
+      key: 'arch_core_clearance',
+      label: 'Architectural & Core Clearance',
+      score: p1Score,
       maxScore: 20,
+      status: pillarStatus(p1Score, 20),
       details: [
-        `Max Drift = ${evaluation.maxDriftRatio.toFixed(5)} (IS 1893 limit 0.00400)`,
-        `Torsion Ratio = ${evaluation.irregularity.maxTorsionRatio.toFixed(2)} | Stilt K-Ratio = ${evaluation.irregularity.stiltStiffnessRatio.toFixed(2)}`,
+        `Intrusions: ${totalCoreIntrusions} (lifts/stairs/ducts/courtyard) · Door clashes: ${doorClashCount}`,
+        `Wall-flush: ${wallFlushPct}% · Min spacing: ${minGridSpacingMm} mm`,
       ],
     },
     {
-      id: 'shear_wall_irregularity',
-      label: 'Lift-Core Shear Wall & Foundation',
-      score: s3,
+      id: 'stiffness_drift_torsion',
+      key: 'stiffness_drift_torsion',
+      label: 'Bi-Directional Stiffness, Drift & Torsion',
+      score: p2Score,
       maxScore: 20,
+      status: pillarStatus(p2Score, 20),
       details: [
-        `Lift-Core Shear Walls: ${evaluation.shearWalls.length} panels (${evaluation.shearWallThicknessMm}mm)`,
-        `Max Bearing Ratio = ${maxBearingRatio.toFixed(2)} (SBC ${evaluation.sbcKnM2} kN/m²)`,
+        `X/Y Stiffness Split: ${round1(xStiffSharePct)}%/${round1(100 - xStiffSharePct)}% · EQ Drift ${evaluation.maxDriftRatio.toFixed(5)} · WL ${windDrift.toFixed(5)}`,
+        `Torsion Period ${torsionPeriod.toFixed(2)} · Exterior Share ${extShare}% · Stilt K-Ratio ${evaluation.irregularity.stiltStiffnessRatio.toFixed(2)}`,
       ],
     },
     {
-      id: 'material_economy',
-      label: 'Material Economy & Ductility',
-      score: s4,
+      id: 'member_strength_ductility',
+      key: 'member_strength_ductility',
+      label: 'Member Strength & Ductile Detailing',
+      score: p3Score,
       maxScore: 20,
+      status: pillarStatus(p3Score, 20),
       details: [
-        `Steel Intensity = ${intensity.toFixed(1)} kg/m³ (target 75–145 kg/m³)`,
-        `Total Concrete = ${evaluation.concreteM3} m³ | BBS Steel = ${evaluation.steelMt} MT`,
+        `Max D/C = ${evaluation.maxDcRatio.toFixed(3)} (Failing: ${failingMembers}) · Punching fails: ${punchingFailCount}`,
+        `SCWB = ${scwbPct}% (min ${evaluation.ductileAudit.minScwbRatio.toFixed(2)}) · 135° hooks`,
       ],
     },
     {
-      id: 'architectural_clearance',
-      label: 'Architectural Clash-Free Alignment',
-      score: s5,
+      id: 'foundation_uniform_datum',
+      key: 'foundation_uniform_datum',
+      label: 'Foundation Integrity & Uniform Datum',
+      score: p4Score,
       maxScore: 15,
+      status: pillarStatus(p4Score, 15),
       details: [
-        `Door/Window/Aisle Clashes: ${doorClashCount}`,
-        `Min Grid Spacing: ${minGridSpacingMm} mm (>= 1400 mm)`,
+        `PCC Datum Variance = ${varianceMm} mm · Overhang issues: ${steppedOverhangIssues}`,
+        `Bearing Ratio ${maxBearingRatio.toFixed(2)} · Type ${evaluation.foundationSummary.selectedType}`,
+      ],
+    },
+    {
+      id: 'material_economy_constructability',
+      key: 'material_economy_constructability',
+      label: 'Material Economy & Constructability',
+      score: p5Score,
+      maxScore: 15,
+      status: pillarStatus(p5Score, 15),
+      details: [
+        `Column groups: ${colGroups} · Taper steps >100mm: ${badTapers}`,
+        `Steel Intensity = ${intensity.toFixed(1)} kg/m³ · Concrete = ${evaluation.concreteM3} m³`,
+      ],
+    },
+    {
+      id: 'detailing_regional_completeness',
+      key: 'detailing_regional_completeness',
+      label: 'Detailing & Regional Code Completeness',
+      score: p6Score,
+      maxScore: 10,
+      status: pillarStatus(p6Score, 10),
+      details: [
+        `SP 34 dual X-X/Y-Y cranks + ${evaluation.bbs.entries.length} BBS marks`,
+        `Regional: ${evaluation.cityCode} (${evaluation.codeRegime}) · DXF audit errors: ${dxfErrors}`,
       ],
     },
   ];
@@ -297,8 +527,11 @@ export function scoreStructuralDesign(
     totalScore,
     grade,
     pillars,
+    vetoGates,
+    vetoFailureCount,
+    vetoPassed,
     doorClashCount,
     minGridSpacingMm,
-    summary: `Structural Grade ${grade} (${totalScore}/100) — Max D/C ${evaluation.maxDcRatio.toFixed(3)}, Drift ${evaluation.maxDriftRatio.toFixed(5)}, Steel ${intensity.toFixed(1)} kg/m³`,
+    summary: `Structural Grade ${grade} (${totalScore}/100, ${vetoFailureCount}/8 vetos failed) — Max D/C ${evaluation.maxDcRatio.toFixed(3)}, EQ Drift ${evaluation.maxDriftRatio.toFixed(5)}, Steel ${intensity.toFixed(1)} kg/m³`,
   };
 }

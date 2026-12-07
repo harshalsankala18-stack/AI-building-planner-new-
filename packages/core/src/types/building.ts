@@ -715,7 +715,7 @@ export interface CanonicalStructuralDesign {
   readonly beams: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly widthMm: number; readonly depthMm: number; readonly topElevationMm: number }[];
   readonly shearWalls: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly thicknessMm: number; readonly baseElevationMm: number; readonly heightMm: number }[];
   readonly foundations: {
-    readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap';
+    readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap' | 'piled_raft_cprf';
     readonly sbcKnM2: number;
     readonly anchorElevationMm: number;
     readonly uniformPccBottomElevationMm?: number;

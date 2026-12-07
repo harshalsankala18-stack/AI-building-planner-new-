@@ -16,4 +16,5 @@ export * from './beam-slab-designers.js';
 export * from './special-load-paths.js';
 export * from './pt/post-tensioned-designer.js';
 export * from './consultant-drawing-pack.js';
+export * from './regional-code-envelopes.js';
 export * from './part2/index.js';

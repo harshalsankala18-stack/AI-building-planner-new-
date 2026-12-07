@@ -457,25 +457,25 @@ async function route(
       return;
     }
 
-    // Wrap readBody with 20MB limit for pascal scene, canonical, export, and sync-from-2d routes
+    // Wrap readBody with 64MB limit for 2-40F structural routes, 25MB for BIM, 20MB for scene/export routes
     const readBodyForRoute = (req: IncomingMessage) =>
       readBody(
         req,
-        url.pathname.includes('/bim/')
-          ? 25 * 1024 * 1024
-          : (url.pathname.includes('/pascal-scene') ||
-              url.pathname.includes('/canonical') ||
-              url.pathname.includes('/sync-from-2d') ||
-              url.pathname.includes('/interior/') ||
-              url.pathname.includes('/ai/') ||
-              url.pathname.includes('/walkthrough') ||
-              url.pathname.includes('/structural') ||
-              url.pathname.includes('/auto-solve-structure') ||
-              url.pathname.includes('/parametric') ||
-              url.pathname.includes('/export') ||
-              url.pathname.includes('/archlang'))
-            ? 20 * 1024 * 1024
-            : 1 * 1024 * 1024
+        url.pathname.includes('/structural') || url.pathname.includes('/auto-solve-structure')
+          ? 64 * 1024 * 1024
+          : url.pathname.includes('/bim/')
+            ? 25 * 1024 * 1024
+            : (url.pathname.includes('/pascal-scene') ||
+                url.pathname.includes('/canonical') ||
+                url.pathname.includes('/sync-from-2d') ||
+                url.pathname.includes('/interior/') ||
+                url.pathname.includes('/ai/') ||
+                url.pathname.includes('/walkthrough') ||
+                url.pathname.includes('/parametric') ||
+                url.pathname.includes('/export') ||
+                url.pathname.includes('/archlang'))
+              ? 20 * 1024 * 1024
+              : 1 * 1024 * 1024
       );
 
     if (method === 'POST' && (url.pathname === '/api/v1/image/floor-plan' || url.pathname === '/api/image/floor-plan')) {

@@ -56,7 +56,7 @@ export type StructuralSteelGrade = 'Fe415' | 'Fe500' | 'Fe550';
 export type StructuralDesignCodeInput = 'IS_456_2000' | 'IS_456_1893' | 'ACI_318_19' | 'ACI_318' | 'EUROCODE_2';
 export type StructuralSeismicZoneInput = 'II' | 'III' | 'IV' | 'V';
 export type StructuralSoilTypeInput = 'I' | 'II' | 'III';
-export type StructuralSolverBackendInput = 'auto' | 'pynite' | 'builtin-fea' | 'opensees';
+export type StructuralSolverBackendInput = 'auto' | 'pynite' | 'builtin-fea';
 
 export interface StructuralAnalysisInput {
   readonly concreteDensityKnM3?: number;

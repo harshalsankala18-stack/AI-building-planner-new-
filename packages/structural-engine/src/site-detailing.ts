@@ -370,6 +370,12 @@ export interface BeamZonedDetailing {
   readonly mixedSteel?: MixedSteelCombination;
   readonly torsionCheck?: Cl41TorsionResult;
   readonly ptSpec?: PostTensionedBeamSpec;
+  readonly webSleevePolicy?: {
+    readonly allowedZone: string;
+    readonly minDistFromSupportMm: number;
+    readonly maxOpeningHeightMm: number;
+    readonly maxCircularDiaMm: number;
+  };
 }
 
 export function synthesizeBeamDetailing(input: {
@@ -586,6 +592,12 @@ export function synthesizeBeamDetailing(input: {
     isStairZBeam: Boolean(input.isStairZBeam),
     ...(input.beamRoleTag ? { beamRoleTag: input.beamRoleTag } : {}),
     mixedSteel,
+    webSleevePolicy: {
+      allowedZone: `Middle-third only (>= ${Math.round(2 * D)} mm = 2.0D from column face; strictly clear of L/3 confinement)`,
+      minDistFromSupportMm: Math.round(2 * D),
+      maxOpeningHeightMm: Math.round(0.25 * D),
+      maxCircularDiaMm: Math.round(0.30 * D),
+    },
     ...(torsionCheck ? { torsionCheck } : {}),
     ...(ptSpec ? { ptSpec } : {}),
   };

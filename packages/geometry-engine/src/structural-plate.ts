@@ -311,7 +311,7 @@ function pointInPoly2D(px: number, py: number, poly: readonly Point[]): boolean 
   return inside;
 }
 
-function columnIntrudesZone(col: GridColumnPoint, z: KeepOutZone): boolean {
+export function columnIntrudesZone(col: GridColumnPoint, z: KeepOutZone): boolean {
   const corners = orientedColumnCorners(col.x, col.y, col.widthMm, col.depthMm, col.orientationDeg ?? 0);
   const cb = aabbOfPoints(corners);
   if (cb.maxX <= z.minX || cb.minX >= z.maxX || cb.maxY <= z.minY || cb.minY >= z.maxY) {
@@ -414,8 +414,8 @@ export function resolveKeepOutAndWallFlushColumns(
   };
 
   const snap50 = (v: number) => Math.round(v / 50) * 50;
-  const targetW = floors.length >= 6 ? 400 : floors.length >= 4 ? 350 : 300;
-  const targetD = floors.length >= 6 ? 650 : floors.length >= 4 ? 600 : 450;
+  const targetW = floors.length >= 26 ? 700 : floors.length >= 16 ? 500 : floors.length >= 6 ? 400 : floors.length >= 4 ? 350 : 300;
+  const targetD = floors.length >= 26 ? 1050 : floors.length >= 16 ? 800 : floors.length >= 6 ? 650 : floors.length >= 4 ? 600 : 450;
   const envelopeIntrudesZone = (c: GridColumnPoint, z: KeepOutZone): boolean => {
     if (z.category === 'CORRIDOR_CLEAR') return columnIntrudesZone(c, z);
     return (
@@ -494,7 +494,7 @@ export function resolveKeepOutAndWallFlushColumns(
     let fallbackValid: GridColumnPoint | undefined;
     let placedClean = false;
 
-    for (const padOffset of [50, 150, 280]) {
+    for (const padOffset of [50, 150, 300, 500, 750]) {
       const pad = halfMax + padOffset;
       const candidateShifts: Array<{ x: number; y: number }> = [
         { x: snap50(hit.outerMinX - pad), y: snap50(col.y) },
@@ -521,7 +521,7 @@ export function resolveKeepOutAndWallFlushColumns(
       }
       if (placedClean) break;
     }
-    if (!placedClean && fallbackValid) {
+    if (!placedClean && fallbackValid && (zones.every(z => z.category === 'CORRIDOR_CLEAR' || !envelopeIntrudesZone(fallbackValid!, z)) || resolved.length < 4)) {
       resolved.push(fallbackValid);
     } else if (!placedClean && cols.length <= 4) {
       if (resolved.length < 4 && zones.every(z => z.category === 'CORRIDOR_CLEAR' || !envelopeIntrudesZone(col, z))) {
@@ -800,7 +800,7 @@ function extractColumnGrid(
     axes.reduce((best, a) => (Math.abs(a - v) < Math.abs(best - v) ? a : best), axes[0] ?? v);
 
   let clustered: GridColumnPoint[] = [];
-  for (const spacingTol of [1400, 1750, 2100, 2500, 3000, 3500]) {
+  for (const spacingTol of [1400, 1650, 1900, 2200, 2500, 2900, 3400]) {
     const xAxes = consolidateStructuralAxes(rawX, spacingTol);
     const yAxes = consolidateStructuralAxes(rawY, spacingTol);
     clustered = [];
@@ -902,7 +902,7 @@ function clearGridOpenings(grid: GridColumnPoint[], floors: readonly Floor[], pl
 export function occupiedColumnGrid(sortedFloors: readonly Floor[], firstBoundary: readonly Point[]) {
   const xs = firstBoundary.map(p => p.x), ys = firstBoundary.map(p => p.y);
   const boundsMm = { minX:Math.min(...xs), maxX:Math.max(...xs), minY:Math.min(...ys), maxY:Math.max(...ys) };
-  const maxColsPerLevel = Math.max(4, Math.floor(680 / (sortedFloors.length + 1)));
+  const maxColsPerLevel = Math.max(4, Math.floor(2200 / (sortedFloors.length + 1)));
   const plates = structuralPlates(sortedFloors, firstBoundary);
   const grid = extractColumnGrid(sortedFloors, boundsMm, maxColsPerLevel);
   // Carry continuous supports to the foundation. Recessed floors cannot

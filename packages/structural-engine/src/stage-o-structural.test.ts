@@ -300,7 +300,8 @@ describe('Stage O Step 2B: Irregularity Checks, 0-100 Rating & Best-Structure Op
 
     expect(weakScore.totalScore).toBeGreaterThanOrEqual(0);
     expect(strongScore.totalScore).toBeLessThanOrEqual(100);
-    expect(strongScore.pillars).toHaveLength(5);
+    expect(strongScore.pillars).toHaveLength(6);
+    expect(strongScore.vetoGates).toHaveLength(8);
     expect(strongScore.totalScore).toBeGreaterThan(weakScore.totalScore);
   });
 
@@ -322,7 +323,8 @@ describe('Stage O Step 2B: Irregularity Checks, 0-100 Rating & Best-Structure Op
     const tower = createTowerWithLiftCore(4, { slenderCols: true });
     const best = await generateBestStructure(tower, { seismicZone: 'V', solverBackend: 'builtin-fea' });
     expect(best.afterRating.doorClashCount).toBe(0);
-    expect(best.afterRating.pillars.map(p => p.maxScore)).toEqual([25, 20, 20, 20, 15]);
+    expect(best.afterRating.pillars.map(p => p.maxScore)).toEqual([20, 20, 20, 15, 15, 10]);
+    expect(best.afterRating.vetoGates).toHaveLength(8);
   });
 
   it('produces distinct capacity checks between IS_456_2000, ACI_318, and EUROCODE_2', () => {

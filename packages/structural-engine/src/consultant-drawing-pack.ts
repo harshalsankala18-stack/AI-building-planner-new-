@@ -10,7 +10,7 @@ import type { PostTensionedBandBeamResult } from './pt/post-tensioned-designer.j
 
 export interface CenterlineFootingRow {
   readonly columnTag: string;
-  readonly groupTag: 'CG1' | 'CG2' | 'CG3';
+  readonly groupTag: 'CG1' | 'CG2' | 'CG3' | 'CG4' | 'CG5';
   readonly xMm: number;
   readonly yMm: number;
   readonly colWidthMm: number;

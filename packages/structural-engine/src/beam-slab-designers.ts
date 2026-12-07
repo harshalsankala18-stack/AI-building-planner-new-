@@ -100,12 +100,12 @@ function buildMixedCatalog(dias: readonly number[]): RawMixedCand[] {
   }
   for (let i = 0; i < dias.length; i++) {
     const d1 = dias[i]!;
-    for (let j = i + 1; j <= Math.min(dias.length - 1, i + 2); j++) {
+    for (let j = i + 1; j < dias.length; j++) {
       const d2 = dias[j]!;
       for (let n1 = 1; n1 <= 4; n1++) {
-        for (let n2 = 1; n2 <= 3; n2++) {
+        for (let n2 = 1; n2 <= 4; n2++) {
           const total = n1 + n2;
-          if (total < 2 || total > 6) continue;
+          if (total < 2 || total > 7) continue;
           out.push({
             bars: [{ count: n2, diaMm: d2 }, { count: n1, diaMm: d1 }],
             area: n1 * BAR_AREA(d1) + n2 * BAR_AREA(d2),
@@ -117,7 +117,7 @@ function buildMixedCatalog(dias: readonly number[]): RawMixedCand[] {
       }
     }
   }
-  return out.sort((a, c) => (a.area + (a.bars.length > 1 ? 8 : 0)) - (c.area + (c.bars.length > 1 ? 8 : 0)));
+  return out.sort((a, c) => (a.area + (a.bars.length > 1 ? 4 : 0)) - (c.area + (c.bars.length > 1 ? 4 : 0)));
 }
 
 const PRIMARY_CATALOG = buildMixedCatalog(PRIMARY_DIAS);
@@ -488,5 +488,130 @@ export function synthesizePanelSlabDesign(input: {
     modificationFactorKt: finalKt,
     allowableLdRatio: finalAllowLd,
     actualLdRatio: finalActualLd,
+  };
+}
+
+// ─── Flat-Slab Punching Shear (IS 456:2000 Cl. 31.6) ─────────────────────────
+
+export type FlatSlabColumnPosition = 'INTERIOR' | 'EDGE' | 'CORNER';
+
+export interface FlatSlabPunchingInput {
+  readonly vuKn: number;
+  readonly unbalancedMomentKnM?: number;
+  readonly colWidthMm: number;
+  readonly colDepthMm: number;
+  readonly slabDepthMm: number;
+  readonly dropPanelDepthMm?: number;
+  readonly coverMm?: number;
+  readonly fckMpa: number;
+  readonly columnPosition?: FlatSlabColumnPosition;
+  /** Nearby opening dimensions within 4*d from column face (reduces effective b0 radially). */
+  readonly nearbyOpening?: {
+    readonly widthMm: number;
+    readonly distFromColFaceMm: number;
+  };
+}
+
+export interface FlatSlabPunchingResult {
+  readonly columnPosition: FlatSlabColumnPosition;
+  readonly effectiveDepthMm: number;
+  readonly grossPerimeterMm: number;
+  readonly openingDeductionMm: number;
+  readonly effectivePerimeterMm: number;
+  readonly directShearMpa: number;
+  readonly gammaV: number;
+  readonly unbalancedMomentStressMpa: number;
+  readonly totalShearStressMpa: number;
+  readonly allowableUnreinforcedMpa: number;
+  readonly shearReinforcedCapMpa: number;
+  readonly unreinforcedDcRatio: number;
+  readonly reinforcedDcRatio: number;
+  readonly needsShearReinforcement: boolean;
+  readonly status: 'PASS' | 'REQUIRES_SHEAR_STUDS_OR_DROP' | 'FAIL_VETO';
+  readonly recommendation: string;
+}
+
+/**
+ * IS 456:2000 Cl. 31.6 two-way punching shear check at d/2 critical perimeter
+ * supporting Interior (4-sided), Edge (3-sided), and Corner (2-sided) columns,
+ * nearby shaft/duct opening deduction, and unbalanced moment transfer (gamma_v).
+ */
+export function checkFlatSlabPunchingShear(input: FlatSlabPunchingInput): FlatSlabPunchingResult {
+  const pos: FlatSlabColumnPosition = input.columnPosition ?? 'INTERIOR';
+  const cover = input.coverMm ?? 25;
+  const totalThickness = input.slabDepthMm + (input.dropPanelDepthMm ?? 0);
+  const d = Math.max(120, totalThickness - cover - 12);
+  const b1 = input.colWidthMm + d;
+  const b2 = input.colDepthMm + d;
+
+  const grossPerimeterMm =
+    pos === 'INTERIOR'
+      ? 2 * (b1 + b2)
+      : pos === 'EDGE'
+        ? b1 + 2 * b2
+        : b1 + b2;
+
+  let openingDeductionMm = 0;
+  if (input.nearbyOpening && input.nearbyOpening.distFromColFaceMm <= 4 * d && input.nearbyOpening.widthMm > 0) {
+    // Radial shadow on critical perimeter at d/2
+    const scale = (0.5 * Math.min(input.colWidthMm, input.colDepthMm) + 0.5 * d) /
+      Math.max(1, 0.5 * Math.min(input.colWidthMm, input.colDepthMm) + input.nearbyOpening.distFromColFaceMm);
+    openingDeductionMm = Math.min(grossPerimeterMm * 0.35, input.nearbyOpening.widthMm * Math.min(1, scale));
+  }
+  const effectivePerimeterMm = Math.max(200, grossPerimeterMm - openingDeductionMm);
+
+  const vuN = Math.max(0, input.vuKn) * 1000;
+  const directShearMpa = r3(vuN / (effectivePerimeterMm * d));
+
+  // Unbalanced moment fraction transferred by eccentricity of shear
+  const gammaV = r3(1 - 1 / (1 + (2 / 3) * Math.sqrt(b1 / Math.max(1, b2))));
+  const munbNmm = Math.abs(input.unbalancedMomentKnM ?? 0) * 1_000_000;
+  const jc =
+    pos === 'INTERIOR'
+      ? (d * Math.pow(b1, 3)) / 6 + (b1 * Math.pow(d, 3)) / 6 + (d * b2 * b1 * b1) / 2
+      : (d * Math.pow(b1, 3)) / 12 + (b1 * Math.pow(d, 3)) / 12 + (d * b2 * b1 * b1) / 3;
+  const cAB = pos === 'INTERIOR' ? b1 / 2 : b1 * 0.65;
+  const unbalancedMomentStressMpa = munbNmm > 0 ? r3((gammaV * munbNmm * cAB) / Math.max(1, jc)) : 0;
+  const totalShearStressMpa = r3(directShearMpa + unbalancedMomentStressMpa);
+
+  const betaC = Math.min(input.colWidthMm, input.colDepthMm) / Math.max(input.colWidthMm, input.colDepthMm);
+  const ks = Math.min(1.0, 0.5 + betaC);
+  const allowableUnreinforcedMpa = r3(ks * 0.25 * Math.sqrt(Math.min(40, input.fckMpa)));
+  const shearReinforcedCapMpa = r3(1.5 * allowableUnreinforcedMpa);
+  const unreinforcedDcRatio = r3(totalShearStressMpa / Math.max(0.05, allowableUnreinforcedMpa));
+  const reinforcedDcRatio = r3(totalShearStressMpa / Math.max(0.05, shearReinforcedCapMpa));
+
+  const needsShearReinforcement = unreinforcedDcRatio > 1.0 && reinforcedDcRatio <= 1.0;
+  const status: FlatSlabPunchingResult['status'] =
+    reinforcedDcRatio > 1.0
+      ? 'FAIL_VETO'
+      : needsShearReinforcement
+        ? 'REQUIRES_SHEAR_STUDS_OR_DROP'
+        : 'PASS';
+
+  const recommendation =
+    status === 'PASS'
+      ? `Concrete punching capacity sufficient (tau_v=${totalShearStressMpa} <= ${allowableUnreinforcedMpa} MPa at d/2).`
+      : status === 'REQUIRES_SHEAR_STUDS_OR_DROP'
+        ? `Exceeds plain concrete tau_c (${unreinforcedDcRatio.toFixed(2)}x); provide drop panel +250mm or double-headed shear studs (IS 456 Cl. 31.6.3, within 1.5x cap).`
+        : `Hard Veto: tau_v=${totalShearStressMpa} > 1.5*ks*0.25*sqrt(fck)=${shearReinforcedCapMpa} MPa — increase column section, drop thickness, or add edge beam.`;
+
+  return {
+    columnPosition: pos,
+    effectiveDepthMm: d,
+    grossPerimeterMm: Math.round(grossPerimeterMm),
+    openingDeductionMm: Math.round(openingDeductionMm),
+    effectivePerimeterMm: Math.round(effectivePerimeterMm),
+    directShearMpa,
+    gammaV,
+    unbalancedMomentStressMpa,
+    totalShearStressMpa,
+    allowableUnreinforcedMpa,
+    shearReinforcedCapMpa,
+    unreinforcedDcRatio,
+    reinforcedDcRatio,
+    needsShearReinforcement,
+    status,
+    recommendation,
   };
 }

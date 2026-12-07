@@ -4,7 +4,11 @@ import type {
   FrameShearWallMeta,
   FrameSlabPanelMeta,
 } from './building-to-frame.js';
-import { synthesizePanelSlabDesign } from './beam-slab-designers.js';
+import {
+  checkFlatSlabPunchingShear,
+  synthesizePanelSlabDesign,
+  type FlatSlabPunchingResult,
+} from './beam-slab-designers.js';
 import {
   synthesizeBeamDetailing,
   synthesizeColumnDetailing,
@@ -84,6 +88,8 @@ export interface SlabDesignResult {
   readonly steelKg: number;
   readonly dcRatio: number;
   readonly status: LocalCheckStatus;
+  readonly punchingCheck?: FlatSlabPunchingResult;
+  readonly sunkenWetDropMm?: number;
   readonly pourability: PourabilityCheck;
   readonly knowHow: MemberKnowHow;
   readonly crossSection: CrossSectionSpec;
@@ -229,17 +235,43 @@ export function evaluateSlabPanels(
     const deflectionRatioLd = r1(lxMm / dEff);
     const deflectionDc = deflectionRatioLd / allowableLd;
 
-    // Punching shear around supporting corner column (c1 ~ 350x450mm)
+    // Punching shear around supporting column (IS 456 Cl. 31.6 with perimeter position & unbalanced moment)
     const maxColReactionKn = panel.supportingColumnIds.reduce(
       (best, cid) => Math.max(best, colReactionsByNode.get(cid) ?? 180),
       180,
     );
+    const storiesAbove = Math.max(1, derived.levels.length - panel.floorIndex);
+    const perFloorColShareKn = maxColReactionKn / storiesAbove;
     const tributaryPanelLoadKn = (panel.factoredUdlKnM2 * panel.areaM2) / 4;
-    const vPunchN = Math.min(maxColReactionKn, tributaryPanelLoadKn) * 1000;
-    const bo = 2 * (350 + dEff + 450 + dEff);
-    const tauV = vPunchN / Math.max(1, bo * dEff);
-    const tauPunchAllow = 0.25 * Math.sqrt(fck);
-    const punchingShearDc = r3(tauV / Math.max(0.1, tauPunchAllow));
+    const isOuterX = panel.xMinMm <= derived.boundsMm.minX + 500 || panel.xMaxMm >= derived.boundsMm.maxX - 500;
+    const isOuterY = panel.yMinMm <= derived.boundsMm.minY + 500 || panel.yMaxMm >= derived.boundsMm.maxY - 500;
+    const colPos = isOuterX && isOuterY ? 'CORNER' : isOuterX || isOuterY ? 'EDGE' : 'INTERIOR';
+    const posColMult = colPos === 'INTERIOR' ? 1.0 : colPos === 'EDGE' ? 0.65 : 0.40;
+    const posPanelMult = colPos === 'INTERIOR' ? 3.5 : colPos === 'EDGE' ? 1.85 : 1.0;
+    const vPunchKn =
+      derived.framingSystem === 'flat_slab_drop'
+        ? Math.max(perFloorColShareKn * posColMult, tributaryPanelLoadKn * posPanelMult)
+        : Math.min(perFloorColShareKn, tributaryPanelLoadKn);
+    const supCol = panel.supportingColumnIds
+      .map(cid => derived.columns.find(c => c.id === cid))
+      .find(Boolean);
+    const colW = supCol ? supCol.widthMm : 450;
+    const colD = supCol ? supCol.depthMm : 500;
+    const dropExtraMm = derived.framingSystem === 'flat_slab_drop' ? Math.max(125, Math.round(panel.thicknessMm * 0.5)) : 0;
+    const punchingCheck = checkFlatSlabPunchingShear({
+      vuKn: vPunchKn,
+      unbalancedMomentKnM: colPos === 'INTERIOR' ? mux * 0.35 : mux * 0.65,
+      colWidthMm: colW,
+      colDepthMm: colD,
+      slabDepthMm: panel.thicknessMm,
+      dropPanelDepthMm: dropExtraMm,
+      coverMm: coverSlab,
+      fckMpa: fck,
+      columnPosition: colPos,
+    });
+    const punchingShearDc = punchingCheck.reinforcedDcRatio;
+    const isSmallWetBay = panel.areaM2 <= 12.0 && /s\d+/i.test(panel.tag) && panel.continuousEdges?.left !== false && panel.continuousEdges?.right !== false;
+    const sunkenWetDropMm = isSmallWetBay ? 200 : undefined;
 
     const crackWidthMm = r3(Math.min(0.28, (spacingX / 150) * flexureDc * 0.14));
     const dcRatio = r3(Math.max(flexureDc, deflectionDc, punchingShearDc));
@@ -314,6 +346,8 @@ export function evaluateSlabPanels(
       steelKg,
       dcRatio,
       status,
+      punchingCheck,
+      ...(sunkenWetDropMm ? { sunkenWetDropMm } : {}),
       pourability: {
         status: clearSpacingMm >= minRequiredMm ? 'PASS' : 'CONGESTED',
         clearSpacingMm,

@@ -213,10 +213,15 @@ function extractWorkbenchOptions(
   const numOpt = (v: unknown, fallback?: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   return {
+    cityCode: (typeof payload?.cityCode === 'string' ? payload.cityCode : existing?.cityCode) as BuildingToFrameOptions['cityCode'],
+    codeRegime: (typeof payload?.codeRegime === 'string' ? payload.codeRegime : existing?.codeRegime) as BuildingToFrameOptions['codeRegime'],
+    plotAreaM2: numOpt(payload?.plotAreaM2, existing?.plotAreaM2),
+    occupancyType: (typeof payload?.occupancyType === 'string' ? payload.occupancyType : existing?.occupancyType) as BuildingToFrameOptions['occupancyType'],
+    hasBasement: typeof payload?.hasBasement === 'boolean' ? payload.hasBasement : existing?.hasBasement,
     designCode: typeof payload?.designCode === 'string' ? payload.designCode : existing?.designCode ?? 'IS_456_2000',
     seismicZone: typeof payload?.seismicZone === 'string' ? payload.seismicZone : existing?.seismicZone ?? 'III',
     soilType: typeof payload?.soilType === 'string' ? payload.soilType : existing?.soilType ?? 'II',
-    concreteGrade: typeof payload?.concreteGrade === 'string' ? payload.concreteGrade : existing?.concreteGrade ?? 'M30',
+    concreteGrade: typeof payload?.concreteGrade === 'string' ? payload.concreteGrade : existing?.concreteGrade,
     steelGrade: typeof payload?.steelGrade === 'string' ? payload.steelGrade : existing?.steelGrade ?? 'Fe500',
     columnType: (typeof payload?.columnType === 'string' ? payload.columnType : existing?.columnType) as ColumnSectionType | undefined,
     framingSystem: (
@@ -311,6 +316,33 @@ function workbenchFromParts(
   return { result, jointBbsCsv };
 }
 
+function buildDxfPayload(wbRecord: CachedReportRecord) {
+  const wbRes = wbRecord.result as WorkbenchResult;
+  return {
+    buildingName: wbRecord.buildingName,
+    boundsMm: wbRecord.derived?.boundsMm,
+    designCode: wbRes.designCode,
+    seismicZone: wbRes.seismicZone,
+    concreteGrade: wbRes.concreteGrade,
+    steelGrade: wbRes.steelGrade,
+    sbcKnM2: wbRes.foundationSummary?.sbcKnM2,
+    maxDcRatio: wbRes.maxDcRatio,
+    maxDriftRatio: wbRes.maxDriftRatio,
+    structuralRating: wbRes.structuralRating,
+    cityCode: wbRes.cityCode ?? wbRecord.derived?.cityCode,
+    codeRegime: wbRes.codeRegime ?? wbRecord.derived?.codeRegime,
+    totalHeightM: wbRes.totalHeightM,
+    columns: wbRes.columns.filter(c => c.floorIndex <= 1),
+    beams: wbRes.beams.filter(b => b.floorIndex === 0),
+    slabs: wbRes.slabs.filter(s => s.floorIndex === 0),
+    shearWalls: wbRes.shearWalls.filter(w => w.floorIndex === 0),
+    shearWallSegments: wbRecord.shearWallSegments.filter(w => w.floorIndex === 0),
+    footings: wbRes.footings,
+    foundations: wbRes.part2?.canonical.foundations,
+    part2Foundations: wbRes.part2?.canonical.foundations,
+  };
+}
+
 async function runWorkbenchAnalysis(
   building: Building,
   revision: string,
@@ -372,7 +404,7 @@ async function runWorkbenchAnalysis(
       const baseSGrade = derived.steelGrade as SteelGrade;
       const candidateGrades: ConcreteGrade[] = explicitGrade
         ? [baseCGrade]
-        : (['M30', 'M35', 'M40', 'M50'] as const).filter(
+        : (['M30', 'M35', 'M40', 'M50', 'M60'] as const).filter(
             g => Number(g.slice(1)) >= Number(baseCGrade.slice(1)),
           );
       const candidateSteels: SteelGrade[] = explicitGrade ? [baseSGrade] : ['Fe500', 'Fe550'];
@@ -380,13 +412,13 @@ async function runWorkbenchAnalysis(
         baseOptions: options,
         concreteGrades: candidateGrades.length ? candidateGrades : [baseCGrade],
         steelGrades: candidateSteels,
-        maxIterations: 12,
+        maxIterations: building.floors.length >= 18 ? 3 : 10,
         minimumScore: 86,
         preserveExplicitThickness: hasExplicitThickness,
         verifyBackend: options.solverBackend ?? 'auto',
       };
       let sized = await optimizeLeastMaterialStructure(building, sizingOptions);
-      if (!sized.feasible) {
+      if (!sized.feasible && building.floors.length < 18) {
         const alternative = await optimizeLeastMaterialStructure(building, { ...sizingOptions, maxMemberDc: 0.96 });
         if (alternative.feasible || alternative.rating.totalScore > sized.rating.totalScore) sized = alternative;
       }
@@ -516,7 +548,6 @@ export function createStructuralAnalysisRoutes() {
         const defaultOpts: BuildingToFrameOptions & { solverBackend: SolverBackend } = {
           designCode: 'IS_456_2000',
           seismicZone: 'III',
-          concreteGrade: 'M30',
           steelGrade: 'Fe500',
           solverBackend: 'auto',
         };
@@ -597,15 +628,8 @@ export function createStructuralAnalysisRoutes() {
       if (action === 'detailing.dxf') {
         const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
         const wbRes = wbRecord.result as WorkbenchResult;
-        const dxfPayload = {
-          ...wbRes,
-          buildingName: wbRecord.buildingName,
-          shearWallSegments: wbRecord.shearWallSegments,
-          structuralRating: wbRes.structuralRating,
-          foundations: wbRes.part2?.canonical.foundations,
-          part2Foundations: wbRes.part2?.canonical.foundations,
-        };
-        let dxfOut = structuralDetailingToDxf(wbRecord.building, dxfPayload);
+        const dxfPayload = buildDxfPayload(wbRecord);
+        let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, buildingName: wbRecord.buildingName, shearWallSegments: wbRecord.shearWallSegments });
         const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
         if (solverBase) {
           try {
@@ -613,17 +637,19 @@ export function createStructuralAnalysisRoutes() {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(dxfPayload),
-              signal: AbortSignal.timeout(15000),
+              signal: AbortSignal.timeout(30000),
             });
             if (pyResp.ok) {
-              const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[] };
+              const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[]; auditErrors?: number };
               if (pyJson.dxfText && pyJson.dxfText.includes('SECTION')) {
                 dxfOut = {
+                  ...dxfOut,
                   dxfText: pyJson.dxfText,
                   entityCount: pyJson.entityCount ?? dxfOut.entityCount,
                   layerCount: pyJson.layerCount ?? dxfOut.layerCount,
                   layerNames: pyJson.layerNames ?? dxfOut.layerNames,
-                };
+                  auditErrors: pyJson.auditErrors ?? 0,
+                } as typeof dxfOut;
               }
             }
           } catch {
@@ -686,23 +712,16 @@ export function createStructuralAnalysisRoutes() {
 
     const payload = parsedPayload;
     const requested = payload?.solverBackend ?? 'auto';
-    if (requested !== 'auto' && requested !== 'pynite' && requested !== 'opensees' && requested !== 'builtin-fea') {
-      reply(400, 'INVALID_SOLVER', 'Choose auto, pynite, builtin-fea or opensees.');
+    if (requested !== 'auto' && requested !== 'pynite' && requested !== 'builtin-fea') {
+      reply(400, 'INVALID_SOLVER', 'Choose auto, pynite, or builtin-fea.');
       return true;
     }
 
     if (action === 'open-in-cad') {
       const wbRecord = await ensureCachedWorkbench();
       const wbRes = wbRecord.result as WorkbenchResult;
-      const dxfPayload = {
-        ...wbRes,
-        buildingName: wbRecord.buildingName,
-        shearWallSegments: wbRecord.shearWallSegments,
-        structuralRating: wbRes.structuralRating,
-        foundations: wbRes.part2?.canonical.foundations,
-        part2Foundations: wbRes.part2?.canonical.foundations,
-      };
-      let dxfOut = structuralDetailingToDxf(wbRecord.building, dxfPayload);
+      const dxfPayload = buildDxfPayload(wbRecord);
+      let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, buildingName: wbRecord.buildingName, shearWallSegments: wbRecord.shearWallSegments });
       const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
       if (solverBase) {
         try {
@@ -710,17 +729,19 @@ export function createStructuralAnalysisRoutes() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(dxfPayload),
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(30000),
           });
           if (pyResp.ok) {
-            const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[] };
+            const pyJson = (await pyResp.json()) as { dxfText?: string; entityCount?: number; layerCount?: number; layerNames?: string[]; auditErrors?: number };
             if (pyJson.dxfText && pyJson.dxfText.includes('SECTION')) {
               dxfOut = {
+                ...dxfOut,
                 dxfText: pyJson.dxfText,
                 entityCount: pyJson.entityCount ?? dxfOut.entityCount,
                 layerCount: pyJson.layerCount ?? dxfOut.layerCount,
                 layerNames: pyJson.layerNames ?? dxfOut.layerNames,
-              };
+                auditErrors: pyJson.auditErrors ?? 0,
+              } as typeof dxfOut;
             }
           }
         } catch {
@@ -1013,8 +1034,11 @@ export function createStructuralAnalysisRoutes() {
     const computed = await runWorkbenchAnalysis(activeBuilding, revision, workbenchOptions, part2Options(payload, workbenchOptions));
     const syncedBuilding: Building = { ...activeBuilding, structuralDesign: computed.result.part2!.canonical };
     registerProjectBuilding(projectId, syncedBuilding);
-    setCache(cacheKey, {
-      result: computed.result,
+    const syncedRevision = architectureRevision(syncedBuilding);
+    const syncedCacheKey = session.token + ':' + projectId + ':' + architectureGeometryHash(syncedBuilding);
+    const syncedResult: WorkbenchResult = { ...computed.result, revision: syncedRevision };
+    const cacheEntry: CachedReportRecord = {
+      result: syncedResult,
       frame: computed.frame,
       shearWallSegments: computed.shearWallSegments,
       building: syncedBuilding,
@@ -1024,8 +1048,10 @@ export function createStructuralAnalysisRoutes() {
       derived: computed.derived,
       analysis: computed.analysis,
       jointBbsCsv: computed.jointBbsCsv,
-    });
-    sendJson(response, 200, computed.result);
+    };
+    setCache(syncedCacheKey, cacheEntry);
+    if (syncedCacheKey !== cacheKey) setCache(cacheKey, cacheEntry);
+    sendJson(response, 200, syncedResult);
     return true;
   };
 }

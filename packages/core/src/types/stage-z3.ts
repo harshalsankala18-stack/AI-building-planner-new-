@@ -21,7 +21,8 @@ export type FoundationSystemType =
   | 'isolated_pad'
   | 'combined_strap'
   | 'mat_raft'
-  | 'bored_pile_cap';
+  | 'bored_pile_cap'
+  | 'piled_raft_cprf';
 
 export type BuildingArchetypeId =
   | 'residential_apartment'

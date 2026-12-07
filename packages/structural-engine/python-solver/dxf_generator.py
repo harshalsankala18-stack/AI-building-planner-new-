@@ -1,10 +1,11 @@
 """Consultant-Grade AutoCAD Structural DXF Generator via MIT ezdxf.
 
-Generates R2010 metric (mm) structural CAD drawings with 16 standard S-* layers,
-native CAD DIMENSION strings, rotated hatched columns, 3-tier IS 456 stepped footings
-on a dead-level PCC datum, lift/stair core shear walls, framing beam/slab tags with
-corner torsion hatches, 5 vector 2D section details (S-DETAIL), and ruled CAD schedule
-tables + Vanto title block (S-SCHEDULE).
+Generates R2018 metric (mm) structural CAD drawings with 21 standard S-* layers
+(including S-PT-TENDON), native CAD DIMENSION strings, rotated hatched columns,
+3-tier IS 456 stepped footings on a dead-level PCC datum, lift/stair core shear walls,
+framing beam/slab tags with corner torsion hatches, dual X-X/Y-Y 45-deg cranked slab
+and column cross-tie details (S-DETAIL), and ruled CAD schedule tables + Vanto
+regional regulatory title block (S-SCHEDULE).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ STANDARD_LAYERS: list[tuple[str, int, str, int]] = [
     ("S-BEAM-MARK", 2, "CONTINUOUS", 18),
     ("S-SLAB-MARK", 6, "CONTINUOUS", 18),
     ("S-SLAB-SPAN", 6, "DASHED", 18),
+    ("S-PT-TENDON", 200, "CENTER", 25),
     ("S-DETAIL", 7, "CONTINUOUS", 25),
     ("S-SCHEDULE", 7, "CONTINUOUS", 25),
     ("S-CONCRETE", 8, "CONTINUOUS", 25),
@@ -135,7 +137,7 @@ def _draw_table(
 
 
 def generate_consultant_structural_dxf(payload: dict[str, Any]) -> dict[str, Any]:
-    doc = ezdxf.new("R2010", setup=True)
+    doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 4  # Millimeters
     doc.header["$MEASUREMENT"] = 1
 
@@ -378,15 +380,19 @@ def generate_consultant_structural_dxf(payload: dict[str, Any]) -> dict[str, Any
     _add_closed_poly(msp, [_pt(det_x + 2500, det_y + 200), _pt(det_x + 4000, det_y + 200), _pt(det_x + 4000, det_y + 620), _pt(det_x + 2500, det_y + 620)], "S-BEAM-OUTLINE")
     _add_text(msp, f"UNIFORM PCC 1:2:4 (125mm) DATUM @ {pcc_top_m:.2f}m", det_x + 2100.0, det_y + 2250.0, "S-DETAIL", height=110.0)
 
-    # 7B. Confined Column Cross-Section
+    # 7B. Confined Column Cross-Section + Internal Cross-Ties (> 300 mm)
     col_sx = det_x + 5200.0
     rep_col = floor0_cols[0] if floor0_cols else {"tag": "C1", "widthMm": 300, "depthMm": 450, "bars": "8-#16", "ties": "8@100 lo / 150 mid"}
     sc = 4.0
     cw_s = float(rep_col.get("widthMm", 300)) * sc
     cd_s = float(rep_col.get("depthMm", 450)) * sc
-    _add_text(msp, f"DETAIL 2: CONFINED COLUMN SECTION ({rep_col.get('tag', 'C1')})", col_sx + cw_s / 2.0, det_y - 300.0, "S-DETAIL", height=150.0)
+    _add_text(msp, f"DETAIL 2: CONFINED COLUMN SECTION & CROSS-TIES ({rep_col.get('tag', 'C1')})", col_sx + cw_s / 2.0, det_y - 300.0, "S-DETAIL", height=150.0)
     _add_closed_poly(msp, [_pt(col_sx, det_y + 200), _pt(col_sx + cw_s, det_y + 200), _pt(col_sx + cw_s, det_y + 200 + cd_s), _pt(col_sx, det_y + 200 + cd_s)], "S-CONCRETE")
     _add_closed_poly(msp, [_pt(col_sx + 160, det_y + 360), _pt(col_sx + cw_s - 160, det_y + 360), _pt(col_sx + cw_s - 160, det_y + 40 + cd_s), _pt(col_sx + 160, det_y + 40 + cd_s)], "S-REBAR-STIRRUP")
+    # Internal 135-deg cross-tie whenever tie leg > 300 mm (IS 13920 Cl. 7.3)
+    if float(rep_col.get("depthMm", 450)) > 300.0 or float(rep_col.get("widthMm", 300)) > 300.0:
+        msp.add_line(_pt(col_sx + cw_s / 2.0, det_y + 360), _pt(col_sx + cw_s / 2.0, det_y + 40 + cd_s), dxfattribs={"layer": "S-REBAR-STIRRUP"})
+        msp.add_line(_pt(col_sx + 160, det_y + 200 + cd_s / 2.0), _pt(col_sx + cw_s - 160, det_y + 200 + cd_s / 2.0), dxfattribs={"layer": "S-REBAR-STIRRUP"})
     for rx_f in [0.0, 0.5, 1.0]:
         for ry_f in [0.0, 0.5, 1.0]:
             if rx_f == 0.5 and ry_f == 0.5:
@@ -394,20 +400,24 @@ def generate_consultant_structural_dxf(payload: dict[str, Any]) -> dict[str, Any
             bx = col_sx + 190 + rx_f * max(100.0, cw_s - 380)
             by = det_y + 390 + ry_f * max(100.0, cd_s - 380)
             msp.add_circle(_pt(bx, by), 48.0, dxfattribs={"layer": "S-REBAR-MAIN"})
-    _add_text(msp, f"{rep_col.get('bars', '8-#16')} | 135° Hoops {rep_col.get('ties', '8@100')}", col_sx + cw_s / 2.0, det_y + cd_s + 420.0, "S-DETAIL", height=105.0)
+    _add_text(msp, f"{rep_col.get('bars', '8-#16')} | 135° Hoops & Cross-Ties (>300mm) {rep_col.get('ties', '8@100')}", col_sx + cw_s / 2.0, det_y + cd_s + 420.0, "S-DETAIL", height=105.0)
 
-    # 7C. Dual-Section Cranked Slab + 7D Beam Section + 7E Joint Detail
+    # 7C. Dual X-X & Y-Y 45-Deg Cranked Slab Sections + PT Tendon Drape + 7D Beam Section
     d_row2_y = det_y + 3000.0
-    _add_text(msp, "DETAIL 3: TWO-WAY CRANKED SLAB SECTION (0.15L / 0.25L / 0.30L)", det_x + 2200.0, d_row2_y - 250.0, "S-DETAIL", height=145.0)
-    _add_closed_poly(msp, [_pt(det_x, d_row2_y), _pt(det_x + 4400, d_row2_y), _pt(det_x + 4400, d_row2_y + 600), _pt(det_x, d_row2_y + 600)], "S-DETAIL")
-    msp.add_lwpolyline([_pt(det_x + 80, d_row2_y + 100), _pt(det_x + 950, d_row2_y + 100), _pt(det_x + 1250, d_row2_y + 500), _pt(det_x + 3150, d_row2_y + 500), _pt(det_x + 3450, d_row2_y + 100), _pt(det_x + 4320, d_row2_y + 100)], close=False, dxfattribs={"layer": "S-SLAB-SPAN"})
+    _add_text(msp, "DETAIL 3A: SECTION X-X SHORT SPAN 45° CRANKED SLAB (0.15L / 0.30L)", det_x + 2200.0, d_row2_y - 250.0, "S-DETAIL", height=140.0)
+    _add_closed_poly(msp, [_pt(det_x, d_row2_y), _pt(det_x + 4400, d_row2_y), _pt(det_x + 4400, d_row2_y + 480), _pt(det_x, d_row2_y + 480)], "S-DETAIL")
+    msp.add_lwpolyline([_pt(det_x + 80, d_row2_y + 90), _pt(det_x + 950, d_row2_y + 90), _pt(det_x + 1250, d_row2_y + 390), _pt(det_x + 3150, d_row2_y + 390), _pt(det_x + 3450, d_row2_y + 90), _pt(det_x + 4320, d_row2_y + 90)], close=False, dxfattribs={"layer": "S-SLAB-SPAN"})
+    _add_text(msp, "DETAIL 3B: SECTION Y-Y LONG SPAN CRANK & IS 1343 PT TENDON PROFILE", det_x + 2200.0, d_row2_y + 700.0, "S-DETAIL", height=140.0)
+    _add_closed_poly(msp, [_pt(det_x, d_row2_y + 900), _pt(det_x + 4400, d_row2_y + 900), _pt(det_x + 4400, d_row2_y + 1380), _pt(det_x, d_row2_y + 1380)], "S-DETAIL")
+    msp.add_lwpolyline([_pt(det_x + 80, d_row2_y + 990), _pt(det_x + 850, d_row2_y + 990), _pt(det_x + 1150, d_row2_y + 1290), _pt(det_x + 3250, d_row2_y + 1290), _pt(det_x + 3550, d_row2_y + 990), _pt(det_x + 4320, d_row2_y + 990)], close=False, dxfattribs={"layer": "S-REBAR-MAIN"})
+    msp.add_lwpolyline([_pt(det_x + 80, d_row2_y + 1010), _pt(det_x + 2200, d_row2_y + 1310), _pt(det_x + 4320, d_row2_y + 1010)], close=False, dxfattribs={"layer": "S-PT-TENDON"})
     _add_text(msp, "DETAIL 4: BEAM ZONED SECTION & EXTERIOR JOINT ANCHORAGE (Ld)", col_sx + 1600.0, d_row2_y - 250.0, "S-DETAIL", height=145.0)
     _add_closed_poly(msp, [_pt(col_sx, d_row2_y), _pt(col_sx + 1000, d_row2_y), _pt(col_sx + 1000, d_row2_y + 1600), _pt(col_sx, d_row2_y + 1600)], "S-DETAIL")
     _add_closed_poly(msp, [_pt(col_sx + 1000, d_row2_y + 350), _pt(col_sx + 3400, d_row2_y + 350), _pt(col_sx + 3400, d_row2_y + 1050), _pt(col_sx + 1000, d_row2_y + 1050)], "S-BEAM-OUTLINE")
 
-    # 8. Ruled Consultant Schedule Tables (S-SCHEDULE) + Vanto Title Block
+    # 8. Ruled Consultant Schedule Tables (S-SCHEDULE) + Brand-Free Title Block
     sched_x = det_x
-    sched_y = d_row2_y + 2300.0
+    sched_y = d_row2_y + 2400.0
     col_rows = [
         [str(c.get("tag", "")), f"{c.get('widthMm', 300)}x{c.get('depthMm', 450)}", f"{float(c.get('orientationDeg', 0)):.0f}°", str(c.get("bars", "")), str(c.get("ties", ""))]
         for c in floor0_cols[:12]
@@ -429,9 +439,12 @@ def generate_consultant_structural_dxf(payload: dict[str, Any]) -> dict[str, Any
     ]
     next_y = _draw_table(msp, "VANTO BEAM SCHEDULE", ["MARK", "SIZE (mm)", "FLEXURAL STEEL", "STIRRUPS (2L 135°)", "UTIL"], bm_rows, sched_x, next_y, [900, 1400, 2400, 1900, 1150])
 
+    city_code = str(payload.get("cityCode") or "india_nbc").upper()
+    code_regime = str(payload.get("codeRegime") or "STATE_BYELAW_NBC_2016").upper()
+    total_h_m = float(payload.get("totalHeightM") or 12.0)
     _add_text(
         msp,
-        "VANTO STRUCTURAL ENGINEERING | NOTES: ALL DIMENSIONS IN MM. MIN CONCRETE M25/M30, STEEL FE500D. COVER: FTG 50, COL 40, BEAM 25, SLAB 20.",
+        f"VANTO STRUCTURAL ENGINEERING | ENVELOPE: {city_code} ({code_regime}, H={total_h_m:.2f}m, IS 1893:2016 ACTIVE) | NOTES: ALL DIMENSIONS IN MM, STEEL FE500D.",
         sched_x + 3800.0,
         next_y + 200.0,
         "S-SCHEDULE",
