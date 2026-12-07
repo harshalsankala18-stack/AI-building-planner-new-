@@ -12,6 +12,7 @@ dist/
 # Coverage & caches
 coverage/
 .cache/
+graphify-out/
 
 # Environment
 .env

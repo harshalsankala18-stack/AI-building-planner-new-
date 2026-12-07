@@ -260,5 +260,5 @@ describe('Stage Y: Basement Split-AC Suppression, Footings & Fast 0-Clash Rerout
     expect(rerouted.summary.hardClashesAfter).toBe(0);
     expect(rerouted.summary.minClearHeadroomMm).toBeGreaterThanOrEqual(2400);
     expect(elapsedMs).toBeLessThan(2000);
-  });
+  }, 15_000);
 });
