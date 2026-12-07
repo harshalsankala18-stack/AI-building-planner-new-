@@ -134,22 +134,7 @@ export const ProjectHubPage: React.FC<ProjectHubPageProps> = ({
         });
       }
 
-      // Deduplicate: If multiple projects share the exact same title, keep only the canonical or newest one
-      const titleMap = new Map<string, ProjectCardItem>();
-      for (const item of Array.from(map.values())) {
-        const normTitle = item.name.trim().toLowerCase();
-        const existing = titleMap.get(normTitle);
-        if (!existing || item.updatedAt > existing.updatedAt || item.id === 'proj-demo-canonical') {
-          if (existing && existing.id !== item.id && existing.id.startsWith('proj_')) {
-            projectStorage.delete(existing.id);
-          }
-          titleMap.set(normTitle, item);
-        } else if (item.id.startsWith('proj_')) {
-          projectStorage.delete(item.id);
-        }
-      }
-
-      const list = Array.from(titleMap.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const list = Array.from(map.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       setProjects(list);
     } finally {
       setIsRefreshing(false);
