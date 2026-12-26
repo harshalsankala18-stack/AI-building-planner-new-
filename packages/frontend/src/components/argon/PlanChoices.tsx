@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { Building } from '@ai-floor-planner/core';
+import { residentialGraph, changed, type Building } from '@ai-floor-planner/core';
 
 const number = (v: number | null | undefined) =>
   v == null || !Number.isFinite(v)
@@ -17,6 +17,7 @@ export interface Choice {
 export interface ChoiceBatch {
   items: Choice[];
   pending: boolean;
+  interrupted?: boolean;
   saving?: boolean;
   reasons: string[];
   more: (pinned: string[]) => void;
@@ -65,24 +66,44 @@ export function PlanChoices({ batch, back }: { batch: ChoiceBatch; back: () => v
             {batch.items.length ? 'Replace unpinned' : 'Retry within brief'}
           </button>
         </div>
-        <p role="status">
+        <p role="status" aria-live="polite">
           {batch.saving
             ? 'Saving the selected revision…'
             : batch.pending
-              ? 'Checking another layout…'
+              ? 'Searching for four plans…'
+              : batch.interrupted
+                ? 'Comparison interrupted. Review the notes below. Available plans remain selectable.'
               : batch.items.length < 4
-                ? 'Search budget reached. Fewer than four layouts qualified.'
+                ? 'Search stopped with fewer than four qualifying plans. Review the checks below.'
                 : 'Four layouts available for review.'}
         </p>
         <p className="text-xs">
-          Same scale on each card · S = stair · L = lift · dots mark doors. Colours identify apartments.
+          Same scale · S = stair · L = lift · Orange rings show door changes from A. Plans can share room boundaries.
         </p>
         {batch.reasons.length > 0 && (
           <details open={!batch.pending}>
             <summary>{batch.reasons.length} comparison notes</summary>
-            {batch.reasons.map((m, i) => (
-              <p key={i}>{m}</p>
+            {Array.from(new Set(batch.reasons)).map((m) => (
+              <p key={m}>
+                {m} · {batch.reasons.filter((r) => r === m).length}×
+              </p>
             ))}
+          </details>
+        )}
+        {batch.items.length > 1 && (
+          <details>
+            <summary>Compare apartment access</summary>
+            {batch.items.flatMap((item, i) =>
+              batch.items.slice(0, i).map((other, j) => {
+                const n = changed(residentialGraph(item.building), residentialGraph(other.building));
+                return (
+                  <p key={i + '-' + j}>
+                    {String.fromCharCode(65 + j)} / {String.fromCharCode(65 + i)} · {n} changed apartments
+                    across distinct residential layouts
+                  </p>
+                );
+              }),
+            )}
           </details>
         )}
         {floors.length > 0 && (
@@ -114,6 +135,7 @@ export function PlanChoices({ batch, back }: { batch: ChoiceBatch; back: () => v
               <input type="checkbox" checked={dimensions} onChange={(e) => setDimensions(e.target.checked)} />
               Room spans
             </label>
+            <button onClick={() => setZoom(1)}>Fit</button>
             {zoom > 1 && <span className="text-xs">Drag to pan</span>}
             {focused && (
               <button className="rounded-lg border px-3 py-2" onClick={() => setExpanded(undefined)}>
@@ -122,11 +144,51 @@ export function PlanChoices({ batch, back }: { batch: ChoiceBatch; back: () => v
             )}
           </div>
         )}
+        {!focused && (
+          <nav aria-label="Plan slots" className="sticky top-0 z-10 flex bg-argon-bg md:hidden">
+            {['A', 'B', 'C', 'D'].map((s) => (
+              <button
+                className="flex-1 rounded border p-3"
+                key={s}
+                onClick={() => document.getElementById('slot-' + s)?.scrollIntoView({ block: 'center' })}
+              >
+                {s}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className={focused ? 'grid grid-cols-1' : 'grid grid-cols-1 gap-4 md:grid-cols-2'}>
-          {batch.items.map((item, i) => {
+          {Array.from({ length: 4 }, (_, i) => batch.items[i]).map((item, i) => {
+            const slot = String.fromCharCode(65 + i);
+            if (!item)
+              return focused ? null : (
+                <section
+                  key={slot}
+                  id={'slot-' + slot}
+                  data-plan-slot={slot}
+                  className="min-h-52 rounded-xl border border-dashed border-argon-border p-4"
+                >
+                  <strong>{slot}</strong>
+                  <p className="my-12 text-center text-sm">
+                    {batch.pending ? 'Waiting for a verified plan' : 'No qualifying plan'}
+                  </p>
+                </section>
+              );
             const b = item.building,
               f = b.floors[picked];
             if (!f || (focused && item !== focused)) return null;
+            const reference=batch.items[0]?.building.floors[picked];
+            const changes=new Set<string>();
+            if(i>0 && reference){
+              const before=new Map(reference.doors.map(d=>[d.id,d]));
+              for(const d of f.doors){
+                const old=before.get(d.id);
+                if(!old || old.type!==d.type || [...d.connectsRooms].sort().join('|')!==[...old.connectsRooms].sort().join('|'))changes.add(d.id);
+              }
+            }
+            const graph = residentialGraph(b);
+            const accessCount = (key: string) =>
+              graph.filter((g) => g.adjacency.split('|').includes(key)).length;
             const budget = b.metadata.areaAssessment?.floorBudgets?.find((entry) => entry.floorId === f.id);
             const corridor = f.rooms
               .filter((r) => r.type === 'corridor' && !r.openToSky)
@@ -154,11 +216,20 @@ export function PlanChoices({ batch, back }: { batch: ChoiceBatch; back: () => v
             const cars = b.metadata.areaAssessment?.parking?.cars.marked;
             const parkingNote = cars == null ? 'Floor markings only' : 'Parking assessment';
             return (
-              <section className="min-w-0 rounded-xl border border-argon-border p-4" key={item.hash}>
+              <section
+                id={'slot-' + slot}
+                data-plan-slot={slot}
+                className="min-w-0 rounded-xl border border-argon-border p-4"
+                key={item.hash}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <strong>
                     {String.fromCharCode(65 + i)} · {item.label}
                   </strong>
+                  <p className="basis-full text-xs">
+                    {accessCount('kitchen-living')} with kitchen access from living ·{' '}
+                    {accessCount('bedroom-living')} with bedroom access from living
+                  </p>
                   {!focused && (
                     <button
                       className="ml-auto rounded-lg border px-2 py-1 text-sm"
@@ -243,7 +314,10 @@ export function PlanChoices({ batch, back }: { batch: ChoiceBatch; back: () => v
                         </text>
                       ))}
                     {f.doors.map((d) => (
-                      <circle key={d.id} cx={d.position.x} cy={d.position.y} r={165} fill="#0e516a" />
+                      <g key={d.id}>
+                        {changes.has(d.id)&&<circle cx={d.position.x} cy={d.position.y} r={410} fill="none" stroke="#b74408" strokeWidth={135}/>}
+                        <circle cx={d.position.x} cy={d.position.y} r={165} fill="#0e516a" />
+                      </g>
                     ))}
                     {dimensions &&
                       spans

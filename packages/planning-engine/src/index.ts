@@ -86,7 +86,7 @@ export type { SiteAnalysisResult } from './site/site-analyzer';
 export {
   applyRigidTransformToBuilding,
   floorFootprintPolygons,
-  rankedAdaptiveSpansForParcel,
+  rankedAdaptiveSpansForParcel,configForInscribedSpan,placeInInscribedSpan,
   transformPolygonRigid,
   verifyApartmentOwnershipConsistency,
   verifyBuildingInParcel,

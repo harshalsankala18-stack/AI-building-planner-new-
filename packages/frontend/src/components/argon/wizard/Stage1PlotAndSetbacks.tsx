@@ -41,7 +41,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
   const unit = wizard.plotLengthUnit ?? 'm';
   const displayLength = (mm: number) => Number((mm / (unit === 'ft' ? 304.8 : 1000)).toFixed(4));
   const metresFromInput = (raw: string) => lengthMm(Math.max(0, Number(raw)), unit) / 1000;
-  const { plotWidthMm, plotDepthMm, setbacksMm, envelope } = resolveIntakePlot(wizard);
+  const { plotWidthMm, plotDepthMm, setbacksMm, envelope, parcel, inset } = resolveIntakePlot(wizard);
   const feasibility = wizardFeasibility(wizard);
   const shapePath = [feasibility.footprint.outline, ...feasibility.footprint.courts].filter(p => p.points.length).map(p => 'M'+p.points.map(q => q.x+','+(plotDepthMm-q.y)).join(' L')+' Z').join(' ');
   const openArea = plotAreaM2 - buildableFootprintM2;
@@ -194,7 +194,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3.5">
             <ArgonInput
-              label="Frontage (Width W)"
+              label={wizard.parcel?'Survey extent (W)':'Frontage (Width W)'} readOnly={!!wizard.parcel}
               type="number"
               min={0}
               step="any"
@@ -203,7 +203,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
               onChange={e => updateWizard({ plotWidthM: metresFromInput(e.target.value) })}
             />
             <ArgonInput
-              label="Depth (D)"
+              label={wizard.parcel?'Survey extent (D)':'Depth (D)'} readOnly={!!wizard.parcel}
               type="number"
               min={0}
               step="any"
@@ -217,7 +217,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           <div className="p-3 bg-argon-surface/70 rounded-xl border border-argon-border flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-argon-text">
             <span>{activeParcelAreaM2 !== undefined ? 'Net Parcel Area (Irregular):' : 'Gross Lot Area:'}</span>
             <div className="flex items-center gap-2 whitespace-nowrap">
-              <span className="font-bold text-argon-btn">{activeParcelAreaM2 !== undefined ? activeParcelAreaM2.toFixed(1) : plotAreaM2} m²</span>
+              <span className="font-bold text-argon-btn">{activeParcelAreaM2 !== undefined ? activeParcelAreaM2.toFixed(3) : plotAreaM2} m²</span>
               <span className="text-argon-muted">({activeParcelAreaM2 !== undefined ? Math.round(activeParcelAreaM2 * 10.7639104167).toLocaleString() : plotAreaSqFt.toLocaleString()} sq ft)</span>
             </div>
           </div>
@@ -371,6 +371,15 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           </div>
           <div data-testid="intake-setback-guide" className="rounded-xl border border-argon-border p-3 text-xs">
             <strong>Buildable Footprint Envelope:</strong>
+            {parcel ? <>
+              <svg aria-label="Survey boundary and setback regions" role="img" className="my-2 h-28 w-full"
+                viewBox={[Math.min(...parcel.outerMm.map(p=>p.x)),-Math.max(...parcel.outerMm.map(p=>p.y)),plotWidthMm,plotDepthMm].join(' ')}>
+                {[parcel,...(inset?.regions??[])].map((reg,i)=><path key={i} fill={i?'#368879':'#e2d8bd'} fillRule="evenodd" d={[reg.outerMm,...reg.holeRingsMm].map(r=>'M'+r.map(p=>p.x+','+(-p.y)).join(' L')+' Z').join(' ')}/>)}
+              </svg>
+              <p>Gross boundary {parcel.outerAreaM2} m² · Holes {parcel.holeAreaM2} m² · Exclusions {parcel.exclusionAreaM2} m²</p>
+              <p>Net parcel {parcel.netParcelAreaM2} m² · Buildable inset {buildableFootprintM2} m²</p>
+              <p>Extents {wizard.plotWidthM} × {wizard.plotDepthM} m · Apartment fit pending</p>
+            </> : <>
             <svg viewBox={`0 0 ${Math.max(1, plotWidthMm)} ${Math.max(1, plotDepthMm)}`}
               role="img" aria-label="Setbacks and net buildable area, front at top" className="my-2 h-28 w-full">
               <rect width={plotWidthMm} height={plotDepthMm} fill="#e2d8bd" />
@@ -381,7 +390,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
             <p>Open margins {openArea.toFixed(2)} m² · {openPct.toFixed(1)}%</p>
             <p>Net {displayLength(buildableWidthM * 1000)}{unit} (W) × {displayLength(buildableDepthM * 1000)}{unit} (D) · {buildableFootprintM2} m² ({buildableFootprintSqFt.toLocaleString()} sq ft)</p>
             <p>Maximum ground coverage {groundCoveragePct}%</p>
-            <ShapeFeasibilityPanel result={feasibility} />
+            <ShapeFeasibilityPanel result={feasibility} /></>}
             {warning && <p role="status" className="mt-1 text-amber-800">{warning}</p>}
           </div>
         </div>
@@ -566,7 +575,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
         })()}
       </ArgonCard>
 
-      <PlotEditorModal
+      {showPlotEditor && <PlotEditorModal
         isOpen={showPlotEditor}
         initialParcel={wizard.parcel}
         initialWidthM={wizard.plotWidthM}
@@ -584,7 +593,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
             ...(parcel ? { plotWidthM: Number(derived.widthM.toFixed(3)), plotDepthM: Number(derived.depthM.toFixed(3)) } : {}),
           });
         }}
-      />
+      />}
     </div>
   );
 };

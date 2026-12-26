@@ -749,6 +749,10 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       free = safeClip("difference", free, [[ring(hole.boundary)]]);
     }
     for (const source of mapped.rooms) {
+      // Unrequested rooms represent open floor. Leave them in the common
+      // remainder instead of slicing detached wedges at the curved facade.
+      if (radialGallery && !roof && source.architecturalRole === 'OPEN_CIRCULATION' &&
+          /^stilt__(gymnasium|society_office|staff_toilet|meter_bms_room)$/.test(source.id)) continue;
       if (!free.length) break;
       const formerCore =
         source.type === RoomType.Staircase ||
@@ -803,6 +807,9 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   const isMergeableStiltSliver = (r: Room): boolean => {
     // Only the clipped legacy template, never the actual stair from
     // the aligned typical floor. Reclaim unusable off-core strips.
+    if (roof && radialGallery && r.id.startsWith('wing-access-') &&
+        r.architecturalRole === 'OPEN_CIRCULATION' && !r.openToSky)
+      return Math.min(r.width,r.height)<900;
     if (roof && /^terrace__stair_(access|mumty)_.*-flat_/.test(r.id) &&
         r.architecturalRole === 'OPEN_CIRCULATION' && !r.openToSky)
       return Math.min(r.width,r.height)<900;
@@ -814,7 +821,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       r.type === RoomType.Bathroom
     ) return false;
     if (/grand_lobby|staff_toilet|society_office|gymnasium|meter_bms|core_lobby/i.test(r.id)) return false;
-    if (!r.id.startsWith("stilt__")) return false;
+    if (!r.id.startsWith("stilt__") && !(radialGallery && r.id.startsWith('wing-access-'))) return false;
     const bb = polygonBoundingBox(r.boundary);
     return r.area < 500_000 || Math.min(bb.width, bb.height) < 900;
   };

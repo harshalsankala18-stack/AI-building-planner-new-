@@ -572,12 +572,11 @@ export function useStudioStore() {
   const { wizard } = state;
 
   // Computed metrics
-  const { envelope, plotWidthMm, plotDepthMm } = resolveIntakePlot(wizard);
-  const plotAreaM2 = plotWidthMm * plotDepthMm / 1e6;
+  const { envelope, grossM2:plotAreaM2, buildableM2 } = resolveIntakePlot(wizard);
   const plotAreaSqFt = Math.round(plotAreaM2 / 0.09290304);
   const buildableWidthM = Math.max(0, envelope.w) / 1000;
   const buildableDepthM = Math.max(0, envelope.h) / 1000;
-  const buildableFootprintM2 = Math.round(buildableWidthM * buildableDepthM * 100) / 100;
+  const buildableFootprintM2 = Math.round(buildableM2 * 1000) / 1000;
   const buildableFootprintSqFt = Math.round(buildableFootprintM2 * 10.7639);
   const groundCoveragePct = plotAreaM2 > 0 ? Math.round((buildableFootprintM2 / plotAreaM2) * 100) : 0;
   const estimatedBuildingHeightM = wizardRoofRiseM(wizard);

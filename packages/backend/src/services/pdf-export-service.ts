@@ -5,8 +5,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { localFurnitureSize, type Building, type Floor } from '@ai-floor-planner/core';
-import { AnnotationLayout, roomAnnotation, polygonCentroid, getFloorContentBounds, deriveUnifiedStructuralFrame } from '@ai-floor-planner/geometry-engine';
+import { fixtureOutline, printAnnotation } from './pdf-labels.js';
+import { type Building, type Floor } from '@ai-floor-planner/core';
+import { AnnotationLayout, polygonCentroid, getFloorContentBounds, deriveUnifiedStructuralFrame } from '@ai-floor-planner/geometry-engine';
 import { selectExportFloors, resolveExportScope, ExportError } from './export-selection.js';
 import { verifyPdfArtifact } from './artifact-verifier.js';
 
@@ -149,6 +150,19 @@ export class PdfExportService {
         const box=annotationLayout.place(label,px(center.x),py(center.y),font);
         commands.push('0.12 0.15 0.19 rg',`BT /F1 ${font.toFixed(4)} Tf ${(box.x-box.width/2).toFixed(4)} ${(box.y-font*.35).toFixed(4)} Td (${ascii(label)}) Tj ET`);
       }
+      // Only consume empty paper. Wide plates have space below them,
+      // taller ones can place a key to the right of the plan.
+      const rightEdge=originX+modelWidth*fitScale;
+      const beside=pageWidth-margin-rightEdge-16;
+      const below=originY-margin-titleHeight-28;
+      const capacity=(w:number,h:number)=>Math.floor(w/205)*Math.max(0,Math.floor(h/12));
+      const useSide=capacity(beside,usableHeight-18)>capacity(usableWidth,below);
+      const sheetSpace=useSide?beside:usableWidth;
+      const slots=Math.floor(sheetSpace/205);
+      const scheduleLimit=capacity(sheetSpace,useSide?usableHeight-18:below);
+      const slotWidth=sheetSpace/Math.max(1,slots);
+      const startX=useSide?rightEdge+16:margin;
+      const schedule:string[]=[];
       // Rooms
       for (const room of floor.rooms) {
         const [r, g, b] = pdfColorForRoom(room.type);
@@ -170,7 +184,21 @@ export class PdfExportService {
           }
         }
         if (options.includeRoomLabels !== false) {
-          const annotation=roomAnnotation(room);
+          const annotation=printAnnotation(room,floor,options.includeFurniture!==false);
+          const fullText=annotation.lines.filter((_,index)=>index!==2||options.includeRoomAreas!==false).join('   ');
+          const ref=String(schedule.length+1).padStart(2,'0');
+          const rowText=ref+'   '+fullText;
+          const font=Math.min(7.5,(slotWidth-9)/(0.69*rowText.length));
+          if ((annotation.congested || annotation.height*fitScale<3.5) && schedule.length<scheduleLimit &&
+              font>=5.5 && room.width*fitScale>=14 && room.height*fitScale>=14 &&
+              Number.isFinite(annotation.keyCenter.x+annotation.keyCenter.y) &&
+              floor.apartmentUnits?.length) {
+            const tag=annotationLayout.place(ref,px(annotation.keyCenter.x),py(annotation.keyCenter.y),6);
+            schedule.push(rowText);
+            roomLabels.push('0.06 0.24 0.29 rg',
+              'BT /F1 6 Tf '+(tag.x-3.4).toFixed(3)+' '+(tag.y-2.1).toFixed(3)+' Td ('+ref+') Tj ET');
+            continue;
+          }
           annotation.lines.forEach((line,index)=>{
             if(index===2 && options.includeRoomAreas===false)return;
             const font=annotation.height*fitScale;
@@ -217,9 +245,7 @@ export class PdfExportService {
       if(options.includeFurniture!==false)for(const item of floor.furniture??[]) {
         const room=floor.rooms.find(r=>r.id===item.roomId);
         if(room&&/utility|balcony/i.test(`${room.type} ${room.name}`)&&['stove','oven'].includes(item.type))continue;
-        const {width,depth}=localFurnitureSize(item);
-        const angle=(item.rotationDeg??0)*Math.PI/180,cx=item.xMm+item.widthMm/2,cy=item.yMm+item.depthMm/2;
-        polygon([[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>({x:cx+x!*width/2*Math.cos(angle)-y!*depth/2*Math.sin(angle),y:cy+x!*width/2*Math.sin(angle)+y!*depth/2*Math.cos(angle)})));
+        polygon(fixtureOutline(item));
       }
 
       // Stroke a narrow white halo before painting the text, so symbols
@@ -232,8 +258,16 @@ export class PdfExportService {
         const left=px(Math.min(...xs)),right=px(Math.max(...xs)),bottom=py(Math.max(...ys)),top=py(Math.min(...ys));
         commands.push('0.1 0.35 0.6 RG','0.3 w',`${left.toFixed(4)} ${(top+10).toFixed(4)} m ${right.toFixed(4)} ${(top+10).toFixed(4)} l S`,`${(left-20).toFixed(4)} ${bottom.toFixed(4)} m ${(left-20).toFixed(4)} ${top.toFixed(4)} l S`);
         for(const [text,x,y] of [[`${Math.round(Math.max(...xs)-Math.min(...xs))} mm`,(left+right)/2,top+17],[`${Math.round(Math.max(...ys)-Math.min(...ys))} mm`,left-20,(bottom+top)/2]] as const) {
-          const box=annotationLayout.place(text,x,y,6);
-          commands.push('0.1 0.35 0.6 rg',`BT /F1 6 Tf ${(box.x-box.width/2).toFixed(4)} ${(box.y-2.1).toFixed(4)} Td (${text}) Tj ET`);
+          // Leave a gap in the dimension line and rotate the depth along
+          // its axis. A horizontal five-digit depth could clip the sheet.
+          const vertical=x===left-20;
+          const box=annotationLayout.place(text,x,y,6,undefined,vertical);
+          const advance=text.length*6*0.55;
+          const transform=vertical
+            ? '0 1 -1 0 '+(box.x+2.1).toFixed(4)+' '+(box.y-advance/2).toFixed(4)
+            : '1 0 0 1 '+(box.x-advance/2).toFixed(4)+' '+(box.y-2.1).toFixed(4);
+          commands.push('q 1 1 1 rg '+(box.x-box.width/2-1).toFixed(4)+' '+(box.y-box.height/2-1).toFixed(4)+' '+(box.width+2).toFixed(4)+' '+(box.height+2).toFixed(4)+' re f Q',
+            '0.1 0.35 0.6 rg','BT /F1 6 Tf '+transform+' Tm ('+text+') Tj ET');
         }
       }
       if(options.drawingKind==='STRUCTURAL')floor.columns.forEach((col,index)=>{
@@ -241,6 +275,15 @@ export class PdfExportService {
         const box=annotationLayout.place(text,px(col.position.x),py(col.position.y-col.depth/2)+font*2,font);
         commands.push('0.7 0.2 0.2 rg',`BT /F1 ${font.toFixed(4)} Tf ${(box.x-box.width/2).toFixed(4)} ${(box.y-font*.35).toFixed(4)} Td (${text}) Tj ET`);
       });
+      if(schedule.length){
+        const header=useSide?pageHeight-margin-8:margin+titleHeight+Math.ceil(schedule.length/slots)*12+4;
+        commands.push('0.06 0.24 0.29 rg','BT /F1 8 Tf '+startX.toFixed(3)+' '+header+' Td (ROOM KEY    /    Plan extents in mm'+(options.includeRoomAreas===false?'':'    /    Areas in sq m')+') Tj ET');
+        schedule.forEach((text,i)=>{
+          const x=startX+i%slots*slotWidth,y=header-12*(1+Math.floor(i/slots));
+          const font=Math.min(7.5,(slotWidth-9)/(0.69*text.length));
+          commands.push('BT /F1 '+font.toFixed(3)+' Tf '+x.toFixed(3)+' '+y+' Td ('+ascii(text)+') Tj ET');
+        });
+      }
       // Scale bar and Title Block
       if (options.includeTitleBlock !== false) {
         commands.push('0.08 0.1 0.13 RG', '0.8 w', `${margin} ${margin} ${pageWidth - margin * 2} ${titleHeight - 8} re S`);

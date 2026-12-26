@@ -50,26 +50,66 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
     );
   const frontage = mixedThree ? Math.min(box.w, n * 16000) : box.w;
   const frame = { ...box, x: box.x + (box.w - frontage) / 2, w: frontage };
-  const band = fitCrescent(frame, depth + 2400);
+  const weights = Array.from({ length: n }, (_, i) =>
+    parseInt(config.units?.[i]?.bhkType ?? '2BHK') >= 3 ? 1.12 : 1,
+  );
+  const sum = weights.reduce((a, b) => a + b, 0);
+  // Retain the original bay schedule when it fits. Otherwise budget the
+  // courts and minimum chords first, then distribute spare arc by programme.
+  const budget = (degrees: number, reserve: boolean) => {
+    const band = fitCrescent(frame, depth + 2400, degrees);
+    const front = band.outerRadiusMm - depth;
+    const gap = 1800 / (front * band.sweepRad);
+    const minimum = (2 * Math.asin(Math.min(1, 3800.5 / front))) / band.sweepRad;
+    const spare = 1 - gap * (n - 1) - minimum * n;
+    let cursor = 0;
+    const spans = weights.map((w, i) => {
+      const start = cursor;
+      cursor += reserve && spare >= 0 ? minimum + (spare * w) / sum : w / sum;
+      const end = i === n - 1 ? 1 : cursor;
+      if (reserve && spare >= 0) {
+        cursor += gap;
+        return [start, end] as const;
+      }
+      return [start + (i ? gap / 2 : 0), end - (i + 1 < n ? gap / 2 : 0)] as const;
+    });
+    const failures = spans.flatMap(([a, b], i) => {
+      const angle = ((b - a) * band.sweepRad) / 2;
+      const width = Math.floor(2 * front * Math.sin(angle));
+      const clear = front * Math.cos(angle) - band.innerRadiusMm;
+      return width >= 7600 && clear >= 1500
+        ? []
+        : [
+            `Bay ${i + 1}: frontage ${width}/7600 mm (short ${Math.max(0, 7600 - width)}), gallery ${Math.floor(clear)}/1500 mm (short ${Math.max(0, 1500 - Math.floor(clear))})`,
+          ];
+    });
+    return { band, spans, front, failures };
+  };
+  let choice = budget(56, false);
+  if (choice.failures.length) {
+    // Start with a usable private-room band. A passing minimum
+    // chord on its own may leave no width for the third bedroom.
+    const target = n * 8400 + (n - 1) * 1800;
+    const sweeps = [40, 36, 32, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10];
+    const sufficient = sweeps.filter((deg) => {
+      const fit = fitCrescent(frame, depth + 2400, deg);
+      return (fit.outerRadiusMm - depth) * fit.sweepRad >= target;
+    });
+    for (const degrees of sufficient.length ? sufficient : [...sweeps].reverse()) {
+      choice = budget(degrees, true);
+      if (!choice.failures.length) break;
+    }
+  }
+  if (choice.failures.length)
+    throw Error(choice.failures.join('; ') + '. Increase frontage or adjust the unit count.');
+  const { band, spans, front } = choice;
   const { innerRadiusMm: ri, outerRadiusMm: ro, sweepRad } = band;
-  const front = ro - depth;
   const sample = (r: number, start: number, end: number) => {
     const count = Math.max(1, Math.ceil(Math.abs(end - start) * band.segments));
     return Array.from({ length: count + 1 }, (_, i) =>
       arcPoint(band, i === count ? end : start + ((end - start) * i) / count, r),
     );
   };
-  const weights = Array.from({ length: n }, (_, i) =>
-    parseInt(config.units?.[i]?.bhkType ?? '2BHK') >= 3 ? 1.12 : 1,
-  );
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const breaks = [0];
-  for (const weight of weights) breaks.push(breaks[breaks.length - 1]! + weight / sum);
-  breaks[n] = 1;
-  const gap = 1800 / (front * sweepRad);
-  const spans = weights.map(
-    (_, i) => [breaks[i]! + (i ? gap / 2 : 0), breaks[i + 1]! - (i + 1 < n ? gap / 2 : 0)] as const,
-  );
   const edge = spans.flatMap((pair) => pair.map((t) => arcPoint(band, t, front)));
   const patterns = retrievePatterns({
     role: 'residential',
@@ -81,7 +121,10 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
   const pattern = patterns[(seed - 1) % patterns.length]?.pattern;
   if (!pattern?.groups || !pattern.stations)
     throw new Error('No crescent core configuration for this frontage.');
-  const widths = [3350, 2000, 2000, 3350];
+  // Keep construction reserve on shallow fans, including the adaptive site pass.
+  const stairWidth = sweepRad < 0.3 ? 3450 : 3350;
+  const stairLength = stairWidth + 2000;
+  const widths = [stairWidth, 2000, 2000, stairWidth];
   const galleryRim: Point[] = [],
     outlineRim: Point[] = [];
   const rooms: import('@ai-floor-planner/core').Room[] = [];
@@ -104,7 +147,7 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
     const p = run[run.length - 1]!,
       q = arcPoint(band, end, ri);
     const y = Math.max(p.y, q.y);
-    if (y + 5350 > box.y + box.h) throw new Error('Stair projection exceeds the available depth.');
+    if (y + stairLength > box.y + box.h) throw new Error('Stair projection exceeds the available depth.');
     if (y > p.y + 0.000001) run.push({ x: p.x, y });
     galleryRim.push(...run);
     outlineRim.push(...run);
@@ -112,7 +155,7 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
     for (const [index, i] of group.entries()) {
       const w = widths[i]!;
       const stair = i === 0 || i === 3;
-      const h = stair ? 5350 : 2200;
+      const h = stair ? stairLength : 2200;
       const id = 'arc-core-' + i;
       const cell = positive([
         { x: cursor, y },
@@ -165,13 +208,6 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
       outer.push(...rim.slice(0, -1));
     }
     const width = Math.floor(2 * front * Math.sin(((t1 - t0) * sweepRad) / 2));
-    const clear = front * Math.cos(((t1 - t0) * sweepRad) / 2) - ri;
-    if (width < 7600 || clear < 1500)
-      throw new Error(
-        'Insufficient inner frontage or gallery clearance at apartment ' +
-          (i + 1) +
-          '. Increase frontage or adjust the unit count.',
-      );
     // Size the radial plumbing zone before transforming. Each stack needs a
     // clear 600 x 900 slot after both walls and the fan convergence. The
     // adjoining bathrooms and passage move together, including T junctions.
@@ -209,7 +245,7 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
     const master = part('master_bed');
     const hall = part('internal_passage');
     let bedroomCut: { before: number; after: number; edge: number } | undefined;
-    if (master && hall && n === 3 && !cuts.size) {
+    if (master && hall && ((n === 3 && !cuts.size) || sweepRad < 0.9)) {
       const cross = master.y + master.height;
       const back = master.x + master.width;
       const start = Math.max(master.x, hall.x);
@@ -220,6 +256,8 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
       const needed = 10 * Math.ceil(1201 / (10 * factor));
       const neighbour = raw.rooms.find((r) => r.x === back && r.y < cross && r.y + r.height === cross);
       if (
+        !cuts.has(back) &&
+        !cuts.has(start) &&
         cross === hall.y &&
         back < hall.x + hall.width &&
         back - start < needed &&
@@ -248,9 +286,25 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
       (y === utility.height || y === balcony.height)
         ? Math.max(y, 1650)
         : y;
+    // A single narrow chase cannot carry three independent bathroom
+    // stacks. Reserve the far end of the dressing bay for two risers.
+    // Keep the bedroom-facing wall and the full dressing opening intact.
+    const dressing=part('bed_2_dressing');
+    const reserve=dressing && duct && !second && part('bath_2') &&
+      dressing.width>=2120 && dressing.height>=2350 &&
+      dressing.x+dressing.width===part('living')?.x && sweepRad<0.3;
+    const localRooms=[...raw.rooms];
+    if(reserve && dressing && duct){
+      const end=dressing.x+dressing.width;
+      const divider=end-920;
+      const bottom=dressing.y+dressing.height;
+      const strip=(a:number,b:number)=>positive([{x:a,y:dressing.y},{x:b,y:dressing.y},{x:b,y:bottom},{x:a,y:bottom}]);
+      localRooms[localRooms.indexOf(dressing)]={...dressing,boundary:strip(dressing.x,divider)};
+      localRooms.push({...duct,id:duct.id+'_2',name:duct.name+' 2',boundary:strip(divider,end)});
+    }
     const bay = {
       ...raw,
-      rooms: raw.rooms.map((r) => ({
+      rooms: localRooms.map((r) => ({
         ...r,
         boundary: {
           points: r.boundary.points.map((p) => ({
@@ -325,7 +379,11 @@ export function solveCrescentFloor(floor: Floor, box: WingEnvelope, config: Mult
   }
   const boundary = positive([...outer, arcPoint(band, 1, ro), ...[...outlineRim, ...tail].reverse()]);
   const { walls, doors } = frameWallsAndDoors(
-    floor, boundary, rooms, links, config.architectureOptions?.guardHeightMm,
+    floor,
+    boundary,
+    rooms,
+    links,
+    config.architectureOptions?.guardHeightMm,
   );
   const missing = links.filter(
     (link) => !doors.some((d) => d.connectsRooms.includes(link.a) && d.connectsRooms.includes(link.b)),

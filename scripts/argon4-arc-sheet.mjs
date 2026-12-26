@@ -40,6 +40,18 @@ const label = (x, y, value, size = 16, color = ink, weight = 400) =>
   '">' +
   value +
   '</text>';
+const outer = saved.building.site.parcel?.outerMm;
+const gross = outer?.reduce((sum, p, i) => {
+  const q = outer[(i + 1) % outer.length];
+  return sum + p.x * q.y - p.y * q.x;
+}, 0);
+const site = outer?.length
+  ? outer.length + ' vertices, ' + (Math.abs(gross) / 2e6).toFixed(3) + ' m² gross'
+  : 'Site area unverified';
+const sizing = saved.building.metadata.areaAssessment?.status;
+const reference = plans[0].building.floors.find((f) => f.apartmentUnits?.length);
+const access = (d) => [...d.connectsRooms].sort().join('|') + '/' + d.type;
+const referenceAccess = new Set(reference.doors.map(access));
 let svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="982"><rect width="1360" height="982" fill="#f2f4f4"/>';
 svg +=
@@ -47,7 +59,11 @@ svg +=
   label(
     38,
     75,
-    'First residential floor    •    60 × 50 m site    •    Automatic sizing    •    Shared stair and lift positions vary    •    Apartment zoning is unchanged',
+    'First residential floor    •    ' +
+      site +
+      '    •    ' +
+      (sizing === 'AUTOMATIC' ? 'Automatic sizing' : 'See area ledger') +
+      '    •    Orange rings show door connections differing from A',
     17,
   );
 for (const [i, c] of plans.entries()) {
@@ -109,6 +125,14 @@ for (const [i, c] of plans.entries()) {
       cores.push([r.type, points]);
       const center = (n) => points.reduce((a, v) => a + v[n], 0) / points.length;
       svg += label(center(0) - 4, center(1) + 5, r.type === 'lift' ? 'L' : 'S', 13, 'white', 700);
+    }
+  }
+  for (const d of f.doors) {
+    if (!referenceAccess.has(access(d))) {
+      const cx = 51 + (d.position.x - x0) * scale,
+        cy = 59 + (d.position.y - y0) * scale;
+      assert.ok(Number.isFinite(cx + cy));
+      svg += '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="none" stroke="#b5480b" stroke-width="2"/>';
     }
   }
   assert.equal(cores.length, 4);

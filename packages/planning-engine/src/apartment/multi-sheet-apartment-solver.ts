@@ -14,6 +14,7 @@ import { refitRectangularWingBays } from './rectangular-wing-bays';
 import { evaluateUDCPRCompliance } from '../validator/udcpr-engine';
 import { auditWingPlan } from './wing-plan-audit';
 import { solveTriangleFloor } from './triangle-wing-floor';
+import { planInteriorAccess } from './interior-access';
 import { solveCrescentFloor } from './crescent-floor';
 import { solveTriwingFloor, alignWingServiceLevel } from './wing-frame-floor';
 import { fitRadialApartments } from './radial-apartment-floor';
@@ -1561,7 +1562,7 @@ export function sanitizeParkingBaysForPhysicalClearance(floor: Floor): Floor {
  * eligible open stilt circulation space, preserving physical wall/column/void clearances
  * and exact floor area conservation by subtracting placed bays from overlapping open rooms.
  */
-function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): Floor {
+function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40, drives: readonly Polygon[] = []): Floor {
   const ccw = (poly: Polygon): Polygon =>
     polygonSignedArea(poly) < 0 ? { points: [...poly.points].reverse() } : poly;
   const toRing = (poly: Polygon): [number, number][] => {
@@ -1578,6 +1579,7 @@ function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): F
   const colSolids = floor.columns.map((c) => ccw(columnFootprint(c)));
   const voids = (floor.voidBoundaries ?? []).map(ccw);
   const forbidden = [
+    ...drives,
     ...wallSolids,
     ...colSolids,
     ...voids,
@@ -3715,6 +3717,7 @@ export function solveTypicalFloorSheet(
       repairedFloor.windows.filter(w => w.roomId === r.id && w.type !== 'fixed').reduce((s, w) => s + w.width * w.height, 0) < polygonArea(r.boundary) * 0.10);
     if (needsWindowOnly) repairedFloor = sizeResidentialOpenings(repairedFloor, config.interFlatOtsMode === 'none', !modernOpeningMode, true, true, false);
   }
+  if(config.areaMode==='auto_built_up') repairedFloor=planInteriorAccess(repairedFloor,config);
   repairedFloor = curveBalconies(repairedFloor, config.balconyGeometry, options?.permissibleEnvelope ?? envelope);
   const envelopeBoundaryRect = repairedFloor.envelopeBoundary ?? rectPolygon(envelope.x, envelope.y, envelope.w, envelope.h);
   let finalFloorBoundary = repairedFloor.boundary;
@@ -6179,9 +6182,10 @@ export function solveMultiSheetApartmentProject(
   const sanitizedStiltFloor = selected ? mappedStiltFloor : sanitizeParkingBaysForPhysicalClearance(mappedStiltFloor);
   const finalStiltFloor =
     !selected &&
-    (requestedBuildingShape === 'triangle_wedge' || requestedBuildingShape === 'y_shape_triwing') &&
+    (requestedBuildingShape === 'triangle_wedge' || requestedBuildingShape === 'y_shape_triwing' ||
+      (requestedBuildingShape === 'curved_arc' && config.crescentVersion === 1)) &&
     !sanitizedStiltFloor.rooms.some((r) => r.type === RoomType.Parking && !r.tags?.includes('STILT_CIRCULATION'))
-      ? sanitizeParkingBaysForPhysicalClearance(repackOrthogonalStiltBays(sanitizedStiltFloor))
+      ? sanitizeParkingBaysForPhysicalClearance(repackOrthogonalStiltBays(sanitizedStiltFloor,config.crescentVersion===1?8:24,config.crescentVersion===1?8:40,siteSheet.siteZones.filter(z=>z.regulatoryUse==='DRIVEWAY').map(z=>z.boundary)))
       : sanitizedStiltFloor;
   const stiltSheet = {
     ...stilt,
@@ -6384,6 +6388,7 @@ export function solveMultiSheetApartmentProject(
         ...(areaBrief ? { areaRequirements: areaBrief } : {}),
         includeWindowChajjas: config.includeWindowChajjas ?? true,
         staggeredBalconies: config.staggeredBalconies ?? false,
+        ...(config.interiorAccess ? {interiorAccess:config.interiorAccess}:{}),
         ...(config.generationSeed !== undefined ? { generationSeed: config.generationSeed } : {}),
         ...(selected ? { topologyHash: selected.plate.variant } :
           topology?.chosen.fingerprint.digests.canonical ? { topologyHash: topology.chosen.fingerprint.digests.canonical } : {}),

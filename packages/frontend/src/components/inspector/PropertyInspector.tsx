@@ -38,6 +38,25 @@ function ExactDimensionInput({ label, value, onCommit }: { label: string; value:
 
 export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, embedded = false }) => {
   const { selection, activeFloor, building, executeCommand } = editor;
+  const [query,setQuery]=useState('');
+  const groups = React.useMemo(() => {
+    const byHome = new Map<string, typeof activeFloor.rooms[number][]>();
+    for (const room of activeFloor.rooms) {
+      const home = room.unitId ?? '';
+      if (!byHome.has(home)) byHome.set(home, []);
+      byHome.get(home)!.push(room);
+    }
+    const term = query.trim().toLowerCase();
+    return [...byHome].map(([unit, all]) => {
+      const flat = activeFloor.apartmentUnits?.find(u => u.id === unit);
+      const number = all.map(r => r.name.match(/^Flat\s+(\d+)/i)?.[1]).find(Boolean);
+      const title = !unit ? 'Shared spaces' : 'Flat ' + (number ?? flat?.unitIndex ?? unit) + ' ' + (flat?.unitType ?? '');
+      const rooms = all.filter(r => [title,r.name,r.type,r.id,r.unitId].join(' ').toLowerCase().includes(term));
+      return { unit, title, rooms, ids: all.map(r => r.id) };
+    }).filter(group => group.rooms.length).sort((a,b) => a.title.localeCompare(b.title,undefined,{numeric:true}));
+  }, [activeFloor,query]);
+  const locked = new Set(editor.generationControl.lockedEntityIds);
+  const levelLocked = editor.generationControl.lockedFloorIds.includes(activeFloor.id);
   const isMulti = editor.selections.length > 1;
 
   // Selected Room
@@ -99,6 +118,30 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
       </div>
 
       <div className="inspector-body">
+        <details className="inspector-section">
+          <summary className="cursor-pointer font-semibold">Find a room · {activeFloor.name}</summary>
+          <input type="search" className="my-2 w-full rounded border p-2" aria-label="Filter rooms" placeholder="Room, flat or type" value={query} onChange={e=>setQuery(e.target.value)}/>
+          <div className="max-h-64 overflow-auto">
+            {groups.length===0&&<p>No matching rooms on this floor</p>}
+            {groups.map(({unit,title,rooms,ids}) => {
+              const allLocked = ids.every(id => locked.has(id));
+              return <details key={unit} open={!!query || rooms.some(r => r.id===selection?.entityId)}>
+                <summary className="cursor-pointer py-2">{title} · {rooms.length}{levelLocked || allLocked ? ' · Locked' : ''}</summary>
+                {unit && <button type="button" disabled={levelLocked} className="rounded border px-2 py-1"
+                  onClick={() => editor.setRoomLocks(ids,!allLocked)}>
+                  {allLocked ? 'Unlock' : 'Lock'} all {ids.length} rooms in {title}
+                </button>}
+                {rooms.map(r => <button key={r.id} type="button"
+                  className="block w-full rounded p-2 text-left hover:underline aria-pressed:bg-amber-100 aria-pressed:text-amber-950"
+                  aria-pressed={editor.selections.some(s=>s.entityType==='room' && s.entityId===r.id)}
+                  onClick={event => event.ctrlKey || event.metaKey || event.shiftKey
+                    ? editor.toggleRoomSelection(r.id,activeFloor.id) : editor.selectEntity('room',r.id,activeFloor.id)}>
+                  {r.name} · {(r.area/1e6).toFixed(2)} m²{levelLocked || locked.has(r.id) ? ' · Locked' : ''}
+                </button>)}
+              </details>;
+            })}
+          </div>
+        </details>
         <RefinementPanel editor={editor} />
         {isMulti && <div className="inspector-section multi-selection-summary">
           <span className="inspector-section-title">Aggregate selection</span>

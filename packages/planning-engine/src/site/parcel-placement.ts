@@ -638,7 +638,9 @@ export function getRigidPlacementTransform(building: Building): RigidPlacementMa
   // Inverse rotation matrix of R(angle) is R(-angle): [cf, -sf]
   const ci = cf;
   const si = -sf;
-  const snap = (v: number) => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : v);
+  // Curved bay vertices can legitimately be within 0.001 mm of
+  // integers. Rounding those points shears the adjoining long edges.
+  const snap = (v: number) => (Math.abs(v - Math.round(v)) < 1e-7 ? Math.round(v) : v);
   const forwardPt = (p: Point): Point => {
     if (isIdentity) return p;
     const dx = p.x - pivotMm.x;
@@ -676,7 +678,7 @@ export function getRigidPlacementTransform(building: Building): RigidPlacementMa
  * Shared exact inverse rigid transform for pulling a rigidly placed floor back
  * into its canonical orthogonal local frame during Euclidean-invariant audits
  * (area ledger, window adjacency, room depth, service stack site matching).
- * Only snaps < 1e-3 mm float noise; any real 1+ mm world edit passes through
+ * Only snaps < 1e-7 mm float noise; any real 1+ mm world edit passes through
  * un-snapped and fails validation.
  */
 export function unplaceFloorIfRigid(floor: Floor, building: Building): Floor {
@@ -1355,4 +1357,46 @@ export function rankedAdaptiveSpansForParcel(
   }
   candidates.sort((a, b) => b.areaMm2 - a.areaMm2);
   return candidates;
+}
+
+type AdaptiveSpan=ReturnType<typeof rankedAdaptiveSpansForParcel>[number];
+type ApartmentConfig=import('@ai-floor-planner/core').MultiSheetApartmentConfig;
+
+/** Produce the same bounded programme in browser and API. Outer land remains
+ * authoritative and must be rechecked after moving the candidate. */
+export function configForInscribedSpan(source:ApartmentConfig,span:AdaptiveSpan) {
+  const adaptedCfg: ApartmentConfig = {
+    ...source,
+    parcel: undefined,
+    siteParcel: undefined,
+    plotBoundary: undefined,
+    plotWidthMm: Math.floor(span.width),
+    plotDepthMm: Math.floor(span.height),
+    setbacksMm: { front: 0, rear: 0, left: 0, right: 0 },
+    lotAllotmentMode: 'STATUTORY_SETBACK_100_PERCENT',
+  };
+  return adaptedCfg;
+}
+
+export function placeInInscribedSpan(adaptedSynth:Building,parcel:NormalizedParcel,regions:readonly ParcelBuildableRegion[],span:AdaptiveSpan) {
+  const aPts = adaptedSynth.floors.flatMap((fl) => floorFootprintPolygons(fl)).flatMap((p) => p.points);
+  if (!aPts.length) return undefined;
+  const aMinX = Math.min(...aPts.map((p) => p.x));
+  const aMaxX = Math.max(...aPts.map((p) => p.x));
+  const aMinY = Math.min(...aPts.map((p) => p.y));
+  const aMaxY = Math.max(...aPts.map((p) => p.y));
+  const aPivot = { x: (aMinX + aMaxX) / 2, y: (aMinY + aMaxY) / 2 };
+  const spanWorldCenter = {
+    x: span.worldPoly.points.reduce((s, p) => s + p.x, 0) / span.worldPoly.points.length,
+    y: span.worldPoly.points.reduce((s, p) => s + p.y, 0) / span.worldPoly.points.length,
+  };
+  const placed = applyRigidTransformToBuilding(
+    adaptedSynth,
+    parcel,
+    regions,
+    aPivot,
+    span.angleRad,
+    { x: spanWorldCenter.x - aPivot.x, y: spanWorldCenter.y - aPivot.y },
+  );
+  return placed;
 }

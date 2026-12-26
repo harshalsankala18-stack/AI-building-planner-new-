@@ -10,6 +10,7 @@ const esbuild = require('../node_modules/.pnpm/esbuild@0.21.5/node_modules/esbui
 const base = JSON.parse(
   fs.readFileSync('docs/architecture/arc-v1.json', 'utf8').replace(/^\uFEFF/, ''),
 ).config;
+const interior = process.argv.includes('--interior');
 const familiesOnly = process.argv.includes('--families');
 if (familiesOnly && (process.argv.includes('--full') || process.argv.includes('--quick')))
   throw Error('Use a single mode.');
@@ -19,7 +20,7 @@ const bundle = esbuild.buildSync({
   stdin: {
     contents: `
   export {handleProjectGeneration} from './src/api/generation-routes';
-  export {designSignature,compareDesigns,previewRejection,mapBuildingShapeToMassingShape} from '@ai-floor-planner/core';
+  export {designSignature,compareDesigns,layoutStrategies,accessDecision,changed,qualifyLayouts,previewRejection,mapBuildingShapeToMassingShape} from '@ai-floor-planner/core';
   export {evaluateVerticalOpeningContinuity} from '@ai-floor-planner/geometry-engine';
   export {GeminiProvider} from '@ai-floor-planner/ai-orchestration';
 `,
@@ -33,6 +34,7 @@ const bundle = esbuild.buildSync({
   logLevel: 'error',
 }).outputFiles[0].contents;
 const hash = createHash('sha256')
+  .update(interior ? 'interior-v2' : 'legacy')
   .update(bundle)
   .update(fs.readFileSync(import.meta.filename))
   .update(JSON.stringify(base))
@@ -57,6 +59,10 @@ const {
   handleProjectGeneration,
   designSignature,
   compareDesigns,
+  layoutStrategies,
+  accessDecision,
+  changed,
+  qualifyLayouts,
   previewRejection,
   mapBuildingShapeToMassingShape,
   GeminiProvider,
@@ -152,7 +158,9 @@ for (const row of target) {
   const { shape, site, n, seed, guided } = row;
   const start = performance.now(),
     signatures = [],
-    trials = [];
+    trials = [],
+    strict = [],
+    legacy = [];
   const outerMm = sites[site];
   const units = Array.from({ length: n }, (_, i) => ({
     ...base.units[i < Math.ceil(n / 2) ? 0 : 2],
@@ -182,6 +190,33 @@ for (const row of target) {
       plotAreaSqm: { rectangle: 3000, skew: 2850, concave: 2600 }[site],
     },
   };
+  const strategies = layoutStrategies({ ...config, generationSeed: seed });
+  function evaluate(sig, quality) {
+    const strictPairs = strict.map((previous) => changed(previous.dwellings, sig.dwellings));
+    const qualifies =
+      strict.length < 4 &&
+      qualifyLayouts(
+        sig.dwellings,
+        strict.map((s) => s.dwellings),
+        shape,
+        quality,
+      );
+    const passesLegacy =
+      legacy.length < 4 && legacy.every((previous) => compareDesigns(previous, sig).distinct);
+    if (qualifies) strict.push(sig);
+    if (passesLegacy) legacy.push(sig);
+    const pairs = signatures.map((previous) => {
+      const metrics = compareDesigns(previous, sig);
+      const homesChanged = changed(previous.dwellings, sig.dwellings);
+      return {
+        ...metrics,
+        legacyDistinct: metrics.distinct,
+        homesChanged,
+        distinct: interior ? homesChanged >= Math.min(2, n) : metrics.distinct,
+      };
+    });
+    return { pairs, strictPairs, qualifies, passesLegacy };
+  }
   let calls = 0,
     firstMs = null;
   const gemini = guided ? new GeminiProvider({ apiKey: 'offline-test', model: 'controlled' }) : null;
@@ -224,21 +259,24 @@ for (const row of target) {
     i < (familiesOnly || process.argv.includes('--quick') ? 1 : 6) && signatures.length < 4;
     i++
   ) {
-    const s = seed + i,
+    const strategy = interior ? strategies[i] : undefined;
+    if (interior && !strategy) break;
+    const decisions = strategy ? { interiorAccess: accessDecision(strategy.proposal) } : {};
+    const s = strategy?.proposal.seed ?? seed + i,
       t = performance.now();
     try {
-      const key = JSON.stringify([shape, site, n, guided, s]);
+      const key = JSON.stringify([shape, site, n, guided, s, decisions]);
       const hit = i > 0 ? memo.get(key) : null;
       if (hit) {
-        const pairs = signatures.map((prev) => compareDesigns(prev, hit.sig));
-        const different = pairs.every((p) => p.distinct);
+        const evaluated = evaluate(hit.sig, hit.trial.quality);
+        const different = interior ? evaluated.qualifies : evaluated.passesLegacy;
         if (different) {
           signatures.push(hit.sig);
           firstMs ??= performance.now() - start;
         }
         trials.push({
           ...hit.trial,
-          pairs,
+          ...evaluated,
           reason: different ? null : 'DUPLICATE',
           cacheHit: true,
           ms: performance.now() - t,
@@ -246,7 +284,7 @@ for (const row of target) {
         continue;
       }
       const { status, json: j } = await handleProjectGeneration(
-        { config: { ...config, generationSeed: s }, seed: s },
+        { config: { ...config, ...decisions, generationSeed: s }, seed: s },
         { gemini },
       );
       const b = j.building;
@@ -274,11 +312,11 @@ for (const row of target) {
           : (j.error?.code ?? 'INVALID_RESPONSE');
       const vertical = b ? evaluateVerticalOpeningContinuity(b) : null;
       if (!reason && !vertical?.verified) reason = 'VERTICAL_' + vertical?.status;
-      let pairs = [];
+      let evaluated = { pairs: [] };
       if (!reason) {
         const sig = designSignature(b);
-        pairs = signatures.map((prev) => compareDesigns(prev, sig));
-        if (pairs.every((p) => p.distinct)) {
+        evaluated = evaluate(sig, b.qualityScore?.totalScore ?? 0);
+        if (interior ? evaluated.qualifies : evaluated.passesLegacy) {
           signatures.push(sig);
           firstMs ??= performance.now() - start;
         } else reason = 'DUPLICATE';
@@ -287,7 +325,8 @@ for (const row of target) {
         seed: s,
         status,
         reason,
-        pairs,
+        strategy: strategy?.key,
+        ...evaluated,
         vertical: vertical?.status,
         warnings: j.validationReport?.warnings?.length,
         providerUsed: j.aiGuided,
@@ -315,6 +354,9 @@ for (const row of target) {
     firstMs,
     totalMs: performance.now() - start,
     qualified: signatures.length,
+    interior,
+    strictQualified: strict.length,
+    legacyQualified: legacy.length,
     peakRssKiB: process.resourceUsage().maxRSS,
   };
   fs.appendFileSync(filename, JSON.stringify(result) + '\n');

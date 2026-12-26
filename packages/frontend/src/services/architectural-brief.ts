@@ -53,7 +53,7 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
   const plotDepthFt = Math.round(wizard.plotDepthM * 3.28084);
   const grossAreaM2 = Math.round(wizard.plotWidthM * wizard.plotDepthM * 100) / 100;
   const grossAreaSqFt = Math.round(grossAreaM2 * 10.7639);
-  const { envelope, setbacksMm } = resolveIntakePlot(wizard);
+  const { envelope, setbacksMm, parcel, grossM2, netM2, buildableM2 } = resolveIntakePlot(wizard);
   const buildableW = envelope.w / 1000;
   const buildableD = envelope.h / 1000;
 
@@ -81,6 +81,7 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
       : 'Arrange a compact shared lift and stair lobby with short routes to each flat.';
 
   return [
+    parcel ? `Design inside the ${parcel.outerMm.length}-vertex survey. Extents ${wizard.plotWidthM} × ${wizard.plotDepthM} m. Gross ${grossM2} m², net ${netM2} m², buildable inset ${buildableM2.toFixed(3)} m². Use the supplied per-edge setbacks and primary frontage ${parcel.edges.find(e=>e.role==='primaryRoad')?.id ?? 'unconfirmed'}. ${authority}, ${areaType}.` :
     `Design a residential building on a ${wizard.plotWidthM} × ${wizard.plotDepthM} m (${plotWidthFt} × ${plotDepthFt} ft, ${grossAreaM2} m² / ${grossAreaSqFt} ft² gross plot) with a ${wizard.roadWidthM} m ${wizard.roadFacing} facing road. Apply statutory setbacks of ${setbacksMm.front / 1000} m front, ${setbacksMm.rear / 1000} m rear, ${setbacksMm.left / 1000} m left and ${setbacksMm.right / 1000} m right (buildable envelope ${buildableW} × ${buildableD} m; ${authority}, ${areaType}).`,
     `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. ${wizard.areaMode === 'custom_rera' ? 'Size the footprint to the custom carpet target.' : wizard.areaMode === 'specified_unit_areas' ? 'Preserve the specified apartment order and exact area requirements.' : 'Size the footprint proportionally to the residential programme and leave surplus land open (achieved unit areas are measured estimates, not exact targets).'}`,
     wizard.includeStudyRoom ? 'Provide a study with independent access.' : 'Allocate spare study area to bedrooms and living.',

@@ -90,3 +90,6 @@ No schema migration, new runtime library, production deployment or commit. The o
 For a feature rollback, unset the four VITE variables, rebuild the frontend and unset ARGON_PLAN_BATCH on the review server. Shared solver and exporter corrections remain active. For full rollback retain this workspace and its generated revisions, then build the baseline revision in a separate worktree with a separate store. Never overwrite a newer project with a legacy file. Preserve the original workspace for a selective patch review.
 
 Automated checks provide engineering design assistance and require verification by a licensed Architect/Engineer before municipal submission.
+
+## 2D kit implementation
+See [the V2 progress log](ARGON4-2D-V2-PROGRESS.md) for survey V, option search, replay commands and open verification. Partial. Recheck the restored four-core Arc review before declaring closure.

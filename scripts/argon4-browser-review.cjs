@@ -223,24 +223,28 @@ async function runArc() {
     };
     page.on('pageerror', (e) => errors.push(e.message));
     await checkPage(page);
-    page.on('response', async (r) => {
-      if (r.url().includes('/api/')) {
-        const url = new URL(r.url());
-        console.log(r.request().method(), url.pathname, r.status());
-        if (/canonical|generate|batches/.test(url.pathname)) {
-          try {
-            const b = await r.json();
-            console.log('batch', b.error?.code, b.reason, b.options?.length);
-            if (b.candidate) previews.push(b.candidate);
-            if (b.inputHash) state = b;
-            fs.writeFileSync(
-              dir + '/web-' + r.request().method() + '-' + Date.now() + '.json',
-              JSON.stringify(b),
-            );
-          } catch (error) {
-            errors.push(error.message);
-          }
+    // Apply immediately navigates to Studio. Capture the unmodified server
+    // response before the browser can discard its body on navigation.
+    await page.route(origin + '/api/**', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (!/canonical|generate|batches/.test(url.pathname)) return route.fallback();
+      try {
+        const response = await route.fetch({ maxRedirects: 0, timeout: 180000 });
+        try {
+          const b = await response.json();
+          console.log(request.method(), url.pathname, response.status());
+          console.log('batch', b.error?.code, b.reason, b.options?.length);
+          if (b.candidate) previews.push(b.candidate);
+          if (b.inputHash) state = b;
+          fs.writeFileSync(dir + '/web-' + request.method() + '-' + Date.now() + '.json', JSON.stringify(b));
+        } finally {
+          await route.fulfill({ response });
+          await response.dispose();
         }
+      } catch (error) {
+        errors.push(url.pathname + ' ' + error.message);
+        await route.abort().catch(() => {});
       }
     });
     await page.addInitScript(() => {

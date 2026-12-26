@@ -3,7 +3,10 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   canonicalGeometryHash,
-  compareDesigns,
+  layoutStrategies,
+  accessDecision,
+  qualifyLayouts,
+  intentProblem,
   designSignature,
   previewRejection,
   type Building,
@@ -17,7 +20,9 @@ import { handlePascalSceneRoute } from './pascal-scene-routes.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 
 type Candidate = { id: string; seed: number; hash: string; signature: DesignSignature; bytes: Buffer };
+type SearchHistory = { expiresAt: number; keys: Set<string>; seen: DesignSignature[] };
 type Batch = {
+  history: SearchHistory;
   id: string;
   owner: string;
   inputHash: string;
@@ -25,10 +30,12 @@ type Batch = {
   wizardBrief: unknown;
   expiresAt: number;
   attempts: number;
+  receipts: Map<string, { reason: string } | { slot: number; candidateId: string; warnings: string[]; regulatory: string }>;
   options: Candidate[];
   replacements: number[];
   seen: DesignSignature[];
   running: boolean;
+  controller?: AbortController;
   selection?: string;
   applied?: { id: string; revision: number; geometryHash: string };
   cancelled: boolean;
@@ -51,9 +58,13 @@ const read = (candidate: Candidate): Building => JSON.parse(gunzipSync(candidate
 
 // Session-scoped, bounded single-process drafts. They are never project-list entries.
 // Only fresh projects can be created here. Existing plans use the locked revision path.
-export function createPlanBatches(now = Date.now, generate = handleProjectGeneration) {
+export function createPlanBatches(now = Date.now, generate: (body:unknown, deps:Parameters<typeof handleProjectGeneration>[1], signal?:AbortSignal)=>ReturnType<typeof handleProjectGeneration> = handleProjectGeneration) {
   const batches = new Map<string, Batch>();
+  // A new-project wizard mints a new UUID on every click. Scope history
+  // by owner and normalized inputs, never by that transient UUID alone.
+  const histories = new Map<string, SearchHistory>();
   function purge() {
+    for (const [key, h] of histories) if (h.expiresAt <= now()) histories.delete(key);
     for (const [id, b] of batches)
       if (!b.selection && (b.cancelled || b.expiresAt <= now())) batches.delete(id);
   }
@@ -110,7 +121,13 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
         return fail(429, 'BATCH_LIMIT', 'Close a comparison before starting another.');
       const batchId = randomUUID();
       const normalized = { ...config, projectId: randomUUID() };
+      const scope = digest([owner, { ...config, projectId: undefined, generationSeed: undefined }]);
+      const history = histories.get(scope) ?? { expiresAt: now() + ttlMs, keys: new Set<string>(), seen: [] };
+      if (histories.size >= 64 && !histories.has(scope)) histories.delete(histories.keys().next().value!);
+      history.expiresAt = now() + ttlMs;
+      histories.set(scope, history);
       const draft: Batch = {
+        history,
         id: batchId,
         owner,
         config: normalized,
@@ -118,9 +135,10 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
         inputHash: digest([normalized, payload.wizardBrief]),
         expiresAt: now() + ttlMs,
         attempts: 0,
+        receipts: new Map(),
         options: [],
         replacements: [],
-        seen: [],
+        seen: history.seen,
         running: false,
         cancelled: false,
       };
@@ -160,6 +178,7 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
     if (b.selection) return fail(409, 'APPLY_IN_PROGRESS', 'A selection is being saved.');
     if (action === 'cancel') {
       b.cancelled = true;
+      b.controller?.abort();
       batches.delete(b.id);
       send(res, 200, { cancelled: true });
       return true;
@@ -224,13 +243,58 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
       }
       return true;
     }
+    // A response can be lost after publication. Replay the original
+    // compressed candidate without another solve or a second slot.
+    const key = payload.attemptId;
+    if (key !== undefined && (typeof key !== 'string' || !/^[a-f0-9-]{36}$/.test(key)))
+      return fail(400, 'INVALID_ATTEMPT', 'Invalid comparison attempt.');
+    const receipt = b.receipts.get(key);
+    if (receipt) {
+      if ('reason' in receipt) {
+        send(res, 200, { ...view(b), reason: receipt.reason, replay: true });
+        return true;
+      }
+      const c = b.options[receipt.slot];
+      if (!c || c.id !== receipt.candidateId)
+        return fail(409, 'REPLACED', 'This preview has already been replaced.');
+      send(res, 200, {
+        ...view(b), slot: receipt.slot, replay: true,
+        candidate: {
+          id: c.id, hash: c.hash, seed: c.seed, building: read(c),
+          warnings: receipt.warnings, regulatory: receipt.regulatory,
+        },
+      });
+      return true;
+    }
     if ((b.options.length >= 4 && !b.replacements.length) || b.attempts >= 18)
       return fail(409, 'SEARCH_COMPLETE', 'Comparison budget reached. Review the available layouts.');
     b.running = true;
     try {
-      const seed = b.config.generationSeed! + b.attempts++;
-      const config = { ...structuredClone(b.config), generationSeed: seed };
-      const attempt = await generate({ config, seed, deterministicOnly: true }, { gemini: null });
+      const problem = intentProblem(b.config);
+      if (problem) return fail(422, 'BRIEF_CONFLICT', problem);
+      const pick = layoutStrategies(b.config).find((s) => !b.history.keys.has(s.key));
+      const strategy = pick?.proposal;
+      if (!strategy)
+        return fail(409, 'SEARCH_COMPLETE', 'No untried access strategies remain within this brief.');
+      b.history.keys.add(pick!.key);
+      b.attempts++;
+      const seed = strategy.seed;
+      const config = {
+        ...structuredClone(b.config),
+        generationSeed: seed,
+        interiorAccess: accessDecision(strategy),
+      };
+      const controller = new AbortController();
+      b.controller = controller;
+      const closed = () => controller.abort();
+      res.once?.('close', closed);
+      const attempt = await generate({ config, seed, deterministicOnly: true }, { gemini: null }, controller.signal)
+        .finally(()=>{res.off?.('close',closed);b.controller=undefined;});
+      if (controller.signal.aborted || attempt.status>=500) {
+        b.history.keys.delete(pick!.key);
+        if (controller.signal.aborted) return fail(410,'EXPIRED','This comparison is closed.');
+        return fail(503,'SOLVER_UNAVAILABLE','Comparison was interrupted. Retry within this brief.');
+      }
       if (b.cancelled || now() >= b.expiresAt) return fail(410, 'EXPIRED', 'This comparison is closed.');
       const j = attempt.json as {
         building?: Building;
@@ -240,6 +304,7 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
       };
       const model = j.building;
       const exclude = (reason: string) => {
+        if (key) b.receipts.set(key, { reason });
         send(res, 200, { ...view(b), reason });
         return true;
       };
@@ -257,7 +322,14 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
       const vertical = evaluateVerticalOpeningContinuity(model);
       if (!vertical.verified) return exclude('Vertical openings require review · ' + vertical.status);
       const signature = designSignature(model);
-      if (b.seen.some((prev) => !compareDesigns(prev, signature).distinct))
+      if (
+        !qualifyLayouts(
+          signature.dwellings!,
+          b.seen.map((x) => x.dwellings!),
+          config.buildingShape!,
+          model.qualityScore!.totalScore,
+        )
+      )
         return exclude('Repeated layout or insufficient change in circulation.');
       const snapshot = {
         ...model,
@@ -267,6 +339,7 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
             ...model.metadata.generationBrief,
             units: config.units,
             generationSeed: seed,
+            interiorAccess: config.interiorAccess,
             requestedBuildingShape: config.buildingShape,
             effectiveBuildingShape: config.buildingShape,
             wizardBrief: b.wizardBrief,
@@ -283,6 +356,9 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
       b.seen.push(signature);
       const slot = b.replacements.shift() ?? b.options.length;
       b.options[slot] = c;
+      const warnings = [...new Set(j.validationReport?.warnings?.map((w) => w.code))];
+      const regulatory = j.regulatoryStatus ?? 'NOT_VERIFIED';
+      if (key) b.receipts.set(key, { slot, candidateId: c.id, warnings, regulatory });
       send(res, 200, {
         ...view(b),
         slot,
@@ -291,8 +367,8 @@ export function createPlanBatches(now = Date.now, generate = handleProjectGenera
           hash: c.hash,
           seed,
           building: read(c),
-          warnings: [...new Set(j.validationReport?.warnings?.map((w) => w.code))],
-          regulatory: j.regulatoryStatus ?? 'NOT_VERIFIED',
+          warnings,
+          regulatory,
         },
       });
       return true;

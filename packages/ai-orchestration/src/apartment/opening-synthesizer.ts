@@ -386,6 +386,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
     const isSameUnitPassageMerge = !explicitMainEntry && !touchesCommon && isPassageRoom(rA) && isPassageRoom(rB);
     const isSameUnit = Boolean(rA?.unitId && rB?.unitId && rA.unitId === rB.unitId);
     const isKitchenOpenPair =
+      d.category !== 'kitchen_hinged' &&
       !explicitMainEntry &&
       !touchesCommon &&
       Boolean(rA && rB) &&

@@ -39,6 +39,21 @@ interface PlotEditorModalProps {
   readonly onApply: (parcel: CanonicalParcelInput | undefined, derived: { widthM: number; depthM: number; areaM2: number }) => void;
 }
 
+import {plotPoint} from './plot-input';
+function fitPlot(pts:readonly Point[]){
+  // SVG viewport math (auto-fit parcel + 15% padding)
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const minX = Math.min(...(xs.length ? xs : [0]));
+  const maxX = Math.max(...(xs.length ? xs : [20000]));
+  const minY = Math.min(...(ys.length ? ys : [0]));
+  const maxY = Math.max(...(ys.length ? ys : [20000]));
+  const pad = Math.max(maxX - minX, maxY - minY, 10000) * 0.16;
+  const vbW = maxX - minX + 2 * pad;
+  const vbH = maxY - minY + 2 * pad;
+  return {minX,maxY,pad,vbW,vbH};
+}
+
 const SQFT_PER_M2 = 10.7639104167;
 
 export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
@@ -52,7 +67,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
 }) => {
   const [tab, setTab] = useState<PlotEditorTab>(initialParcel ? 'draw' : 'rectangle');
   const [unit, setUnit] = useState<ParcelUnit>('m');
-  const [orthoSnap, setOrthoSnap] = useState(true);
+  const [orthoSnap, setOrthoSnap] = useState(false);
 
   const initialPts: Point[] = useMemo(() => {
     if (initialParcel?.outerMm?.length) {
@@ -119,7 +134,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     const {source,units,crs,surveyCoordinates,originMm,holeRingsMm}=res.parcel;
     pushDraft({points:[...res.verticesMm], edges:res.verticesMm.map(plain),north:0,confirmed:false,
       survey:{outerMm:res.verticesMm,source,units,crs,surveyCoordinates,originMm,holeRingsMm,exclusions:[]}});
-    setUnit(res.unit);
+    setCamera(fitPlot(res.verticesMm));setUnit(res.unit);
   };
 
   const canUndo = histIdx > 0;
@@ -164,42 +179,105 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     }
   }, [validation]);
 
+  const [grid,setGrid]=useState(false);
+  const [tool,setTool]=useState<'edit'|'add'|'insert'|'pan'>('edit');
+  const [ghost,setGhost]=useState<Point>();
+  const [selected,setSelected]=useState<number>();
+  const [vertexSnap,setVertexSnap]=useState(false);
+  const [midSnap,setMidSnap]=useState(false);
+  const [edgeSnap,setEdgeSnap]=useState(false);
+  const [camera,setCamera]=useState(()=>fitPlot(initialPts));
+  const gesture=React.useRef<{id:number;index?:number;x:number;y:number;camera:typeof camera}>();
+  const {minX,maxY,pad,vbW,vbH}=camera;
+  const toSvg=(p:Point)=>({x:p.x-minX+pad,y:maxY-p.y+pad});
+  const move=(i:number,p:Point)=>{
+    if(!pts[i]||pts[i]!.x===p.x&&pts[i]!.y===p.y)return;
+    pushDraft({...draft,confirmed:false,points:pts.map((old,j)=>i===j?p:old)});
+  };
+  const zoom=(ratio:number,fx=.5,fy=.5)=>{
+    if(vbW*ratio<50||vbW*ratio>1e9)return;
+    setCamera({...camera,minX:minX+vbW*(1-ratio)*fx,maxY:maxY-vbH*(1-ratio)*fy,vbW:vbW*ratio,vbH:vbH*ratio});
+  };
+  const read=(e:React.PointerEvent<SVGSVGElement>)=>{
+    const svg=e.currentTarget;
+    const g=gesture.current;
+    const i=g?.index;
+    const previous=pts[i===undefined?pts.length-1:(i+pts.length-1)%pts.length];
+    const {point}=plotPoint(svg,e,camera,{gridMm:grid&&!e.altKey?500:null,ortho:orthoSnap&&!e.altKey,previous});
+    const matrix=svg.getScreenCTM()!;
+    const radius=8/Math.hypot(matrix.a,matrix.b);
+    let best=radius, hit=point,edge=-1;
+    const consider=(v:Point,k:number)=>{
+      const d=Math.hypot(point.x-v.x,point.y-v.y);
+      if(d<=best){hit=v;best=d;edge=k;}
+    };
+    pts.forEach((a,j)=>{
+      const k=(j+1)%pts.length,b=pts[k]!;
+      if(j===i)return;
+      if(tool==='add'&&j===0&&pts.length>=3&&!e.altKey)consider(a,-1);
+      if(!e.altKey&&vertexSnap)consider(a,-1);
+      if(k===i||e.altKey&&tool!=='insert')return;
+      const dx=b.x-a.x,dy=b.y-a.y;
+      const at=(t:number)=>({x:Math.round(a.x+t*dx),y:Math.round(a.y+t*dy)});
+      if(midSnap)consider(at(.5),j);
+      if(edgeSnap||tool==='insert'){
+        const t=((point.x-a.x)*dx+(point.y-a.y)*dy)/(dx*dx+dy*dy);
+        if(t>0&&t<1)consider(at(t),j);
+      }
+    });
+    return {point:hit,edge};
+  };
+  const cancel=()=>{gesture.current=undefined;setGhost(undefined);};
+  const down=(e:React.PointerEvent<SVGSVGElement>)=>{
+    if(tab!=='draw'||gesture.current||e.button!==0)return;
+    const n=(e.target as SVGElement).dataset.vertex;
+    const index=tool==='edit'&&n!==undefined?Number(n):undefined;
+    if(tool==='edit'&&index===undefined)return;
+    e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId);
+    gesture.current={id:e.pointerId,index,x:e.clientX,y:e.clientY,camera};
+    setSelected(index);
+    setGhost(read(e).point);
+  };
+  const pointerMove=(e:React.PointerEvent<SVGSVGElement>)=>{
+    if(tab!=='draw')return;
+    const g=gesture.current;
+    if(g&&g.id!==e.pointerId)return;
+    if(g&&tool==='pan'){
+      const t=e.currentTarget.getScreenCTM()!;
+      setCamera({...g.camera,minX:g.camera.minX-(e.clientX-g.x)/t.a,maxY:g.camera.maxY+(e.clientY-g.y)/t.d});
+    }else setGhost(read(e).point);
+  };
+  const up=(e:React.PointerEvent<SVGSVGElement>)=>{
+    const g=gesture.current;
+    if(!g||g.id!==e.pointerId)return;
+    const {point,edge}=read(e);cancel();
+    if(tool==='edit'&&g.index!==undefined){
+      if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>1)move(g.index,point);
+    }else if(tool==='insert'&&edge>=0){
+      const points=pts.slice(),edges=edgeMeta.slice();
+      points.splice(edge+1,0,point);
+      const parent=edges[edge]!;
+      edges.splice(edge+1,0,{...parent,id:undefined,role:parent.role==='primaryRoad'?'secondaryRoad':parent.role});
+      pushDraft({...draft,points,edges,confirmed:false});setTool('edit');
+    }else if(tool==='add'){
+      if(point===pts[0]&&pts.length>=3){setTool('edit');return;}
+      if(!pts.some(p=>p.x===point.x&&p.y===point.y))pushPts([...pts,point]);
+    }
+  };
+  const keys=(e:React.KeyboardEvent<SVGSVGElement>)=>{
+    if(e.key==='Escape'){cancel();setTool('edit');return;}
+    if(e.key==='Enter'&&pts.length>=3){setTool('edit');return;}
+    const i=selected;
+    if(i===undefined||!pts[i]||!e.key.startsWith('Arrow'))return;
+    e.preventDefault();
+    const step=e.shiftKey?100:1;
+    move(i,{x:pts[i]!.x+step*(Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft')),y:pts[i]!.y+step*(Number(e.key==='ArrowUp')-Number(e.key==='ArrowDown'))});
+  };
+
   if (!isOpen) return null;
 
   const scaleToUnit = unit === 'mm' ? 1 : unit === 'ft' ? 1 / 304.8 : 1 / 1000;
   const fmtLen = (mm: number) => `${(mm * scaleToUnit).toFixed(unit === 'mm' ? 0 : 2)} ${unit}`;
-
-  // SVG viewport math (auto-fit parcel + 15% padding)
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  const minX = Math.min(...(xs.length ? xs : [0]));
-  const maxX = Math.max(...(xs.length ? xs : [20000]));
-  const minY = Math.min(...(ys.length ? ys : [0]));
-  const maxY = Math.max(...(ys.length ? ys : [20000]));
-  const pad = Math.max(maxX - minX, maxY - minY, 10000) * 0.16;
-  const vbW = maxX - minX + 2 * pad;
-  const vbH = maxY - minY + 2 * pad;
-  const toSvg = (p: Point) => ({ x: p.x - minX + pad, y: maxY - p.y + pad });
-  const fromSvgClient = (svg: SVGSVGElement, clientX: number, clientY: number): Point => {
-    const transform=svg.getScreenCTM();
-    if(!transform) throw new Error('Plot preview is unavailable');
-    const {x:sx,y:sy}=new DOMPoint(clientX,clientY).matrixTransform(transform.inverse());
-    let x = Math.round((sx + minX - pad) / 500) * 500;
-    let y = Math.round((maxY - (sy - pad)) / 500) * 500;
-    if (orthoSnap && pts.length > 0) {
-      const prev = pts[pts.length - 1]!;
-      if (Math.abs(x - prev.x) < 1500) x = prev.x;
-      if (Math.abs(y - prev.y) < 1500) y = prev.y;
-    }
-    return { x, y };
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (tab !== 'draw') return;
-    const pt = fromSvgClient(e.currentTarget, e.clientX, e.clientY);
-    pushPts([...pts, pt]);
-
-  };
 
   const runSurveyTraverse = () => {
     const res = importBearingTraverse(surveyLegs, unit);
@@ -231,6 +309,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     const w = Math.max(1, Number(rectW)) * 1000;
     const d = Math.max(1, Number(rectD)) * 1000;
     const points = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: d }, { x: 0, y: d }];
+    setTool("edit");setCamera(fitPlot(points));setSelected(undefined);
     pushDraft({points, survey:{outerMm:points,source:"quick_rectangle",units:"m"},north:0,confirmed:false,edges:[
       { role: 'other', setbackMm: initialSetbacksM.rear * 1000, roadWidthMm: null },
       { role: 'other', setbackMm: initialSetbacksM.right * 1000, roadWidthMm: null },
@@ -240,7 +319,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
   };
 
   const offendingEdges = new Set(validation.issues.map((i) => i.edgeId).filter(Boolean));
-  const canApply = validation.valid && validation.parcel !== undefined && !!buildable && !buildable.empty && !importHasError &&
+  const canApply = validation.valid && validation.parcel !== undefined && !!buildable && !buildable.empty && tool!=='add' && !importHasError &&
     draft.confirmed && edgeMeta.filter(e=>e.role==='primaryRoad').length===1 &&
     edgeMeta.every(e=>!e.role.includes('Road') || (e.roadWidthMm??0)>0);
 
@@ -291,9 +370,9 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               key={id}
               type="button"
               data-testid={`plot-tab-${id}`}
-              onClick={() => setTab(id)}
+              onClick={() => {cancel();setTab(id)}}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                tab === id ? 'bg-argon-btn text-slate-950' : 'bg-argon-bg border border-argon-border text-argon-muted hover:text-argon-text'
+                tab === id ? 'bg-argon-btn text-white' : 'bg-argon-bg border border-argon-border text-argon-muted hover:text-argon-text'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -307,34 +386,57 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
             <button type="button" disabled={!canRedo} onClick={() => setHistIdx((i) => Math.min(history.length - 1, i + 1))} title="Redo" className="p-1.5 rounded border border-argon-border disabled:opacity-40">
               <Redo2 className="w-3.5 h-3.5" />
             </button>
-            <button type="button" onClick={() => { pushDraft(base); setImportNotice([]); setImportHasError(false); setImportText(""); }} title="Reset" className="p-1.5 rounded border border-argon-border">
+            <button type="button" onClick={() => { pushDraft(base);setCamera(fitPlot(base.points));setTool("edit"); setImportNotice([]); setImportHasError(false); setImportText(""); }} title="Reset" className="p-1.5 rounded border border-argon-border">
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
         {/* Main Body: Large Drafting Canvas + Concise Side Panel */}
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
-          <div className="lg:col-span-8 flex flex-col bg-slate-950/90 p-3 min-h-[320px]">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-200 mb-2">
-              <div className="flex items-center gap-3">
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-y-auto lg:overflow-hidden">
+          <div className="lg:col-span-8 flex flex-col bg-slate-950/90 p-3 h-[410px] lg:h-auto min-h-[320px]">
+            <div className="flex flex-wrap items-center justify-between text-[11px] font-medium text-slate-200 mb-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-1 cursor-pointer">
                   <input type="checkbox" checked={showSetbacks} onChange={(e) => setShowSetbacks(e.target.checked)} />
                   Show setbacks
                 </label>
                 {tab === 'draw' && (
-                  <label className="flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={orthoSnap} onChange={(e) => setOrthoSnap(e.target.checked)} />
-                    Snap 500 mm / ortho
-                  </label>
+                  <>
+                    <label><input type="checkbox" checked={grid} onChange={e=>setGrid(e.target.checked)}/> Grid 500 mm</label>
+                    <label><input type="checkbox" checked={orthoSnap} onChange={e=>setOrthoSnap(e.target.checked)}/> Ortho</label>
+                    <label><input type="checkbox" checked={vertexSnap} onChange={e=>setVertexSnap(e.target.checked)}/> Vertex</label>
+                    <label><input type="checkbox" checked={midSnap} onChange={e=>setMidSnap(e.target.checked)}/> Midpoint</label>
+                    <label><input type="checkbox" checked={edgeSnap} onChange={e=>setEdgeSnap(e.target.checked)}/> Edge</label>
+                  </>
                 )}
               </div>
-              <span>{tab === 'draw' ? 'Click canvas to place vertices' : 'Live canonical preview'}</span>
+              <span className="block w-full leading-5">{tab === 'draw' ? tool==='add'?'Click to add · Enter closes':tool==='insert'?'Click near an edge':tool==='pan'?'Drag to pan':'Drag a vertex · Arrow keys move 1 mm' : 'Live canonical preview'}</span>
             </div>
 
+            {tab==='draw'&&<>
+              <div className="mb-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap text-xs text-slate-100">
+                <button type="button" className="rounded border px-2 py-2" onClick={()=>{cancel();setTool('add');setSelected(undefined);pushDraft({...draft,points:[],edges:[],confirmed:false,survey:{outerMm:[],source:'manual'}})}}>New outline</button>
+                {(['edit','insert','pan'] as const).map(mode=><button key={mode} type="button" aria-pressed={tool===mode} className="rounded border px-2 py-2 capitalize aria-pressed:bg-teal-800" onClick={()=>{cancel();setTool(mode)}}>{mode}</button>)}
+                <button type="button" disabled={tool!=='add'||pts.length<3} className="disabled:opacity-50" onClick={()=>setTool('edit')}>Close outline</button>
+                <button type="button" aria-label="Zoom in" className="px-2" onClick={()=>zoom(.5)}>+</button>
+                <button type="button" aria-label="Zoom out" className="px-2" onClick={()=>zoom(2)}>−</button>
+                <button type="button" onClick={()=>setCamera(fitPlot(pts))}>Fit</button>
+              </div>
+              <div className="mb-1 whitespace-nowrap overflow-x-auto text-xs text-slate-200">{ghost?'X '+ghost.x+' · Y '+ghost.y+' mm':'Alt bypasses snaps'} · Perimeter {fmtLen(pts.reduce((s,a,i)=>{const b=pts[(i+1)%pts.length]!;return s+Math.hypot(a.x-b.x,a.y-b.y)},0))}</div>
+            </>}
             <svg
+              aria-label="Plot in millimetres" tabIndex={0}
+              style={{touchAction:tab==='draw'?'none':'auto',minHeight:130}}
+              onPointerDown={down} onPointerMove={pointerMove} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} onKeyDown={keys}
+              onWheel={e=>{
+                if(tab!=='draw')return;
+                const t=e.currentTarget.getScreenCTM();
+                if(!t)return;
+                const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(t.inverse());
+                zoom(e.deltaY>0?1.25:.8,p.x/vbW,p.y/vbH);
+              }}
               viewBox={`0 0 ${vbW} ${vbH}`}
-              onClick={handleCanvasClick}
               data-testid="plot-editor-svg"
               className="w-full h-full flex-1 rounded-xl border border-argon-border/70 bg-slate-900 select-none cursor-crosshair"
             >
@@ -394,10 +496,11 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               {pts.map((p, i) => {
                 const s = toSvg(p);
                 return (
-                  <circle key={`v_${i}`} cx={s.x} cy={s.y} r={vbW * 0.009} fill="#f8fafc" stroke="#0f172a" strokeWidth={vbW * 0.002} />
+                  <circle data-vertex={i} key={`v_${i}`} cx={s.x} cy={s.y} r={vbW * 0.014} fill={selected===i?"#fbbf24":"#f8fafc"} stroke="#0f172a" strokeWidth={vbW * 0.002} />
                 );
               })}
 
+              {ghost&&tab==='draw'&&<circle pointerEvents="none" cx={toSvg(ghost).x} cy={toSvg(ghost).y} r={vbW*.009} fill="#34d399"/>}
               {/* North Arrow */}
               <g transform={`translate(${vbW - pad * 0.55}, ${pad * 0.55}) rotate(${northDeg})`}>
                 <line x1={0} y1={pad * 0.2} x2={0} y2={-pad * 0.2} stroke="#f59e0b" strokeWidth={vbW * 0.004} />
@@ -414,22 +517,22 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="font-bold text-argon-text">Live Parcel Summary</span>
                 {canApply ? (
-                  <span className="flex items-center gap-1 text-emerald-400 font-semibold"><CheckCircle2 className="w-3.5 h-3.5" /> Valid</span>
+                  <span className="flex items-center gap-1 text-emerald-950 bg-emerald-100 px-2 py-1 rounded font-semibold"><CheckCircle2 className="w-3.5 h-3.5" /> Valid</span>
                 ) : (
-                  <span className="flex items-center gap-1 text-rose-400 font-semibold"><AlertTriangle className="w-3.5 h-3.5" /> Needs Fix</span>
+                  <span className="flex items-center gap-1 bg-rose-100 text-rose-950 px-2 py-1 rounded font-semibold"><AlertTriangle className="w-3.5 h-3.5" /> {tool==='add'?'Outline in progress':validation.valid && !draft.confirmed?'Confirm frontage':'Needs Fix'}</span>
                 )}
               </div>
               {validation.parcel ? (
                 <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1">
-                  <div>Gross: <b>{validation.parcel.outerAreaM2.toFixed(1)} m²</b></div>
-                  <div>Net: <b>{validation.parcel.netParcelAreaM2.toFixed(1)} m²</b></div>
+                  <div>Gross: <b>{validation.parcel.outerAreaM2.toFixed(3)} m²</b></div>
+                  <div>Net: <b>{validation.parcel.netParcelAreaM2.toFixed(3)} m²</b></div>
                   <div>Net sq ft: <b>{(validation.parcel.netParcelAreaM2 * SQFT_PER_M2).toFixed(0)}</b></div>
                   <div>Perimeter: <b>{fmtLen(validation.parcel.perimeterMm)}</b></div>
-                  <div>Buildable: <b>{buildable ? `${buildable.totalBuildableAreaM2.toFixed(1)} m²` : '0 m²'}</b></div>
+                  <div>Buildable: <b>{buildable ? `${buildable.totalBuildableAreaM2.toFixed(3)} m²` : '0 m²'}</b></div>
                   <div>Regions: <b>{buildable?.regions.length ?? 0}</b></div>
                 </div>
               ) : (
-                <div className="text-[11px] text-rose-300">Resolve boundary issues below before applying.</div>
+                <div className="text-[11px] bg-rose-100 text-rose-950 p-2 rounded">Resolve boundary issues below before applying.</div>
               )}
               {validation.valid && !buildable && <p role="alert">Buildable area could not be computed. Check edges and setbacks.</p>}
               {buildable?.empty && (
@@ -465,17 +568,18 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
 
             {tab === 'draw' && (
               <div className="space-y-2">
-                <div className="font-semibold">Vertices ({pts.length})</div>
+                <div className="font-semibold">Vertices ({pts.length}) · X / Y in mm</div>
                 <div className="max-h-40 overflow-y-auto space-y-1">
                   {pts.map((p, i) => (
                     <div key={i} className="flex items-center justify-between gap-2 rounded bg-argon-bg px-2 py-1 text-[11px]">
-                      <span>V{i}: ({fmtLen(p.x)}, {fmtLen(p.y)})</span>
+                      <span>V{i}</span>
+                      {(['x','y'] as const).map(axis=><input key={axis+p[axis]} aria-label={'V'+i+' '+axis+' mm'} type="number" step="1" defaultValue={p[axis]} className="w-20 rounded bg-argon-surface p-1" onBlur={e=>{const n=e.target.valueAsNumber;if(Number.isSafeInteger(n))move(i,{...p,[axis]:n});else e.target.value=String(p[axis])}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape')e.currentTarget.value=String(p[axis])}}/>)}
                       <button
                         type="button"
                         aria-label={`Delete vertex V${i}`}
                         disabled={pts.length <= 3}
                         onClick={() => pushPts(pts.filter((_, idx) => idx !== i))}
-                        className="text-rose-400 disabled:opacity-30"
+                        className="text-argon-text disabled:opacity-30"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -581,7 +685,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
                     <div key={i} className="grid grid-cols-12 gap-1 items-center text-[11px]">
                       <span className="col-span-2 font-semibold">E{i}</span>
                       <select
-                        value={m.role}
+                        aria-label={`E${i} role`} value={m.role}
                         onChange={(e) =>
                           setEdgeMeta((prev) =>
                             prev.map((x, idx) =>
@@ -600,7 +704,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
                       <input
                         type="number"
                         step="0.5"
-                        value={m.setbackMm / 1000}
+                        aria-label={`E${i} setback in metres`} value={m.setbackMm / 1000}
                         onChange={(e) =>
                           setEdgeMeta((prev) => prev.map((x, idx) => (idx === i ? { ...x, setbackMm: Math.max(0, Number(e.target.value)) * 1000 } : x)))
                         }

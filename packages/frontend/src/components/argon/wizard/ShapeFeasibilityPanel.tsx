@@ -45,7 +45,7 @@ export function ShapeFeasibilityPanel({
           : "bg-amber-50 text-amber-950")
       }
     >
-      <strong>{result.feasible ? "Preliminary plot and shape check passed" : result.code}</strong>
+      <strong>{result.feasible ? "Area estimate passed · apartment fit pending" : result.code}</strong>
       {requested > 0 && <p>Requested carpet per floor {requested.toLocaleString('en-IN', { maximumFractionDigits: 8 })} sq ft.
         Each flat still needs an exact area check after layout generation.</p>}
       {!result.feasible && (

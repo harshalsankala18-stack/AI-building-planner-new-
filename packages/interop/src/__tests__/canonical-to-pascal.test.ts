@@ -24,6 +24,23 @@ import { createMockCanonicalBuilding } from '../__fixtures__/canonical-building.
 import { WallType, RoomType, Direction, StairType, type Building } from '@ai-floor-planner/core';
 
 describe('canonicalToPascal Translator', () => {
+  it('projects explicit opening centers once while retaining legacy start offsets', () => {
+    const model = createMockCanonicalBuilding();
+    for (const centered of [false, true]) {
+      const reference = centered ? { positionReference: 'CENTER' as const } : {};
+      const floors = model.floors.map((floor) => ({
+        ...floor,
+        doors: floor.doors.map((d) => ({ ...d, ...reference })),
+        windows: floor.windows.map((w) => ({ ...w, ...reference })),
+      }));
+      const { scene } = canonicalToPascal({ ...model, floors }, { synthesizeWalls: false });
+      const nodes = Object.values(scene.nodes);
+      const door = nodes.find((n) => n.type === 'door');
+      const win = nodes.find((n) => n.type === 'window');
+      expect(door?.type === 'door' && door.position[0]).toBeCloseTo(centered ? 2.5 : 2.95, 7);
+      expect(win?.type === 'window' && win.position[0]).toBeCloseTo(centered ? 2.5 : 3.25, 7);
+    }
+  });
 
   it('translates real canonical fixture into a valid Pascal scene graph', () => {
     const building = createMockCanonicalBuilding();

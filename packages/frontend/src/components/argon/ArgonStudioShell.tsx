@@ -14,7 +14,7 @@ import { ModelWorkspace } from '../model-3d/ModelWorkspace';
 import { ExportCenterWorkspace } from './ExportCenterWorkspace';
 import {startNewProjectComparison} from './server-comparison';
 import { PlanChoices, type ChoiceBatch, type Choice } from './PlanChoices';
-import { compareDesigns, designSignature, previewRejection } from '@ai-floor-planner/core';
+import { compareDesigns, designSignature, previewRejection,layoutStrategies,accessDecision,qualifyLayouts,intentProblem } from '@ai-floor-planner/core';
 import { GenerationProgressModal } from './GenerationProgressModal';
 import { projectStorage, createCanonical30x50_2BHK } from '../../services/storage';
 import { authService, type AuthUser } from '../../services/auth-service';
@@ -822,8 +822,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         ...createArgonRequest(data),
         ...(keepProjectIdentity && sourceProjectId ? { projectId: sourceProjectId } : {}),
         generationSeed: seed,
+        ...(mode==='same_seed'?{interiorAccess:sourceBuilding?.metadata.generationBrief?.interiorAccess}:{}),
         rejectedTopologyHashes: [...rejectedHashes],
       };
+      const briefError=intentProblem(request);
+      if(briefError)throw new Error(briefError);
       retryGeneration.current = () => runGeneration(data, seed, rejectedHashes, mode, request);
       if (mode==='initial' && import.meta.env.VITE_SERVER_PLAN_BATCH==='1' && window.location.protocol!=='file:') {
         closeBatch.current=startNewProjectComparison(request,sanitizeWizardBriefForPersistence(data),setChoices);
@@ -1041,26 +1044,29 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         const items:Choice[]=[];
         let replacements:number[]=[];
         const signatures:ReturnType<typeof designSignature>[]=[];
+        const strategies=layoutStrategies(request);
         let attempts=0,limit=6,activeSeed=seed;
         const reasons:string[]=[];
         const seen=new Set<string>();
         const publish=(pending:boolean)=>{
           setChoices({items:[...items],reasons:[...reasons],pending,more:(pins)=>{
-            if(workerRef.current!==worker || attempts<limit && items.length<4) return;
+            if(workerRef.current!==worker || attempts<Math.min(limit,strategies.length) && items.length<4) return;
             replacements=items.flatMap((item,i)=>pins.includes(item.hash)?[]:[i]);
             reasons.length=0;
-            limit=attempts+6;
+            if(attempts>=strategies.length){reasons.push('No untried strategies remain.');publish(false);return;}
+            limit=Math.min(strategies.length,attempts+6);
             next();
           }});
         };
         const next=()=>{
           if(workerRef.current!==worker) return;
-          const pending=attempts<limit && (items.length<4||replacements.length>0);
+          const pending=attempts<strategies.length && attempts<limit && (items.length<4||replacements.length>0);
           if(!pending&&replacements.length)reasons.push('No distinct replacement was verified for some slots. Their original plans are still selectable.');
           publish(pending);
           if(!pending) return;
-          activeSeed=seed+attempts++;
-          worker.postMessage({...request,generationSeed:activeSeed,deterministicPreview:true});
+          const strategy=strategies[attempts++]!.proposal;
+          activeSeed=strategy.seed;
+          worker.postMessage({...request,generationSeed:activeSeed,interiorAccess:accessDecision(strategy),deterministicPreview:true});
         };
         worker.onmessage=event=>{
           if(workerRef.current!==worker) return;
@@ -1077,7 +1083,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             const hash=canonicalGeometryHash(b);
             const sig=designSignature(b);
             const pairs=signatures.map(v=>compareDesigns(v,sig));
-            if(seen.has(hash)||pairs.some(p=>!p.distinct)) throw new Error('Repeated layout or insufficient architectural difference');
+            if(seen.has(hash)||!qualifyLayouts(sig.dwellings!,signatures.map(s=>s.dwellings!),request.buildingShape!,b.qualityScore!.totalScore)) throw new Error('Repeated layout or insufficient architectural difference');
             seen.add(hash);
             signatures.push(sig);
             const candidateSeed=activeSeed;

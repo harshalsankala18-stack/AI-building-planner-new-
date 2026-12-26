@@ -630,6 +630,7 @@ export interface BuildingGenerationBrief {
   readonly referenceImage?: { readonly name: string; readonly mimeType: string };
   readonly units: readonly { readonly unitIndex: number; readonly bhkType: string; readonly targetCarpetSqFt?: number }[];
   readonly generationSeed?: number;
+  readonly interiorAccess?: { readonly split:boolean;readonly livingKitchen:boolean };
   readonly topologyHash?: string;
   readonly archetype?: string;
   readonly buildingShape?: BuildingShape;

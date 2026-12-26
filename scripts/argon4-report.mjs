@@ -84,6 +84,12 @@ function summarize(data) {
     attempts: results.length,
     handlerCalls: results.filter((v) => !v.cacheHit).length,
     cacheHits: results.filter((v) => v.cacheHit).length,
+    strictCounts0to4: data.every((r) => Number.isInteger(r.strictQualified))
+      ? [0, 1, 2, 3, 4].map((n) => data.filter((r) => r.strictQualified === n).length)
+      : null,
+    legacyCounts0to4: data.every((r) => Number.isInteger(r.legacyQualified))
+      ? [0, 1, 2, 3, 4].map((n) => data.filter((r) => r.legacyQualified === n).length)
+      : null,
     qualifiedCounts0to4: [0, 1, 2, 3, 4].map((n) => data.filter((r) => r.qualified === n).length),
     fourOptionRate: data.length ? data.filter((r) => r.qualified === 4).length / data.length : null,
     shortfalls: data

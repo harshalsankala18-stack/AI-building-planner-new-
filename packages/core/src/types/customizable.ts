@@ -29,6 +29,7 @@ export type DoorCategory =
   | 'pocket_sliding'
   | 'interior_double'
   | 'cased_archway'
+  | 'kitchen_hinged'
   | 'open_kitchen_archway'
   | 'open_kitchen_counter';
 

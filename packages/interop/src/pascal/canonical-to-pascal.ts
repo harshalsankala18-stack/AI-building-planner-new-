@@ -984,6 +984,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         isCommonCircNode(door.connectsRooms?.[1]) ||
         Boolean(r0?.unitId && r1?.unitId && r0.unitId !== r1.unitId);
       const isKitchenToSocial =
+        cat !== 'kitchen_hinged' &&
         !isMainEntry &&
         !isCrossUnitOrCommon &&
         Boolean(r0 && r1) &&
@@ -1021,7 +1022,9 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         const doorWidthM = safeNum(door.width, 900) / 1000;
         const doorHeightM = safeNum(door.height, 2100) / 1000;
         const clampedS = wallLen > 0 ? Math.max(0.1, Math.min(Math.max(0.1, wallLen - doorWidthM - 0.1), s)) : 0;
-        const centerS = clampedS + doorWidthM / 2;
+        // Explicit centre coordinates already include the half-leaf offset.
+        // Preserve them even when the wall axis was reversed by synthesis.
+        const centerS = door.positionReference === 'CENTER' ? s : clampedS + doorWidthM / 2;
 
         const existingOnWall = placedDoorOffsetsByWall.get(pascalWallId) ?? [];
         if (existingOnWall.some(prevS => Math.abs(prevS - centerS) < 0.95)) {
@@ -1176,7 +1179,7 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
         const winWidthM = safeNum(win.width, 1200) / 1000;
         const winHeightM = safeNum(win.height, 1200) / 1000;
         const clampedS = wallLen > 0 ? Math.max(0.1, Math.min(Math.max(0.1, wallLen - winWidthM - 0.1), s)) : 0;
-        const centerS = clampedS + winWidthM / 2;
+        const centerS = win.positionReference === 'CENTER' ? s : clampedS + winWidthM / 2;
         const sillM = safeNum(win.sillHeight, 900) / 1000;
 
         const isCurvedPanoramic = win.category === 'curved_panoramic_glazing';

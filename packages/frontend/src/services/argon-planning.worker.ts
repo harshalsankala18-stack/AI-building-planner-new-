@@ -1,4 +1,4 @@
-import { normalizeAreaConfig, evaluatePlotShapeFeasibility, requireAreaFeasibility } from '@ai-floor-planner/core';
+import { intentProblem,normalizeAreaConfig, evaluatePlotShapeFeasibility, requireAreaFeasibility } from '@ai-floor-planner/core';
 import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
 import { prepareLocalSite, placeLocalSite } from './local-site';
 import type { FitRequest, FitReply } from './floor-capacity';
@@ -8,7 +8,7 @@ import {
   executeAuditedPlanningPipeline,
   apartmentBudgetFailure, auditWingPlan, scoreArchitecturalPlan, evaluateArchitecturalComplianceScore,
   generateApartmentOutcome,
-  withAreaAssessment, isMeasuredFamily,
+  withAreaAssessment, isMeasuredFamily,rankedAdaptiveSpansForParcel,configForInscribedSpan,
 } from '@ai-floor-planner/planning-engine';
 
 // Allow the server's solve budget plus time for transfer and reading the full building.
@@ -162,12 +162,32 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig | FitReque
     }
     const site = prepareLocalSite(config);
     const local = site?.config ?? config;
-    const pipeline = await executeAuditedPlanningPipeline(local, progress => self.postMessage({ type: 'progress', progress }));
+    let pipeline = await executeAuditedPlanningPipeline(local, progress => self.postMessage({ type: 'progress', progress }));
     // Use the API's single synthesis pass for measured apartments. It adds
     // interiors and services without replacing the measured openings or grid.
     const synthesized = withAreaAssessment(synthesizeCanonicalBuilding(pipeline.building));
-    const placed = site ? placeLocalSite(synthesized, site) : undefined;
+    let placed:ReturnType<typeof placeLocalSite>|undefined;
+    if(site){
+      try{placed=placeLocalSite(synthesized,site);}
+      catch(original){
+        const spans=rankedAdaptiveSpansForParcel(site.parcel,site.buildable.regions).slice(0,2);
+        for(const span of spans){
+          try{
+            const candidate=await executeAuditedPlanningPipeline(configForInscribedSpan(local,span));
+            if(!candidate.validationReport.isValid)continue;
+            placed=placeLocalSite(synthesizeCanonicalBuilding(candidate.building),site,span);
+            pipeline=candidate;
+            break;
+          }catch(error){
+            if(!(error instanceof Error))throw error;
+          }
+        }
+        if(!placed)throw original;
+      }
+    }
     const enrichedBuilding = placed?.building ?? synthesized;
+    const unmet=intentProblem(config,enrichedBuilding);
+    if(unmet)throw new PlanRejected(unmet);
     const result = placed ? { ...pipeline, ...placed, validationReport: {
       ...pipeline.validationReport, ...placed.validationReport, isValid: pipeline.validationReport.isValid && placed.validationReport.isValid,
     }} : pipeline;

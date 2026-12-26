@@ -1,3 +1,4 @@
+import { unplaceFloorIfRigid } from './site/parcel-placement';
 import {
   APARTMENT_AREA_POLICY, AreaFraction, signedAreaDifference, AREA_FIELDS, MM2_PER_SQ_FT, auditPlanHeights,
   type AreaAssessment, type AreaCheck, type AreaRequirements, type Building, type FloorAreaEvidence,
@@ -40,44 +41,9 @@ export function assessAreas(building: Building, requirements: AreaRequirements):
   // Pull each floor back through the exact inverse rigid transform so the exact
   // rational orthogonal sweep re-measures the actual placed building without IEEE-754
   // rotation artifacts. Any real 1+ mm edit in world space stays un-snapped and fails.
-  const ptMeta = (building.metadata as { placementTransform?: { pivotMm: { x: number; y: number }; angleRad: number; translateMm: { x: number; y: number } } } | undefined)?.placementTransform;
-  const unplaceFloor = (fl: typeof floors[number]): typeof floors[number] => {
-    if (!ptMeta) return fl;
-    const { pivotMm, angleRad, translateMm } = ptMeta;
-    const c = Math.cos(-angleRad);
-    const s = Math.sin(-angleRad);
-    const snap = (v: number) => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : v);
-    const inv = (p: { x: number; y: number }) => {
-      const dx = p.x - translateMm.x - pivotMm.x;
-      const dy = p.y - translateMm.y - pivotMm.y;
-      return {
-        x: snap(pivotMm.x + dx * c - dy * s),
-        y: snap(pivotMm.y + dx * s + dy * c),
-      };
-    };
-    const invPoly = (poly: { points: readonly { x: number; y: number }[] }) => ({ points: poly.points.map(inv) });
-    return {
-      ...fl,
-      boundary: invPoly(fl.boundary),
-      ...(fl.envelopeBoundary ? { envelopeBoundary: invPoly(fl.envelopeBoundary) } : {}),
-      ...(fl.voidBoundaries ? { voidBoundaries: fl.voidBoundaries.map(invPoly) } : {}),
-      ...(fl.apartmentUnits ? { apartmentUnits: fl.apartmentUnits.map(u => ({ ...u, boundary: invPoly(u.boundary) })) } : {}),
-      rooms: fl.rooms.map(r => {
-        const boundary = invPoly(r.boundary);
-        const xs = boundary.points.map(p => p.x);
-        const ys = boundary.points.map(p => p.y);
-        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-        return { ...r, boundary, x: minX, y: minY, width: maxX - minX, height: maxY - minY };
-      }),
-      walls: fl.walls.map(w => ({ ...w, startPoint: inv(w.startPoint), endPoint: inv(w.endPoint) })),
-      doors: fl.doors.map(d => ({ ...d, position: inv(d.position) })),
-      windows: fl.windows.map(w => ({ ...w, position: inv(w.position) })),
-      stairs: fl.stairs.map(st => ({ ...st, boundary: invPoly(st.boundary) })),
-    };
-  };
   const measureFlatAreaComponents = createFlatAreaMeasurer();
   for (const rawFloor of floors) {
-    const floor = unplaceFloor(rawFloor);
+    const floor = unplaceFloorIfRigid(rawFloor,building);
     const start = issues.length;
     const issue = (text: string) => issues.push(floor.name + ' — ' + text);
     let ledger: ReturnType<typeof measureApartmentAreaLedger>;

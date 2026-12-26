@@ -1,3 +1,4 @@
+import { readIntent } from '@ai-floor-planner/core';
 import React, { useState } from 'react';
 import { Sparkles, Upload, FileText, X, Check, Lightbulb } from 'lucide-react';
 import { useStudioStore } from '../../../stores/useStudioStore';
@@ -56,6 +57,9 @@ export const Stage4PromptAndUpload: React.FC = () => {
     }
   };
 
+  const summary=composeArchitecturalBrief(wizard);
+  const extra=wizard.aiPrompt.startsWith(summary)?wizard.aiPrompt.slice(summary.length):wizard.aiPrompt;
+  const understood=readIntent(extra);
   const promptLines = wizard.aiPrompt.split('\n');
   const cruciformClause = ARCHITECTURAL_CLAUSES[0][1];
   const isClauseActive = (clause: string) => (
@@ -198,6 +202,16 @@ export const Stage4PromptAndUpload: React.FC = () => {
           className="w-full bg-argon-card text-argon-text border border-argon-border rounded-xl p-4 text-sm font-sans focus:outline-none focus:border-argon-btn focus:ring-1 focus:ring-argon-btn transition-colors placeholder:text-argon-muted/50 leading-relaxed"
         />
 
+        <section className="rounded-xl border border-argon-border p-3 text-sm" aria-label="What I understood">
+          <h3 className="font-semibold">What I understood</h3>
+          <p>{wizard.buildingShape} · {wizard.flatsPerFloor} flats per floor · {Object.entries(wizard.bhkCounts).filter(([,n])=>n).map(([bhk,n])=>n+' × '+bhk).join(', ')}</p>
+          {understood.map((r,i)=><button type="button" className="mt-2 block text-left underline" key={i} onClick={()=>{
+            const field=document.querySelector<HTMLTextAreaElement>('[data-testid="architectural-prompt"]');
+            const start=wizard.aiPrompt.indexOf(r.phrase,wizard.aiPrompt.length-extra.length+r.offset);
+            field?.focus();field?.setSelectionRange(start,start+r.phrase.length);
+          }}>{r.key==='unknown'?'Unverified':r.hard?'Required':'Preference'} · {r.label} — {r.phrase}</button>)}
+          <p className="mt-2 text-xs">Select a phrase to edit it. Unverified text and preferences require review.</p>
+        </section>
         {enhanceMessage && <p role="status" className="text-xs text-argon-muted">{enhanceMessage}</p>}
         <div className="space-y-2 pt-1">
           <div className="text-[11px] font-mono text-argon-muted flex items-center gap-1.5 font-semibold uppercase">

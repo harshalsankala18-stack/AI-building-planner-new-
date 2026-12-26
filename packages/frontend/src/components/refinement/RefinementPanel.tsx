@@ -24,7 +24,7 @@ const PlanPreview: React.FC<{ building: Building; floorId: string; changed: Read
   return <svg className="refinement-plan-preview" viewBox={`${minX - 300} ${minY - 300} ${width + 600} ${height + 600}`} role="img" aria-label={`${floor.name} refinement preview`}>
     <polygon points={points} className="refinement-floor-boundary" />
     {floor.rooms.map(room => <g key={room.id}>
-      <rect x={room.x} y={room.y} width={room.width} height={room.height} className={changed.has(room.id) ? 'changed' : locked.has(room.id) ? 'locked' : 'preserved'} />
+      <polygon points={room.boundary.points.map(p=>p.x+','+p.y).join(' ')} className={changed.has(room.id) ? 'changed' : locked.has(room.id) ? 'locked' : 'preserved'} />
       <text x={room.x + 120} y={room.y + 300}>{cleanRoomDisplayName(room.name)}</text>
     </g>)}
   </svg>;
@@ -50,11 +50,8 @@ export const RefinementPanel: React.FC<Props> = ({ editor }) => {
     const single = selectedRooms[0]!;
     return editor.activeFloor.rooms.find(r => {
       if (r.id === single.id || lockedIds.has(r.id) || r.type === 'staircase') return false;
-      const xShared = Math.abs(single.x + single.width - r.x) < 2 || Math.abs(r.x + r.width - single.x) < 2;
-      const yOverlap = Math.max(single.y, r.y) < Math.min(single.y + single.height, r.y + r.height);
-      const yShared = Math.abs(single.y + single.height - r.y) < 2 || Math.abs(r.y + r.height - single.y) < 2;
-      const xOverlap = Math.max(single.x, r.x) < Math.min(single.x + single.width, r.x + r.width);
-      return (xShared && yOverlap) || (yShared && xOverlap);
+      if (single.unitId !== r.unitId) return false;
+      return editor.activeFloor.walls.some(w => !w.loadBearing && w.roomIds.includes(single.id) && w.roomIds.includes(r.id));
     }) ?? null;
   }, [selectedRooms, editor.activeFloor, lockedIds]);
 
@@ -96,16 +93,7 @@ export const RefinementPanel: React.FC<Props> = ({ editor }) => {
       </button>
     </div>
 
-    <div className="refinement-room-picker" aria-label="Room refinement selection">
-      {editor.activeFloor.rooms.filter(room => room.type !== 'staircase').map(room => {
-        const selected = selectedRoomIds.includes(room.id); const locked = lockedIds.has(room.id) || floorLocked;
-        const displayName = cleanRoomDisplayName(room.name);
-        const flatTag = room.tags?.find(t => t.startsWith('flat:'))?.replace('flat:', '').toUpperCase();
-        return <button key={room.id} className={selected ? 'selected' : ''} aria-pressed={selected} onClick={() => editor.toggleRoomSelection(room.id, room.floorId)} title={room.name}>
-          <span>{flatTag ? `${flatTag} · ${displayName}` : displayName}</span>{locked && <Lock size={11} />}
-        </button>;
-      })}
-    </div>
+    <p className="text-xs">Use Find a room or select on the plan. Shift-click to select multiple rooms.</p>
 
     {selectedRooms.length ? <>
       <div className="refinement-selection-summary">

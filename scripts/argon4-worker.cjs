@@ -51,7 +51,14 @@ const metrics = (b) => {
     walls: sha(
       floors.map((f) =>
         f.walls.map((w) => [
-          w.id, w.roomIds, w.startPoint, w.endPoint, w.thickness, w.wallUse, w.boundaryRole, w.heightMm,
+          w.id,
+          w.roomIds,
+          w.startPoint,
+          w.endPoint,
+          w.thickness,
+          w.wallUse,
+          w.boundaryRole,
+          w.heightMm,
         ]),
       ),
     ),
@@ -111,6 +118,40 @@ const metrics = (b) => {
     if (extra)
       for (const shape of ['curved_arc', 'rectangular'])
         tests.unshift({ shape, n: 3, source: p.join(extra, shape + '-3-1.json') });
+    // Optional separate survey replay, comparing the real browser request
+    // and accepted choice with the network-disabled production worker.
+    if (process.env.ARGON_SURVEY) {
+      for (const shape of ['curved_arc', 'rectangular']) {
+        const root = p.join(process.env.ARGON_SURVEY, shape);
+        const expected = JSON.parse(fs.readFileSync(root + '-1.json', 'utf8'));
+        const { config } = JSON.parse(fs.readFileSync(root + '-request.json', 'utf8'));
+        const { model, error } = await run({
+          ...config,
+          projectId: expected.building.projectId,
+          generationSeed: expected.seed,
+          interiorAccess: expected.building.metadata.generationBrief.interiorAccess,
+        });
+        const row = { shape, n: 4, error, survey: true, verified: false };
+        if (model) {
+          const actual = metrics(model),
+            reference = metrics(expected.building);
+          for (const key in reference) row[key] = same(reference[key], actual[key]);
+          row.verified =
+            !!actual.site &&
+            actual.rows.length === 24 &&
+            same(actual.family, [shape]) &&
+            actual.members === 0;
+          fs.writeFileSync(
+            p.join(local, shape + '-survey.json'),
+            JSON.stringify({ actual, expected: reference }),
+          );
+        }
+        if (!model || error || Object.values(row).includes(false)) process.exitCode = 1;
+        console.log(JSON.stringify(row));
+        summary.push(row);
+        fs.writeFileSync(p.join(local, 'summary.json'), JSON.stringify({ file, dir, summary }, null, 2));
+      }
+    }
     for (const { shape, n, source } of tests) {
       const c = {
         ...config,
@@ -142,7 +183,7 @@ const metrics = (b) => {
         ...config.units[j],
         unitIndex: i + 1,
       }));
-      if (!summary.length) {
+      if (!summary.some((row) => !row.survey)) {
         const bad = await run({ ...c, plotWidthMm: 70000 });
         if (!bad.error || bad.hasPlan !== false || !/width/i.test(bad.error))
           throw Error('Conflicting survey width was not rejected as expected: ' + bad.error);

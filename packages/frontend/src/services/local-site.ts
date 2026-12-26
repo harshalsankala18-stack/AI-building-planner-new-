@@ -10,7 +10,7 @@ import {
   findRigidPlacementForPolygonsInParcel,
 } from '@ai-floor-planner/geometry-engine';
 import {
-  applyRigidTransformToBuilding,
+  applyRigidTransformToBuilding,placeInInscribedSpan,
   floorFootprintPolygons,
   verifyApartmentOwnershipConsistency,
   verifyBuildingInParcel,
@@ -51,7 +51,7 @@ export function prepareLocalSite(input: MultiSheetApartmentConfig) {
 }
 
 // No network fallback. Never offer an unplaced rectangular draft for a surveyed site.
-export function placeLocalSite(source: Building, site: NonNullable<ReturnType<typeof prepareLocalSite>>) {
+export function placeLocalSite(source: Building, site: NonNullable<ReturnType<typeof prepareLocalSite>>,span?:Parameters<typeof placeInInscribedSpan>[3]) {
   const { parcel, buildable } = site;
   const check = (placed: Building) => {
     if (
@@ -76,6 +76,13 @@ export function placeLocalSite(source: Building, site: NonNullable<ReturnType<ty
       },
     };
   };
+  if(span){
+    const transformed=placeInInscribedSpan(source,parcel,buildable.regions,span);
+    const result=transformed&&check(transformed);
+    if(!result||result.building.metadata.areaAssessment?.status==='BLOCKED')
+      throw Error('No verified adaptive placement in this region.');
+    return result;
+  }
   if (
     parcel.isAxisAlignedRectangle &&
     parcel.bboxMm.x === 0 &&
@@ -106,6 +113,6 @@ export function placeLocalSite(source: Building, site: NonNullable<ReturnType<ty
     if (candidate) return candidate;
   }
   throw new Error(
-    'No verified rigid placement on this survey. Connect to the planning server to check adaptive layouts.',
+    'No verified placement was found in the checked survey regions. Review the setbacks or building programme.',
   );
 }

@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const src = path.resolve(process.argv[2]);
-const files = fs.readdirSync(src).filter((n) => n.endsWith('-1.json'));
-if (files.length !== 13) throw Error('Expected 13 family captures');
+const wide = process.argv.includes('--wide');
+const survey = wide || process.argv.includes('--survey');
+const surveyFamilies = wide
+  ? ['o_shape_donut', 'triangle_wedge', 'y_shape_triwing', 's_shape_serpentine']
+  : ['curved_arc', 'rectangular'];
+const files = survey
+  ? surveyFamilies.flatMap((shape) => [1, 2, 3, 4].map((i) => shape + '-' + i + '.json'))
+  : fs.readdirSync(src).filter((n) => n.endsWith('-1.json'));
+if (!survey && files.length !== 13) throw Error('Expected 13 family captures');
 const summaries = [],
   rows = [
     'shape,floor,unit,areaMode,carpetSqFt,builtUpSqFt,superBuiltUpSqFt,loadingPct,ledgerMaxErrorMm2,bedrooms,withoutOperableWindow',
@@ -19,7 +26,44 @@ function area({ points: p }) {
   );
 }
 for (const file of files) {
-  const { shape, model: b, reg } = JSON.parse(fs.readFileSync(path.join(src, file)));
+  const value = JSON.parse(fs.readFileSync(path.join(src, file)));
+  const {
+    shape,
+    model: b,
+    reg,
+  } = survey ? { shape: file.slice(0, -5), model: value.building, reg: value.regulatory } : value;
+  if (survey && b) {
+    const p = b.site.parcel;
+    const coords = wide ? [[0, 0], [60000, 0], [60000, 50000], [0, 50000]] : [
+      [0, 0],
+      [40000, 0],
+      [40000, 40000],
+      [0, 40000],
+      [-9500, 38500],
+      [-7000, -500],
+    ];
+    const primary = p.edges.filter((e) => e.role === 'primaryRoad');
+    if (
+      JSON.stringify(coords) !== JSON.stringify(p.outerMm.map((v) => [v.x, v.y])) ||
+      primary.length !== 1 ||
+      primary[0].id !== (wide ? 'E0' : 'E2') ||
+      primary[0].roadWidthMm !== 12000 ||
+      primary[0].setbackMm !== 3000 ||
+      p.netParcelAreaMm2 !== (wide ? 3000000000 : 1927125000) ||
+      b.floors
+        .filter((f) => f.apartmentUnits?.length)
+        .some(
+          (f) =>
+            f.buildingShape !== shape.slice(0, -2) ||
+            f.apartmentUnits
+              .map((u) => u.unitType)
+              .sort()
+              .join() !== '2BHK,2BHK,3BHK,3BHK',
+        )
+    ) {
+      failures.push({ shape, reason: 'survey or programme changed' });
+    }
+  }
   if (!b) {
     failures.push({ file, reason: 'No building' });
     continue;
@@ -46,6 +90,14 @@ for (const file of files) {
     const galleries = new Set(
       f.rooms.filter((r) => r.tags?.includes('circulation:open-gallery')).map((r) => r.id),
     );
+    for (const door of f.doors.filter((d) => d.category === 'kitchen_hinged')) {
+      const host = f.walls.find((w) => w.id === door.wallId);
+      if (door.type !== 'single' || door.leafCount !== 1 || door.width !== 900 ||
+          door.widthMm !== door.width || !host || !host.hasOpening ||
+          !door.connectsRooms.every((id) => host.roomIds.includes(id)) ||
+          !door.connectsRooms.some((id) => f.rooms.some((r) => r.id === id && r.type === 'kitchen' && !/\bopen kitchen$/i.test(r.name))))
+        failures.push({ shape, floor: f.id, door: door.id, reason: 'kitchen enclosure host' });
+    }
     for (const w of f.walls) {
       if (!w.roomIds.length || !w.roomIds.every((id) => galleries.has(id))) continue;
       if (w.roomIds.length === 1) {

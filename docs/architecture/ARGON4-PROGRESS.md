@@ -129,3 +129,6 @@ Rebuilt the index from floor items after interior synthesis. Retain locked and s
 - Reproduction script scripts/argon4-browser-review.cjs auto-creates an isolated server and browser test, including the society and Arc workflows. Full replay passed against AQ. Additional checks in scripts/argon4-arc-sheet.mjs and scripts/argon4-gallery-glb.mjs use recorded canonical data. Review scopes and open gates in ARGON4-HANDOFF.md.
 
 - Final AS checks for this checkpoint. Six Arc tests passed (arc-as.log, including 1,200 mm project override on three-flat and 1,100 mm defaults on four seeding choices). Targeted TypeScript lint exited 0. Diff whitespace check exited 0 with two line-ending warnings. A new matrix process is running after the AS change. Do not infer 702 cases from 15 matching browser worker rows. See ARGON4-HANDOFF.md and the active remaining IDs. Continue with six-home placement feasibility, radial parking demand and access, apartment-zoning diversity, reviewed survey fixtures and society route coordination. The previous comparison and site tests remain evidence for the corresponding earlier builds.
+
+## 2D kit implementation
+See [the V2 progress log](ARGON4-2D-V2-PROGRESS.md) for survey V, option search, replay commands and open verification. Partial. Recheck the restored four-core Arc review before declaring closure.

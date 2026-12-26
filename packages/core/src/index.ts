@@ -51,4 +51,6 @@ export * from './types/recovery';
 export * from './site-parcel';
 export * from './site-importers';
 export * from './design-comparison';
+export * from './interior-search';
+export * from './models/layout-intent';
 export * from './planning-patterns';

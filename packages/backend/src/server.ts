@@ -39,6 +39,8 @@ import { createBimMepRoutes } from './api/bim-mep-routes.js';
 import { createWalkthroughBakeRoutes } from './api/walkthrough-bake-routes.js';
 import { handleStageXAiRoutes } from './api/stage-x-ai-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
+import {isMainThread,workerData,parentPort} from 'node:worker_threads';
+import {comparisonRunner} from './api/comparison-worker.js';
 import {createPlanBatches} from './api/plan-batches.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 import { applyVerifiedFix, findVerifiedFixes } from './services/verified-fix-service.js';
@@ -206,7 +208,7 @@ export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function createBackendServer(deps: ServerDeps): Server {
   const routeDeps = {
-    batches: process.env.ARGON_PLAN_BATCH==='1'?createPlanBatches():undefined,
+    batches: process.env.ARGON_PLAN_BATCH==='1'?createPlanBatches(Date.now,isDirectRun() && isMainThread ? comparisonRunner(path.resolve(process.argv[1]!)) : handleProjectGeneration):undefined,
     ...deps,
     store: deps.store ?? new ImageArtifactStore(path.resolve(process.env.LOCAL_OUTPUT_DIR ?? 'output', 'image-artifacts')),
   };
@@ -787,6 +789,10 @@ function isDirectRun(): boolean {
   return entry.endsWith('server.cjs') || entry.endsWith('server.js');
 }
 
-if (isDirectRun()) {
+if (!isMainThread && workerData?.kind === 'argon-comparison') {
+  void handleProjectGeneration(workerData.body, {gemini:null})
+    .then(result=>parentPort!.postMessage(result))
+    .catch(()=>parentPort!.postMessage({status:503,json:{error:{message:'Comparison solver failed.'}}}));
+} else if (isMainThread && isDirectRun()) {
   startBackendServer();
 }

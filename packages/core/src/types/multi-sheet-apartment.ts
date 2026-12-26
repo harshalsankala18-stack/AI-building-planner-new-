@@ -189,6 +189,7 @@ export interface MultiSheetApartmentConfig {
   readonly preferredArchetype?: string;
   /** Experimental native fan bays. Existing revisions have no opt-in. */
   readonly crescentVersion?: 1;
+  readonly interiorAccess?: { readonly split:boolean; readonly livingKitchen:boolean };
   readonly buildingShape?: BuildingShape;
   readonly buildingMassingShape?: BuildingMassingShape;
   readonly spaceBlueprint?: import('./space-strategy').AiArchitecturalBlueprint;

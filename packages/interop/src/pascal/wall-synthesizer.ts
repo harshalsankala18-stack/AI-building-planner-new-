@@ -38,6 +38,7 @@ function isKitchenOpenPair(r1?: Room, r2?: Room): boolean {
 }
 
 function isOpenPortalDoor(door: Door, roomMap: Map<string, Room>): boolean {
+  if (door.category === 'kitchen_hinged') return false;
   const cat = String(door.category ?? '');
   if (cat === 'main_entry_single' || cat === 'main_entry_double' || cat === 'main_entrance') {
     return false;
@@ -115,6 +116,10 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
   const rawSegments: SegmentInput[] = [];
 
   const roomById = new Map<string, Room>((floor.rooms ?? []).map((r) => [r.id, r]));
+
+  const centeredHosts = new Set([...(floor.doors ?? []), ...(floor.windows ?? [])]
+    .filter((opening) => opening.positionReference === 'CENTER')
+    .map((opening) => opening.wallId));
 
   // 1. Incorporate existing walls (excluding OPEN_BOUNDARY walls); preserve arc_chord chains verbatim
   const existingWallMap = new Map<string, Wall>();
@@ -385,7 +390,14 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
           return t === 'living' || t === 'dining' || t === 'kitchen' || /\b(living|dining|kitchen)\b/i.test(n);
         });
         const sameUnitAll = spanRooms.every((r) => !spanRooms[0]?.unitId || r.unitId === spanRooms[0].unitId);
-        if (onlyLivingDiningOrKitchen && sameUnitAll) {
+        // A planned enclosure retains the kitchen's complete social-side
+        // partition, including spans adjacent to the actual door host.
+        const enclosed = onlyLivingDiningOrKitchen && spanRooms.some(
+          (r) => r.type === 'kitchen' && floor.doors.some(
+            (d) => d.category === 'kitchen_hinged' && d.connectsRooms.includes(r.id),
+          ),
+        );
+        if (onlyLivingDiningOrKitchen && sameUnitAll && !enclosed) {
           const spanLen = Math.abs(span.tEnd - span.tStart);
           const hasLiving = spanRooms.some((r) => (r.type ?? '').toLowerCase() === 'living');
           const hasKitchen = spanRooms.some((r) => (r.type ?? '').toLowerCase() === 'kitchen');
@@ -430,6 +442,22 @@ export function synthesizeFloorWalls(floor: Floor): SynthesizedWall[] {
         };
       }
 
+      // The 10 mm grid groups runs. Restore the original unsnapped
+      // endpoints on matching, uncut hosts for centred openings.
+      const original = span.wallId && centeredHosts.has(span.wallId) && existingWallMap.get(span.wallId);
+      if (original) {
+        // Diagonal runs are quantized twice (XY, then along the run).
+        // Only match ends within one grid step on this very same wall ID.
+        const sameCell = (a: Point, b: Point) =>
+          pointDist(a.x, a.y, b.x, b.y) <= 10;
+        if (sameCell(pStart, original.startPoint) && sameCell(pEnd, original.endPoint)) {
+          pStart = original.startPoint;
+          pEnd = original.endPoint;
+        } else if (sameCell(pStart, original.endPoint) && sameCell(pEnd, original.startPoint)) {
+          pStart = original.endPoint;
+          pEnd = original.startPoint;
+        }
+      }
       const id = span.wallId ?? `syn_wall_${floor.id}_${group.orientation}_${++synIndex}`;
 
       // Split open-portal gaps out of synthesized interior walls so 3D has real walkthrough openings (NO door spam)

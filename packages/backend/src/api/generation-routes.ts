@@ -21,7 +21,7 @@ import {
   validateAndNormalizeParcel, effectiveParcelSetbacks,
   DEFAULT_GEMINI_MODEL,
   isMatchingMassing,
-  mapBuildingShapeToMassingShape,
+  mapBuildingShapeToMassingShape, intentProblem,
   mapMassingShapeToBuildingShape,
   type BuildingMassingShape,
   type BuildingShape,
@@ -38,7 +38,7 @@ import {
 import {
   applyRigidTransformToBuilding,
   floorFootprintPolygons,
-  rankedAdaptiveSpansForParcel,
+  rankedAdaptiveSpansForParcel,configForInscribedSpan,placeInInscribedSpan,
   verifyApartmentOwnershipConsistency,
   verifyBuildingInParcel,
   auditWingPlan, apartmentBudgetFailure, withAreaAssessment, evaluateDesign, evaluateUDCPRCompliance, isMeasuredFamily,
@@ -301,6 +301,10 @@ export async function handleProjectGeneration(
         issues: parsed.parcelIssues,
       },
     };
+  }
+  if (parsed?.config && typeof parsed.config.aiPrompt==='string') {
+    const conflict=intentProblem(parsed.config);
+    if(conflict)return {status:422,json:{error:{code:'BRIEF_CONFLICT',message:conflict}}};
   }
   if (parsed?.parcel && parsed.buildable?.empty) {
     const deficit = parsed.buildable.minDeficitMm;
@@ -1096,7 +1100,7 @@ export async function handleProjectGeneration(
         }
         const placedEval = evaluateDesign(placedWithArea);
         if (!placedEval.geometryHealthy || !pipeRef.validationReport.isValid) {
-          trace(`revalidate:reject:${tag}:eval`, `geo=${placedEval.geometryHealthy} pipe=${pipeRef.validationReport.isValid} errs=${JSON.stringify((placedEval as any).errors?.slice?.(0,2) ?? (placedEval.warnings ?? []).slice(0,2))}`);
+          trace(`revalidate:reject:${tag}:eval`, `geo=${placedEval.geometryHealthy} pipe=${pipeRef.validationReport.isValid} errs=${JSON.stringify((placedEval.warnings ?? []).filter(issue=>issue.severity==='error').slice(0,4))}`);
           return false;
         }
         const placedGeoHash = canonicalGeometryHash(placedWithArea);
@@ -1120,7 +1124,7 @@ export async function handleProjectGeneration(
         } as typeof synthesizedBuilding;
         const placedUdcpr = evaluateUDCPRCompliance(placedFinal);
         if (placedUdcpr.status === 'VIOLATION') {
-          trace(`revalidate:reject:${tag}:udcpr`, placedUdcpr.rulesChecked.find((r) => r.status === 'VIOLATION')?.description ?? 'VIOLATION');
+          trace(`revalidate:reject:${tag}:udcpr`, JSON.stringify(placedUdcpr.rulesChecked.filter((r) => r.status === 'VIOLATION').slice(0,2)));
           return false;
         }
         const placedValidation = {
@@ -1211,37 +1215,11 @@ export async function handleProjectGeneration(
         for (const span of spans) {
           if (remainingServerMs() < 10_000) break;
           try {
-            const adaptedCfg: MultiSheetApartmentConfig = {
-              ...proposalResult.enrichedConfig,
-              parcel: undefined,
-              siteParcel: undefined,
-              plotBoundary: undefined,
-              plotWidthMm: Math.floor(span.width),
-              plotDepthMm: Math.floor(span.height),
-              setbacksMm: { front: 0, rear: 0, left: 0, right: 0 },
-              lotAllotmentMode: 'STATUTORY_SETBACK_100_PERCENT',
-            };
+            const adaptedCfg=configForInscribedSpan(proposalResult.enrichedConfig,span);
             const adaptedPipe = await executeAuditedPlanningPipeline(adaptedCfg);
             const adaptedSynth = synthesizeCanonicalBuilding(adaptedPipe.building);
-            const aPts = adaptedSynth.floors.flatMap((fl) => floorFootprintPolygons(fl)).flatMap((p) => p.points);
-            if (!aPts.length) continue;
-            const aMinX = Math.min(...aPts.map((p) => p.x));
-            const aMaxX = Math.max(...aPts.map((p) => p.x));
-            const aMinY = Math.min(...aPts.map((p) => p.y));
-            const aMaxY = Math.max(...aPts.map((p) => p.y));
-            const aPivot = { x: (aMinX + aMaxX) / 2, y: (aMinY + aMaxY) / 2 };
-            const spanWorldCenter = {
-              x: span.worldPoly.points.reduce((s, p) => s + p.x, 0) / span.worldPoly.points.length,
-              y: span.worldPoly.points.reduce((s, p) => s + p.y, 0) / span.worldPoly.points.length,
-            };
-            const placed = applyRigidTransformToBuilding(
-              adaptedSynth,
-              parcel,
-              buildable.regions,
-              aPivot,
-              span.angleRad,
-              { x: spanWorldCenter.x - aPivot.x, y: spanWorldCenter.y - aPivot.y },
-            );
+            const placed=placeInInscribedSpan(adaptedSynth,parcel,buildable.regions,span);
+            if(!placed)continue;
             if (
               revalidateAndCommitPlaced(placed, adaptedPipe, {
                 mode: 'ADAPTIVE_INSCRIBED_SPAN',
@@ -1282,6 +1260,8 @@ export async function handleProjectGeneration(
       }
     }
 
+    const unmet=intentProblem(parsed.config,finalReturnedBuilding);
+    if(unmet)return {status:422,json:{error:{code:'BRIEF_UNMET',message:unmet}}};
     logTimings(200, { repairPasses, buildingShape: parsed.config.buildingShape, flatsPerFloor: parsed.config.flatsPerFloor, ...(parcelPlacement ? { parcelMode: parcelPlacement.mode } : {}) });
     return {
       status: 200,

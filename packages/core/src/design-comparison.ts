@@ -1,8 +1,10 @@
+import { residentialGraph, intentProblem } from './models/layout-intent';
 import { measureCrescentBays } from './models/measure-crescent';
 import type { Building } from './types/building';
 import type { MultiSheetApartmentConfig } from './types/multi-sheet-apartment';
 
 export interface DesignSignature {
+  readonly dwellings?:ReturnType<typeof residentialGraph>;
   readonly edges: readonly string[];
   readonly zones: readonly string[];
   readonly cores: readonly string[];
@@ -71,7 +73,7 @@ export function designSignature(b: Building): DesignSignature {
           queue.push(other);
     }
   }
-  return { edges: edges.sort(), zones: zones.sort(), cores: cores.sort(), coreGroups };
+  return { dwellings:residentialGraph(b),edges: edges.sort(), zones: zones.sort(), cores: cores.sort(), coreGroups };
 }
 
 function distance(a: readonly string[], b: readonly string[]) {
@@ -104,6 +106,8 @@ export function compareDesigns(a: DesignSignature, b: DesignSignature) {
 
 export function previewRejection(config: MultiSheetApartmentConfig, b: Building, valid: boolean) {
   if (!valid) return 'Geometry or validation failed';
+  const mismatch=intentProblem(config,b);
+  if(mismatch)return mismatch;
   const floors = b.floors.filter((f) => f.apartmentUnits?.length);
   if (!floors.length || floors.length !== config.numTypicalFloors) return 'Residential stack mismatch';
   if (floors.some((f) => f.buildingShape !== config.buildingShape)) return 'Family changed';

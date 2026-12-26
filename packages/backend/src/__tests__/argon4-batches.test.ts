@@ -89,3 +89,19 @@ it('bounds the number of pending drafts without taking another session’s slots
   expect((await post()).status).toBe(429);
   expect((await post('', undefined, 'second')).status).toBe(201);
 });
+
+it('replays a dropped response without another strategy attempt and enforces scope', async () => {
+  const { post, finish, generate } = harness();
+  const { data } = await post();
+  const path = '/' + data.id + '/next';
+  const body = { ...data, attemptId: '11111111-2222-4333-8444-555555555555' };
+  expect((await post(path, { ...data, attemptId: 'bad' })).status).toBe(400);
+  const pending = post(path, body);
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
+  finish();
+  expect((await pending).data.reason).toBe('infeasible');
+  expect((await post(path, body)).data).toMatchObject({ attempts: 1, reason: 'infeasible', replay: true });
+  expect((await post(path, body, 'other')).status).toBe(404);
+  expect((await post(path, { ...body, inputHash: 'old' })).status).toBe(409);
+  expect(generate).toHaveBeenCalledOnce();
+});

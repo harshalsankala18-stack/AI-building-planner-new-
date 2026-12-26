@@ -55,10 +55,12 @@ export function startNewProjectComparison(
     if (!response.ok) throw Error(value.error?.message ?? 'Comparison unavailable. Return to the brief.');
     return value;
   };
+  let interrupted = false;
   const publish = () => {
     if (!closed)
       update({
         pending,
+        interrupted,
         saving,
         items: [...choices],
         reasons: [...reasons],
@@ -92,6 +94,7 @@ export function startNewProjectComparison(
   };
   async function search(pins?: string[]) {
     if (closed || pending || saving) return;
+    interrupted = false;
     pending = true;
     reasons = [];
     publish();
@@ -107,7 +110,17 @@ export function startNewProjectComparison(
       }
       const replacing = new Set(choices.filter((c) => pins && !pins.includes(c.hash)).map((c) => c.hash));
       for (let i = 0; i < 6 && !closed && (choices.length < 4 || replacing.size); i++) {
-        const next = await post('next');
+        const attemptId = crypto.randomUUID();
+        let next: Receipt;
+        try {
+          next = await post('next', { attemptId });
+        } catch (err) {
+          // Only retry transport loss. A business rejection must remain visible.
+          if (closed || !(err instanceof TypeError)) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          if (closed) return;
+          next = await post('next', { attemptId });
+        }
         if (closed) return;
         const c = next.candidate;
         if (!c) reasons.push(next.reason ?? 'Attempt did not qualify.');
@@ -138,7 +151,7 @@ export function startNewProjectComparison(
           if (previous) replacing.delete(previous.hash);
           choices[slot] = {
             ...c,
-            label: label ?? 'Seed ' + c.seed + ' · ' + sig.coreGroups + ' core groups',
+            label: label ?? sig.coreGroups + (sig.coreGroups===1?' core group':' core groups'),
             apply: () => void apply(c),
           };
         }
@@ -150,6 +163,7 @@ export function startNewProjectComparison(
           'No distinct replacement was verified for some slots. Their original plans are still selectable.',
         );
     } catch (err) {
+      interrupted = true;
       warn(err);
     } finally {
       pending = false;
