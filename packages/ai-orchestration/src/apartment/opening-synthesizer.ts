@@ -9,6 +9,8 @@
  */
 
 import {
+  isPhysicalBoundary,
+  architecturalWallHeight,
   type Building,
   type CornerWindowConfig,
   type Floor,
@@ -912,7 +914,7 @@ export function synthesizeFloorOpenings(floor: Floor): {
 
       // Find external or shaft-facing wall for this room
       const extWalls = walls.filter(w =>
-        w.roomIds.includes(r.id) &&
+        isPhysicalBoundary(w) && w.roomIds.includes(r.id) &&
         (w.wallUse === 'EXTERNAL' || w.type === WallType.External || w.wallUse === 'SHAFT' || w.roomIds.length === 1) &&
         w.wallUse !== 'BALCONY' &&
         w.wallUse !== 'PARAPET'
@@ -974,6 +976,9 @@ export function synthesizeFloorOpenings(floor: Floor): {
           styleId = 'CASEMENT_ALUMINUM';
         }
 
+        // A shaft edge may be an open line or guardrail. A window requires
+        // a full physical host and must fit below its actual head limit.
+        if (sillHeight + winHeight > architecturalWallHeight(hw, floor.floorHeight)) continue;
         const offset = findOpeningOffset(wallLen, winWidth, intervals, 0.5);
         if (offset !== null) {
           const dx = (hw.endPoint.x - hw.startPoint.x) / wallLen;

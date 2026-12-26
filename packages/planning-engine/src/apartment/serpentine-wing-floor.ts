@@ -209,7 +209,9 @@ export function solveSerpentineFloor(
       };
     }
   }
-  const { walls, doors } = frameWallsAndDoors(floor, outline, rooms, links);
+  const { walls, doors } = frameWallsAndDoors(
+    floor, outline, rooms, links, config.architectureOptions?.guardHeightMm,
+  );
   const columns = units.flatMap((u, i) =>
     u.boundary.points.map((p, j) => {
       const xs = u.boundary.points.map((q) => q.x),

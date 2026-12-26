@@ -66,6 +66,7 @@ export function pairedWingBay(
   separateDining = false,
   sharedVentCourt = false,
   compactWing = false,
+  bedroomReturn = 1105,
 ) {
   const rooms: ApartmentPlanRoom[] = [],
     flatOpenings: ApartmentPlanOpening[] = [];
@@ -138,8 +139,8 @@ export function pairedWingBay(
   const left = frontUtility ? split - 1105
       : Math.max(split - 175, balconyWidth + (width < 6400 ? 1800 : width < 6600 ? 1900 : 2000)),
     right = left + 1100,
-    wideLeft = Math.min(left, split - 1105),
-    wideRight = Math.max(right, split + 1105);
+    wideLeft = Math.min(left, split - bedroomReturn),
+    wideRight = Math.max(right, split + bedroomReturn);
   const service = frontUtility ? 2250 : width <= 6000 ? 2230 : Math.max(2380, Math.ceil(left / 1.84 / 10) * 10);
   const bathMaxWidth = frontUtility ? 2850 : Math.min(3150, Math.floor(8.8e6 / service));
   const ductMin = width - right >= 2000 ? 700 : width - right >= 1900 ? 600 : 450;
@@ -306,6 +307,7 @@ export function threeBedroomEdgeBay(
   label: string,
   length: number,
   width: number,
+  shareDiningFrontage = false,
 ) {
   const rooms: ApartmentPlanRoom[] = [],
     flatOpenings: ApartmentPlanOpening[] = [];
@@ -330,7 +332,13 @@ export function threeBedroomEdgeBay(
   // A wide bay deepens the kitchen so it stays within 1.84:1.
   const service = Math.min(Math.max(2900, Math.ceil((width - 1450) / 1.84 / 10) * 10),
       Math.max(2900, length - 12200)),
-    diningSpan = 3000,
+    // When dining shares the façade it spans the whole short side.
+    // Take its extra width from surplus master frontage, keeping the
+    // 9.3 m two-bedroom run and minimum master width intact.
+    diningSpan = shareDiningFrontage && width < 8000 && length >= 18000
+      ? Math.min(Math.max(3000,length-service-9300-3600), Math.max(3000, Math.ceil(width/1.8/10)*10))
+      : 3000,
+    bathSpan = diningSpan - 1450,
     bedStart = service + diningSpan;
   // Keep bedSpan >= 9200 (bedWidth >= 4600) so shareLivingFrontage opens the
   // living hall to the facade while holding combined living+dining <= 1.82:1.
@@ -363,16 +371,16 @@ export function threeBedroomEdgeBay(
     "Common Bathroom",
     service,
     0,
-    1550,
+    bathSpan,
     2300,
   );
   const balcony = add(
     "balcony",
     RoomType.Balcony,
     "Sit-out Balcony",
-    service + 1550,
+    service + bathSpan,
     0,
-    diningSpan - 1550,
+    diningSpan - bathSpan,
     2300,
   );
   const dining = add(
@@ -836,6 +844,7 @@ export function singleThreeBedroomWingBay(
   width: number,
   separateDining = false,
   bedroomsCount: 2 | 3 = 3,
+  endKitchen = false,
 ) {
   const rooms: ApartmentPlanRoom[] = [],
     flatOpenings: ApartmentPlanOpening[] = [];
@@ -873,7 +882,7 @@ export function singleThreeBedroomWingBay(
   // rooms use the outer edge instead of filling the whole middle bay.
   if (bedroomsCount === 3 && width >= 13700 && width <= 15100 && depth >= 10800 && depth <= 14900) {
     const third = Math.round(width / 30) * 10;
-    const side = third - 1150;
+    const side = third - (endKitchen && separateDining ? 1220 : 1150);
     const landingWidth = width - 2 * side;
     const rear = Math.round((depth - 4260) / 20) * 10;
     const front = depth - rear - 4260;
@@ -881,10 +890,19 @@ export function singleThreeBedroomWingBay(
     const rawKitchenStart = width - side - 2200;
     const maxLivH = Math.round((front * 1.82) / 10) * 10;
     const kitchenStart = Math.min(rawKitchenStart, 1500 + maxLivH);
-    const balcony = add("balcony", RoomType.Balcony, "Sit-out Balcony", 0, 0, front, 1500);
-    const living = add("living", RoomType.Living, "Living Room", 0, 1500, front, kitchenStart - 1500);
-    const kitchen = add("kitchen", RoomType.Kitchen, "Kitchen", 0, kitchenStart, front, width - kitchenStart - 1440);
-    const utility = add("utility", RoomType.Utility, "Utility Balcony", 0, width - 1440, front, 1440);
+    // In the wider single-occupancy wing put the kitchen on the outside
+    // return. Its side wall can serve both the utility and dining, while
+    // the main entrance and private landing open into living at the far end.
+    const returned = endKitchen && separateDining && front >= 4200 && side >= 3550;
+    const split = Math.max(6100, width - 1500 - Math.floor(front * 1.8));
+    const balcony = add("balcony", RoomType.Balcony, "Sit-out Balcony", 0, returned ? width - 1500 : 0, front, 1500);
+    const living = add("living", RoomType.Living, "Living Room", 0, returned ? split : 1500, front, returned ? width - 1500 - split : kitchenStart - 1500);
+    const kitchen = returned ? add("kitchen", RoomType.Kitchen, "Kitchen", front, 0, 3110, side)
+      : add("kitchen", RoomType.Kitchen, "Kitchen", 0, kitchenStart, front, width - kitchenStart - 1440);
+    // Projection is measured normal to the kitchen door. Reserve the
+    // longer tangent for the utility even after clipping to the facade.
+    const utilitySpan = returned ? 2150 : 1440;
+    const utility = add("utility", RoomType.Utility, "Utility Balcony", 0, returned ? 0 : width - utilitySpan, front, utilitySpan);
     // Place dedicated dining on the exterior y=0 wing facade (x = front..front+3110)
     // rather than the interior middle band (x=0 faces the enclosed wing-0-gallery).
     // Common bath and bath_3 sit in the middle band on opposite sides of a
@@ -893,7 +911,8 @@ export function singleThreeBedroomWingBay(
     // compact paired-duct bay that room-program absorbs into a single hall.
     if (separateDining) {
       const bathD = Math.min(1800, Math.floor((landingWidth - 1500 - 1400) / 20) * 10);
-      const dining = add("dining", RoomType.Dining, "Dining & Family Hall", front, 0, 3110, side);
+      const dining = returned ? add("dining", RoomType.Dining, "Dining & Family Hall", 0, utilitySpan, front, split - utilitySpan)
+        : add("dining", RoomType.Dining, "Dining & Family Hall", front, 0, 3110, side);
       const storeD = add("dining_store", RoomType.Storage, "Dining Store", front + 3110, 0, 1150, side);
       const common = add("common_bath", RoomType.Bathroom, "Common Bathroom", front, side, 3110, bathD);
       add("bath_duct", RoomType.ServiceShaft, "Ventilation Shaft", front, side + bathD, 3110, 1500);
@@ -914,12 +933,17 @@ export function singleThreeBedroomWingBay(
       const bed2 = add("bed_2", RoomType.Bedroom, "Bedroom 02", bedX, third, rear, width - 2 * third);
       const master = add("master_bed", RoomType.Bedroom, "Master Bedroom", bedX, width - third, rear, third);
       connect(living, balcony, 1800, "sliding");
-      connect(dining, balcony, 1200, "sliding");
       connect(living, dining, 1800, "open_passage");
-      connect(dining, storeD, 750);
-      connect(living, kitchen, 1800, "open_passage");
       connect(kitchen, utility, 900, "sliding");
-      connect(kitchen, foyerMid, 1200, "open_passage");
+      if (returned) {
+        connect(dining, kitchen, 1800, "open_passage");
+        connect(kitchen, storeD, 750);
+      } else {
+        connect(dining, balcony, 1200, "sliding");
+        connect(dining, storeD, 750);
+        connect(living, kitchen, 1800, "open_passage");
+        connect(kitchen, foyerMid, 1200, "open_passage");
+      }
       connect(living, foyerMid, 1200, "open_passage");
       connect(foyerMid, landing, 1200, "open_passage");
       connect(landing, common, 750);

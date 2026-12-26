@@ -166,6 +166,8 @@ export function frameApartment(
             "Flat " + (100 * Math.max(1, floor.level) + index + 1),
             depth,
             width,
+            config.buildingShape === 'butterfly_pinwheel' && config.areaMode === 'auto_built_up' &&
+              config.includeSeparateDining !== false,
           )
         : config.buildingShape === "y_shape_triwing" &&
             paired &&
@@ -190,6 +192,8 @@ export function frameApartment(
                 depth,
                 width,
                 config.includeSeparateDining ?? (parseInt(unitType) >= 3),
+                3,
+                config.areaMode === 'auto_built_up' && unitType === '3BHK' && config.flatsPerFloor === 4,
               )
             : paired && unitType === "2BHK" && !config.includeStudyRoom
           ? pairedWingBay(
@@ -201,6 +205,8 @@ export function frameApartment(
               config.includeSeparateDining ?? false,
               config.buildingShape === "y_shape_triwing" && config.interFlatOtsMode === "compact_ots",
               compactWing,
+              config.buildingShape === 'y_shape_triwing' && config.areaMode === 'auto_built_up' &&
+                config.flatsPerFloor === 4 && width >= 7000 ? 1220 : 1105,
             )
           : sliceFlatRooms({
               compactPrivateZone: compactWing
@@ -662,11 +668,17 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       return cleanMultiPolygon(op === 'intersection' ? clip.intersection(a, b) : clip.difference(a, b));
     } catch {
       try {
+        // A 1e-6 mm step over a long skew edge left measurable slivers
+        // in the stilt ledger. Retain eight decimals in the local frame.
+        const sa = snapMulti(a, 1e8);
+        const sb = snapMulti(b, 1e8);
+        return cleanMultiPolygon(op === 'intersection' ? clip.intersection(sa, sb) : clip.difference(sa, sb));
+      } catch {
+        // Retry the former precision before failing the candidate. Never
+        // silently keep an uncut shaft or discard an occupied intersection.
         const sa = snapMulti(a, 1e6);
         const sb = snapMulti(b, 1e6);
         return cleanMultiPolygon(op === 'intersection' ? clip.intersection(sa, sb) : clip.difference(sa, sb));
-      } catch {
-        return op === 'intersection' ? [] : a;
       }
     }
   };
@@ -681,6 +693,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
           r.tags.includes("recess:perimeter") ||
           r.tags.includes("courtyard:wing") ||
           r.architecturalRole === "OPEN_TO_SKY_VOID")) ||
+      r.id === "arc-gallery" ||
       r.id === "triwing-hub" ||
       r.id.startsWith("wing-") ||
       r.id.startsWith("triangle-"),
@@ -696,6 +709,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
         }
       : {}),
   }));
+  const radialGallery=common.some(r=>r.id==='arc-gallery');
   const rooms: Room[] = [...cores];
   for (const unit of typical.apartmentUnits ?? []) {
     // Clip in the wing's own frame. Rounding world-space vertices made shared
@@ -704,12 +718,18 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
     const length = Math.hypot(end.x-origin.x,end.y-origin.y);
     const ux=(end.x-origin.x)/length, uy=(end.y-origin.y)/length;
     const local = (p:Point): [number,number] => {
+      if(radialGallery) return [p.x,p.y];
       const x=(p.x-origin.x)*ux+(p.y-origin.y)*uy;
       const y=-(p.x-origin.x)*uy+(p.y-origin.y)*ux;
       return [Math.abs(x)<1e-7?0:Math.abs(x-length)<1e-7?length:x,Math.abs(y)<1e-7?0:y];
     };
     const ring = (boundary:Polygon):Ring => boundary.points.map(local);
-    const world = ([x,y]:number[]):Point => ({x:origin.x+x!*ux-y!*uy,y:origin.y+x!*uy+y!*ux});
+    const world = ([x,y]:number[]):Point => {
+      const p=radialGallery ? {x:x!,y:y!} : {x:origin.x+x!*ux-y!*uy,y:origin.y+x!*uy+y!*ux};
+      // The fallback clipper quantises to 1e-8 mm. Restore existing shared
+      // vertices instead of creating a microscopic overlap with the open court.
+      return unit.boundary.points.find(v=>Math.hypot(p.x-v.x,p.y-v.y)<1e-6) ?? p;
+    };
     const worldBoundaries = (parts: MultiPolygon): Polygon[] => cleanMultiPolygon(parts.map(poly =>
       poly.map(contour => contour.map(v => { const p = world(v); return [p.x,p.y] as [number,number]; }))
     )).map(poly => ({points:poly[0]!.slice(0,-1).map(([x,y])=>({x,y}))}));
@@ -723,6 +743,9 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
         (r.openToSky &&
           (r.tags.includes("shaft:interflat") || r.tags.includes("courtyard:wing"))),
     )) {
+      // Fan courts are explicit gaps between the radial bays, with a shared
+      // edge but no interior in the unit. Avoid clipping coincident rays twice.
+      if(radialGallery && hole.id.startsWith('arc-court-')) continue;
       free = safeClip("difference", free, [[ring(hole.boundary)]]);
     }
     for (const source of mapped.rooms) {
@@ -778,6 +801,11 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   // polygon. Preserves exact area conservation while eliminating fake micro-stalls
   // and sub-900 mm OPEN_BOUNDARY disconnects.
   const isMergeableStiltSliver = (r: Room): boolean => {
+    // Only the clipped legacy template, never the actual stair from
+    // the aligned typical floor. Reclaim unusable off-core strips.
+    if (roof && /^terrace__stair_(access|mumty)_.*-flat_/.test(r.id) &&
+        r.architecturalRole === 'OPEN_CIRCULATION' && !r.openToSky)
+      return Math.min(r.width,r.height)<900;
     if (roof || r.openToSky || r.spaceUse !== "COMMON") return false;
     if (
       r.type === RoomType.Staircase ||
@@ -816,7 +844,12 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       const hostIndices = rooms
         .map((cand, idx) => ({ cand, idx }))
         .filter(({ cand, idx }) => {
-          if (idx === si || !isOpenMergeHost(cand)) return false;
+          const openRoof = roof && !cand.openToSky && cand.architecturalRole==='OPEN_TERRACE' && cand.spaceUse==='OUTDOOR';
+          const serviceMargin = roof && sliver.area < 500_000 && !cand.openToSky &&
+            cand.spaceUse === 'SERVICE' && cand.architecturalRole === 'ROOF_EQUIPMENT_ZONE';
+          if (idx === si || (!openRoof && !serviceMargin && !isOpenMergeHost(cand))) return false;
+          if (roof && !serviceMargin && cand.architecturalRole!=='OPEN_CIRCULATION' &&
+              cand.architecturalRole!=='OPEN_TERRACE') return false;
           const hBb = polygonBoundingBox(cand.boundary);
           return !(
             hBb.x + hBb.width < sBb.x - 5 ||
@@ -835,7 +868,7 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
           };
           const mergedArea = polygonArea(mergedPoly);
           if (!isValidPolygon(mergedPoly)) continue;
-          if (Math.abs(mergedArea - (cand.area + sliver.area)) > 5) continue;
+          if (Math.abs(mergedArea - (cand.area + sliver.area)) > (roof ? 0.001 : 5)) continue;
           rooms[idx] = {
             ...cand,
             ...polygonBoundingBox(mergedPoly),

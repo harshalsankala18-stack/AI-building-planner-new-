@@ -35,20 +35,20 @@ export function importSurveyCsv(text: string, unit: ParcelUnit = 'm'): SurveyImp
   const pts: Point[] = [];
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   for (let i = 0; i < lines.length; i++) {
-    const cols = lines[i]!.split(/[,\t;]+/).map((c) => c.trim());
-    if (i === 0 && cols.some((c) => /[a-z]/i.test(c) && Number.isNaN(Number(c)))) continue; // header
+    const cols = lines[i]!.split(/[,\t;]/).map((c) => c.trim());
+    if (i === 0 && /^(x|east(ing)?)$/i.test(cols.at(-2) ?? '') && /^(y|north(ing)?)$/i.test(cols.at(-1) ?? '')) continue;
     let xStr: string | undefined;
     let yStr: string | undefined;
-    if (cols.length >= 3 && Number.isNaN(Number(cols[0]))) {
+    if (cols.length === 3) {
       xStr = cols[1];
       yStr = cols[2];
-    } else if (cols.length >= 2) {
+    } else if (cols.length === 2) {
       xStr = cols[0];
       yStr = cols[1];
     }
     const x = Number(xStr);
     const y = Number(yStr);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    if (!xStr || !yStr || !Number.isFinite(x) || !Number.isFinite(y)) {
       errors.push(`Row ${i + 1}: invalid numeric coordinate (${lines[i]}).`);
       continue;
     }
@@ -61,7 +61,8 @@ export function importSurveyCsv(text: string, unit: ParcelUnit = 'm'): SurveyImp
   if (errors.length > 0) {
     return { ok: false, source: 'csv', unit, verticesMm: pts, holeRingsMm: [], warnings, errors };
   }
-  const val = validateAndNormalizeParcel({ outerMm: pts, units: unit, source: 'survey_csv' });
+  const val = validateAndNormalizeParcel({ outerMm: pts, units: unit, source: 'survey_csv',
+    surveyCoordinates: {mode:'local', units:unit, rings:[pts.map(p=>[p.x/scale,p.y/scale])], transformation:'scale-to-mm'} });
   if (!val.valid) {
     return { ok: false, source: 'csv', unit, verticesMm: pts, holeRingsMm: [], warnings, errors: val.issues.map((i) => i.message) };
   }
@@ -125,7 +126,7 @@ export function importBearingTraverse(legs: readonly BearingLeg[], unit: ParcelU
  * Projects WGS84 lon/lat to local tangent-plane metric millimetres (reversible origin stored in crs/origin).
  * Never drops holes or silently merges multiple titles.
  */
-export function importGeoJsonParcel(text: string, selectedIndex = 0): SurveyImportPreview {
+export function importGeoJsonParcel(text: string, selectedIndex?: number): SurveyImportPreview {
   const warnings: string[] = [];
   if (text.length > MAX_IMPORT_BYTES) {
     return { ok: false, source: 'geojson', unit: 'm', verticesMm: [], holeRingsMm: [], warnings, errors: ['GeoJSON exceeds 2 MB offline import limit.'] };
@@ -155,7 +156,17 @@ export function importGeoJsonParcel(text: string, selectedIndex = 0): SurveyImpo
   if (geoms.length === 0) {
     return { ok: false, source: 'geojson', unit: 'm', verticesMm: [], holeRingsMm: [], warnings, errors: ['No GeoJSON Polygon found.'] };
   }
-  const chosen = geoms[selectedIndex] ?? geoms[0]!;
+  const invalid = (message:string):SurveyImportPreview=>({ok:false,source:'geojson',unit:'m',verticesMm:[],holeRingsMm:[],warnings,errors:[message]});
+  if (geoms.length>1 && selectedIndex===undefined) return invalid('Select a polygon index from 0 to '+(geoms.length-1));
+  const chosen = geoms[selectedIndex ?? 0];
+  if (!chosen) return invalid('Polygon index is outside the feature list.');
+  if (Object.hasOwn(parsed ?? {}, 'crs')) return invalid('Use RFC 7946 longitude/latitude or import a declared local grid.');
+  for (const ring of chosen.rings) {
+    if (!Array.isArray(ring) || ring.length<4 || ring.length>MAX_VERTICES+1 ||
+      ring.some(c=>!Array.isArray(c) || c.length<2 || !c.every(Number.isFinite) || Math.abs(c[0]!)>180 || Math.abs(c[1]!)>90))
+      return invalid('Expected closed longitude/latitude rings. Use CSV for local coordinates.');
+    if (ring[0]![0]!==ring.at(-1)![0] || ring[0]![1]!==ring.at(-1)![1]) return invalid('Close every GeoJSON ring explicitly.');
+  }
   if (geoms.length > 1) {
     warnings.push(`Multiple polygons (${geoms.length}) detected; select one explicit title boundary (currently "${chosen.label}"). Never auto-merged.`);
   }
@@ -166,15 +177,11 @@ export function importGeoJsonParcel(text: string, selectedIndex = 0): SurveyImpo
   // RFC 7946: [longitude, latitude]
   const lon0 = Number(outerLonLat[0]![0]);
   const lat0 = Number(outerLonLat[0]![1]);
-  const isDeg = Math.abs(lon0) <= 180 && Math.abs(lat0) <= 90;
-  const crs = isDeg ? 'EPSG:4326->LOCAL_TANGENT_MM' : 'LOCAL_PLANAR';
+  const crs = 'EPSG:4326->LOCAL_TANGENT_MM';
   const mPerDegLat = 111_320;
-  const mPerDegLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
-  const project = (c: number[]): Point =>
-    isDeg
-      ? { x: (Number(c[0]) - lon0) * mPerDegLon * 1000, y: (Number(c[1]) - lat0) * mPerDegLat * 1000 }
-      : { x: Number(c[0]) * 1000, y: Number(c[1]) * 1000 };
-
+  const mPerDegLon = mPerDegLat * Math.cos(lat0*Math.PI/180);
+  const project = (c:number[]):Point => ({x:(c[0]!-lon0)*mPerDegLon*1000,y:(c[1]!-lat0)*mPerDegLat*1000});
+  warnings.push('Approximate local tangent grid. Verify dimensions against survey control.');
   const outerMm = outerLonLat.map(project);
   const holeRingsMm = chosen.rings.slice(1).map((hr) => hr.map(project));
   if (outerMm.length > MAX_VERTICES) {
@@ -186,7 +193,8 @@ export function importGeoJsonParcel(text: string, selectedIndex = 0): SurveyImpo
     units: 'm',
     source: 'geojson',
     crs,
-    originMm: { x: lon0, y: lat0 },
+    originMm: { x: 0, y: 0 },
+    surveyCoordinates: {mode:'geographic',units:'degrees',rings:chosen.rings,originLonLat:[lon0,lat0],transformation:crs},
   };
   const val = validateAndNormalizeParcel(input);
   if (!val.valid) {
@@ -202,7 +210,7 @@ export function importGeoJsonParcel(text: string, selectedIndex = 0): SurveyImpo
       id: g.id,
       label: g.label,
       vertexCount: g.rings[0]?.length ?? 0,
-      verticesMm: (g.rings[0] ?? []).map(project),
+      verticesMm: g === chosen ? val.parcel!.outerMm : [],
     })),
     crs,
     warnings,
@@ -265,7 +273,7 @@ export function importDxfParcel(text: string, opts?: { readonly fallbackUnit?: P
   else if (insUnits === 2) unit = 'ft';
   else if (insUnits === null && !unit) {
     errors.push('DXF $INSUNITS header is missing. Specify an explicit unit (mm, m, or ft); scale is never inferred.');
-  } else if (insUnits !== null && ![2, 4, 6].includes(insUnits) && !unit) {
+  } else if (insUnits !== null && ![2, 4, 6].includes(insUnits)) {
     errors.push(`Unsupported DXF $INSUNITS code (${insUnits}). Convert to mm (4), m (6), or ft (2).`);
   }
   const effUnit: ParcelUnit = unit ?? 'mm';
@@ -281,7 +289,10 @@ export function importDxfParcel(text: string, opts?: { readonly fallbackUnit?: P
     vertexCount: p.pts.length,
     verticesMm: p.pts.map((pt) => ({ x: pt.x * scale, y: pt.y * scale })),
   }));
-  const chosen = polys[opts?.selectedIndex ?? 0]!;
+  const chosen = polys[opts?.selectedIndex ?? 0];
+  if (!chosen || (polys.length>1 && opts?.selectedIndex===undefined)) {
+    return {ok:false,source:'dxf',unit:effUnit,verticesMm:[],holeRingsMm:[],candidateBoundaries:candidates,warnings,errors:[...errors,'Select a valid LWPOLYLINE index from 0 to '+(polys.length-1)]};
+  }
   if (!chosen.closed) {
     errors.push(`Selected LWPOLYLINE on layer "${chosen.layer}" is open (flag 70 != 1). Close the boundary in CAD first.`);
   }
@@ -292,7 +303,7 @@ export function importDxfParcel(text: string, opts?: { readonly fallbackUnit?: P
     return { ok: false, source: 'dxf', unit: effUnit, verticesMm: chosen.pts.map((pt) => ({ x: pt.x * scale, y: pt.y * scale })), holeRingsMm: [], candidateBoundaries: candidates, warnings, errors };
   }
   const scaled = chosen.pts.map((pt) => ({ x: pt.x * scale, y: pt.y * scale }));
-  const val = validateAndNormalizeParcel({ outerMm: scaled, units: effUnit, source: 'dxf_lwpolyline' });
+  const val = validateAndNormalizeParcel({ outerMm: scaled, units: effUnit, source: 'dxf_lwpolyline', surveyCoordinates:{mode:'local',units:effUnit,rings:[chosen.pts.map(p=>[p.x,p.y])],transformation:'scale-to-mm'} });
   if (!val.valid) {
     return { ok: false, source: 'dxf', unit: effUnit, verticesMm: scaled, holeRingsMm: [], candidateBoundaries: candidates, warnings, errors: val.issues.map((i) => i.message) };
   }

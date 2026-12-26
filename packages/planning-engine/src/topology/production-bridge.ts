@@ -91,6 +91,7 @@ export function macroFromTopology(partition: TopologyPartition): MacroPartition 
 
 export interface SelectTopologyInput {
   readonly fillSetbackEnvelope?: boolean;
+  readonly singleLoadedStem?: boolean;
   readonly includeStudyRoom?: boolean;
   readonly interFlatOtsMode?: InterFlatOtsMode;
   readonly flatOrientationMode?: FlatOrientationMode;
@@ -141,6 +142,7 @@ export function selectProductionTopology(input: SelectTopologyInput): SelectedTo
     conceptLimit: input.conceptLimit ?? 3,
     preferredArchetype: input.preferredArchetype,
     fillSetbackEnvelope: input.fillSetbackEnvelope,
+    singleLoadedStem: input.singleLoadedStem,
     includeStudyRoom: input.includeStudyRoom,
     interFlatOtsMode: input.interFlatOtsMode,
     flatOrientationMode: input.flatOrientationMode,

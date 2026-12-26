@@ -1,0 +1,787 @@
+{
+  "version": 1,
+  "source": "ARGON4 Research Atlas 2026-12-26",
+  "disabled": [],
+  "records": [
+    {
+      "id": "P01",
+      "role": "Floor",
+      "label": "Godrej Greens · Pune",
+      "url": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_greens_pune/ebrochure/TOWER_J_floorplan.pdf#page=5",
+      "document": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_greens_pune/ebrochure/TOWER_J_floorplan.pdf",
+      "detail": "Wing A · mixed 2/3 BHK · p. 5",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P02",
+      "role": "Floor",
+      "label": "Godrej Emerald Waters · Pune",
+      "url": "https://www.godrejproperties.com/digitalcollateral/pune/emeraldwaters/pdf/LR_GPOC-005_Oceania-Flipchart-A3_30-10-2024.pdf#page=27",
+      "document": "https://www.godrejproperties.com/digitalcollateral/pune/emeraldwaters/pdf/LR_GPOC-005_Oceania-Flipchart-A3_30-10-2024.pdf",
+      "detail": "Tower 1 · mixed 2/3 BHK · p. 27",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P03",
+      "role": "Floor",
+      "label": "Kolte-Patil Atmos · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf#page=12",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf",
+      "detail": "Building D · typical · p. 12",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P04",
+      "role": "Floor",
+      "label": "Kolte-Patil Atmos · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf#page=11",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf",
+      "detail": "Building D · first · p. 11",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P05",
+      "role": "Floor",
+      "label": "Kolte-Patil Arezo · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/1603896807334925554.pdf#page=12",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/1603896807334925554.pdf",
+      "detail": "Typical floor · p. 12",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P06",
+      "role": "Floor",
+      "label": "Kolte-Patil Oro Avenue · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/1603896928759864673.pdf#page=9",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/1603896928759864673.pdf",
+      "detail": "A and C · 2 BHK · p. 9",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P07",
+      "role": "Floor",
+      "label": "Lodha Panache · Pune",
+      "url": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-panache-hinjewadi/plans?campaign=pub-p",
+      "document": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-panache-hinjewadi/plans?campaign=pub-p",
+      "detail": "Tower A and Tower 6",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P08",
+      "role": "Floor",
+      "label": "Puravankara · Tower 3",
+      "url": "https://www.puravankara.com/backend/assets/uploads/projects/brochure/a9e154c9d6e6d810d8751c048705d153.pdf#page=8",
+      "document": "https://www.puravankara.com/backend/assets/uploads/projects/brochure/a9e154c9d6e6d810d8751c048705d153.pdf",
+      "detail": "Six per floor · levels 1–16 · p. 8",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P09",
+      "role": "Floor",
+      "label": "Puravankara · Tower 1",
+      "url": "https://www.puravankara.com/backend/assets/uploads/projects/brochure/a9e154c9d6e6d810d8751c048705d153.pdf#page=6",
+      "document": "https://www.puravankara.com/backend/assets/uploads/projects/brochure/a9e154c9d6e6d810d8751c048705d153.pdf",
+      "detail": "Six per floor · levels 1–16 · p. 6",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P10",
+      "role": "Floor",
+      "label": "Puravankara · new tower",
+      "url": "https://backend.puravankara.com/uploads/Floor_Plan_New_tower_e7020c021a.pdf#page=20",
+      "document": "https://backend.puravankara.com/uploads/Floor_Plan_New_tower_e7020c021a.pdf",
+      "detail": "Twelve 3 BHK homes · p. 20",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P11",
+      "role": "Unit",
+      "label": "Godrej Green Cove · Pune",
+      "url": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf#page=19",
+      "document": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf",
+      "detail": "1 BHK · p. 19",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P12",
+      "role": "Unit",
+      "label": "Godrej Green Cove · Pune",
+      "url": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf#page=20",
+      "document": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf",
+      "detail": "1 BHK · ground · p. 20",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P13",
+      "role": "Unit",
+      "label": "Godrej Green Cove · Pune",
+      "url": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf#page=32",
+      "document": "https://www.godrejproperties.com/pdf/TYPICAL_UNIT_PLAN_-_GODREJ_GREEN_COVE.pdf",
+      "detail": "2 BHK · p. 32",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P14",
+      "role": "Unit",
+      "label": "Godrej Nurture · Pune",
+      "url": "https://cp.godrejproperties.com/images/CPKit/9e5204e0-f07e-486a-a4e5-f015517f2b75_Flipchart-_-Nurture--Pune.pdf.pdf#page=32",
+      "document": "https://cp.godrejproperties.com/images/CPKit/9e5204e0-f07e-486a-a4e5-f015517f2b75_Flipchart-_-Nurture--Pune.pdf.pdf",
+      "detail": "2 BHK · p. 32",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P15",
+      "role": "Unit",
+      "label": "Kolte-Patil Atmos · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf#page=25",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/1690975815104567295.pdf",
+      "detail": "2 BHK · p. 25",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P16",
+      "role": "Unit",
+      "label": "Brigade Parkside East",
+      "url": "https://cdn.brigadegroup.com/properties/plans/15440828905c08d5ca539d4.pdf#page=5",
+      "document": "https://cdn.brigadegroup.com/properties/plans/15440828905c08d5ca539d4.pdf",
+      "detail": "2 BHK · p. 5",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P17",
+      "role": "Unit",
+      "label": "Brigade Parkside West",
+      "url": "https://cdn.brigadegroup.com/properties/plans/15440825635c08d4835a1b8.pdf#page=5",
+      "document": "https://cdn.brigadegroup.com/properties/plans/15440825635c08d4835a1b8.pdf",
+      "detail": "2 BHK · p. 5",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P18",
+      "role": "Unit",
+      "label": "Brigade · type A2",
+      "url": "https://cdn.brigadegroup.com/properties/brochures/15402844545bcee0262d344.pdf#page=12",
+      "document": "https://cdn.brigadegroup.com/properties/brochures/15402844545bcee0262d344.pdf",
+      "detail": "2 BHK · p. 12",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P19",
+      "role": "Unit",
+      "label": "Brigade · type A4",
+      "url": "https://cdn.brigadegroup.com/properties/brochures/15402844545bcee0262d344.pdf#page=13",
+      "document": "https://cdn.brigadegroup.com/properties/brochures/15402844545bcee0262d344.pdf",
+      "detail": "2 BHK · p. 13",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P20",
+      "role": "Unit",
+      "label": "Brigade Serene",
+      "url": "https://cdn.brigadegroup.com/properties/plans/15490073225c53f9dad44ce.pdf#page=2",
+      "document": "https://cdn.brigadegroup.com/properties/plans/15490073225c53f9dad44ce.pdf",
+      "detail": "2 BHK large · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P21",
+      "role": "Unit",
+      "label": "Mahindra Alcove",
+      "url": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf#page=18",
+      "document": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf",
+      "detail": "2 BHK Prime 1 and 2 · p. 18",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P22",
+      "role": "Unit",
+      "label": "Mahindra Alcove",
+      "url": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf#page=19",
+      "document": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf",
+      "detail": "2 BHK Prime 3 · p. 19",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P23",
+      "role": "Unit",
+      "label": "Mahindra Alcove",
+      "url": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf#page=24",
+      "document": "https://www.mahindralifespaces.com/wp-content/uploads/2021/11/Mahindra-Alcove-Brochure.pdf",
+      "detail": "2 BHK E1 and E2 · p. 24",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P24",
+      "role": "Unit",
+      "label": "SOBHA Inizio",
+      "url": "https://www.sobha.com/wp-content/uploads/2025/11/SOBHA_Inizio_Floor-plan_v3.pdf#page=6",
+      "document": "https://www.sobha.com/wp-content/uploads/2025/11/SOBHA_Inizio_Floor-plan_v3.pdf",
+      "detail": "Apartment sheet · p. 6",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P25",
+      "role": "Unit",
+      "label": "SOBHA Athena",
+      "url": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf#page=2",
+      "document": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf",
+      "detail": "3 BHK A1 · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P26",
+      "role": "Unit",
+      "label": "SOBHA Athena",
+      "url": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf#page=3",
+      "document": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf",
+      "detail": "3 BHK B1 · p. 3",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P27",
+      "role": "Unit",
+      "label": "SOBHA Athena",
+      "url": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf#page=4",
+      "document": "https://www.sobha.com/wp-content/uploads/2020/09/Sobha-Athena-Floor-Plans.pdf",
+      "detail": "3 BHK C1 · p. 4",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P28",
+      "role": "Unit",
+      "label": "SOBHA Ayana",
+      "url": "https://www.sobha.com/wp-content/uploads/2024/11/SOBHA_Ayana_Floorplans.pdf#page=3",
+      "document": "https://www.sobha.com/wp-content/uploads/2024/11/SOBHA_Ayana_Floorplans.pdf",
+      "detail": "3 BHK C1 · p. 3",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P29",
+      "role": "Unit",
+      "label": "SOBHA Ayana",
+      "url": "https://www.sobha.com/wp-content/uploads/2024/11/SOBHA_Ayana_Floorplans.pdf#page=2",
+      "document": "https://www.sobha.com/wp-content/uploads/2024/11/SOBHA_Ayana_Floorplans.pdf",
+      "detail": "3 BHK with study · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P30",
+      "role": "Unit",
+      "label": "Puravankara Somerset",
+      "url": "https://backend.puravankara.com/uploads/Somerset_brochure_final_1726058798_9c1d23495b.pdf#page=38",
+      "document": "https://backend.puravankara.com/uploads/Somerset_brochure_final_1726058798_9c1d23495b.pdf",
+      "detail": "3 bedroom Luxe · p. 38",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P31",
+      "role": "Unit",
+      "label": "Purva Cityspire",
+      "url": "https://www.puravankara.com/uploads/Purva_Cityspire_Floor_Plan_Brochure.pdf#page=18",
+      "document": "https://www.puravankara.com/uploads/Purva_Cityspire_Floor_Plan_Brochure.pdf",
+      "detail": "3 BHK Grand · p. 18",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P32",
+      "role": "Unit",
+      "label": "DLF Garden City Floors",
+      "url": "https://dlfgardencityfloors.dlf.in/compliance/pdf/Floor-plans.pdf#page=3",
+      "document": "https://dlfgardencityfloors.dlf.in/compliance/pdf/Floor-plans.pdf",
+      "detail": "209 m² sheet · p. 3",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P33",
+      "role": "Unit",
+      "label": "Godrej South Estate",
+      "url": "https://www.godrejproperties.com/pdf/SouthEstateFloorPlan.pdf#page=10",
+      "document": "https://www.godrejproperties.com/pdf/SouthEstateFloorPlan.pdf",
+      "detail": "4 BHK plus utility · p. 10",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P34",
+      "role": "Unit",
+      "label": "Godrej Greenfront · Pune",
+      "url": "https://www.godrejproperties.com/digitalcollateral/pune/the-greenfront-at-godrej-park-world/pdf/Greenfront%20-%20Digital%200305_compressed.pdf#page=45",
+      "document": "https://www.godrejproperties.com/digitalcollateral/pune/the-greenfront-at-godrej-park-world/pdf/Greenfront%20-%20Digital%200305_compressed.pdf",
+      "detail": "4 BHK duplex B · p. 45",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P35",
+      "role": "Unit",
+      "label": "DLF Privana South",
+      "url": "https://www.dlf.in/homes/luxury/privanasouth/pdf/site-Plan.pdf#page=1",
+      "document": "https://www.dlf.in/homes/luxury/privanasouth/pdf/site-Plan.pdf",
+      "detail": "Penthouse · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P36",
+      "role": "Unit",
+      "label": "Lodha Armonia · Pune",
+      "url": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-wakad/plans?campaign=pub-p",
+      "document": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-wakad/plans?campaign=pub-p",
+      "detail": "3 BHK and study",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P37",
+      "role": "Unit",
+      "label": "Lodha Belmondo · Pune",
+      "url": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-belmondo/plans?campaign=pub-p",
+      "document": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-belmondo/plans?campaign=pub-p",
+      "detail": "2 and 3 BHK",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P38",
+      "role": "Unit",
+      "label": "Lodha Massimo · Pune",
+      "url": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-massimo-baner/plans?campaign=pub-p",
+      "document": "https://www.lodhagroup.com/projects/residential-property-in-pune/lodha-massimo-baner/plans?campaign=pub-p",
+      "detail": "3 and 4 BHK",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P39",
+      "role": "Unit",
+      "label": "Kolte-Patil 24K Espada · Pune",
+      "url": "https://www.koltepatil.com/assets/uploads/project_brochure/168958735124513664.pdf#page=77",
+      "document": "https://www.koltepatil.com/assets/uploads/project_brochure/168958735124513664.pdf",
+      "detail": "Row house B4 · p. 77",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P40",
+      "role": "Site",
+      "label": "Godrej Parkridge · Pune",
+      "url": "https://www.godrejproperties.com/pdf/Manjari_R5_Flipchart_Web.pdf#page=43",
+      "document": "https://www.godrejproperties.com/pdf/Manjari_R5_Flipchart_Web.pdf",
+      "detail": "Three towers · p. 43",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P41",
+      "role": "Site",
+      "label": "Godrej Green Cove · Pune",
+      "url": "https://www.godrejproperties.com/digitalcollateral/pune/riverhills/pdf/Godrej_Green_Cove_Flipchart.pdf#page=25",
+      "document": "https://www.godrejproperties.com/digitalcollateral/pune/riverhills/pdf/Godrej_Green_Cove_Flipchart.pdf",
+      "detail": "Four towers · R7A · p. 25",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P42",
+      "role": "Site",
+      "label": "Godrej Nurture · Pune",
+      "url": "https://cp.godrejproperties.com/images/CPKit/9e5204e0-f07e-486a-a4e5-f015517f2b75_Flipchart-_-Nurture--Pune.pdf.pdf#page=18",
+      "document": "https://cp.godrejproperties.com/images/CPKit/9e5204e0-f07e-486a-a4e5-f015517f2b75_Flipchart-_-Nurture--Pune.pdf.pdf",
+      "detail": "Five towers · p. 18",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P43",
+      "role": "Site",
+      "label": "Godrej Emerald Waters · Pune",
+      "url": "https://www.godrejproperties.com/digitalcollateral/pune/emeraldwaters/pdf/LR_GPOC-005_Oceania-Flipchart-A3_30-10-2024.pdf#page=25",
+      "document": "https://www.godrejproperties.com/digitalcollateral/pune/emeraldwaters/pdf/LR_GPOC-005_Oceania-Flipchart-A3_30-10-2024.pdf",
+      "detail": "Seven towers · p. 25",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P44",
+      "role": "Site",
+      "label": "Godrej Hillside 1 · Pune",
+      "url": "https://www.godrejproperties.com/pdf/Mahalunge_Flipchart_A3.pdf#page=34",
+      "document": "https://www.godrejproperties.com/pdf/Mahalunge_Flipchart_A3.pdf",
+      "detail": "Three blocks · p. 34",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P45",
+      "role": "Site",
+      "label": "Godrej Hillside 2 · Pune",
+      "url": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_pune/ebrochure/Godrej_Hillside-Phase_2_Flipchart_A3_-_7-11-2023.pdf#page=16",
+      "document": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_pune/ebrochure/Godrej_Hillside-Phase_2_Flipchart_A3_-_7-11-2023.pdf",
+      "detail": "Township context · p. 16",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P46",
+      "role": "Site",
+      "label": "Godrej Hillside 2 · Pune",
+      "url": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_pune/ebrochure/Godrej_Hillside-Phase_2_Flipchart_A3_-_7-11-2023.pdf#page=22",
+      "document": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_pune/ebrochure/Godrej_Hillside-Phase_2_Flipchart_A3_-_7-11-2023.pdf",
+      "detail": "T1–T3 drop-off · p. 22",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P47",
+      "role": "Site",
+      "label": "Godrej Hillside 3 · Pune",
+      "url": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_3_pune/ebrochure/Hillside_3_Flipchart_A3_18-5-2023.pdf#page=25",
+      "document": "https://www.godrejproperties.com/backoffice/data_content/projects/godrej_hillside_3_pune/ebrochure/Hillside_3_Flipchart_A3_18-5-2023.pdf",
+      "detail": "Amenity layout · p. 25",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P48",
+      "role": "Site",
+      "label": "Pride Purple Park District · Pune",
+      "url": "https://www.pridepurpleproperties.com/wp-content/uploads/2023/09/RO-_report.pdf#page=53",
+      "document": "https://www.pridepurpleproperties.com/wp-content/uploads/2023/09/RO-_report.pdf",
+      "detail": "Landscape plan · p. 53",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P49",
+      "role": "Parking",
+      "label": "Haryana RERA · group housing",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/5eafb715b1NDIxODU%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/5eafb715b1NDIxODU%3D",
+      "detail": "Stilt and ground · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P50",
+      "role": "Parking",
+      "label": "Haryana RERA · stacked plans",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/7cd4760ff7NTQ5ODc%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/7cd4760ff7NTQ5ODc%3D",
+      "detail": "Stilt and first floor · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P51",
+      "role": "Parking",
+      "label": "Haryana RERA · podium",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/8bf16b9bb2NjA4MTI%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/8bf16b9bb2NjA4MTI%3D",
+      "detail": "Area schedule · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P52",
+      "role": "Parking",
+      "label": "Haryana RERA · group site",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/012074a49aNjA4MTI%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/012074a49aNjA4MTI%3D",
+      "detail": "Podium layout · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P53",
+      "role": "Connections",
+      "label": "MVRDV · Future Towers, Pune",
+      "url": "https://www.archdaily.com/906774/future-towers-mvrdv?ad_medium=gallery",
+      "document": "https://www.archdaily.com/906774/future-towers-mvrdv?ad_medium=gallery",
+      "detail": "Connected wings",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P54",
+      "role": "Connections",
+      "label": "Safdie Architects · Sky Habitat",
+      "url": "https://www.safdiearchitects.com/projects/sky-habitat-residential-development",
+      "document": "https://www.safdiearchitects.com/projects/sky-habitat-residential-development",
+      "detail": "Two towers, three links",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P55",
+      "role": "Connections",
+      "label": "OMA · The Interlace",
+      "url": "https://www.oma.com/projects/the-interlace",
+      "document": "https://www.oma.com/projects/the-interlace",
+      "detail": "Stacked residential blocks",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P56",
+      "role": "Shape",
+      "label": "HK Housing Authority · New Slab",
+      "url": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/09-NewSlab.pdf#page=2",
+      "document": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/09-NewSlab.pdf",
+      "detail": "Compact block · double wing · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P57",
+      "role": "Shape",
+      "label": "HK Housing Authority · New Cruciform",
+      "url": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/07-NewCruciform.pdf#page=1",
+      "document": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/07-NewCruciform.pdf",
+      "detail": "Cruciform · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P58",
+      "role": "Shape",
+      "label": "NSW Planning · Block 1",
+      "url": "https://majorprojects.planningportal.nsw.gov.au/prweb/PRRestService/mp/01/getContent?AttachRef=SSD-6554%2120190227T070341.134+GMT#page=8",
+      "document": "https://majorprojects.planningportal.nsw.gov.au/prweb/PRRestService/mp/01/getContent?AttachRef=SSD-6554%2120190227T070341.134+GMT",
+      "detail": "H-shape · p. 8",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P59",
+      "role": "Shape",
+      "label": "MHADA · Worli BDD",
+      "url": "https://mhada.gov.in/sites/default/files/bddchal/pdf/worlippt.pdf#page=10",
+      "document": "https://mhada.gov.in/sites/default/files/bddchal/pdf/worlippt.pdf",
+      "detail": "T-shape · type B · p. 10",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P60",
+      "role": "Shape",
+      "label": "NSW Planning · Northmead",
+      "url": "https://apps.planningportal.nsw.gov.au/prweb/PRRestService/DocMgmt/v1/PublicDocuments/DATA-WORKATTACH-FILE%20PEC-DPE-EP-WORK%20PP-2020-3644%2120201128T005547.714%20GMT#page=26",
+      "document": "https://apps.planningportal.nsw.gov.au/prweb/PRRestService/DocMgmt/v1/PublicDocuments/DATA-WORKATTACH-FILE%20PEC-DPE-EP-WORK%20PP-2020-3644%2120201128T005547.714%20GMT",
+      "detail": "U-shape · west levels 1–5 · p. 26",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P61",
+      "role": "Shape",
+      "label": "Haryana RERA · EWS",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/e05ba3ceaaNTM4Njk%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/e05ba3ceaaNTM4Njk%3D",
+      "detail": "L-shape · levels 1–6 · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P62",
+      "role": "Shape",
+      "label": "Crescent sheet · AYKC3D/77",
+      "url": "https://www.makyee.com/uploads/files/2024/05/2024-05-20-15-58-43-7258-1716220723.pdf#page=4",
+      "document": "https://www.makyee.com/uploads/files/2024/05/2024-05-20-15-58-43-7258-1716220723.pdf",
+      "detail": "Curved / Arc · p. 4",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P63",
+      "role": "Shape",
+      "label": "GLO Architecture · Howard Ave",
+      "url": "https://duhscommercial.com/wp-content/uploads/2021/03/2021-0227-Howard-Ave-Multifamily.pdf#page=2",
+      "document": "https://duhscommercial.com/wp-content/uploads/2021/03/2021-0227-Howard-Ave-Multifamily.pdf",
+      "detail": "Triangular wedge · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P64",
+      "role": "Shape",
+      "label": "HK Housing Authority · Trident 2",
+      "url": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/14-Trident.pdf#page=2",
+      "document": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/14-Trident.pdf",
+      "detail": "Y-shape · p. 2",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P65",
+      "role": "Shape",
+      "label": "Santa Rosa · College Creek",
+      "url": "https://www.srcity.org/DocumentCenter/View/30402/College-Creek-Apartments-Attachment-5---Architecture-Plan-Set?bidId=#page=10",
+      "document": "https://www.srcity.org/DocumentCenter/View/30402/College-Creek-Apartments-Attachment-5---Architecture-Plan-Set?bidId=",
+      "detail": "C-shape · building C · p. 10",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P66",
+      "role": "Shape",
+      "label": "Housing research · Figure 4",
+      "url": "https://scispace.com/pdf/assessment-of-educational-outputs-of-low-income-housing-4fmfl87k6v.pdf#page=5",
+      "document": "https://scispace.com/pdf/assessment-of-educational-outputs-of-low-income-housing-4fmfl87k6v.pdf",
+      "detail": "O-shape · p. 5",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P67",
+      "role": "Shape",
+      "label": "David Williams & Co. · Pinwheel",
+      "url": "https://dwco.ie/work/pinwheel-apartments",
+      "document": "https://dwco.ie/work/pinwheel-apartments",
+      "detail": "Pinwheel",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P68",
+      "role": "Shape",
+      "label": "York Region · 62 Bayview Pkwy",
+      "url": "https://www.york.ca/media/113051/download?attachment=#page=20",
+      "document": "https://www.york.ca/media/113051/download?attachment=",
+      "detail": "S-shape · option 2 · p. 20",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P69",
+      "role": "Shape",
+      "label": "York Region · 62 Bayview Pkwy",
+      "url": "https://www.york.ca/media/113051/download?attachment=#page=22",
+      "document": "https://www.york.ca/media/113051/download?attachment=",
+      "detail": "Y-shape alternative · p. 22",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P70",
+      "role": "Shape",
+      "label": "Haryana RERA · type 282T",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/885142d6cfMjczMA%3D%3D#page=1",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/885142d6cfMjczMA%3D%3D",
+      "detail": "Y-shape · levels 9–11 · p. 1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P71",
+      "role": "Shape",
+      "label": "Binghatti Aquarise",
+      "url": "https://binghatti-public.s3.me-central-1.amazonaws.com/project-assets/binghatti-aquarise-assets/binghatti-aquarise-floor-plans.pdf#page=22",
+      "document": "https://binghatti-public.s3.me-central-1.amazonaws.com/project-assets/binghatti-aquarise-assets/binghatti-aquarise-floor-plans.pdf",
+      "detail": "Curved 2-bedroom 05 · p. 22",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P72",
+      "role": "Shape",
+      "label": "Curved block · agent brochure",
+      "url": "https://media.onthemarket.com/properties/12202601/1411720843/document-0.pdf#page=10",
+      "document": "https://media.onthemarket.com/properties/12202601/1411720843/document-0.pdf",
+      "detail": "Curved ground floor · p. 10",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P73",
+      "role": "Shape",
+      "label": "ACT Design Review · forum",
+      "url": "https://www.environment.act.gov.au/__data/assets/pdf_file/0014/2010218/22_36112-Documents-Part-B-4-6.pdf#page=76",
+      "document": "https://www.environment.act.gov.au/__data/assets/pdf_file/0014/2010218/22_36112-Documents-Part-B-4-6.pdf",
+      "detail": "Arc around a forum · p. 76",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P74",
+      "role": "Shape",
+      "label": "Haryana RERA · upper floor",
+      "url": "https://haryanarera.gov.in/project/view_uploaded_Document_open/2e9dd90006NjU3Nzk%3D#page=3",
+      "document": "https://haryanarera.gov.in/project/view_uploaded_Document_open/2e9dd90006NjU3Nzk%3D",
+      "detail": "Triangular and curved · p. 3",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P75",
+      "role": "Shape",
+      "label": "Seattle design review",
+      "url": "https://www.seattle.gov/dpd/AppDocs/GroupMeetings/DRProposal3038164AgendaID9257.pdf#page=45",
+      "document": "https://www.seattle.gov/dpd/AppDocs/GroupMeetings/DRProposal3038164AgendaID9257.pdf",
+      "detail": "C-shaped alternative · p. 45",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P76",
+      "role": "Shape",
+      "label": "HK Housing Authority · New Slab",
+      "url": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/09-NewSlab.pdf#page=3",
+      "document": "https://www.housingauthority.gov.hk/common/pdf/global-elements/estate-locator/standard-block-typical-floor-plans/09-NewSlab.pdf",
+      "detail": "Angled double wing · p. 3",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P77",
+      "role": "Shape",
+      "label": "AFN · modular house",
+      "url": "https://www.afn.ca/wp-content/uploads/2020/04/Workshop-18-Shirley-Thompson-Presentation-C.pdf#page=56",
+      "document": "https://www.afn.ca/wp-content/uploads/2020/04/Workshop-18-Shirley-Thompson-Presentation-C.pdf",
+      "detail": "S-shaped circulation · p. 56",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "P78",
+      "role": "Shape",
+      "label": "Housing LIN · extra care",
+      "url": "https://www.housinglin.org.uk/_assets/Resources/Housing/OtherOrganisation/Extra-care-Housing-Brief-development.pdf#page=19",
+      "document": "https://www.housinglin.org.uk/_assets/Resources/Housing/OtherOrganisation/Extra-care-Housing-Brief-development.pdf",
+      "detail": "Double courtyard · p. 19",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    }
+  ]
+}

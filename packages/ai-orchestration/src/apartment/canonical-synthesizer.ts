@@ -31,8 +31,12 @@ export function synthesizeCanonicalBuilding(building: Building): Building {
   const synthesized = synthesizeBuildingOpenings(building);
   const withOpenings = { ...synthesized, floors: synthesized.floors.map(sanitizeAndClampOpeningsToHostWalls) };
 
-  // 2. Synthesize structural column grid and multi-story stairs
-  const { building: rawWithStructure } = solveBuildingStructuralGrid(withOpenings);
+  // A deferred apartment already has architectural stairs. Do not run the
+  // provisional grid solver over it. The solver mirrors one floor's grid
+  // to the entire stack, including living rooms and open light courts.
+  // Preserve members supplied later, even if the original tag remains.
+  const deferred = withOpenings.metadata?.tags?.includes('STRUCTURAL_DESIGN_DEFERRED');
+  const rawWithStructure = deferred ? withOpenings : solveBuildingStructuralGrid(withOpenings).building;
   // Once the synthesizer populates columns/beams, never leave the misleading
   // STRUCTURAL_DESIGN_DEFERRED tag on the building; mark it clearly as an
   // unverified provisional synthesized grid.

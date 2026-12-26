@@ -619,7 +619,7 @@ export function relocateOversizedExteriorPoojaToAlcove(floor: Floor): Floor {
  * court inside that oversized Bedroom flush with the shared wall (leaving Bedroom
  * >= 15 mÂ² and shortDim >= 3000 mm, and losing 0.00 mÂ² from Living!).
  */
-export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
+export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor, bedroomRescue = false): Floor {
   let current = floor;
   let courtIdx = current.rooms.filter((r) => r.tags?.includes('shaft:interflat')).length;
 
@@ -632,7 +632,7 @@ export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
     const livWinArea = current.windows
       .filter((w) => w.roomId === liv.id && w.type !== 'fixed')
       .reduce((s, w) => s + w.width * w.height, 0);
-    if (livWinArea >= liv.area * 0.06) continue;
+    if (!bedroomRescue && livWinArea >= liv.area * 0.06) continue;
 
     const zeroLight = livWinArea === 0;
     const bigBeds = uRooms
@@ -640,6 +640,9 @@ export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
       .sort((a, b) => b.area - a.area);
 
     for (const bed of bigBeds) {
+      if (bedroomRescue && (bed.area < 35_000_000 ||
+          current.windows.some(w => w.roomId === bed.id) ||
+          current.walls.some(w => w.roomIds.includes(bed.id) && w.wallUse === 'EXTERNAL'))) continue;
       if (frontage(liv.boundary, bed.boundary) < 2200) continue;
 
       // Find the longest axis-aligned shared wall between Living and Bedroom
@@ -674,8 +677,11 @@ export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
       }
       if (!seam) continue;
 
-      const courtDepth = 1800;
-      const desiredSpan = liv.area >= 35_000_000 ? 2800 : 2400;
+      // Auto only. Cut from the oversized landlocked bedroom itself and
+      // keep its doors, adjacent rooms and the real open area in the ledger.
+      if (bedroomRescue && seam.hi - seam.lo < 3600) continue;
+      const courtDepth = bedroomRescue ? 3000 : 1800;
+      const desiredSpan = bedroomRescue ? 3600 : liv.area >= 35_000_000 ? 2800 : 2400;
       const courtSpan = Math.min(desiredSpan, Math.floor((seam.hi - seam.lo) / 100) * 100);
       // Try start-aligned, end-aligned, and centered positions along the seam
       const positions = [seam.lo, seam.hi - courtSpan, seam.lo + Math.round((seam.hi - seam.lo - courtSpan) / 20) * 10];
@@ -713,7 +719,7 @@ export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
         const base = createRoom({
           floorId: current.id,
           type: RoomType.OTS,
-          name: `Living Lightwell Court ${courtIdx}`,
+          name: bedroomRescue ? `Bedroom Lightwell Court ${courtIdx}` : `Living Lightwell Court ${courtIdx}`,
           x: cx,
           y: cy,
           width: cw,
@@ -725,7 +731,7 @@ export function carveLivingOtsCourtFromOversizedBedroom(floor: Floor): Floor {
           spaceUse: 'VOID',
           architecturalRole: 'OPEN_TO_SKY_VOID',
           openToSky: true,
-          tags: ['shaft:interflat', 'shaft:living-daylight'],
+          tags: ['shaft:interflat', bedroomRescue ? 'shaft:bedroom-daylight' : 'shaft:living-daylight'],
         };
         const nextRooms = [...current.rooms.map((r) => upd.get(r.id) ?? r), courtRoom];
         const refitted = refitRoomBoundaries(current, nextRooms);
@@ -845,4 +851,112 @@ export function carveCourtyardIntoOversizedLiving(floor: Floor): Floor {
   }
 
   return current;
+}
+
+// For a single-loaded stem, the second bedroom may back onto the
+// gallery. Reclaim only surplus rectangular bedroom area or an optional
+// end dressing bay. No opening onto the access corridor counts as light.
+export function lightSingleStemBedrooms(floor: Floor): Floor {
+  let current = floor;
+  for (const bed of floor.rooms) {
+    if (
+      !bed.unitId ||
+      bed.type !== RoomType.Bedroom ||
+      !isRect(bed) ||
+      current.windows.some((w) => w.roomId === bed.id && w.type !== 'fixed')
+    )
+      continue;
+    const store = current.rooms.find(
+      (r) =>
+        r.unitId === bed.unitId &&
+        r.id === bed.id + '_dressing' &&
+        isRect(r) &&
+        r.area >= 8e6 &&
+        Math.min(r.width, r.height) >= 2400 &&
+        frontage(bed.boundary, r.boundary) >= 2400 &&
+        current.doors.filter((d) => d.connectsRooms.includes(r.id)).length === 1 &&
+        current.doors.some((d) => d.connectsRooms.includes(r.id) && d.connectsRooms.includes(bed.id)),
+    );
+    const source = store ?? bed;
+    const cw = store ? source.width : 2400,
+      ch = source.height;
+    if (!store && (bed.width < 5400 || bed.height < 3500 || (bed.width - cw) * ch < 11e6)) continue;
+    for (const x of store ? [source.x] : [source.x, source.x + source.width - cw]) {
+      const court: Room = {
+        ...createRoom({
+          floorId: current.id,
+          type: RoomType.OTS,
+          name: 'Bedroom light court',
+          x,
+          y: source.y,
+          width: cw,
+          height: ch,
+        }),
+        id: bed.id + '-lightwell',
+        spaceUse: 'VOID',
+        architecturalRole: 'OPEN_TO_SKY_VOID',
+        openToSky: true,
+        tags: ['shaft:interflat', 'shaft:bedroom-daylight'],
+      };
+      let rooms: Room[],
+        base = current;
+      if (store) {
+        rooms = current.rooms.filter((r) => r !== store);
+        base = { ...current, doors: current.doors.filter((d) => !d.connectsRooms.includes(store.id)) };
+      } else {
+        const cut = fromMulti(clip.difference([ring(bed.boundary)], [ring(court.boundary)]));
+        if (!cut || Math.abs(polygonArea(cut) + cw * ch - bed.area) >= 0.001) continue;
+        const next = reshapeRoom(bed, cut);
+        if (!doorsStillFit(current, new Map([[bed.id, next]]))) continue;
+        rooms = current.rooms.map((r) => (r.id === bed.id ? next : r));
+      }
+      const trial = refitRoomBoundaries(base, [...rooms, court]);
+      if (trial) {
+        current = trial;
+        break;
+      }
+    }
+  }
+  return current;
+}
+
+/** Broaden a shared lightwell into an adjacent oversized automatic hall.
+ * Keep the entire recess open through the stack. Reject stepped or detached
+ * cuts, entrances in the new void and disconnected residual room polygons. */
+export function widenSharedLightwell(floor: Floor): Floor {
+  const changes=new Map<string,Room>();
+  for(const living of floor.rooms) {
+    if(living.type!==RoomType.Living || !living.unitId || living.area<=48e6 || !isRect(living))continue;
+    for(const court of floor.rooms){
+      if (!court.openToSky || changes.has(court.id) || !isRect(court) ||
+          !(court.tags.includes('shaft:living-daylight') || court.tags.includes('shaft:bedroom-daylight'))) continue;
+      const seam=frontage(living.boundary,court.boundary);
+      if(seam<2400)continue;
+      const depth=Math.ceil((living.area-47.9e6)/(100*seam))*100;
+      if(depth<=0||depth>2000)continue;
+      const beside = Math.abs(living.x-court.x-court.width)<0.001 ||
+                      Math.abs(court.x-living.x-living.width)<0.001;
+      const span=beside?court.height:court.width;
+      if(Math.abs(span-seam)>0.001)continue;
+      const x=court.x-(beside && living.x<court.x?depth:0);
+      const y=court.y-(!beside && living.y<court.y?depth:0);
+      const w=court.width+(beside?depth:0),h=court.height+(beside?0:depth);
+      if(floor.doors.some(d=>{
+        const pad=d.width/2+100;
+        return d.position.x>=x-pad && d.position.x<=x+w+pad && d.position.y>=y-pad && d.position.y<=y+h+pad;
+      }))continue;
+      const cut=rectRing(x,y,w,h);
+      const box=fromMulti(clip.union([cut]));
+      const inside=fromMulti(clip.difference([ring(living.boundary)],[cut]));
+      if(!inside||!box)continue;
+      const next=reshapeRoom(living,inside), voidRoom=reshapeRoom(court,box);
+      if(Math.abs(next.area+voidRoom.area-living.area-court.area)>0.001 ||
+        next.area>48e6 || next.area<16e6 || orientedDimensions(inside).shortDim<3000)continue;
+      changes.set(living.id,next);
+      changes.set(court.id,voidRoom);
+      break;
+    }
+  }
+  if(!changes.size || !doorsStillFit(floor,changes))return floor;
+  return refitRoomBoundaries(floor,floor.rooms.map(r=>changes.get(r.id)??r))??floor;
 }

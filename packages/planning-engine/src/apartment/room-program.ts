@@ -41,6 +41,8 @@ function mergedRoom(a: Room, b: Room): Room {
 }
 
 export function usesExtendedLivingTerrace(config: MultiSheetApartmentConfig): boolean {
+  // The local east side of a radial bay is the only entrance off its gallery.
+  if (config.crescentVersion===1 && config.buildingShape==='curved_arc') return false;
   return config.areaMode === 'auto_built_up' && Math.max(config.plotWidthMm, config.plotDepthMm) > 50000;
 }
 
@@ -135,6 +137,10 @@ export function applyRoomProgram(
     if (
       living &&
       foyer &&
+      // Keep a real entry foyer separate in the three-bedroom triangle.
+      // Joining it through the existing portal wraps the living hall around dining.
+      !(config.buildingShape === 'triangle_wedge' && config.areaMode === 'auto_built_up' &&
+        separate && unit.unitType==='3BHK' && foyer.id.endsWith('__entry_foyer')) &&
       (passageArea > 0.08 * unitArea || config.interFlatOtsMode === 'none') &&
       floor.walls.some(
         (w) => w.roomIds.includes(foyer.id) && w.roomIds.includes(living.id),

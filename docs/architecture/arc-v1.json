@@ -1,0 +1,119 @@
+{
+  "config": {
+    "areaContractVersion": 1,
+    "structuralLayoutMode": "DEFERRED",
+    "architectureOptions": {
+      "liftSystem": "UNSPECIFIED"
+    },
+    "regulatoryContext": {
+      "roadWidthM": 12,
+      "plotAreaSqm": 3000,
+      "numFloors": 7,
+      "stiltParkingEnabled": true,
+      "buildingUsage": "RESIDENTIAL_APARTMENT"
+    },
+    "projectId": "f9339652-d427-471b-8a19-351145ca5c92",
+    "projectName": "Arc reproduction v1",
+    "aiPrompt": "Design a residential building on a 60 × 50 m (3000 m² gross plot) with a 12 m North facing road. Apply statutory setbacks of 3 m front, 2 m rear, 2 m left and 2 m right (buildable envelope 56 × 45 m; planning authority to be confirmed, congestion zone to be confirmed).\n\nProvide 6 residential floors above a ground stilt parking floor plus accessible roof terrace, with 4 flats per floor (2 2BHK (~850 ft² optional sizing hint; final area measured), 2 3BHK (~1250 ft² optional sizing hint; final area measured)). Size the footprint proportionally to the residential programme and leave surplus land open (achieved unit areas are measured estimates, not exact targets).\n\nAllocate spare study area to bedrooms and living.\n\nUse a combined living and dining hall for 1BHK and 2BHK flats, and dedicated dining for larger units.\n\nMassing & Shape: Curved / Arc swept crescent floor plate with panoramic glazing along the convex arc and radial unit bays.\n\nPlace the shared lift and stair lobby at the center with short routes to each flat.\n\nPlan natural cross-ventilation for living, dining, kitchen and bedrooms with direct exterior or OTS openings. Separate public and private circulation from the foyer through living and dining to the private bedroom wing.\n\nOrient Vastu zoning to the North frontage. Group wet walls and plumbing shafts vertically, provide private bedroom balconies, and furnish each room at real scale.",
+    "buildingShape": "curved_arc",
+    "buildingMassingShape": "CURVED_ARC",
+    "plotWidthMm": 60000,
+    "plotDepthMm": 50000,
+    "roadWidthMm": 12000,
+    "roadAccessSides": [
+      "north"
+    ],
+    "setbacksMm": {
+      "front": 3000,
+      "rear": 2000,
+      "left": 2000,
+      "right": 2000
+    },
+    "flatsPerFloor": 4,
+    "units": [
+      {
+        "unitIndex": 1,
+        "bhkType": "2BHK",
+        "hasUtilityBalcony": true,
+        "sizingHintSqFt": 850
+      },
+      {
+        "unitIndex": 2,
+        "bhkType": "2BHK",
+        "hasUtilityBalcony": true,
+        "sizingHintSqFt": 850
+      },
+      {
+        "unitIndex": 3,
+        "bhkType": "3BHK",
+        "hasUtilityBalcony": true,
+        "sizingHintSqFt": 1250
+      },
+      {
+        "unitIndex": 4,
+        "bhkType": "3BHK",
+        "hasUtilityBalcony": true,
+        "sizingHintSqFt": 1250
+      }
+    ],
+    "numTypicalFloors": 6,
+    "floorToFloorHeightMm": 3150,
+    "stiltHeightMm": 3150,
+    "basementHeightMm": 3300,
+    "verticalStackType": "STILT_PLUS_N",
+    "lotAllotmentMode": "STATUTORY_SETBACK_100_PERCENT",
+    "jurisdiction": "generic_maharashtra",
+    "siteAmenities": {
+      "securityCabin": true,
+      "landscapeGardenRos": true,
+      "childrenPlayTotLot": true,
+      "seniorCitizenSitout": true,
+      "transformerDgYard": true,
+      "ugwtPumpRoom": true,
+      "stpPlant": true,
+      "owcWasteYard": true,
+      "rainwaterHarvestingPits": true,
+      "evChargingBays": true
+    },
+    "stiltAmenities": {
+      "grandEntranceLobby": true,
+      "societyOffice": false,
+      "fitnessGymnasium": false,
+      "multipurposeHall": false,
+      "meterBmsRoom": true,
+      "driverStaffToilet": true
+    },
+    "terraceAmenities": {
+      "stairMumtyHeadroom": true,
+      "liftMachineRoom": true,
+      "overheadWaterTank": true,
+      "solarPvArray": true,
+      "terraceYogaDeck": true
+    },
+    "parkingMode": "STILT_ONLY",
+    "parkingConfig": {
+      "systemType": "standard_stilt",
+      "basementLevels": 0,
+      "stackLevels": 2,
+      "includeRotaryTower": true,
+      "hasBasementRamp": false,
+      "rampSlopeRatio": 8,
+      "clearParkingHeightMm": 3150
+    },
+    "interFlatOtsMode": "compact_ots",
+    "flatOrientationMode": "opposite_mirror",
+    "balconyGeometry": "straight",
+    "includeStudyRoom": false,
+    "includeWindowChajjas": true,
+    "staggeredBalconies": false,
+    "areaMode": "auto_built_up",
+    "cornerWindowStyle": "none",
+    "cornerWindowRoomPriority": "bedrooms_first",
+    "archetypeId": "residential_apartment",
+    "staircaseStyleId": "dog_legged_rcc",
+    "generationSeed": 1,
+    "rejectedTopologyHashes": []
+  },
+  "seed": 1,
+  "rejectedTopologyHashes": []
+}

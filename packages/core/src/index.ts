@@ -37,6 +37,9 @@ export * from './models/parking-bays';
 export * from './models/setback-envelope';
 export * from './models/indian-floor-plates';
 export * from './feasibility-engine';
+export * from './models/crescent';
+export * from './models/measure-crescent';
+export * from './models/furniture-plan';
 export * from './models/radial-wing-frame';
 export * from './types/space-strategy';
 
@@ -47,3 +50,5 @@ export * from './sizing-strategy';
 export * from './types/recovery';
 export * from './site-parcel';
 export * from './site-importers';
+export * from './design-comparison';
+export * from './planning-patterns';

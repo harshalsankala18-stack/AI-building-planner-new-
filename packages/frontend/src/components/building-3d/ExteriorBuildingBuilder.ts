@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBuildingArchetype,
+  hasDeferredApartmentFrame,
   getIndianBuildingStyleById,
   getStaircaseStyle,
   WallType,
@@ -493,7 +494,9 @@ export function buildExteriorBuildingGroup(
 
   const stories = [...building.floors].sort((a, b) => a.level - b.level);
   const firstOutline = stories[0]?.boundary?.points;
-  const grid = stories.length ? occupiedColumnGrid(stories, firstOutline?.length ? firstOutline : building.site.plotBoundary?.points ??
+  // Do not generate visual grid members for an architectural-only revision.
+  const deferredFrame = hasDeferredApartmentFrame(building);
+  const grid = stories.length && !deferredFrame ? occupiedColumnGrid(stories, firstOutline?.length ? firstOutline : building.site.plotBoundary?.points ??
     [{x:minX, y:minY}, {x:maxX, y:minY}, {x:maxX, y:maxY}, {x:minX, y:maxY}]) : undefined;
   const columnsByStory = new Map(stories.map((story, i) => [story.id,
     grid?.cols.filter((_, j) => grid.activeColumns[i]![j]).map(c => ({
@@ -751,8 +754,12 @@ export function buildExteriorBuildingGroup(
         innerGlow.rotateX(-Math.PI / 2);
         addBox(tagGroups.stilt, innerGlow, interiorBayMats[0]!, [0, currentBaseYM + slabThickM + 0.1, 0], undefined, false, false);
       }
-      currentBaseYM += floorHM;
-      continue;
+      // An unframed parking deck still has real lift and stair enclosures.
+      // Use the canonical opening spans below instead of extruding solid boxes.
+      if (!deferredFrame) {
+        currentBaseYM += floorHM;
+        continue;
+      }
     }
 
     // 2. Typical Residential Floor: Real Structural Columns, Beams, Recessed Windows, Carved Balconies & Interior Partitions
@@ -812,14 +819,18 @@ export function buildExteriorBuildingGroup(
         facadeProbes.push({origin:center.clone().addScaledVector(normal,.4),direction:normal.clone().negate()});
       }
     }
-    const physical = floor.walls.filter(w => w.boundaryRole !== 'OPEN_BOUNDARY' &&
+    const coreWall = (wall: Wall) => wall.wallUse === 'CORE' && wall.roomIds.some(id => {
+      const kind = roomById.get(id)?.type;
+      return kind === 'staircase' || kind === 'lift';
+    });
+    const physical = floor.walls.filter(w => (!isStilt || coreWall(w)) && w.boundaryRole !== 'OPEN_BOUNDARY' &&
       (!w.roomIds.length || w.roomIds.some(id => { const r = roomById.get(id); return r && !isOpenVoid(r); })))
       .flatMap(w => {
         const facade = w.wallUse === 'EXTERNAL' || w.type === WallType.External || w.roomIds.length === 1;
         const host = facade ? alignFacadeSegment(plate, w.startPoint, w.endPoint) : w;
         return clipPlateSegment(plate, host.startPoint, host.endPoint).map(segment => ({...w,...segment}));
       });
-    const extWalls = physical.filter(w => w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
+    const extWalls = physical.filter(w => (deferredFrame && coreWall(w)) || w.wallUse === 'EXTERNAL' || w.type === WallType.External || (w.roomIds?.length ?? 0) <= 1);
     const intWalls = physical.filter(w => !extWalls.includes(w) && w.wallUse !== 'BALCONY' && w.wallUse !== 'PARAPET');
 
     // Interior Partitions for SketchUp Section Cut & X-Ray visibility
@@ -838,7 +849,7 @@ export function buildExteriorBuildingGroup(
     const balconyIdsProcessed = new Set<string>();
 
     // Render REAL Open Architectural Balconies (deck + soffit + glass balustrade + planter + recessed sliding doors)
-    for (const bal of floor.rooms.filter(r => !isOpenVoid(r) && isOutdoorRoomType(String(r.type).toLowerCase()))) {
+    for (const bal of floor.rooms.filter(r => !isStilt && !isOpenVoid(r) && isOutdoorRoomType(String(r.type).toLowerCase()))) {
       carvedBalconyCount++;
       balconyIdsProcessed.add(bal.id);
       const bxM = (bal.x + bal.width / 2 - cx) / 1000;
@@ -935,7 +946,7 @@ export function buildExteriorBuildingGroup(
       const angleY = Math.atan2(-uy, ux);
 
       const wallWins = floor.windows.filter(w => w.wallId === wall.id);
-      const wallDoors = floor.doors.filter(d => d.wallId === wall.id && d.placement === 'exterior');
+      const wallDoors = floor.doors.filter(d => d.wallId === wall.id && (d.placement === 'exterior' || (deferredFrame && coreWall(wall))));
 
       // Check if this wall forms the glazed central bridge across H-Shape open courtyards
       const touchesCoreOnly =
@@ -955,7 +966,7 @@ export function buildExteriorBuildingGroup(
           wallMidMmY <= c.y + c.height + 600,
       );
       if (
-        isHShapeFloor &&
+        isHShapeFloor && !(deferredFrame && coreWall(wall)) &&
         wallDoors.length === 0 &&
         wallLenMm >= 1800 &&
         ((touchesCoreOnly && bordersCourtyard) || (wallWins.length === 0 && (touchesCoreOnly || bordersCourtyard)))
@@ -1020,7 +1031,7 @@ export function buildExteriorBuildingGroup(
         const mx = (wall.startPoint.x + ux * midMm - cx) / 1000 + nx * (pushOffset * 0.5);
         const mz = (wall.startPoint.y + uy * midMm - cy) / 1000 + ny * (pushOffset * 0.5);
         const segMesh = addBox(
-          root,
+          isStilt ? tagGroups.stilt : root,
           new THREE.BoxGeometry(lenM, hM, Math.max(0.18, wallThickM + pushOffset)),
           wallEffMat,
           [mx, currentBaseYM + slabThickM + yBotM + hM / 2, mz],
@@ -1102,7 +1113,7 @@ export function buildExteriorBuildingGroup(
       floor.rooms.some((r) => r.tags?.includes('refuge-floor')) ||
       ((editSpec?.skyGardenEveryNFloors ?? 0) > 0 && floorResIdx > 0 && floorResIdx % (editSpec!.skyGardenEveryNFloors || 999) === 0);
 
-    if (config.showFacadeLouvers && (activeStyle?.louverStyle !== 'none' || isHShapeFloor || (effectiveFinStyle && effectiveFinStyle !== 'none') || isRefugeOrSkyGarden)) {
+    if (!isStilt && config.showFacadeLouvers && (activeStyle?.louverStyle !== 'none' || isHShapeFloor || (effectiveFinStyle && effectiveFinStyle !== 'none') || isRefugeOrSkyGarden)) {
       let louverBays = 0;
       const finCap = effectiveFinStyle && effectiveFinStyle !== 'none' ? 8 : 4;
       for (const w of extWalls) {
@@ -1366,7 +1377,7 @@ export function buildExteriorBuildingGroup(
       widthM: Math.round(footprintWidthM * 10) / 10,
       depthM: Math.round(footprintDepthM * 10) / 10,
       heightM: totalHeightM,
-      frameTopElevationM: structuralFrameHeightM,
+      frameTopElevationM: deferredFrame ? undefined : structuralFrameHeightM,
       radiusM: Math.round(radiusM * 10) / 10,
       floorCount: orderedFloors.length + basementFloors.length,
       floorLevels,

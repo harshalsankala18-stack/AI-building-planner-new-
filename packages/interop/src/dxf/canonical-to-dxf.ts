@@ -1,4 +1,5 @@
 import {
+  localFurnitureSize,
   isPhysicalBoundary,
   type Building,
   type Floor,
@@ -364,13 +365,10 @@ export function canonicalToDxf(building: Building, floorId: string) {
         d.circle('A-FURN', pos(x, y), r),
     };
     drawFurnitureSymbol(item, pen);
-    if (item.type === 'wardrobe')
-      pen.line(
-        -item.widthMm / 2,
-        item.depthMm / 2,
-        item.widthMm / 2,
-        -item.depthMm / 2,
-      );
+    if (item.type === 'wardrobe') {
+      const {width,depth}=localFurnitureSize(item);
+      pen.line(-width / 2, depth / 2, width / 2, -depth / 2);
+    }
     if (item.kind === 'indoor_plant')
       pen.circle(0, 0, Math.min(item.widthMm, item.depthMm) * 0.44);
   }

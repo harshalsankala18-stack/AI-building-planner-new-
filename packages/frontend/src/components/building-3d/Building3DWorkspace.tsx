@@ -1425,7 +1425,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 }
               >
                 <Layers className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                <span data-testid="building-height-datum">{bounds.floorCount}F · Ext {bounds.heightM}m{bounds.frameTopElevationM ? ` · Frame +${bounds.frameTopElevationM.toFixed(2)}m` : ''}</span>
+                <span data-testid="building-height-datum">{bounds.floorCount}F · Ext {bounds.heightM}m{bounds.frameTopElevationM ? ` · Frame +${bounds.frameTopElevationM.toFixed(2)}m` : ' · Frame deferred'}</span>
               </button>
 
               <div

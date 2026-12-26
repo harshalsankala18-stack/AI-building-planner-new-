@@ -3032,7 +3032,11 @@ const tShapeWing: FamilyBuilder = ctx => {
   const liftCountOverride: 1 | 2 | undefined = program.mandatory.singleLift ? 1 : undefined;
   const corrW = corridorWidth(compact);
 
-  const topCount = flatsPerFloor === 2 ? 1 : flatsPerFloor === 3 ? 2 : Math.floor(flatsPerFloor / 2);
+  // Three dwellings on the arm keep both deep external recesses in
+  // the mixed four-home programme. Only one side corridor is needed
+  // beside the fourth dwelling in the stem.
+  const singleStem = flatsPerFloor === 4 && program.singleLoadedStem === true;
+  const topCount = singleStem ? 3 : flatsPerFloor === 2 ? 1 : flatsPerFloor === 3 ? 2 : Math.floor(flatsPerFloor / 2);
   const stemCount = flatsPerFloor - topCount;
   const corridorSides: CorridorSides = stemCount >= 2 ? 'BOTH' : 'HIGH';
   const coreW = requiredCoreBandWidth({ compact, corridorSides });
@@ -3048,10 +3052,12 @@ const tShapeWing: FamilyBuilder = ctx => {
   const stemBayWidth = flatsPerFloor === 4
     ? clamp((env.w - coreW - 4800) / 2, 7600, 10000)
     : 7600;
-  const stemMinFlatsW = stemCount >= 2 ? 2 * stemBayWidth : stemBayWidth;
+  const stemMinFlatsW = singleStem ? 8800 : stemCount >= 2 ? 2 * stemBayWidth : stemBayWidth;
   const maxRecessByCore = Math.floor((env.w - coreW - stemMinFlatsW) / 2);
-  const maxRecessByTopAccess = Math.floor(env.w / topCount) - 1800;
-  const recessW = snap10(Math.min(Math.max(2800, env.w * 0.16), maxRecessByCore, maxRecessByTopAccess));
+  const maxRecessByTopAccess = Math.floor(env.w / topCount) - (singleStem ? 1400 : 1800);
+  const desiredRecess = Math.max(2800, env.w * (singleStem ? 0.31 : 0.16));
+  const available = singleStem ? Math.floor(maxRecessByCore / 10) * 10 : maxRecessByCore;
+  const recessW = snap10(Math.min(desiredRecess, available, maxRecessByTopAccess));
   if (recessW < 2400) {
     return [{ variantId, label, rationale: '', reasons: ['envelope width too tight for T-shape SW/SE courts'] }];
   }

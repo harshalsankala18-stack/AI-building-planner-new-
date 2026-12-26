@@ -22,6 +22,7 @@ export function frameWallsAndDoors(
   outline: Polygon,
   rooms: Room[],
   links: FrameLink[],
+  guardHeightMm = 1100,
 ) {
   const owners = new Map(rooms.map((r) => [r.id, r]));
   const walls = generateApartmentWalls(
@@ -29,6 +30,7 @@ export function frameWallsAndDoors(
     floor.id,
     outline,
     true,
+    guardHeightMm,
   ).map((w) => {
     const adjacent = w.roomIds.map((id) => owners.get(id));
     if (!adjacent.some((r) => r?.tags.includes("circulation:open-gallery")))
@@ -39,8 +41,13 @@ export function frameWallsAndDoors(
         wallUse: "EXTERNAL" as const,
         boundaryRole: "FULL_HEIGHT_WALL" as const,
       };
+    // An open-air gallery has a physical edge at its exposed perimeter.
+    // Only a seam between two gallery cells is open for through circulation.
+    // The canonical parapet role carries through to CAD and the scene solid.
     if (adjacent.every((r) => r?.tags.includes("circulation:open-gallery")))
-      return { ...w, boundaryRole: "OPEN_BOUNDARY" as const };
+      return adjacent.length === 1
+        ? { ...w, boundaryRole: "PARAPET" as const, wallUse: "PARAPET" as const, heightMm: guardHeightMm }
+        : { ...w, boundaryRole: "OPEN_BOUNDARY" as const };
     return w;
   });
   // After a room merge two links can share both owners. Each host below

@@ -342,7 +342,9 @@ export function solveTriangleFloor(
           });
       }
   }
-  const { walls, doors } = frameWallsAndDoors(floor, outline, rooms, links);
+  const { walls, doors } = frameWallsAndDoors(
+    floor, outline, rooms, links, config.architectureOptions?.guardHeightMm,
+  );
   const columns = f.edges.flatMap((e, i) => {
     const { start, end } = f.spans[i]!,
       bays = Math.ceil((end - start) / 5800);

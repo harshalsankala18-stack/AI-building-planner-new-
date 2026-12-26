@@ -619,7 +619,11 @@ export async function generateArchitecturalProposal(
       ...(finalProposal.areaTargetScope !== undefined && input.config.areaTargetScope === undefined
         ? { areaTargetScope: finalProposal.areaTargetScope }
         : {}),
-      aiProposal: finalProposal as unknown as Record<string, unknown>,
+      aiProposal: {
+        ...finalProposal,
+        // A seed-derived default can be retried. Explicit choices are locked.
+        archetypeFromSeed: !input.config.preferredArchetype && !telemetry.geminiInvoked && !rg,
+      },
       aiTelemetryOverride: {
         geminiInvoked: telemetry.geminiInvoked,
         provider: telemetry.provider,

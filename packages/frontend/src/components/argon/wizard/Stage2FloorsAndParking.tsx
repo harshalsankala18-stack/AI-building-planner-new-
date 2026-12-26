@@ -1,3 +1,4 @@
+import { SocietyStudy } from './SocietyStudy';
 import React, { useMemo } from 'react';
 import { Building2, Car, Check, ShieldAlert, Sparkles, Trees, Waves } from 'lucide-react';
 import {
@@ -523,6 +524,7 @@ export const Stage2FloorsAndParking: React.FC = () => {
           </button>
         </div>
 
+        {developmentType === 'gated_society' && import.meta.env.VITE_SOCIETY_STUDY==='1' && <SocietyStudy/>}
         {developmentType === 'gated_society' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
             {AMENITY_ITEMS.map((item) => (

@@ -78,6 +78,8 @@ export function createArgonRequest(data: ProjectSetupWizardData): MultiSheetApar
     projectId: crypto.randomUUID(), projectName: data.projectName.trim(), aiPrompt, referenceImage: data.referenceImage,
     buildingShape,
     buildingMassingShape,
+    ...(buildingShape==='curved_arc' && (data.areaMode ?? 'auto_built_up')==='auto_built_up' && import.meta.env.VITE_NATIVE_CRESCENT==='1'
+      ? {crescentVersion:1 as const} : {}),
     plotWidthMm: site.plotWidthMm, plotDepthMm: site.plotDepthMm, roadWidthMm: mm(data.roadWidthM),
     roadAccessSides: [facing[data.roadFacing]],
     setbacksMm: site.setbacksMm,

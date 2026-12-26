@@ -1,3 +1,4 @@
+import { fitCrescent } from './models/crescent';
 import {
   indianFloorPlate,
   isIndianFloorPlate,
@@ -107,10 +108,14 @@ export function feasibilityFootprint(
     const plate = indianFloorPlate(shape, box);
     return plate;
   }
+  if (shape === 'curved_arc') {
+    const depth = Math.min(15600, box.h * 0.65, box.w * 0.45);
+    return { outline: fitCrescent(box, depth).outline, courts: [] };
+  }
   const paths: Record<
     Exclude<
       BuildingShape,
-      keyof typeof import("./models/indian-floor-plates").INDIAN_FLOOR_PLATES
+      'curved_arc' | keyof typeof import("./models/indian-floor-plates").INDIAN_FLOOR_PLATES
     >,
     number[][]
   > = {
@@ -176,15 +181,6 @@ export function feasibilityFootprint(
       [0, 0.22],
       [0.29, 0.22],
     ],
-    curved_arc: Array.from({ length: 33 }, (_, i) => [
-      i / 32,
-      0.22 * ((2 * i) / 32 - 1) ** 2,
-    ]).concat(
-      Array.from({ length: 33 }, (_, i) => [
-        1 - i / 32,
-        0.71 + 0.29 * (1 - (2 * i) / 32) ** 2,
-      ]),
-    ),
   };
   return {
     outline: {

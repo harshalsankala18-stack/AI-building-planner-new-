@@ -12,6 +12,9 @@ import { ArchLangPresentationSheet } from '../cad/ArchLangPresentationSheet';
 import { PascalStudioFrame } from '../model-3d/PascalStudioFrame';
 import { ModelWorkspace } from '../model-3d/ModelWorkspace';
 import { ExportCenterWorkspace } from './ExportCenterWorkspace';
+import {startNewProjectComparison} from './server-comparison';
+import { PlanChoices, type ChoiceBatch, type Choice } from './PlanChoices';
+import { compareDesigns, designSignature, previewRejection } from '@ai-floor-planner/core';
 import { GenerationProgressModal } from './GenerationProgressModal';
 import { projectStorage, createCanonical30x50_2BHK } from '../../services/storage';
 import { authService, type AuthUser } from '../../services/auth-service';
@@ -27,7 +30,7 @@ import { JobActivityDrawer, activityLogger } from '../common/JobActivityDrawer';
 import { evaluateArchitecturalComplianceScore } from '@ai-floor-planner/planning-engine';
 import { scoreArchitecturalPlan, measureFloorVentilationMetrics } from '@ai-floor-planner/constraint-engine';
 import { getBuildingArchetype, canonicalGeometryHash, type ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
-import { evaluateVerticalContinuityGate, polygonArea } from '@ai-floor-planner/geometry-engine';
+import { evaluateVerticalContinuityGate, evaluateVerticalOpeningContinuity, polygonArea } from '@ai-floor-planner/geometry-engine';
 import {
   type executeAuditedPlanningPipeline,
   type PipelineStageProgressEvent,
@@ -178,7 +181,9 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [cadSyncNonce, setCadSyncNonce] = useState(0);
 
   // Planning worker & generation states
+  const closeBatch = useRef<(() => void) | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const [choices,setChoices]=useState<ChoiceBatch|null>(null);
   const retryGeneration = useRef<(() => void) | null>(null);
   const [generationAttempt, setGenerationAttempt] = useState(0);
   const [requestTimeoutMs, setRequestTimeoutMs] = useState<number>();
@@ -221,8 +226,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   }, [editor.building]);
 
   const stopGenerationWorker = useCallback(() => {
+    closeBatch.current?.();
+    closeBatch.current=null;
     const worker = workerRef.current;
     workerRef.current = null;
+    setChoices(null);
     worker?.terminate();
   }, []);
 
@@ -817,6 +825,10 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         rejectedTopologyHashes: [...rejectedHashes],
       };
       retryGeneration.current = () => runGeneration(data, seed, rejectedHashes, mode, request);
+      if (mode==='initial' && import.meta.env.VITE_SERVER_PLAN_BATCH==='1' && window.location.protocol!=='file:') {
+        closeBatch.current=startNewProjectComparison(request,sanitizeWizardBriefForPersistence(data),setChoices);
+        return;
+      }
       const worker = new Worker(new URL('../../services/argon-planning.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
       worker.onmessage = (event: MessageEvent<{
@@ -1022,7 +1034,70 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         setRequestTimeoutMs(undefined);
         setGenerationError('The planning worker response could not be read.');
       };
-      worker.postMessage(request);
+      if (import.meta.env.VITE_PLAN_COMPARISON==='1' && mode!=='same_seed') {
+        // Keep all candidates local to this generation session. The existing
+        // commit path receives the original worker result only on selection.
+        const accept=worker.onmessage;
+        const items:Choice[]=[];
+        let replacements:number[]=[];
+        const signatures:ReturnType<typeof designSignature>[]=[];
+        let attempts=0,limit=6,activeSeed=seed;
+        const reasons:string[]=[];
+        const seen=new Set<string>();
+        const publish=(pending:boolean)=>{
+          setChoices({items:[...items],reasons:[...reasons],pending,more:(pins)=>{
+            if(workerRef.current!==worker || attempts<limit && items.length<4) return;
+            replacements=items.flatMap((item,i)=>pins.includes(item.hash)?[]:[i]);
+            reasons.length=0;
+            limit=attempts+6;
+            next();
+          }});
+        };
+        const next=()=>{
+          if(workerRef.current!==worker) return;
+          const pending=attempts<limit && (items.length<4||replacements.length>0);
+          if(!pending&&replacements.length)reasons.push('No distinct replacement was verified for some slots. Their original plans are still selectable.');
+          publish(pending);
+          if(!pending) return;
+          activeSeed=seed+attempts++;
+          worker.postMessage({...request,generationSeed:activeSeed,deterministicPreview:true});
+        };
+        worker.onmessage=event=>{
+          if(workerRef.current!==worker) return;
+          const msg=event.data;
+          if(msg.type==='request'||msg.type==='progress')return;
+          const b=msg.result?.building as import('@ai-floor-planner/core').Building|undefined;
+          if(msg.type!=='complete'||!b){reasons.push(msg.message??'Generation failed');next();return;}
+          try {
+            const issue=previewRejection(request,b,msg.result.validationReport?.isValid===true && msg.result.validationReport.geometryHealthy===true &&
+              msg.result.regulatoryStatus!=='VIOLATION');
+            if(issue) throw new Error(issue);
+            const continuity=evaluateVerticalOpeningContinuity(b);
+            if(!continuity.verified) throw new Error('Vertical openings require review · '+continuity.status);
+            const hash=canonicalGeometryHash(b);
+            const sig=designSignature(b);
+            const pairs=signatures.map(v=>compareDesigns(v,sig));
+            if(seen.has(hash)||pairs.some(p=>!p.distinct)) throw new Error('Repeated layout or insufficient architectural difference');
+            seen.add(hash);
+            signatures.push(sig);
+            const candidateSeed=activeSeed;
+            const groupName = request.crescentVersion===1 ? ['','Central arrival','Paired lobbies','End stairs and central lifts','Distributed stairs and lifts'][sig.coreGroups] : undefined;
+            const label=(groupName ?? (sig.coreGroups+' core group'+(sig.coreGroups===1?'':'s')))+
+              (pairs[0] && pairs[0].adjacency>0?' · '+Math.round(pairs[0].adjacency*100)+'% change in door connections':'');
+            const warnings=Array.from(new Set<string>((msg.result.validationReport?.warnings??[]).map(
+              (issue:{code?:string}|string)=>typeof issue==='string'?issue:issue.code??'Design review required')));
+            const slot=replacements.shift()??items.length;
+            items[slot]={building:b,hash,label,warnings,regulatory:msg.result.regulatoryStatus??'NOT_VERIFIED',apply:()=>{
+              if(workerRef.current!==worker||!items.some(v=>v.hash===hash))return;
+              if(canonicalGeometryHash(b)!==hash) {cancelGeneration();return;}
+              seed=candidateSeed;
+              accept.call(worker,event);
+            }};
+          } catch(error){reasons.push(error instanceof Error?error.message:'Invalid preview');}
+          next();
+        };
+        next();
+      } else worker.postMessage(request);
     } catch (error) {
       stopGenerationWorker();
       setGenerationError(error instanceof Error ? error.message : String(error));
@@ -1961,10 +2036,11 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             </div>
           </div>
         )}
+        {choices && <PlanChoices batch={choices} back={cancelGeneration}/>}
         {/* Generation Progress Modal */}
         <GenerationProgressModal
           key={generationAttempt}
-          isOpen={isGenerating && !diagnostic}
+          isOpen={isGenerating && !diagnostic && !choices}
           requestTimeoutMs={requestTimeoutMs}
           progress={pipelineProgress}
           error={generationError}

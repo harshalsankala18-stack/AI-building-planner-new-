@@ -183,9 +183,9 @@ export async function handlePascalSceneRoute(
   readBody: (req: IncomingMessage, maxBytes?: number) => Promise<string>,
   sendJson: (res: ServerResponse, status: number, json: unknown) => void,
   _corsHeaders: Record<string, string>,
-  deps?: { repository?: ProjectRepository; storage?: ObjectStorageAdapter }
+  deps?: { repository?: ProjectRepository; storage?: ObjectStorageAdapter; internalSnapshotPut?:boolean }
 ): Promise<boolean> {
-  const method = request.method ?? 'GET';
+  const method = deps?.internalSnapshotPut ? 'PUT' : request.method ?? 'GET';
   const pathname = url.pathname;
   const repo = getFallbackRepo(deps);
 

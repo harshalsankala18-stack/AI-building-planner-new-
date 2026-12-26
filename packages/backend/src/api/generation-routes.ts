@@ -18,8 +18,9 @@ import {
   AreaInputError, areaRequirements, canonicalGeometryHash, computeUnitAllowedRange, evaluateOptimizedSizing,
   getBuildingArchetype, normalizeAreaConfig, checkApartmentFeasibility,
   evaluatePlotShapeFeasibility,
-  validateAndNormalizeParcel,
+  validateAndNormalizeParcel, effectiveParcelSetbacks,
   DEFAULT_GEMINI_MODEL,
+  isMatchingMassing,
   mapBuildingShapeToMassingShape,
   mapMassingShapeToBuildingShape,
   type BuildingMassingShape,
@@ -27,13 +28,11 @@ import {
   type CanonicalParcelInput,
   type MultiSheetApartmentConfig,
   type NormalizedParcel,
-  type ParcelBuildableRegion,
   type UnitSizingBoundInput,
 } from '@ai-floor-planner/core';
 import {
   computeParcelBuildableRegions,
   findRigidPlacementForPolygonsInParcel,
-  verifyPolygonInParcel,
   type ParcelBuildableResult,
 } from '@ai-floor-planner/geometry-engine';
 import {
@@ -165,28 +164,7 @@ function parseGenerationRequest(body: unknown): {
   // For axis-aligned rectangular parcels, reconcile per-edge parcel setbacks into
   // config.setbacksMm using the stricter of legacy and edge-specific setbacks so
   // deep edge setbacks (e.g. P01deep / deepReal) are never silently bypassed.
-  let effectiveSetbacksMm = rawConfig.setbacksMm as MultiSheetApartmentConfig['setbacksMm'] | undefined;
-  if (parcel && parcel.isAxisAlignedRectangle) {
-    const baseSb = (rawConfig.setbacksMm as { front?: number; rear?: number; left?: number; right?: number } | undefined) ?? {};
-    const bb = parcel.bboxMm;
-    const edgeSb = { front: 0, rear: 0, left: 0, right: 0 };
-    for (const e of parcel.edges) {
-      const a = parcel.outerMm[e.start]!;
-      const b = parcel.outerMm[e.end]!;
-      const midX = (a.x + b.x) / 2;
-      const midY = (a.y + b.y) / 2;
-      if (Math.abs(midY - (bb.y + bb.height)) < 2) edgeSb.front = Math.max(edgeSb.front, e.setbackMm);
-      else if (Math.abs(midY - bb.y) < 2) edgeSb.rear = Math.max(edgeSb.rear, e.setbackMm);
-      else if (Math.abs(midX - bb.x) < 2) edgeSb.left = Math.max(edgeSb.left, e.setbackMm);
-      else if (Math.abs(midX - (bb.x + bb.width)) < 2) edgeSb.right = Math.max(edgeSb.right, e.setbackMm);
-    }
-    effectiveSetbacksMm = {
-      front: Math.max(baseSb.front ?? 0, edgeSb.front),
-      rear: Math.max(baseSb.rear ?? 0, edgeSb.rear),
-      left: Math.max(baseSb.left ?? 0, edgeSb.left),
-      right: Math.max(baseSb.right ?? 0, edgeSb.right),
-    };
-  }
+  const effectiveSetbacksMm = effectiveParcelSetbacks(parcel, rawConfig.setbacksMm as MultiSheetApartmentConfig['setbacksMm']);
 
   const config: MultiSheetApartmentConfig = {
     ...(rawConfig as unknown as MultiSheetApartmentConfig),
@@ -241,6 +219,7 @@ export async function handleProjectGeneration(
   body: unknown,
   deps: GenerationRouteDeps,
 ): Promise<RouteResponse> {
+  if (isRecord(body) && body.deterministicOnly === true) deps = {...deps,gemini:null};
   const requestStartMs = Date.now();
   // Reserve time for the exact floor integration and final regulatory
   // report before the browser's 180 s deadline. This does not extend
@@ -289,6 +268,18 @@ export async function handleProjectGeneration(
     );
   };
 
+  if (isRecord(body)) {
+    const config = isRecord(body.config) ? body.config : body;
+    const values = (field:string) => [body[field],config[field]].filter((v):v is string=>typeof v==='string' && !!v.trim()).map(v=>v.trim());
+    const shapes=values('buildingShape').map(s=>s.toLowerCase());
+    const masses=values('buildingMassingShape');
+    if (new Set(shapes).size>1 || new Set(masses).size>1 ||
+      !isMatchingMassing(shapes[0], masses[0]) ||
+      [body, config].some(record => ['buildingShape','buildingMassingShape'].some(key =>
+        record[key] != null && typeof record[key] !== 'string'))) {
+      return {status:400,json:{error:{code:'CONFLICTING_SHAPE',message:'Reselect a single building shape and matching massing. No plan was substituted.'}}};
+    }
+  }
   trace('before:parseGenerationRequest');
   let parsed;
   try {
@@ -661,13 +652,17 @@ export async function handleProjectGeneration(
     }
 
     // Suggestions and repair retries cannot replace the user's recorded area brief.
-    const preserveBrief = (candidate: MultiSheetApartmentConfig): MultiSheetApartmentConfig =>
-      requirements ? { ...candidate, areaMode: parsed.config.areaMode, areaContractVersion: parsed.config.areaContractVersion,
+    const preserveBrief = (candidate: MultiSheetApartmentConfig): MultiSheetApartmentConfig => {
+      if (parsed.config.buildingShape) candidate={...candidate,buildingShape:parsed.config.buildingShape,
+        buildingMassingShape:parsed.config.buildingMassingShape,crescentVersion:parsed.config.crescentVersion};
+      return requirements ? { ...candidate, areaMode: parsed.config.areaMode, areaContractVersion: parsed.config.areaContractVersion,
         areaTargetScope: parsed.config.areaTargetScope, efficiency:parsed.config.efficiency,
         parkingMode:parsed.config.parkingMode, visitorParkingPercent:parsed.config.visitorParkingPercent,
         regulatoryContext:parsed.config.regulatoryContext, customAreaConfig: parsed.config.customAreaConfig,
         targetAreaSqFt: parsed.config.targetAreaSqFt, units: parsed.config.units, flatsPerFloor: parsed.config.flatsPerFloor } : candidate;
+    };
     proposalResult = { ...proposalResult, enrichedConfig: preserveBrief(proposalResult.enrichedConfig) };
+    let rejectedStrategy = false;
     const runSolveAndAudit = async (): Promise<RouteResponse> => {
     const solverStartMs = Date.now();
     trace('before:executeAuditedPlanningPipeline(1)');
@@ -685,6 +680,7 @@ export async function handleProjectGeneration(
       ...(aiFallbackReason ? { aiFallbackReason, ...(aiFallbackReason === 'quota_exhausted' ? {aiFallback: 'quota_exhausted'} : {}) } : {}),
     };
     const isRadialWingShape =
+      (parsed.config.buildingShape === 'curved_arc' && parsed.config.crescentVersion === 1) ||
       parsed.config.buildingShape === 'y_shape_triwing' ||
       parsed.config.buildingShape === 'triangle_wedge';
     const fixedCruciform = pipelineResult.building.metadata.generationReport?.selectedVariant === CRUCIFORM_VARIANT;
@@ -809,6 +805,7 @@ export async function handleProjectGeneration(
 
 
     const warnings = [...feasibility.advisories, ...audit.warnings];
+    if (rejectedStrategy) warnings.push('The proposed layout failed mandatory checks. The original brief was regenerated deterministically and rechecked.');
     const fallback = aiFallbackReason ?? '';
     const reason = strategy ? undefined : !deps.gemini ? 'no_key'
       : fallback === 'deterministic_repair' ? 'deterministic_repair'
@@ -1322,7 +1319,28 @@ export async function handleProjectGeneration(
     };
 
     checkDeadline();
-    return await withHardTimeout(Promise.resolve().then(runSolveAndAudit), remainingServerMs(), 'SERVER_GENERATION_TIMEOUT');
+    const evaluate = () => withHardTimeout(Promise.resolve().then(runSolveAndAudit), remainingServerMs(), 'SERVER_GENERATION_TIMEOUT');
+    const initial = await evaluate();
+    const problem = isRecord(initial.json) ? initial.json.error : undefined;
+    // A guided proposal can pass the architectural score and fail the
+    // final measured stairs or section. Discard only provider suggestions.
+    // Never drop a reference, alter the seed, retry an invalid brief, or
+    // bypass any gates on the replacement. No second provider invocation.
+    if (initial.status !== 422 || !strategy || needsProposalAi || !isRecord(problem) ||
+        problem.code !== 'PLAN_QUALITY_ERROR' || remainingServerMs() <= REPAIR_WINDOW_MS) return initial;
+    const retry = await generateArchitecturalProposal(null, proposalParams);
+    proposalResult = {
+      ...retry,
+      enrichedConfig: preserveBrief({ ...retry.enrichedConfig, spaceBlueprint: undefined, aiTelemetryOverride: undefined }),
+      telemetry: { ...proposalResult.telemetry, fallbackTriggered: true, fallbackReason: 'deterministic_repair' },
+    };
+    strategy = undefined;
+    rejectedStrategy = true;
+    aiFallbackReason = 'deterministic_repair';
+    checkDeadline();
+    const replacement = await evaluate();
+    checkDeadline();
+    return replacement.status === 200 ? replacement : initial;
   } catch (error) {
     if (error instanceof Error && error.message === 'SERVER_GENERATION_TIMEOUT') {
       logTimings(504, { code: 'GENERATION_TIMEOUT', buildingShape: parsed.config.buildingShape, flatsPerFloor: parsed.config.flatsPerFloor });

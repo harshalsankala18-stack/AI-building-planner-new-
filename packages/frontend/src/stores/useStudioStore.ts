@@ -93,6 +93,10 @@ export interface WizardState {
   staircaseStyleId?: StaircaseStyleId;
   structuralPreferences?: BuildingStructuralPreferences;
   developmentType?: DevelopmentType;
+  studyPattern?: string;
+  studyCheckpoint?: import('@ai-floor-planner/planning-engine').SocietyCheckpoint;
+  studyCars?: number;
+  studyTowers?: import('@ai-floor-planner/planning-engine').TowerBrief[];
   societyAmenities?: SocietyAmenitiesConfig;
   parkingConfig?: ParkingEngineeringConfig;
   aiPrompt: string;

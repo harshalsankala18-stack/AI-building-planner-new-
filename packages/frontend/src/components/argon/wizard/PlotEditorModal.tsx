@@ -63,25 +63,26 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     return [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: d }, { x: 0, y: d }];
   }, [initialParcel, initialWidthM, initialDepthM]);
 
-  const [history, setHistory] = useState<Point[][]>([initialPts]);
-  const [histIdx, setHistIdx] = useState(0);
-  const pts = history[histIdx] ?? initialPts;
-
-  const [edgeMeta, setEdgeMeta] = useState<Array<{ role: ParcelEdgeRole; setbackMm: number; roadWidthMm: number | null }>>(() => {
-    if (initialParcel?.edges?.length) {
-      return initialParcel.edges.map((e) => ({
-        role: e.role ?? 'other',
-        setbackMm: e.setbackMm ?? e.testSetbackMm ?? 2000,
-        roadWidthMm: e.roadWidthMm ?? null,
-      }));
-    }
-    return [
-      { role: 'other', setbackMm: initialSetbacksM.rear * 1000, roadWidthMm: null },
-      { role: 'other', setbackMm: initialSetbacksM.right * 1000, roadWidthMm: null },
-      { role: 'primaryRoad', setbackMm: initialSetbacksM.front * 1000, roadWidthMm: 12000 },
-      { role: 'other', setbackMm: initialSetbacksM.left * 1000, roadWidthMm: null },
-    ];
-  });
+  type Edge = { id?: string; role: ParcelEdgeRole; setbackMm: number; roadWidthMm: number | null };
+  type Draft = { points: Point[]; edges: Edge[]; survey: CanonicalParcelInput; north: number; confirmed: boolean };
+  const plain = ():Edge => ({role:'other',setbackMm:2000,roadWidthMm:null});
+  const base = useMemo<Draft>(() => {
+    const n = initialParcel?.northVectorXY;
+    const north = n ? Math.atan2('x' in n ? n.x : n[0], 'y' in n ? n.y : n[1])*180/Math.PI : 0;
+    const edges = initialPts.map((_,i)=>{
+      const j=(i+1)%initialPts.length;
+      const e=initialParcel?.edges?.find(v=>(v.start===i && v.end===j)||(v.start===j && v.end===i));
+      if (e) return {id:e.id,role:e.role??'other',setbackMm:e.setbackMm??e.testSetbackMm??2000,roadWidthMm:e.roadWidthMm??null};
+      if(initialParcel) return plain();
+      const m=[initialSetbacksM.rear,initialSetbacksM.right,initialSetbacksM.front,initialSetbacksM.left];
+      return {...plain(),role:i===2?'primaryRoad' as const:'other' as const,setbackMm:m[i]!*1000, roadWidthMm:i===2?12000:null};
+    });
+    return {points:initialPts,edges,survey:initialParcel??{outerMm:initialPts,source:'quick_rectangle'},north,confirmed:!!initialParcel};
+  },[initialParcel,initialPts,initialSetbacksM]);
+  const [history,setHistory]=useState<Draft[]>([base]);
+  const [histIdx,setHistIdx]=useState(0);
+  const draft=history[histIdx]!;
+  const {points:pts,edges:edgeMeta,north:northDeg}=draft;
 
   const [rectW, setRectW] = useState(String(initialWidthM));
   const [rectD, setRectD] = useState(String(initialDepthM));
@@ -93,21 +94,32 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
   ]);
   const [importKind, setImportKind] = useState<'csv' | 'geojson' | 'dxf'>('csv');
   const [importText, setImportText] = useState('');
-  const [importFallbackUnit, setImportFallbackUnit] = useState<ParcelUnit>('m');
-  const [importCandidateIdx, setImportCandidateIdx] = useState(0);
+  const [importFallbackUnit, setImportFallbackUnit] = useState<ParcelUnit | ''>('');
+  const [importCandidateIdx, setImportCandidateIdx] = useState<number>();
   const [importNotice, setImportNotice] = useState<string[]>([]);
   const [importHasError, setImportHasError] = useState(false);
 
   const [showSetbacks, setShowSetbacks] = useState(true);
-  const [northDeg, setNorthDeg] = useState(0);
-
-  const pushPts = (next: Point[]) => {
-    const sliced = history.slice(0, histIdx + 1);
-    sliced.push(next);
-    setHistory(sliced);
-    setHistIdx(sliced.length - 1);
-    setImportHasError(false);
-    setImportNotice([]);
+  const pushDraft=(next:Draft)=>{
+    setHistory([...history.slice(0,histIdx+1),next]);
+    setHistIdx(histIdx+1);
+    // A draft edit does not resolve an invalid or pending import.
+  };
+  const setNorthDeg=(north:number)=>pushDraft({...draft,north,confirmed:false});
+  const setEdgeMeta=(update:(prev:Edge[])=>Edge[])=>pushDraft({...draft,edges:update(edgeMeta),confirmed:false});
+  const pushPts=(next:Point[])=>{
+    const edges=next.map((p,i)=>{
+      const j=pts.indexOf(p);
+      return j>=0 && pts[(j+1)%pts.length]===next[(i+1)%next.length] ? edgeMeta[j]! : plain();
+    });
+    pushDraft({...draft,points:next,edges,confirmed:false});
+  };
+  const replaceSurvey=(res:ReturnType<typeof importSurveyCsv>)=>{
+    if (!res.parcel) return;
+    const {source,units,crs,surveyCoordinates,originMm,holeRingsMm}=res.parcel;
+    pushDraft({points:[...res.verticesMm], edges:res.verticesMm.map(plain),north:0,confirmed:false,
+      survey:{outerMm:res.verticesMm,source,units,crs,surveyCoordinates,originMm,holeRingsMm,exclusions:[]}});
+    setUnit(res.unit);
   };
 
   const canUndo = histIdx > 0;
@@ -118,7 +130,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
       pts.map((_, i) => {
         const m = edgeMeta[i] ?? { role: 'other', setbackMm: 2000, roadWidthMm: null };
         return {
-          id: `E${i}`,
+          id: m.id ?? 'edge-'+i,
           start: i,
           end: (i + 1) % pts.length,
           role: m.role,
@@ -132,17 +144,14 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
   const northRad = (northDeg * Math.PI) / 180;
   const parcelCandidate: CanonicalParcelInput = useMemo(
     () => ({
+      ...draft.survey,
       version: 'B14-1',
       outerMm: pts,
-      holeRingsMm: initialParcel?.holeRingsMm ?? [],
-      holeSetbackMm: initialParcel?.holeSetbackMm ?? 0,
-      exclusions: initialParcel?.exclusions ?? [],
       edges: builtEdges,
       northVectorXY: { x: Math.sin(northRad), y: Math.cos(northRad) },
-      units: unit,
-      source: tab === 'rectangle' ? 'quick_rectangle' : tab === 'survey' ? 'survey_traverse' : tab === 'import' ? 'imported' : 'drawn',
+      units: draft.survey.units ?? unit,
     }),
-    [pts, initialParcel, builtEdges, northRad, unit, tab],
+    [pts, draft.survey, builtEdges, northRad, unit],
   );
 
   const validation = useMemo(() => validateAndNormalizeParcel(parcelCandidate), [parcelCandidate]);
@@ -163,18 +172,18 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
   // SVG viewport math (auto-fit parcel + 15% padding)
   const xs = pts.map((p) => p.x);
   const ys = pts.map((p) => p.y);
-  const minX = Math.min(0, ...(xs.length ? xs : [0]));
-  const maxX = Math.max(20000, ...(xs.length ? xs : [20000]));
-  const minY = Math.min(0, ...(ys.length ? ys : [0]));
-  const maxY = Math.max(20000, ...(ys.length ? ys : [20000]));
+  const minX = Math.min(...(xs.length ? xs : [0]));
+  const maxX = Math.max(...(xs.length ? xs : [20000]));
+  const minY = Math.min(...(ys.length ? ys : [0]));
+  const maxY = Math.max(...(ys.length ? ys : [20000]));
   const pad = Math.max(maxX - minX, maxY - minY, 10000) * 0.16;
   const vbW = maxX - minX + 2 * pad;
   const vbH = maxY - minY + 2 * pad;
   const toSvg = (p: Point) => ({ x: p.x - minX + pad, y: maxY - p.y + pad });
   const fromSvgClient = (svg: SVGSVGElement, clientX: number, clientY: number): Point => {
-    const r = svg.getBoundingClientRect();
-    const sx = ((clientX - r.left) / r.width) * vbW;
-    const sy = ((clientY - r.top) / r.height) * vbH;
+    const transform=svg.getScreenCTM();
+    if(!transform) throw new Error('Plot preview is unavailable');
+    const {x:sx,y:sy}=new DOMPoint(clientX,clientY).matrixTransform(transform.inverse());
     let x = Math.round((sx + minX - pad) / 500) * 500;
     let y = Math.round((maxY - (sy - pad)) / 500) * 500;
     if (orthoSnap && pts.length > 0) {
@@ -189,7 +198,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     if (tab !== 'draw') return;
     const pt = fromSvgClient(e.currentTarget, e.clientX, e.clientY);
     pushPts([...pts, pt]);
-    setEdgeMeta((m) => [...m, { role: 'other', setbackMm: 2000, roadWidthMm: null }]);
+
   };
 
   const runSurveyTraverse = () => {
@@ -197,36 +206,23 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
     setImportNotice([...res.errors, ...res.warnings]);
     setImportHasError(!res.ok || res.errors.length > 0);
     if (res.ok && res.verticesMm.length >= 3) {
-      pushPts([...res.verticesMm]);
-      setEdgeMeta(
-        res.verticesMm.map((_, i) => ({
-          role: i === 2 ? 'primaryRoad' : 'other',
-          setbackMm: i === 2 ? 3000 : 2000,
-          roadWidthMm: i === 2 ? 12000 : null,
-        })),
-      );
+      replaceSurvey(res);
       if (res.warnings.length > 0) setImportNotice([...res.warnings]);
     }
   };
 
   const runImportParse = () => {
+    if(importKind==='csv' && !importFallbackUnit){setImportHasError(true);setImportNotice(['Select the CSV coordinate unit.']);return;}
     const res =
       importKind === 'csv'
-        ? importSurveyCsv(importText, importFallbackUnit)
+        ? importSurveyCsv(importText, importFallbackUnit || undefined)
         : importKind === 'geojson'
           ? importGeoJsonParcel(importText, importCandidateIdx)
-          : importDxfParcel(importText, { fallbackUnit: importFallbackUnit, selectedIndex: importCandidateIdx });
+          : importDxfParcel(importText, { fallbackUnit: importFallbackUnit || undefined, selectedIndex: importCandidateIdx });
     setImportNotice([...res.errors, ...res.warnings]);
     setImportHasError(!res.ok || res.errors.length > 0);
     if (res.ok && res.verticesMm.length >= 3) {
-      pushPts([...res.verticesMm]);
-      setEdgeMeta(
-        res.verticesMm.map((_, i) => ({
-          role: i === 0 ? 'primaryRoad' : 'other',
-          setbackMm: i === 0 ? 3000 : 2000,
-          roadWidthMm: i === 0 ? 12000 : null,
-        })),
-      );
+      replaceSurvey(res);
       if (res.warnings.length > 0) setImportNotice([...res.warnings]);
     }
   };
@@ -234,17 +230,19 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
   const applyQuickRect = () => {
     const w = Math.max(1, Number(rectW)) * 1000;
     const d = Math.max(1, Number(rectD)) * 1000;
-    pushPts([{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: d }, { x: 0, y: d }]);
-    setEdgeMeta([
+    const points = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: d }, { x: 0, y: d }];
+    pushDraft({points, survey:{outerMm:points,source:"quick_rectangle",units:"m"},north:0,confirmed:false,edges:[
       { role: 'other', setbackMm: initialSetbacksM.rear * 1000, roadWidthMm: null },
       { role: 'other', setbackMm: initialSetbacksM.right * 1000, roadWidthMm: null },
       { role: 'primaryRoad', setbackMm: initialSetbacksM.front * 1000, roadWidthMm: 12000 },
       { role: 'other', setbackMm: initialSetbacksM.left * 1000, roadWidthMm: null },
-    ]);
+    ]});
   };
 
   const offendingEdges = new Set(validation.issues.map((i) => i.edgeId).filter(Boolean));
-  const canApply = validation.valid && validation.parcel !== undefined && !(buildable?.empty ?? false) && !importHasError;
+  const canApply = validation.valid && validation.parcel !== undefined && !!buildable && !buildable.empty && !importHasError &&
+    draft.confirmed && edgeMeta.filter(e=>e.role==='primaryRoad').length===1 &&
+    edgeMeta.every(e=>!e.role.includes('Road') || (e.roadWidthMm??0)>0);
 
   return (
     <div
@@ -309,7 +307,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
             <button type="button" disabled={!canRedo} onClick={() => setHistIdx((i) => Math.min(history.length - 1, i + 1))} title="Redo" className="p-1.5 rounded border border-argon-border disabled:opacity-40">
               <Redo2 className="w-3.5 h-3.5" />
             </button>
-            <button type="button" onClick={() => { pushPts(initialPts); setImportNotice([]); }} title="Reset" className="p-1.5 rounded border border-argon-border">
+            <button type="button" onClick={() => { pushDraft(base); setImportNotice([]); setImportHasError(false); setImportText(""); }} title="Reset" className="p-1.5 rounded border border-argon-border">
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -359,6 +357,8 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
                   );
                 })}
 
+              {validation.parcel?.holeRingsMm.map((ring,i)=><polygon key={'hole-'+i} fill="#6f3442" stroke="#fb7185" strokeWidth={vbW*.002}
+                points={ring.map(toSvg).map(p=>p.x+','+p.y).join(' ')}/>)}
               {/* Parcel Edges */}
               {pts.map((a, i) => {
                 const b = pts[(i + 1) % pts.length]!;
@@ -431,6 +431,7 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               ) : (
                 <div className="text-[11px] text-rose-300">Resolve boundary issues below before applying.</div>
               )}
+              {validation.valid && !buildable && <p role="alert">Buildable area could not be computed. Check edges and setbacks.</p>}
               {buildable?.empty && (
                 <div className="mt-1 rounded bg-rose-100 border border-rose-500 p-2 text-[11px] font-medium text-rose-950">
                   Setbacks consume the entire parcel (deficit: {buildable.minDeficitMm.toFixed(0)} mm on edges {buildable.limitingEdgeIds.join(', ')}).
@@ -515,24 +516,25 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               <div className="space-y-2">
                 <div className="flex gap-1.5">
                   {(['csv', 'geojson', 'dxf'] as const).map((k) => (
-                    <button key={k} type="button" onClick={() => setImportKind(k)} className={`flex-1 rounded py-1 font-semibold uppercase border ${importKind === k ? 'bg-argon-btn text-white border-argon-btn' : 'border-argon-border text-argon-muted'}`}>
+                    <button key={k} type="button" onClick={() => {setImportKind(k);setImportHasError(true);}} className={`flex-1 rounded py-1 font-semibold uppercase border ${importKind === k ? 'bg-argon-btn text-white border-argon-btn' : 'border-argon-border text-argon-muted'}`}>
                       {k}
                     </button>
                   ))}
                 </div>
                 <textarea
                   value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
+                  onChange={(e) => {setImportText(e.target.value); setImportHasError(true);}}
                   placeholder={importKind === 'csv' ? 'id,x,y\nP1,0,0\nP2,48,0\nP3,30,54\nP4,0,54' : `Paste ${importKind.toUpperCase()} content here...`}
                   className="w-full h-24 rounded border border-argon-border bg-argon-bg p-2 text-[11px] font-mono"
                 />
                 <div className="flex items-center gap-2">
-                  <select value={importFallbackUnit} onChange={(e) => setImportFallbackUnit(e.target.value as ParcelUnit)} className="rounded border border-argon-border bg-argon-bg px-2 py-1 text-[11px]">
+                  <select value={importFallbackUnit} onChange={(e) => {setImportFallbackUnit(e.target.value as ParcelUnit);setImportHasError(true);}} className="rounded border border-argon-border bg-argon-bg px-2 py-1 text-[11px]">
+                    <option value="">Declare units</option>
                     <option value="mm">mm</option>
                     <option value="m">m</option>
                     <option value="ft">ft</option>
                   </select>
-                  <input type="number" min={0} value={importCandidateIdx} onChange={(e) => setImportCandidateIdx(Number(e.target.value))} title="Boundary index" className="w-16 rounded border border-argon-border bg-argon-bg px-2 py-1 text-[11px]" />
+                  <input type="number" min={0} value={importCandidateIdx ?? ''} onChange={(e) => {setImportCandidateIdx(e.target.value===''?undefined:Number(e.target.value));setImportHasError(true);}} title="Boundary index" className="w-16 rounded border border-argon-border bg-argon-bg px-2 py-1 text-[11px]" />
                   <button type="button" onClick={runImportParse} className="flex-1 rounded bg-argon-btn text-white font-semibold py-1">Parse Offline</button>
                 </div>
               </div>
@@ -555,6 +557,12 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
               </div>
             )}
 
+            {importHasError && <div role="alert" className="text-xs">
+              Finish importing the survey or discard the pending import before applying this boundary.
+              <button type="button" className="underline ml-2" onClick={()=>{
+                setImportHasError(false); setImportNotice([]); setImportText(''); setImportCandidateIdx(undefined);
+              }}>Discard pending import</button>
+            </div>}
             {/* North Angle */}
             <label className="flex items-center justify-between gap-2 text-[11px]">
               <span className="text-argon-muted">North rotation (°)</span>
@@ -564,6 +572,8 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
             {/* Per-edge Road & Setback Controls */}
             <div className="space-y-1.5">
               <div className="font-semibold">Edges &amp; Setbacks (m)</div>
+              <p>Select one primary road. Check north, road widths and setbacks after editing.</p>
+              <label><input type="checkbox" checked={draft.confirmed} onChange={e=>pushDraft({...draft,confirmed:e.target.checked})}/> I confirm the frontage and north direction</label>
               <div className="max-h-36 overflow-y-auto space-y-1">
                 {pts.map((_, i) => {
                   const m = edgeMeta[i] ?? { role: 'other' as ParcelEdgeRole, setbackMm: 2000, roadWidthMm: null };
@@ -581,6 +591,8 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
                         }
                         className="col-span-6 rounded border border-argon-border bg-argon-bg px-1 py-0.5"
                       >
+                        <option value="shared">Shared</option>
+                        <option value="easement">Easement</option>
                         <option value="other">Side/Rear</option>
                         <option value="primaryRoad">Primary Road</option>
                         <option value="secondaryRoad">Secondary Road</option>
@@ -594,6 +606,10 @@ export const PlotEditorModal: React.FC<PlotEditorModalProps> = ({
                         }
                         className="col-span-4 rounded border border-argon-border bg-argon-bg px-1 py-0.5"
                       />
+                      {m.role.includes('Road') && <label className="col-span-12">Road width (m)
+                        <input aria-label={'Road width E'+i} type="number" min="0" step="0.1" value={(m.roadWidthMm??0)/1000}
+                          onChange={e=>setEdgeMeta(prev=>prev.map((v,j)=>j===i?{...v,roadWidthMm:1000*Number(e.target.value)}:v))}/>
+                      </label>}
                     </div>
                   );
                 })}

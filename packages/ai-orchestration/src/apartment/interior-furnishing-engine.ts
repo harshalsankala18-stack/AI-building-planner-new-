@@ -255,7 +255,7 @@ function rankWallSides(
 /**
  * Synthesizes collision-free, room-scaled interior furnishings and ceiling fixtures for a single floor.
  */
-export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[] {
+export function synthesizeFloorInteriors(floor: Floor, radialWetFrame = false): CanonicalFurnitureItem[] {
   const floorRooms = floor.rooms ?? [];
   const floorDoors = floor.doors ?? [];
   const floorHeightMm = floor.floorHeight ?? 3000;
@@ -284,7 +284,9 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
     // s_shape_serpentine), furnish in the room's own local frame so axis-aligned
     // wall snapping uses the full room span instead of a collapsed world-AABB
     // inscribed rectangle, then transform items back.
-    if (room.unitId && isIndianFloorPlate(floor.buildingShape) && room.boundary?.points?.length >= 4) {
+    const arcBath = room.type===RoomType.Bathroom && floor.buildingShape==='curved_arc' &&
+      floor.rooms.some(r=>r.tags?.some(tag=>tag.startsWith('pattern:fan-')));
+    if (room.unitId && (isIndianFloorPlate(floor.buildingShape)||arcBath) && room.boundary?.points?.length >= 4) {
       const pts = room.boundary.points;
       let bestLen = 0;
       let ux = 1;
@@ -310,7 +312,7 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         if (len < 1) return true;
         return Math.min(Math.abs(dx * ux + dy * uy), Math.abs(dx * vx + dy * vy)) / len < 0.03;
       });
-      if (allOrtho) {
+      if (allOrtho || (arcBath && isRotated)) {
         const origin = pts[0]!;
         const toLocal = (p: { x: number; y: number }) => {
           const dx = p.x - origin.x;
@@ -349,7 +351,7 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
             .map((w) => ({ ...w, position: toLocal(w.position) })),
         };
         const rotDegBase = (Math.atan2(uy, ux) * 180) / Math.PI;
-        const localItems = synthesizeFloorInteriors(localFloor);
+        const localItems = synthesizeFloorInteriors(localFloor,arcBath);
         for (const it of localItems) {
           const wCenter = toWorld(it.xMm + it.widthMm / 2, it.yMm + it.depthMm / 2);
           const localRot = ((it.rotationDeg ?? 0) % 360 + 360) % 360;
@@ -360,10 +362,13 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
           const swap = localRot === 90 || localRot === 270;
           const outW = swap ? it.depthMm : it.widthMm;
           const outD = swap ? it.widthMm : it.depthMm;
+          const xMm = Math.round(wCenter.x - outW / 2);
+          const yMm = Math.round(wCenter.y - outD / 2);
           synthesized.push({
             ...it,
-            xMm: Math.round(wCenter.x - outW / 2),
-            yMm: Math.round(wCenter.y - outD / 2),
+            xMm, yMm,
+            ...(it.positionMm ? {positionMm: { ...it.positionMm, x:xMm, y:yMm }} : {}),
+            ...(it.dimensionsMm ? {dimensionsMm: { ...it.dimensionsMm, width:outW, depth:outD }} : {}),
             widthMm: outW,
             depthMm: outD,
             rotationDeg: Math.round((localRot + rotDegBase + 360) % 360),
@@ -404,6 +409,14 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       maxY: bbox.maxY - edgeInset('south'),
     };
 
+    // Fixture anchors are integer mm. Round the inset inwards so a candidate
+    // snapped flush to a fractional wall never rounds out of its usable box.
+    if (radialWetFrame || arcBath) {
+      usable.minX = Math.ceil(usable.minX);
+      usable.minY = Math.ceil(usable.minY);
+      usable.maxX = Math.floor(usable.maxX);
+      usable.maxY = Math.floor(usable.maxY);
+    }
     if (usable.maxX <= usable.minX + 350 || usable.maxY <= usable.minY + 350) {
       continue;
     }
@@ -1250,14 +1263,27 @@ export function synthesizeBasicInteriors(building: Building): Building {
     return building;
   }
 
-  const updatedFloors = building.floors.map((floor) => {
-    const userLockedItems = (floor.furniture ?? []).filter((item) => item.locked === true);
+  // Older drafts may have locked furnishings only on the building index.
+  // Include those in synthesis and preserve free-standing site items separately.
+  const retained = new Set((building.furniture ?? []).filter(i => i.locked || i.siteZoneId));
+  const updatedFloors = building.floors.map((source) => {
+    const items = [...(source.furniture ?? [])];
+    for (const item of retained) {
+      if (item.siteZoneId || (item.floorId ? item.floorId !== source.id :
+          !source.rooms.some(r => r.id === item.roomId))) continue;
+      retained.delete(item);
+      const index = items.findIndex(i => i.id === item.id);
+      if (index < 0) items.push(item);
+      else if (!items[index]?.locked) items[index] = item;
+    }
+    const floor = { ...source, furniture: items };
+    const userLockedItems = items.filter((item) => item.locked === true);
     const synthesizedFurniture = synthesizeFloorInteriors(floor);
     const combined = [...synthesizedFurniture];
     for (const locked of userLockedItems) {
-      if (!combined.some((c) => c.id === locked.id)) {
-        combined.push(locked);
-      }
+      const index = combined.findIndex(c => c.id === locked.id);
+      if (index < 0) combined.push(locked);
+      else combined[index] = locked;
     }
     return {
       ...floor,
@@ -1268,8 +1294,8 @@ export function synthesizeBasicInteriors(building: Building): Building {
   return {
     ...building,
     floors: updatedFloors,
-    ...(updatedFloors.some(f => f.rooms.some(r => r.tags?.includes('apartment:compact-access'))) ? {
-      furniture: [...updatedFloors.flatMap(f => f.furniture), ...(building.furniture ?? []).filter(i => i.siteZoneId)],
-    } : {}),
+    // Projection merges both collections by ID. Leaving the pre-synthesis
+    // index here adds a second, differently placed furniture set in 3D.
+    furniture: [...updatedFloors.flatMap(f => f.furniture), ...retained],
   };
 }

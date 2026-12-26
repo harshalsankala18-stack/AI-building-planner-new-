@@ -102,16 +102,24 @@ export function createWingMap(
       x: Math.round(targetCenter.x),
       y: Math.round(targetCenter.y),
     };
-    const ray = (p: Point, c: Point) => Math.atan2(p.y - c.y, p.x - c.x);
-    const angles = [
-      ...new Set([
-        ...outline.points.map((p) => ray(p, targetCenter)),
-        ...corners.map((p) => ray(p, srcCenter)),
-        ...innerCorners.map((p) => ray(p, srcCenter)),
-      ]),
-    ].sort((a, b) => a - b);
-    function rayHit(c: Point, a: number, ring: readonly Point[]) {
-      const v = { x: Math.cos(a), y: Math.sin(a) };
+    // Keep directions as vectors. Converting to an angle and back gave
+    // different last bits in Chromium and Node. That split shared parking
+    // edges into different polygons during the later stilt subtraction.
+    const ray = (p: Point, c: Point): Point => {
+      const { x, y } = sub(p, c);
+      const length = Math.sqrt(x*x + y*y);
+      if (!length) throw new Error('Wing vertex coincides with the projection centre.');
+      return { x: x / length, y: y / length };
+    };
+    const half = ({x,y}: Point) => y < 0 || (y === 0 && x > 0) ? 0 : 1;
+    const order = (a: Point,b: Point) => half(a) - half(b) || cross(b,a);
+    const rays = [
+      ...outline.points.map((p) => ray(p, targetCenter)),
+      ...corners.map((p) => ray(p, srcCenter)),
+      ...innerCorners.map((p) => ray(p, srcCenter)),
+    ].sort(order)
+      .filter((a,i,all) => !i || order(a,all[i-1]!) !== 0);
+    function rayHit(c: Point, v: Point, ring: readonly Point[]) {
       let nearest = Infinity;
       ring.forEach((p, i) => {
         const q = ring[(i + 1) % ring.length]!,
@@ -127,9 +135,9 @@ export function createWingMap(
         throw new Error('Incomplete floor plate boundary.');
       return { x: c.x + nearest * v.x, y: c.y + nearest * v.y };
     }
-    const src = angles.map((a) => rayHit(srcCenter, a, corners));
-    const dst = angles.map((a) => rayHit(targetCenter, a, outline.points));
-    const srcInner = angles.map((a) => rayHit(srcCenter, a, innerCorners));
+    const src = rays.map((a) => rayHit(srcCenter, a, corners));
+    const dst = rays.map((a) => rayHit(targetCenter, a, outline.points));
+    const srcInner = rays.map((a) => rayHit(srcCenter, a, innerCorners));
     const translate = (p: Point) => ({
       x: p.x + targetCenter.x - srcCenter.x,
       y: p.y + targetCenter.y - srcCenter.y,

@@ -39,6 +39,7 @@ import { createBimMepRoutes } from './api/bim-mep-routes.js';
 import { createWalkthroughBakeRoutes } from './api/walkthrough-bake-routes.js';
 import { handleStageXAiRoutes } from './api/stage-x-ai-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
+import {createPlanBatches} from './api/plan-batches.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
 import { applyVerifiedFix, findVerifiedFixes } from './services/verified-fix-service.js';
 import { generateUtilizationRecommendations } from './services/utilization-recommendation-service.js';
@@ -205,6 +206,7 @@ export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function createBackendServer(deps: ServerDeps): Server {
   const routeDeps = {
+    batches: process.env.ARGON_PLAN_BATCH==='1'?createPlanBatches():undefined,
     ...deps,
     store: deps.store ?? new ImageArtifactStore(path.resolve(process.env.LOCAL_OUTPUT_DIR ?? 'output', 'image-artifacts')),
   };
@@ -353,7 +355,7 @@ function readBody(request: IncomingMessage, maxBytes = 1 * 1024 * 1024): Promise
 async function route(
   request: IncomingMessage,
   response: ServerResponse,
-  deps: ServerDeps & { readonly store: ImageArtifactStore },
+  deps: ServerDeps & { readonly store: ImageArtifactStore; readonly batches?:ReturnType<typeof createPlanBatches> },
   structuralRoute: ReturnType<typeof createStructuralAnalysisRoutes>,
   bimMepRoute: ReturnType<typeof createBimMepRoutes>,
   walkthroughBakeRoute: ReturnType<typeof createWalkthroughBakeRoutes>,
@@ -431,6 +433,8 @@ async function route(
       sendJson(response, result.status, result.json);
       return;
     }
+
+    if(await deps.batches?.(request,response,url,repository,readBody,sendJson))return;
 
     if (method === 'POST' && (url.pathname === '/api/projects/generate' || url.pathname === '/api/v1/projects/generate')) {
       const raw = await readBody(request, 10 * 1024 * 1024);
@@ -692,6 +696,9 @@ async function route(
             }
           }
         }
+        // A missing embedded renderer must never recursively frame the main application.
+        sendJson(response, 404, { error: { code: 'NOT_FOUND', message: '3D Studio asset not found.' } });
+        return;
       }
 
       // 2. Main Frontend SPA

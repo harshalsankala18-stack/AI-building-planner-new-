@@ -110,6 +110,7 @@ export interface ArchitecturalProgram {
   readonly sideCourtyard?: boolean;
   readonly centralCourtyard?: boolean;
   readonly minimumUtilityDepthMm?: number;
+  readonly singleLoadedStem?: boolean;
   readonly includeStudyRoom?: boolean;
   readonly interFlatOtsMode?: InterFlatOtsMode;
   readonly flatOrientationMode?: FlatOrientationMode;

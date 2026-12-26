@@ -1,0 +1,317 @@
+{
+  "version": 1,
+  "source": "ARGON4 Research Atlas 2026-12-26",
+  "disabled": [],
+  "records": [
+    {
+      "id": "R01",
+      "role": "Keep",
+      "label": "mfogel/polygon-clipping",
+      "url": "https://github.com/mfogel/polygon-clipping",
+      "document": "https://github.com/mfogel/polygon-clipping",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R02",
+      "role": "Pilot",
+      "label": "alexbol99/flatten-js",
+      "url": "https://github.com/alexbol99/flatten-js",
+      "document": "https://github.com/alexbol99/flatten-js",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R03",
+      "role": "Pilot",
+      "label": "msurguy/cavalier-contours-js",
+      "url": "https://github.com/msurguy/cavalier-contours-js",
+      "document": "https://github.com/msurguy/cavalier-contours-js",
+      "detail": "MIT / Apache-2.0",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R04",
+      "role": "Pilot",
+      "label": "proj4js/proj4js",
+      "url": "https://github.com/proj4js/proj4js",
+      "document": "https://github.com/proj4js/proj4js",
+      "detail": "MIT-style",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R05",
+      "role": "Pilot",
+      "label": "graphology/graphology",
+      "url": "https://github.com/graphology/graphology",
+      "document": "https://github.com/graphology/graphology",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R06",
+      "role": "Pilot",
+      "label": "google/or-tools",
+      "url": "https://github.com/google/or-tools",
+      "document": "https://github.com/google/or-tools",
+      "detail": "Apache-2.0",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R07",
+      "role": "Geometry",
+      "label": "mourner/robust-predicates",
+      "url": "https://github.com/mourner/robust-predicates",
+      "document": "https://github.com/mourner/robust-predicates",
+      "detail": "Unlicense",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R08",
+      "role": "Geometry",
+      "label": "AngusJohnson/Clipper2",
+      "url": "https://github.com/AngusJohnson/Clipper2",
+      "document": "https://github.com/AngusJohnson/Clipper2",
+      "detail": "Boost 1.0",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R09",
+      "role": "Geometry",
+      "label": "jbuckmccready/cavalier_contours",
+      "url": "https://github.com/jbuckmccready/cavalier_contours",
+      "document": "https://github.com/jbuckmccready/cavalier_contours",
+      "detail": "MIT / Apache-2.0",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R10",
+      "role": "Geometry",
+      "label": "bjornharrtell/jsts",
+      "url": "https://github.com/bjornharrtell/jsts",
+      "document": "https://github.com/bjornharrtell/jsts",
+      "detail": "EPL-1.0 + review",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R11",
+      "role": "Geometry",
+      "label": "shapely/shapely",
+      "url": "https://github.com/shapely/shapely",
+      "document": "https://github.com/shapely/shapely",
+      "detail": "BSD-3-Clause",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R12",
+      "role": "Geometry",
+      "label": "libgeos/geos",
+      "url": "https://github.com/libgeos/geos",
+      "document": "https://github.com/libgeos/geos",
+      "detail": "LGPL-2.1",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R13",
+      "role": "Geometry",
+      "label": "CGAL/cgal",
+      "url": "https://github.com/CGAL/cgal",
+      "document": "https://github.com/CGAL/cgal",
+      "detail": "Package-specific",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R14",
+      "role": "Survey",
+      "label": "Turfjs/turf",
+      "url": "https://github.com/Turfjs/turf",
+      "document": "https://github.com/Turfjs/turf",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R15",
+      "role": "Survey",
+      "label": "maplibre/maplibre-gl-js",
+      "url": "https://github.com/maplibre/maplibre-gl-js",
+      "document": "https://github.com/maplibre/maplibre-gl-js",
+      "detail": "BSD-3-Clause",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R16",
+      "role": "Survey",
+      "label": "gdsestimating/dxf-parser",
+      "url": "https://github.com/gdsestimating/dxf-parser",
+      "document": "https://github.com/gdsestimating/dxf-parser",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R17",
+      "role": "Survey",
+      "label": "mozman/ezdxf",
+      "url": "https://github.com/mozman/ezdxf",
+      "document": "https://github.com/mozman/ezdxf",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R18",
+      "role": "Display",
+      "label": "mapbox/earcut",
+      "url": "https://github.com/mapbox/earcut",
+      "document": "https://github.com/mapbox/earcut",
+      "detail": "ISC",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R19",
+      "role": "Display",
+      "label": "mapbox/polylabel",
+      "url": "https://github.com/mapbox/polylabel",
+      "document": "https://github.com/mapbox/polylabel",
+      "detail": "Verify LICENSE",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R20",
+      "role": "Display",
+      "label": "IfcOpenShell/IfcOpenShell",
+      "url": "https://github.com/IfcOpenShell/IfcOpenShell",
+      "document": "https://github.com/IfcOpenShell/IfcOpenShell",
+      "detail": "LGPL / GPL components",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R21",
+      "role": "Society",
+      "label": "networkx/networkx",
+      "url": "https://github.com/networkx/networkx",
+      "document": "https://github.com/networkx/networkx",
+      "detail": "BSD-3-Clause",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R22",
+      "role": "Society",
+      "label": "d3/d3-delaunay",
+      "url": "https://github.com/d3/d3-delaunay",
+      "document": "https://github.com/d3/d3-delaunay",
+      "detail": "ISC",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R23",
+      "role": "Society",
+      "label": "trongtintr/UrbGEN",
+      "url": "https://github.com/trongtintr/UrbGEN",
+      "document": "https://github.com/trongtintr/UrbGEN",
+      "detail": "MIT",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R24",
+      "role": "Society",
+      "label": "aimclub/blocksnet",
+      "url": "https://github.com/aimclub/blocksnet",
+      "document": "https://github.com/aimclub/blocksnet",
+      "detail": "BSD-3-Clause",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R25",
+      "role": "Research",
+      "label": "Arking1995/GlobalMapper",
+      "url": "https://github.com/Arking1995/GlobalMapper",
+      "document": "https://github.com/Arking1995/GlobalMapper",
+      "detail": "Verify terms",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R26",
+      "role": "Research",
+      "label": "m-agour/ResPlan",
+      "url": "https://github.com/m-agour/ResPlan",
+      "document": "https://github.com/m-agour/ResPlan",
+      "detail": "MIT code / CC BY 4.0 data",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R27",
+      "role": "Research",
+      "label": "caspervanengelenburg/msd",
+      "url": "https://github.com/caspervanengelenburg/msd",
+      "document": "https://github.com/caspervanengelenburg/msd",
+      "detail": "Check dataset terms",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R28",
+      "role": "Research",
+      "label": "CubiCasa/CubiCasa5k",
+      "url": "https://github.com/CubiCasa/CubiCasa5k",
+      "document": "https://github.com/CubiCasa/CubiCasa5k",
+      "detail": "Check data and code",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R29",
+      "role": "Research",
+      "label": "HanHan55/Graph2plan",
+      "url": "https://github.com/HanHan55/Graph2plan",
+      "document": "https://github.com/HanHan55/Graph2plan",
+      "detail": "Verify this copy",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R30",
+      "role": "Research",
+      "label": "ennauata/houseganpp",
+      "url": "https://github.com/ennauata/houseganpp",
+      "document": "https://github.com/ennauata/houseganpp",
+      "detail": "Read custom licence",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    },
+    {
+      "id": "R31",
+      "role": "Research",
+      "label": "aminshabani/house_diffusion",
+      "url": "https://github.com/aminshabani/house_diffusion",
+      "document": "https://github.com/aminshabani/house_diffusion",
+      "detail": "GPL-3.0 + review",
+      "rights": "METADATA_ONLY",
+      "review": "UNVERIFIED"
+    }
+  ]
+}

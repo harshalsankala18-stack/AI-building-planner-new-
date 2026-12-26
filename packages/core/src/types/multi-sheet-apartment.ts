@@ -1,3 +1,4 @@
+import { isIndianFloorPlate } from '../models/indian-floor-plates';
 import type { ArchitecturalGenerationOptions } from './architectural-elements';
 import type { RegulatoryContextInput } from './udcpr';
 /**
@@ -98,6 +99,20 @@ export function mapMassingShapeToBuildingShape(massing?: BuildingMassingShape | 
   }
 }
 
+export function isSupportedBuildingShape(shape: unknown): shape is BuildingShape {
+  return typeof shape==='string' && (['rectangular','cruciform_plus','h_shape','t_shape','u_shape','l_shape','curved_arc'].includes(shape) || isIndianFloorPlate(shape));
+}
+
+export function isMatchingMassing(shape: string|undefined, mass: string|undefined): boolean {
+  if (shape!==undefined && !isSupportedBuildingShape(shape)) return false;
+  if (mass===undefined) return true;
+  // The two legacy standalone strategies use the generic rectangular programme
+  // when massing is the sole input. Neither may override a named wing or fan.
+  if(mass==='PINWHEEL_CLUSTER'||mass==='STEPPED_OFFSET_BLOCK')
+    return shape===undefined || shape==='rectangular';
+  return mass===mapBuildingShapeToMassingShape(shape??mapMassingShapeToBuildingShape(mass));
+}
+
 export interface AreaTargetDiagnostic {
   readonly scope: AreaTargetScope;
   readonly requestedAreaSqFt: number;
@@ -172,6 +187,8 @@ export interface MultiSheetApartmentConfig {
   readonly generationSeed?: number;
   readonly rejectedTopologyHashes?: readonly string[];
   readonly preferredArchetype?: string;
+  /** Experimental native fan bays. Existing revisions have no opt-in. */
+  readonly crescentVersion?: 1;
   readonly buildingShape?: BuildingShape;
   readonly buildingMassingShape?: BuildingMassingShape;
   readonly spaceBlueprint?: import('./space-strategy').AiArchitecturalBlueprint;

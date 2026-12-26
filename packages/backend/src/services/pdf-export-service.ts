@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { Building, Floor } from '@ai-floor-planner/core';
+import { localFurnitureSize, type Building, type Floor } from '@ai-floor-planner/core';
 import { AnnotationLayout, roomAnnotation, polygonCentroid, getFloorContentBounds, deriveUnifiedStructuralFrame } from '@ai-floor-planner/geometry-engine';
 import { selectExportFloors, resolveExportScope, ExportError } from './export-selection.js';
 import { verifyPdfArtifact } from './artifact-verifier.js';
@@ -129,6 +129,7 @@ export class PdfExportService {
       const scaleMode=fit?'FIT_TO_PAGE_NOT_TO_SCALE':'EXACT_SCALE';
       const scaleLabel=fit?`FIT TO PAGE (NOT TO SCALE - APPROX 1:${Math.round(72/25.4/fitScale)})`:`1:${denominator}`;
       const annotationLayout=new AnnotationLayout();
+      const roomLabels:string[]=[];
       const originX = margin + (usableWidth - modelWidth * fitScale) / 2;
       const originY = margin + titleHeight + (usableHeight - modelHeight * fitScale) / 2;
       const px = (x: number) => originX + (x - bounds.x) * fitScale;
@@ -174,7 +175,7 @@ export class PdfExportService {
             if(index===2 && options.includeRoomAreas===false)return;
             const font=annotation.height*fitScale;
             const box=annotationLayout.place(line,px(annotation.center.x),py(annotation.center.y)+((annotation.lines.length-1)/2-index)*1.65*font,font);
-            commands.push('0.12 0.15 0.19 rg',`BT /F1 ${font.toFixed(4)} Tf ${(box.x-box.width/2).toFixed(4)} ${(box.y-font*0.35).toFixed(4)} Td (${ascii(line)}) Tj ET`);
+            roomLabels.push('0.12 0.15 0.19 rg',`BT /F1 ${font.toFixed(4)} Tf ${(box.x-box.width/2).toFixed(4)} ${(box.y-font*0.35).toFixed(4)} Td (${ascii(line)}) Tj ET`);
           });
         }
       }
@@ -216,10 +217,16 @@ export class PdfExportService {
       if(options.includeFurniture!==false)for(const item of floor.furniture??[]) {
         const room=floor.rooms.find(r=>r.id===item.roomId);
         if(room&&/utility|balcony/i.test(`${room.type} ${room.name}`)&&['stove','oven'].includes(item.type))continue;
-        const angle=item.rotationDeg*Math.PI/180,cx=item.xMm+item.widthMm/2,cy=item.yMm+item.depthMm/2;
-        polygon([[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>({x:cx+x!*item.widthMm/2*Math.cos(angle)-y!*item.depthMm/2*Math.sin(angle),y:cy+x!*item.widthMm/2*Math.sin(angle)+y!*item.depthMm/2*Math.cos(angle)})));
+        const {width,depth}=localFurnitureSize(item);
+        const angle=(item.rotationDeg??0)*Math.PI/180,cx=item.xMm+item.widthMm/2,cy=item.yMm+item.depthMm/2;
+        polygon([[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>({x:cx+x!*width/2*Math.cos(angle)-y!*depth/2*Math.sin(angle),y:cy+x!*width/2*Math.sin(angle)+y!*depth/2*Math.cos(angle)})));
       }
 
+      // Stroke a narrow white halo before painting the text, so symbols
+      // cannot obscure the room name or the measured area.
+      if(roomLabels.length)commands.push('q','1 1 1 RG','0.65 w','1 J','1 j',
+        ...roomLabels.filter(s=>s.startsWith('BT ')).map(s=>s.replace('BT ','BT 1 Tr ')),
+        'Q',...roomLabels);
       if(options.includeDimensions!==false) {
         const xs=floor.boundary.points.map(p=>p.x),ys=floor.boundary.points.map(p=>p.y);
         const left=px(Math.min(...xs)),right=px(Math.max(...xs)),bottom=py(Math.max(...ys)),top=py(Math.min(...ys));

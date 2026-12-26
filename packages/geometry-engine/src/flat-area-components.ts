@@ -1,7 +1,51 @@
-import { AreaFraction, isPhysicalBoundary, type Floor, type Room, type Wall } from '@ai-floor-planner/core';
+import { AreaFraction, isPhysicalBoundary, type Floor, type Polygon, type Room, type Wall } from '@ai-floor-planner/core';
 import { visitPlanarCells } from './planar-cells';
 import { wallToPolygon } from './walls';
 import { columnFootprint } from './structural-plate';
+
+// A diagonal floor edge and an apartment on part of it can evaluate
+// different y values at the same sweep station (one ULP on the 46 m
+// triangle). Node their common line at each apartment jamb so both
+// polygons contribute the same segments. Never round the drawing to a
+// grid, move an independent edge, or ignore an outside cell.
+function nodeFrontages(outline: Polygon, polygons: readonly Polygon[]) {
+  const all = [outline, ...polygons];
+  if (
+    !outline.points.some((p, i) => {
+      const q = outline.points[(i + 1) % outline.points.length]!;
+      return p.x !== q.x && p.y !== q.y;
+    })
+  )
+    return all;
+  const magnitude = outline.points.reduce((m, p) => Math.max(m, Math.abs(p.x), Math.abs(p.y)), 1);
+  const ulp = Math.min(1e-9, 8 * Number.EPSILON * magnitude);
+  const corners = outline.points;
+  const aligned = polygons.map((poly) => ({
+    points: poly.points.map((p) => {
+      const known = corners.find((q) => Math.hypot(q.x - p.x, q.y - p.y) <= ulp);
+      return known ?? p;
+    }),
+  }));
+  const vertices = [
+    ...new Map(aligned.flatMap((poly) => poly.points.map((p) => [p.x + ',' + p.y, p] as const))).values(),
+  ];
+  const points = outline.points.flatMap((p, i) => {
+    const q = outline.points[(i + 1) % outline.points.length]!;
+    const dx = q.x - p.x,
+      dy = q.y - p.y,
+      len = Math.hypot(dx, dy);
+    const between = vertices
+      .map((v) => ({
+        v,
+        t: ((v.x - p.x) * dx + (v.y - p.y) * dy) / len,
+        distance: Math.abs((v.x - p.x) * dy - (v.y - p.y) * dx) / len,
+      }))
+      .filter(({ t, distance }) => t > ulp && t < len - ulp && distance <= ulp)
+      .sort((a, b) => a.t - b.t);
+    return [p, ...between.map((x) => x.v)];
+  });
+  return [{ points }, ...aligned];
+}
 
 type Kind = 'interior' | 'exclusive' | 'void' | 'other' | 'uncertain';
 
@@ -93,7 +137,7 @@ function measure(floor: Floor, splitPrivateOpenings: boolean, repeated?: Map<str
   // Columns are an overlay on the same disjoint cells. Contract carpet
   // retains its definition, clear room area excludes the union of posts.
   const columns = splitPrivateOpenings ? (floor.columns ?? []).map(columnFootprint) : [];
-  const polygons = [floor.boundary, ...units.map(u => u.boundary), ...rooms.map(r => r.boundary),
+  const polygons = [...nodeFrontages(floor.boundary, units.map(u => u.boundary)), ...rooms.map(r => r.boundary),
     ...holes, ...walls.map(wallToPolygon), ...columns];
   const isOrthogonalPoly = (p: { points: readonly { x: number; y: number }[] }) =>
     p.points.every((a, i) => {

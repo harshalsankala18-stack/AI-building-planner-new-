@@ -6,8 +6,7 @@ import {
   architecturalSpaceRole,
   resolveFurnitureAsset,
   resolveFurnitureMaterialSpec,
-  INTERIOR_CATALOG,
-  FURNITURE_STYLE_CATALOG,
+  localFurnitureSize,
   MEP_MATERIALS,
 } from '@ai-floor-planner/core';
 import { appendMepScene } from './mep-scene-projector';
@@ -145,6 +144,20 @@ function shapeGeometry(
   }
   return { vertices, faces };
 }
+/** Shared edges between radial OTS courts, balconies and the outer slab
+ * can create a cyclic ring parent in polygon-clipping's combined sweep.
+ * A \ (B union C) = (A \ B) \ C, with all cutters and precision intact. */
+export function subtractProjectionCutouts(p: Polygon, holes: readonly Polygon[]): MultiPolygon {
+  const base = [ring(p)];
+  if (!holes.length) return [base];
+  const cuts = holes.map(h => [ring(h)]);
+  try {
+    return polygonClipping.difference(base, ...cuts);
+  } catch (error) {
+    if (!(error instanceof RangeError) || cuts.length < 2) throw error;
+    return cuts.reduce<MultiPolygon>((remaining, cut) => polygonClipping.difference(remaining, cut), [base]);
+  }
+}
 function prism(
   p: Polygon,
   bottom: number,
@@ -157,9 +170,7 @@ function prism(
   )
     throw new Error("Invalid canonical polygon");
   return shapeGeometry(
-    holes.length
-      ? polygonClipping.difference([ring(p)], ...holes.map((h) => [ring(h)]))
-      : [[ring(p)]],
+    subtractProjectionCutouts(p, holes),
     bottom,
     top,
   );
@@ -209,38 +220,6 @@ const furnitureForFloor = (
   }
   return unique;
 };
-
-function resolveUnrotatedFurnitureDimensionsMm(
-  item: CanonicalFurnitureItem,
-  assetId: string | null,
-  rawWidthMm: number,
-  rawDepthMm: number,
-  rawHeightMm: number,
-  rotationDeg: number,
-): { width: number; depth: number; height: number } {
-  const odd90 = Math.abs(Math.round(rotationDeg / 90) % 2) === 1;
-  if (!odd90 || Math.abs(rawWidthMm - rawDepthMm) < 1e-3) {
-    return { width: rawWidthMm, depth: rawDepthMm, height: rawHeightMm };
-  }
-  const styleSpec = item.styleId
-    ? FURNITURE_STYLE_CATALOG.find((s) => s.id === item.styleId)
-    : undefined;
-  const catalogSpec = assetId
-    ? INTERIOR_CATALOG.find((c) => c.kind === assetId)
-    : undefined;
-  const refW = styleSpec?.defaultWidthMm ?? catalogSpec?.defaultWidthMm;
-  const refD = styleSpec?.defaultDepthMm ?? catalogSpec?.defaultDepthMm;
-  if (refW && refD && Math.abs(refW - refD) > 1e-3) {
-    const refRatio = refW / refD;
-    const directDiff = Math.abs(rawWidthMm / rawDepthMm - refRatio);
-    const swappedDiff = Math.abs(rawDepthMm / rawWidthMm - refRatio);
-    if (swappedDiff < directDiff) {
-      return { width: rawDepthMm, depth: rawWidthMm, height: rawHeightMm };
-    }
-    return { width: rawWidthMm, depth: rawDepthMm, height: rawHeightMm };
-  }
-  return { width: rawDepthMm, depth: rawWidthMm, height: rawHeightMm };
-}
 
 function finitePositiveOr(value: unknown, fallback: number): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -764,7 +743,7 @@ export function projectBuildingScene(building: Building): BuildingScene {
         ? Math.max(0, (f.floorHeight ?? 3000) - rawH * scaleFactor)
         : 0;
       const itemElevMm = finiteOr(item.elevationMm, finiteOr(item.positionMm?.z, defaultElevMm));
-      const dimsMm = resolveUnrotatedFurnitureDimensionsMm(item, asset.assetId, rawW, rawD, rawH, rotDeg);
+      const dimsMm = { ...localFurnitureSize({ widthMm: rawW, depthMm: rawD, rotationDeg: rotDeg }), height: rawH };
       const centerMm = {
         x: rawX + rawW / 2,
         y: rawY + rawD / 2,

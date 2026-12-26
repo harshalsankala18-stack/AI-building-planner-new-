@@ -1,5 +1,6 @@
 import { normalizeAreaConfig, evaluatePlotShapeFeasibility, requireAreaFeasibility } from '@ai-floor-planner/core';
 import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
+import { prepareLocalSite, placeLocalSite } from './local-site';
 import type { FitRequest, FitReply } from './floor-capacity';
 // Keep provider and CAD dependencies out of the offline module worker.
 import { synthesizeCanonicalBuilding } from '@ai-floor-planner/ai-orchestration/dist/apartment/canonical-synthesizer';
@@ -7,7 +8,7 @@ import {
   executeAuditedPlanningPipeline,
   apartmentBudgetFailure, auditWingPlan, scoreArchitecturalPlan, evaluateArchitecturalComplianceScore,
   generateApartmentOutcome,
-  withMepEngineering, withAreaAssessment, isMeasuredFamily,
+  withAreaAssessment, isMeasuredFamily,
 } from '@ai-floor-planner/planning-engine';
 
 // Allow the server's solve budget plus time for transfer and reading the full building.
@@ -32,6 +33,7 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         config,
+        deterministicOnly: (config as MultiSheetApartmentConfig & {deterministicPreview?:boolean}).deterministicPreview===true,
         seed: config.generationSeed ?? 1,
         rejectedTopologyHashes: config.rejectedTopologyHashes ?? [],
       }),
@@ -103,11 +105,13 @@ async function checkCapacity(request: FitRequest): Promise<FitReply> {
   let message = 'No exact layout passed the checks for these inputs.';
   for (const input of request.fitCandidates) {
     try {
-      const config = normalizeAreaConfig(input);
+      const normalized = normalizeAreaConfig(input);
+      const site = prepareLocalSite(normalized);
+      const config = site?.config ?? normalized;
       requireAreaFeasibility(config);
       if (!evaluatePlotShapeFeasibility(config).feasible) continue;
       const result = await executeAuditedPlanningPipeline(config, () => {});
-      const b = withAreaAssessment(result.building);
+      const b = site ? placeLocalSite(withAreaAssessment(result.building),site).building : withAreaAssessment(result.building);
       const report = b.metadata.areaAssessment;
       const floor = report?.floors?.[0];
       const budget = report?.floorBudgets?.[0];
@@ -156,14 +160,17 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig | FitReque
       self.postMessage({ type: 'complete', result: backendResult });
       return;
     }
-    const result = await executeAuditedPlanningPipeline(event.data, progress => self.postMessage({ type: 'progress', progress }));
+    const site = prepareLocalSite(config);
+    const local = site?.config ?? config;
+    const pipeline = await executeAuditedPlanningPipeline(local, progress => self.postMessage({ type: 'progress', progress }));
     // Use the API's single synthesis pass for measured apartments. It adds
     // interiors and services without replacing the measured openings or grid.
-    const enrichedBuilding = isMeasuredFamily(result.building.metadata.generationReport?.selectedFamily)
-      ? synthesizeCanonicalBuilding(result.building)
-      : withAreaAssessment(result.building.mepEngineering
-        ? result.building
-        : withMepEngineering(result.building));
+    const synthesized = withAreaAssessment(synthesizeCanonicalBuilding(pipeline.building));
+    const placed = site ? placeLocalSite(synthesized, site) : undefined;
+    const enrichedBuilding = placed?.building ?? synthesized;
+    const result = placed ? { ...pipeline, ...placed, validationReport: {
+      ...pipeline.validationReport, ...placed.validationReport, isValid: pipeline.validationReport.isValid && placed.validationReport.isValid,
+    }} : pipeline;
     if (enrichedBuilding.metadata.areaAssessment?.status === 'BLOCKED' && config.areaMode !== 'auto_built_up') {
       self.postMessage({ type: 'error', diagnostic: enrichedBuilding, message: 'No verified exact fit was found.' });
       return;
@@ -175,7 +182,7 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig | FitReque
       return;
     }
     const quality=scoreArchitecturalPlan(enrichedBuilding);
-    const compliance=evaluateArchitecturalComplianceScore(enrichedBuilding,{config:event.data});
+    const compliance=evaluateArchitecturalComplianceScore(enrichedBuilding,{config:local});
     const audit=auditWingPlan(enrichedBuilding,quality.totalScore,compliance.redConflictCount);
     // Only unbuildable plans are rejected; proportion advisories travel as warnings.
     if(audit.blocking.length)throw new PlanRejected(audit.blocking.join(' '));
@@ -197,8 +204,8 @@ self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig | FitReque
     self.postMessage({ type: 'complete', result: { ...result, warnings, building: {...enrichedBuilding,qualityScore:quality,
       metadata:{...enrichedBuilding.metadata,qualityScore:quality,spaceStrategy:{aiGuided:false,repairPasses:0,audit,strategySummary:'Offline deterministic plan.'}}} } });
   } catch (error) {
-    if (error instanceof PlanRejected) {
-      self.postMessage({ type: 'error', message: error.message });
+    if (error instanceof PlanRejected || event.data.parcel || event.data.siteParcel || event.data.plotBoundary) {
+      self.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Site placement could not be verified.' });
       return;
     }
     const outcome = generateApartmentOutcome(event.data);

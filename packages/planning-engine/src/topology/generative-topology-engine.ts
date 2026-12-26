@@ -81,6 +81,7 @@ export interface DesignConcept {
 
 export interface GenerateConceptsInput {
   readonly fillSetbackEnvelope?: boolean;
+  readonly singleLoadedStem?: boolean;
   readonly includeStudyRoom?: boolean;
   readonly interFlatOtsMode?: InterFlatOtsMode;
   readonly flatOrientationMode?: FlatOrientationMode;
@@ -173,6 +174,7 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
   const program: ArchitecturalProgram = {
     ...intent, steppedButterflyWings:input.buildingShape === 'butterfly_pinwheel', centralCourtyard: input.buildingShape === 'o_shape_donut' || (!input.buildingShape && intent.preferences.ventilationStrategy === 'CENTRAL_COURTYARD' && !intent.preferences.ventilatedCentralOtsShafts), minimumUtilityDepthMm: input.buildingShape === 's_shape_serpentine' ? Math.ceil(1430 / 0.68) : undefined, sideCourtyard: input.buildingShape === 'c_shape_courtyard', radialWings: ['triangle_wedge','y_shape_triwing','butterfly_pinwheel'].includes(input.buildingShape ?? ''),
     preferences: input.fillSetbackEnvelope ? {...intent.preferences, properSpaceUtilization:true} : intent.preferences,
+    singleLoadedStem: input.singleLoadedStem,
     includeStudyRoom: input.includeStudyRoom,
     interFlatOtsMode: input.interFlatOtsMode, flatOrientationMode: input.flatOrientationMode,
     mandatory: input.interFlatOtsMode === 'none' ? {...intent.mandatory, ventilationStrategy:'PERIMETER_ONLY'} : intent.mandatory,

@@ -11,8 +11,10 @@ import { AreaFraction, SQUARE_FOOT, areaRequirements, normalizeAreaConfig, MM2_P
 import polygonClipping from 'polygon-clipping';
 import { solveSerpentineFloor } from './serpentine-wing-floor';
 import { refitRectangularWingBays } from './rectangular-wing-bays';
+import { evaluateUDCPRCompliance } from '../validator/udcpr-engine';
 import { auditWingPlan } from './wing-plan-audit';
 import { solveTriangleFloor } from './triangle-wing-floor';
+import { solveCrescentFloor } from './crescent-floor';
 import { solveTriwingFloor, alignWingServiceLevel } from './wing-frame-floor';
 import { fitRadialApartments } from './radial-apartment-floor';
 import { alignGalleryProjections } from './aligned-galleries';
@@ -22,8 +24,10 @@ import {
   widenNarrowDiningBalconyForExposure,
   repairSubMinimumUnitRooms,
   relocateOversizedExteriorPoojaToAlcove,
+  widenSharedLightwell,
   carveLivingOtsCourtFromOversizedBedroom,
   carveCourtyardIntoOversizedLiving,
+  lightSingleStemBedrooms,
 } from './room-minimum-repair';
 import { insertInterflatCourt, ensureBathroomPlumbingShafts, refitRoomBoundaries } from './interflat-court';
 import { curveBalconies } from './balcony-curves';
@@ -98,6 +102,7 @@ import {
   type BuildingShape,
   type BuildingMassingShape,
   type BuildingSiteConfig,
+  isMatchingMassing,
   mapBuildingShapeToMassingShape,
   mapMassingShapeToBuildingShape,
   RoomType,
@@ -1565,7 +1570,9 @@ function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): F
   };
   const eligible = (r: Room) =>
     (r.architecturalRole === 'OPEN_CIRCULATION' || r.architecturalRole === 'VEHICLE_AISLE') &&
-    !/lobby|stair|lift|shaft|amenity|gym|office|hall|custom|bath|ots|garden/i.test(r.id);
+    // The entrance gallery is a pedestrian route. Carving stalls out
+    // of it can leave disconnected landing fragments on oblique wings.
+    !/gallery|lobby|stair|lift|shaft|amenity|gym|office|hall|custom|bath|ots|garden/i.test(r.id);
 
   const wallSolids = floor.walls.filter(isPhysicalBoundary).map((w) => ccw(wallToPolygon(w)));
   const colSolids = floor.columns.map((c) => ccw(columnFootprint(c)));
@@ -1576,6 +1583,7 @@ function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): F
     ...voids,
     ...floor.rooms.filter((r) => !eligible(r)).map((r) => ccw(r.boundary)),
   ];
+  const obstacles = forbidden.map(poly => ({poly, ...polygonBoundingBox(poly)}));
   const fb = floor.boundary.points;
   const minX = Math.min(...fb.map((p) => p.x));
   const maxX = Math.max(...fb.map((p) => p.x));
@@ -1597,11 +1605,33 @@ function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): F
     }
     return total;
   };
+  // Check the actual remainder before accepting a stall. The previous
+  // bounding-box test admitted cuts leaving detached sub-900 mm pieces of
+  // a mapped aisle. Clearance strips have no vehicle access function.
+  const aisles = floor.rooms.filter(r => eligible(r) &&
+    (r.architecturalRole === 'VEHICLE_AISLE' || /driveway/i.test(r.name)))
+    .map(r => ({ poly:r.boundary, ...polygonBoundingBox(r.boundary) }));
   const fits = (x: number, y: number, w: number, h: number): boolean => {
     const p = ccw(rectPolygon(x, y, w, h));
+    const overlaps = (a: number, b: number, width: number, height: number) =>
+      x + w > a && x < a + width && y + h > b && y < b + height;
+    // All previously packed stalls are axis-aligned. Skip disjoint wall
+    // solids before doing the exact polygon test on possible intersections.
+    if (placed.some(o => overlaps(o.x,o.y,o.w,o.h) && exactOverlapArea(p,o.poly) >= 0.001)) return false;
+    if (obstacles.some(o => overlaps(o.x,o.y,o.width,o.height) && exactOverlapArea(p,o.poly) >= 0.001)) return false;
     if (exactOverlapArea(floor.boundary, p) < w * h - 0.001) return false;
-    if (forbidden.some((o) => exactOverlapArea(p, o) >= 0.001)) return false;
-    if (placed.some((o) => exactOverlapArea(p, o.poly) >= 0.001)) return false;
+    for (const aisle of aisles) {
+      if (!overlaps(aisle.x,aisle.y,aisle.width,aisle.height) || exactOverlapArea(aisle.poly,p) < 0.001) continue;
+      const cuts = placed.filter(b => b.x + b.w > aisle.x && b.y + b.h > aisle.y &&
+        b.x < aisle.x + aisle.width && b.y < aisle.y + aisle.height).map(b => [toRing(b.poly)]);
+      const rest = polygonClipping.difference([[toRing(aisle.poly)]], ...cuts, [toRing(p)]);
+      // The final room format cannot represent an interior hole. Require
+      // one connected residual polygon, and never consume the whole aisle.
+      if (rest.length !== 1 || rest[0]!.length !== 1) return false;
+      const rem = { points:rest[0]![0]!.slice(0,-1).map(([x,y])=>({x,y})) };
+      const bounds = polygonBoundingBox(rem);
+      if (!isValidPolygon(rem) || Math.min(bounds.width,bounds.height) < 900) return false;
+    }
     return true;
   };
 
@@ -1779,6 +1809,17 @@ function repackOrthogonalStiltBays(floor: Floor, maxCars = 24, maxBikes = 40): F
       }
     }
     if (!mergedAny) break;
+  }
+  // Clipping a parking bay can calculate the same oblique junction from
+  // opposite edges. Reuse clearance-strip vertices on the cut aisle, never
+  // move surveyed geometry, parking corners, or a measurable crossing.
+  const junctions = nextRooms.filter(r => r.id.startsWith('stilt__clear_')).flatMap(r => r.boundary.points);
+  for (const [i,r] of nextRooms.entries()) {
+    if (!r.id.startsWith('stilt__driveway_') || !r.id.includes('__p')) continue;
+    const points = r.boundary.points.map(p => junctions.find(q => Math.hypot(p.x-q.x,p.y-q.y) <= 1e-6) ?? p);
+    const boundary = {points};
+    if (points.every((p,j) => p === r.boundary.points[j]) || !isValidPolygon(boundary)) continue;
+    nextRooms[i] = { ...r, ...polygonBoundingBox(boundary), boundary, area: polygonArea(boundary) };
   }
   const { walls: nextWalls, doors: nextDoors } = rebuildServiceFloorWallsAndDoors(floor, nextRooms);
   return { ...floor, rooms: nextRooms, walls: nextWalls, doors: nextDoors };
@@ -3471,12 +3512,13 @@ export function solveTypicalFloorSheet(
   // keep their panoramic crescent facade, so they are not refitted.
   const refitsWingBays = config.areaMode==='auto_built_up' && (Math.max(config.plotWidthMm,config.plotDepthMm)>50000 || resolvedBuildingShape==='c_shape_courtyard' && config.includeSeparateDining === false || ['butterfly_pinwheel','t_shape','l_shape'].includes(resolvedBuildingShape) && repairedFloor.rooms.some(r=>r.type===RoomType.Living && r.area>55e6) || options?.permissibleEnvelope && envelope.w * envelope.h < 0.85 * options.permissibleEnvelope.w * options.permissibleEnvelope.h && repairedFloor.rooms.some(r=>r.type===RoomType.Living && (r.area>48e6 || Math.max(r.width,r.height)>1.85*Math.min(r.width,r.height)))) &&
     ['h_shape','u_shape','t_shape','l_shape','cruciform_plus','c_shape_courtyard','o_shape_donut','butterfly_pinwheel'].includes(resolvedBuildingShape);
-  if (resolvedBuildingShape === 'curved_arc') {
+  const radial = resolvedBuildingShape === 'curved_arc' && config.crescentVersion === 1;
+  if (resolvedBuildingShape === 'curved_arc' && !radial) {
     repairedFloor = applyCurvedArcPerimeter(repairedFloor, envelope);
   }
   const sparseSerpentine = resolvedBuildingShape === 's_shape_serpentine' && config.flatsPerFloor===4 &&
     config.areaMode==='auto_built_up' && (Math.max(config.plotWidthMm,config.plotDepthMm)>50000 || envelope.w >= 32000 && envelope.h >= 27900);
-  const nativeWing = sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2
+  const nativeWing = radial ? solveCrescentFloor(repairedFloor,options?.permissibleEnvelope ?? envelope,config) : sparseSerpentine ? solveSerpentineFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'triangle_wedge' ? solveTriangleFloor(repairedFloor,envelope,config) : resolvedBuildingShape === 'y_shape_triwing' && config.flatsPerFloor >= 2
     ? solveTriwingFloor(repairedFloor, envelope, config)
     : topology && resolvedBuildingShape === 'y_shape_triwing'
     ? fitRadialApartments(repairedFloor,resolvedBuildingShape,envelope,topology.macro.coreBox,config) : undefined;
@@ -3484,7 +3526,15 @@ export function solveTypicalFloorSheet(
   else if (!(resolvedBuildingShape === 'butterfly_pinwheel' && topology?.result.program.steppedButterflyWings && config.flatsPerFloor===4)) {
     repairedFloor = mapWingFloor(repairedFloor, resolvedBuildingShape, envelope, topology?.macro.coreBox);
   }
-  if (refitsWingBays) {
+  // With an odd count the single apartment on one flank spans two
+  // frontages. Fit that long bay from its real entry and exterior edges
+  // instead of stretching the paired template across the whole flank.
+  const asymmetricThree = resolvedBuildingShape === 'rectangular' &&
+    config.areaMode === 'auto_built_up' && config.flatsPerFloor === 3 &&
+    config.units?.filter(u=>u.bhkType==='2BHK').length === 2 &&
+    config.units.some(u=>u.bhkType==='3BHK') && !config.includeStudyRoom &&
+    config.includeSeparateDining !== false && config.units.every(u=>u.hasUtilityBalcony);
+  if (refitsWingBays || asymmetricThree) {
     repairedFloor=refitRectangularWingBays(repairedFloor,config);
   }
   // When a wing unit still has a landlocked Living Room behind Dining+Kitchen+Balcony+Utility
@@ -3593,12 +3643,12 @@ export function solveTypicalFloorSheet(
       repairedFloor = squarePrivateEntrances(repairedFloor);
     }
     repairedFloor = sizeOpenings(repairedFloor);
-    const daylightFloor = recessLivingBalconies(repairedFloor);
+    const daylightFloor = radial ? repairedFloor : recessLivingBalconies(repairedFloor);
     if (daylightFloor !== repairedFloor) repairedFloor = sizeOpenings(daylightFloor);
   }
   // Large explicit footprint plates and tall mixed-unit plates need their
   // facade galleries normalized before the scorecard measures depth variance.
-  if (config.buildingShape || (config.flatsPerFloor === 4 && (config.plotDepthMm ?? 0) > 50_000)) {
+  if (!radial && (config.buildingShape || (config.flatsPerFloor === 4 && (config.plotDepthMm ?? 0) > 50_000))) {
     // The compact rectangular split reserves up to 1.50 m inside the
     // existing envelope to make up for a narrower utility frontage.
     const preserveUtility = optimizeOpenings && resolvedBuildingShape === 'rectangular' &&
@@ -3618,11 +3668,46 @@ export function solveTypicalFloorSheet(
     // adequate exterior/OTS exposure, relocate an oversized (>= 8 m²) exterior
     // Pooja room to an interior alcove and/or carve a 1.8 x 2.4 m open-to-sky
     // lightwell from an oversized (>= 20 m²) adjacent Bedroom, then re-size openings.
+    if (topology?.result.program.singleLoadedStem && resolvedBuildingShape === 't_shape') {
+      const trial = lightSingleStemBedrooms(repairedFloor);
+      if (trial !== repairedFloor) repairedFloor = sizeOpenings(trial, true);
+    }
     const afterPooja = relocateOversizedExteriorPoojaToAlcove(repairedFloor);
     const afterCourt = carveLivingOtsCourtFromOversizedBedroom(afterPooja);
     const afterAtrium = carveCourtyardIntoOversizedLiving(afterCourt);
     if (afterAtrium !== repairedFloor) {
       repairedFloor = sizeOpenings(afterAtrium, true);
+    }
+    if (config.interFlatOtsMode === 'compact_ots' && resolvedBuildingShape === 'l_shape') {
+      const trial = carveLivingOtsCourtFromOversizedBedroom(repairedFloor, true);
+      if (trial !== repairedFloor) {
+        const sized = sizeOpenings(widenSharedLightwell(trial), true);
+        // The opposite exterior wall may be identical after the lightwell
+        // cut. Preserve the original, larger opening there if it remains
+        // the sole opening on that unchanged wall.
+        const opened: Floor = { ...sized, windows: sized.windows.map(win => {
+          const host = sized.walls.find(w => w.id === win.wallId);
+          if (!host || host.wallUse !== 'EXTERNAL' ||
+              sized.doors.some(d => d.wallId === host.id) ||
+              sized.windows.some(w => w.id !== win.id && w.wallId === host.id)) return win;
+          const prior = repairedFloor.walls.find(w => w.wallUse === host.wallUse &&
+            w.startPoint.x === host.startPoint.x && w.startPoint.y === host.startPoint.y &&
+            w.endPoint.x === host.endPoint.x && w.endPoint.y === host.endPoint.y);
+          if (!prior) return win;
+          const originals = repairedFloor.windows.filter(w => w.wallId === prior.id);
+          const original = originals[0];
+          if (originals.length !== 1 || !original || original.roomId !== win.roomId ||
+              original.type !== win.type || original.height !== win.height ||
+              original.sillHeight !== win.sillHeight || original.width <= win.width) return win;
+          return { ...original, id: win.id, wallId: win.wallId };
+        }) };
+        const glass = (f: Floor, id: string) => f.windows.filter(w => w.roomId === id && w.type !== 'fixed')
+          .reduce((sum,w) => sum + w.height * w.width,0);
+        const keepsLight = repairedFloor.rooms.every(r => glass(opened,r.id) >= glass(repairedFloor,r.id));
+        const lit = opened.rooms.some(r => r.type === RoomType.Bedroom &&
+          !glass(repairedFloor,r.id) && glass(opened,r.id) >= r.area * 0.1);
+        if (keepsLight && lit) repairedFloor = opened;
+      }
     }
   }
   else if (modernOpeningMode || config.areaTargetScope === 'FLOOR_TOTAL_CARPET') {
@@ -3635,7 +3720,7 @@ export function solveTypicalFloorSheet(
   let finalFloorBoundary = repairedFloor.boundary;
   let finalApartmentUnits = repairedFloor.apartmentUnits;
   const finalVoidBoundaries = [...(repairedFloor.voidBoundaries ?? [])];
-  if (!['triangle_wedge', 'y_shape_triwing', 's_shape_serpentine'].includes(resolvedBuildingShape)) {
+  if (!radial && !['triangle_wedge', 'y_shape_triwing', 's_shape_serpentine'].includes(resolvedBuildingShape)) {
     try {
       const toRing = (poly: Polygon): [number, number][] => {
         const pts: [number, number][] = poly.points.map((p) => [p.x, p.y]);
@@ -5131,9 +5216,15 @@ export function solveMultiSheetApartmentProject(
     readonly complianceAttempt?: number;
     readonly deadlineMs?: number;
     readonly wingEnvelopeMm?: readonly [number, number];
+    readonly topologyTrial?: number;
     readonly parkingFrontage?: boolean;
   },
 ): MultiSheetApartmentResult {
+  if (!isMatchingMassing(rawConfig.buildingShape, rawConfig.buildingMassingShape)) {
+    throw new Error('Conflicting building shape and massing. Reselect the requested family.');
+  }
+  if (rawConfig.crescentVersion===1 && rawConfig.areaMode!=='auto_built_up')
+    throw new Error('Native crescent exact sizing is unsupported. Area locks were retained.');
   rawConfig = normalizeAreaConfig(rawConfig);
   const areaBrief = areaRequirements(rawConfig);
   requireAreaFeasibility(rawConfig, areaBrief);
@@ -5399,6 +5490,38 @@ export function solveMultiSheetApartmentProject(
     !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')){
     envelope=sizeOversizedApartmentEnvelope(envelope,config,effectiveMassingShape);
   }
+  // Keep the two single-occupancy wings in the three-bedroom slicer's
+  // range. Beyond it the generic fallback spends the excess depth in baths.
+  // The paired triangle apartments also need a short side that keeps
+  // separate living and dining within the available frontage.
+  const mixedRadial = requestedBuildingShape === 'y_shape_triwing' || requestedBuildingShape === 'triangle_wedge';
+  const targetDepth = requestedBuildingShape === 'y_shape_triwing' ? 40000 : 39000;
+  if (mixedRadial && config.areaMode === 'auto_built_up' &&
+      config.flatsPerFloor === 4 && config.units?.filter(u=>u.bhkType==='3BHK').length===2 &&
+      config.units.filter(u=>u.bhkType==='2BHK').length===2 && !explicitFullPlotRequested &&
+      config.lotAllotmentMode!=='FULL_LOT_100_PERCENT' && !config.includeStudyRoom &&
+      config.includeSeparateDining !== false &&
+      permissibleEnvelope.w>=46000 && permissibleEnvelope.h>=targetDepth) {
+    envelope={x:permissibleEnvelope.x+(permissibleEnvelope.w-46000)/2,
+      y:permissibleEnvelope.y+(permissibleEnvelope.h-targetDepth)/2,w:46000,h:targetDepth};
+  }
+  // A single-loaded stem needs a full stair/lift run plus gallery.
+  // Keep explicit area, full-lot, room and no-court requests on their own paths.
+  const armBay = 11000, stemRun = 15200, galleryDepth = 1800;
+  const armWidth = armBay * 3, tDepth = armBay + galleryDepth + stemRun;
+  const singleLoadedStem = requestedBuildingShape === 't_shape' && !recovery?.wingEnvelopeMm &&
+    !/dressing|walk[ -]?in|closet/i.test(config.aiPrompt ?? '') &&
+    !recovery?.legacyOnly && config.areaMode === 'auto_built_up' && config.flatsPerFloor === 4 &&
+    config.units?.map(u => u.bhkType).join(',') === '2BHK,2BHK,3BHK,3BHK' &&
+    config.interFlatOtsMode === 'compact_ots' && !config.includeStudyRoom &&
+    config.includeSeparateDining !== false && !explicitFullPlotRequested &&
+    config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT' &&
+    config.structuralLayoutMode !== 'PROVISIONAL_EXISTING_PROFILE' &&
+    permissibleEnvelope.w >= armWidth && permissibleEnvelope.h >= tDepth;
+  if (singleLoadedStem) {
+    envelope = {x:permissibleEnvelope.x + (permissibleEnvelope.w-armWidth)/2,
+      y:permissibleEnvelope.y + (permissibleEnvelope.h-tDepth)/2,w:armWidth,h:tDepth};
+  }
   if (recovery?.wingEnvelopeMm) {
     const w = Math.min(permissibleEnvelope.w, recovery.wingEnvelopeMm[0]);
     const h = Math.min(permissibleEnvelope.h, recovery.wingEnvelopeMm[1]);
@@ -5602,6 +5725,7 @@ export function solveMultiSheetApartmentProject(
   let topologyEvidence: GenerateConceptsResult | undefined;
   const solverStartTimeMs = Date.now();
   const topology = (selected || recovery?.legacyOnly || usesNativeWingSolver) ? undefined : selectProductionTopology({
+    singleLoadedStem,
     fillSetbackEnvelope: config.areaMode === 'auto_built_up',
     targetWeights: areaBrief && areaBrief.mode !== 'auto_built_up'
       ? areaBrief.units.map(u => u.targetBuiltUpSqFt ?? u.targetCarpetSqFt!) : undefined,
@@ -5611,7 +5735,7 @@ export function solveMultiSheetApartmentProject(
     flatsPerFloor: config.flatsPerFloor,
     unitTypes: (config.units ?? []).map(unit => unit.bhkType),
     aiPrompt: effectiveAiPrompt,
-    seed: config.generationSeed,
+    seed: recovery?.topologyTrial ?? config.generationSeed,
     includeStudyRoom: config.includeStudyRoom ?? (config.areaMode ? false : undefined),
     flatOrientationMode: config.flatOrientationMode, interFlatOtsMode: config.interFlatOtsMode,
     preferredArchetype: config.preferredArchetype as RoomSlicingArchetypeId | undefined,
@@ -6034,6 +6158,7 @@ export function solveMultiSheetApartmentProject(
   const mapServiceLevel=(level:Floor)=>{
     // The exact plate was assembled in final coordinates on every level.
     if (selected?.plate.wing) return level;
+    if (requestedBuildingShape==='curved_arc' && config.crescentVersion===1) return alignWingServiceLevel(level,typicalSheet.floor);
     if (requestedBuildingShape==='s_shape_serpentine' && typicalSheet.alignedCoreCenter)
       return alignWingServiceLevel(level,typicalSheet.floor);
     const mapped=mapWingFloor(level,requestedBuildingShape??'rectangular',envelope,macro.coreBox,wingOutline,typicalSheet.alignedCoreCenter);
@@ -6881,6 +7006,9 @@ export function solveMultiSheetApartmentProject(
     config,
     building: { ...validatedBuilding, metadata: { ...validatedBuilding.metadata,
       generationReport,
+      ...(recovery?.topologyTrial !== undefined ? { tags: [
+        ...(validatedBuilding.metadata.tags ?? []), 'alternate-topology-seed:' + recovery.topologyTrial,
+      ] } : {}),
       bedroomBalconySchedule: bedroomBalconySchedule(validatedBuilding) } },
     sheets: updatedSheets,
     schedule,
@@ -6991,14 +7119,68 @@ export function solveMultiSheetApartmentProject(
       !['triangle_wedge','y_shape_triwing'].includes(requestedBuildingShape??'')) {
     const acceptable = (item:MultiSheetApartmentResult) => item.building.qualityScore!.totalScore >= 88 && !auditWingPlan(item.building,
       item.building.qualityScore!.totalScore,item.building.complianceRating!.redConflictCount).violations.length;
-    if (!acceptable(finalResult)) {
+    // A high aggregate score can conceal a shortfall at one measured
+    // living window. Confirm that shortfall against the real regulation
+    // evaluator before exploring a different plan on the same envelope.
+    const failsVentilation = (item: MultiSheetApartmentResult) =>
+      evaluateUDCPRCompliance(item.building, config.regulatoryContext).rulesChecked
+        .some(r => r.sourceId === 'ventilation' && r.status === 'VIOLATION');
+    const retryWindow = requestedBuildingShape === 'rectangular' && !explicitFullPlotRequested &&
+      config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT' &&
+      finalResult.building.floors.some(f => f.rooms.some(r => r.unitId && r.type === RoomType.Living &&
+        f.windows.filter(w => w.roomId === r.id).reduce((sum,w)=>sum+w.width*w.height,0)<r.area/10)) &&
+      failsVentilation(finalResult);
+    if (!acceptable(finalResult) || retryWindow) {
       const unitPitch=7000;
       const depth=Math.min(15500,unitPitch*2);
+      // A stepped butterfly loses frontage at both free ends. Try two full
+      // private wings plus the wider core and gallery before compact plates.
+      const pinwheel: (readonly [number,number])[] =
+        requestedBuildingShape==='butterfly_pinwheel' && config.flatsPerFloor===4 &&
+        !explicitFullPlotRequested ? [[2*depth+12000,2*depth+unitPitch/2]] : [];
+      // Try a shallower pair of public bays before growing the whole wing.
+      // The T uses a stem beside the core. The C returns around an open court.
+      // Only consider a new module if the original failed and its programme
+      // can be retained, including direct daylight and private balconies.
+      const mixedFour = config.flatsPerFloor === 4 &&
+        config.units?.filter(u => u.bhkType === '2BHK').length === 2 &&
+        config.units?.filter(u => u.bhkType === '3BHK').length === 2;
+      const compact: readonly [number,number] | undefined =
+        requestedBuildingShape === 'l_shape' ? [2*depth + 5000, 2*depth] :
+        requestedBuildingShape === 't_shape' ? [2*depth + 2500, 2*depth] :
+        requestedBuildingShape === 'rectangular' ? [2*depth, 2*depth - 3000] :
+        requestedBuildingShape === 'c_shape_courtyard' ? [2*depth - 1000, 2*depth + 2000] : undefined;
+      if (compact && mixedFour && !explicitFullPlotRequested &&
+          (retryWindow || finalResult.building.qualityScore?.issues.some(issue => /aspect ratio violation/i.test(issue))) &&
+          config.lotAllotmentMode !== 'FULL_LOT_100_PERCENT' &&
+          compact[0] <= permissibleEnvelope.w && compact[1] <= permissibleEnvelope.h &&
+          Date.now() < deadlineMs) {
+        // A seed determines the search order. Keep the brief and its seed
+        // intact, record any alternate topology and deduplicate downstream.
+        const nextSeed = (config.generationSeed ?? 1) + 1;
+        const order = retryWindow ? [nextSeed] : [undefined, nextSeed];
+        for (const topologyTrial of order) try {
+          if (Date.now() >= deadlineMs) break;
+          const trialConfig = topologyTrial !== undefined && rawConfig.aiProposal?.archetypeFromSeed === true
+            ? { ...rawConfig, preferredArchetype: retryWindow ? 'CENTRAL_LIVING_SPLIT_BEDROOMS' : ROOM_SLICING_ARCHETYPES[(topologyTrial - 1) % ROOM_SLICING_ARCHETYPES.length] }
+            : rawConfig;
+          const trial = solveMultiSheetApartmentProject(trialConfig, undefined, {
+            skipComplianceGate: true, wingEnvelopeMm: compact, deadlineMs, topologyTrial,
+          });
+          if (trial.validationReport?.isValid && trial.building.complianceRating?.redConflictCount === 0 &&
+              trial.building.qualityScore?.issues.length === 0 && hasRequired3BhkBalconies(trial) &&
+              acceptable(trial) && !failsVentilation(trial)) return finalizeWithMep(trial);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          // A failed fit is discarded. Continue the previous bounded search.
+        }
+      }
       const plates:readonly (readonly [number,number])[]=[
+        ...pinwheel,
         [2*depth+4000,2*depth],[2*depth+6000,2*depth+2000],[2*depth,2*depth-4000],[2*depth-8000,2*depth],
         [2*depth+2000,2*depth-4000],[2*depth+2000,2*depth-2000],[2*depth-2000,2*depth+2000]
       ];
-      for(const wingEnvelopeMm of plates){
+      for(const wingEnvelopeMm of acceptable(finalResult) ? [] : plates){
         if (Date.now() >= deadlineMs) break;
         try {
           const alternate=solveMultiSheetApartmentProject(rawConfig,undefined,{skipComplianceGate:true,wingEnvelopeMm,deadlineMs});

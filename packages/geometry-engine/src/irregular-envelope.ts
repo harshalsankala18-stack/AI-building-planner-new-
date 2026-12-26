@@ -105,7 +105,13 @@ export function pointToSegmentDist(p: Point, a: Point, b: Point): number {
 }
 
 function orient2(a: Point, b: Point, c: Point): number {
-  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const det = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  // A street edge and a gate share points after a site rotation. A fixed
+  // determinant tolerance acts in mm² and loses precision on long roads.
+  // Bound roundoff in the coordinates only, capped at 1e-6 mm in distance.
+  const scale = Math.max(1, Math.abs(a.x),Math.abs(a.y),Math.abs(b.x),Math.abs(b.y),Math.abs(c.x),Math.abs(c.y));
+  const roundoff = Math.min(1e-6, 16*Number.EPSILON*scale);
+  return Math.abs(det) <= roundoff * Math.hypot(b.x-a.x,b.y-a.y) ? 0 : det;
 }
 
 function segsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
@@ -332,8 +338,20 @@ export function verifyPolygonInParcel(poly: Polygon, parcel: NormalizedParcel): 
     }
   }
 
-  const outerPoly: ClipPolygon = [toRing(parcel.outerMm)];
-  const subjPoly: ClipPolygon = [toRing(pts)];
+  // Envelope construction snaps to 0.01 mm. That grid creates false slivers
+  // where a gate meets a tilted road. Measure in a translated frame at
+  // sub-micron precision and keep the original area and crossing tests.
+  const origin = pts[0]!;
+  const preciseRing = (ring: readonly Point[]): Ring => {
+    const coords: Ring = ring.map(p => [
+      Math.round((p.x - origin.x) * 1e7) / 1e7,
+      Math.round((p.y - origin.y) * 1e7) / 1e7,
+    ]);
+    if (coords.length) coords.push([...coords[0]!] as [number,number]);
+    return coords;
+  };
+  const outerPoly: ClipPolygon = [preciseRing(parcel.outerMm)];
+  const subjPoly: ClipPolygon = [preciseRing(pts)];
   const outsideParts = clip.difference(subjPoly, outerPoly);
   let outsideAreaMm2 = 0;
   for (const p of outsideParts) {
@@ -342,7 +360,7 @@ export function verifyPolygonInParcel(poly: Polygon, parcel: NormalizedParcel): 
 
   let holeViolation = false;
   for (const hr of parcel.holeRingsMm) {
-    const ov = clip.intersection(subjPoly, [toRing(hr)]);
+    const ov = clip.intersection(subjPoly, [preciseRing(hr)]);
     for (const p of ov) {
       if (Math.abs(polySignedArea(fromRing(p[0]!))) > 1) holeViolation = true;
     }
@@ -359,7 +377,7 @@ export function verifyPolygonInParcel(poly: Polygon, parcel: NormalizedParcel): 
 
   let exclusionViolation = false;
   for (const ex of parcel.exclusions) {
-    const ov = clip.intersection(subjPoly, [toRing(ex.ringMm)]);
+    const ov = clip.intersection(subjPoly, [preciseRing(ex.ringMm)]);
     for (const p of ov) {
       if (Math.abs(polySignedArea(fromRing(p[0]!))) > 1) exclusionViolation = true;
     }

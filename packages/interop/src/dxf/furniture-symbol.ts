@@ -1,4 +1,4 @@
-import type { CanonicalFurnitureItem } from '@ai-floor-planner/core';
+import { localFurnitureSize, type CanonicalFurnitureItem } from '@ai-floor-planner/core';
 
 export interface FurniturePen {
   rect(x: number, y: number, width: number, height: number): void;
@@ -11,14 +11,13 @@ export function drawFurnitureSymbol(
   item: CanonicalFurnitureItem,
   pen: FurniturePen,
 ) {
-  const w = item.widthMm,
-    h = item.depthMm,
+  const {width:w,depth:h} = localFurnitureSize(item),
     hw = w / 2,
     hh = h / 2;
   switch (item.type) {
     case 'bed':
       pen.rect(-hw, -hh, w, h);
-      pen.rect(-hw - 50, -hh - 100, w + 100, 100); // Headboard flush against anchor wall
+      pen.rect(-hw, -hh, w, Math.min(70,h)); // Headboard flush against anchor wall
       pen.rect(-hw + 80, -hh + 80, Math.min(600, w * 0.38), 350); // Pillow 1
       pen.rect(
         hw - Math.min(600, w * 0.38) - 80,

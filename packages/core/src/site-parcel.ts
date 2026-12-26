@@ -39,7 +39,16 @@ export interface CanonicalParcelExclusion {
   readonly bufferMm: number;
 }
 
+export interface SurveyCoordinates {
+  readonly mode: 'geographic' | 'local' | 'projected';
+  readonly units: ParcelUnit | 'degrees';
+  readonly rings: readonly (readonly (readonly number[])[])[];
+  readonly originLonLat?: readonly [number, number];
+  readonly transformation: string;
+}
+
 export interface CanonicalParcelInput {
+  readonly surveyCoordinates?: SurveyCoordinates;
   readonly version?: string;
   readonly plotId?: string;
   readonly name?: string;
@@ -128,6 +137,7 @@ export interface NormalizedParcel {
   readonly siteRevision: number;
   readonly source: string;
   readonly units: ParcelUnit;
+  readonly surveyCoordinates?: SurveyCoordinates;
   readonly originMm: Point;
   readonly crs?: string;
   readonly jurisdictionMeta?: CanonicalParcelInput['jurisdictionMeta'];
@@ -522,6 +532,14 @@ export function validateAndNormalizeParcel(
       });
       continue;
     }
+    const overlaps = holeRingsMm.some(prev =>
+      pointInRingSimple(hr[0]!, prev) || pointInRingSimple(prev[0]!, hr) ||
+      hr.some((a,i) => prev.some((b,j) =>
+        segmentsProperlyIntersectOrTouch(a, hr[(i+1)%hr.length]!, b, prev[(j+1)%prev.length]!))));
+    if (overlaps) {
+      issues.push({ code:'INVALID_HOLE', severity:'error', message: 'Title hole '+h+' overlaps, touches or nests another hole.' });
+      continue;
+    }
     holeAreaMm2 += Math.abs(signedArea(hr));
     holeRingsMm.push(hr);
   }
@@ -677,6 +695,7 @@ export function validateAndNormalizeParcel(
     source: input.source ?? 'user_polygon',
     units: input.units ?? 'mm',
     originMm: input.originMm ?? { x: minX, y: minY },
+    ...(input.surveyCoordinates ? {surveyCoordinates: input.surveyCoordinates} : {}),
     ...(input.crs ? { crs: input.crs } : {}),
     ...(input.jurisdictionMeta ? { jurisdictionMeta: input.jurisdictionMeta } : {}),
   };
@@ -687,4 +706,28 @@ export function validateAndNormalizeParcel(
 /** Convenience helper converting a NormalizedParcel's outer ring to a Polygon. */
 export function parcelOuterPolygon(parcel: NormalizedParcel): Polygon {
   return { points: parcel.outerMm.map((p) => ({ x: p.x, y: p.y })) };
+}
+
+/** Merge stricter surveyed rectangular edges before either local or server sizing. */
+export function effectiveParcelSetbacks(parcel: NormalizedParcel | undefined, base?: Setbacks): Setbacks | undefined {
+  if (!parcel?.isAxisAlignedRectangle) return base;
+  const baseSb: Partial<Setbacks> = base ?? {};
+  const bb = parcel.bboxMm;
+  const edgeSb = { front: 0, rear: 0, left: 0, right: 0 };
+  for (const e of parcel.edges) {
+    const a = parcel.outerMm[e.start]!;
+    const b = parcel.outerMm[e.end]!;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    if (Math.abs(midY - (bb.y + bb.height)) < 2) edgeSb.front = Math.max(edgeSb.front, e.setbackMm);
+    else if (Math.abs(midY - bb.y) < 2) edgeSb.rear = Math.max(edgeSb.rear, e.setbackMm);
+    else if (Math.abs(midX - bb.x) < 2) edgeSb.left = Math.max(edgeSb.left, e.setbackMm);
+    else if (Math.abs(midX - (bb.x + bb.width)) < 2) edgeSb.right = Math.max(edgeSb.right, e.setbackMm);
+  }
+  return {
+    front: Math.max(baseSb.front ?? 0, edgeSb.front),
+    rear: Math.max(baseSb.rear ?? 0, edgeSb.rear),
+    left: Math.max(baseSb.left ?? 0, edgeSb.left),
+    right: Math.max(baseSb.right ?? 0, edgeSb.right),
+  };
 }

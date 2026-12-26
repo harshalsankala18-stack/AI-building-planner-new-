@@ -2,11 +2,10 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import type { Building } from "../types/building";
 
-/** A deferred exact plan can be drawn before a frame is selected. An
+/** A deferred architectural plan can be drawn before a frame is selected. An
  * explicit later frame takes precedence over the generation-time tag. */
 export function hasDeferredApartmentFrame(building: Building): boolean {
   return building.metadata?.tags?.includes('STRUCTURAL_DESIGN_DEFERRED') === true &&
-    building.metadata?.areaAssessment?.outcome === 'EXACT' &&
     !building.beams?.length &&
     building.floors.every(f => !f.columns?.length && !f.beams?.length);
 }
