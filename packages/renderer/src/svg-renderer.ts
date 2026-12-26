@@ -305,6 +305,23 @@ function isPassageLikeRoom(room?: Floor['rooms'][number]): boolean {
   return /\b(passage|corridor|private\s*suite\s*access)\b/i.test(room.name ?? room.id);
 }
 
+/** Unit IDs can repeat across storeys. Both views use the schedule of the selected floor. */
+export function flatEntryNumbers(building: Building, floor: Floor): ReadonlyMap<string, string> {
+  const numbers = new Map<string, string>();
+  for (const flat of building.metadata?.reraAreaStatement?.flats ?? []) {
+    if (flat.floorId === floor.id && flat.unitId && flat.flatNumber) numbers.set(flat.unitId, flat.flatNumber);
+  }
+  const add = (id: string, index: number) => {
+    if (!numbers.has(id)) numbers.set(id, floor.level === 0
+      ? 'G' + String(index).padStart(2, '0') : String(floor.level * 100 + index));
+  };
+  floor.apartmentUnits?.forEach((u, i) => add(u.id, u.unitIndex ?? i + 1));
+  for (const room of floor.rooms) {
+    if (room.unitId) add(room.unitId, numbers.size + 1);
+  }
+  return numbers;
+}
+
 function renderRooms(
   floor: Floor,
   transform: ViewTransform,
@@ -312,6 +329,7 @@ function renderRooms(
   showAreas: boolean = true,
   labelsOnly = false,
   _withFurniture = false,
+  flatNumbers?: ReadonlyMap<string, string>,
 ): string {
   const elements: string[] = [];
 
@@ -428,7 +446,7 @@ function renderRooms(
     }
 
     const isOts = room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID';
-    const isServiceShaft = room.type === RoomType.ServiceShaft;
+    const isServiceShaft = !isOts && architecturalSpaceRole(room) === 'SERVICE_SHAFT';
     if (!labelsOnly && (isOts || isServiceShaft)) {
       const pts = room.boundary.points;
       if (pts.length >= 4) {
@@ -530,7 +548,7 @@ function renderRooms(
       let displayName =
         room.type === RoomType.OTS || architecturalSpaceRole(room) === 'OPEN_TO_SKY_VOID'
           ? (room.tags?.some(tag => tag.startsWith('ots-arm:')) ? conciseName : 'O.T.S.')
-          : room.type === RoomType.ServiceShaft
+          : isServiceShaft
             ? 'DUCT'
             : conciseName;
       const dimText = `${mmToFeetInches(room.width)} × ${mmToFeetInches(room.height)}`;
@@ -542,18 +560,22 @@ function renderRooms(
         if(room.type===RoomType.Bathroom || /common.toilet/i.test(room.type)) displayName='TOILET';
         if(/wardrobe/i.test(displayName)) displayName='W.I.R.';
       }
-      const isNarrowVerticalBalcony =
-        isBalconyOrUtility && room.height > room.width * 1.15 && roomScreenW < 70 && roomScreenH >= 32;
-      if ((roomScreenW >= 24 && roomScreenH >= 16) || isNarrowVerticalBalcony) {
-        const availableSpan = Math.max(12, (isNarrowVerticalBalcony ? roomScreenH : roomScreenW) - 6);
-        const availableDepth = Math.max(10, (isNarrowVerticalBalcony ? roomScreenW : roomScreenH) - 4);
+      // The four-letter duct label fits along the longer edge at overview
+      // scales where the general room-name threshold would hide it.
+      const compactDuct = isServiceShaft && Math.max(roomScreenW, roomScreenH) >= 12 &&
+        Math.min(roomScreenW, roomScreenH) >= 7;
+      const rotateLabel = (compactDuct && roomScreenW < 24 && roomScreenH > roomScreenW) ||
+        (isBalconyOrUtility && room.height > room.width * 1.15 && roomScreenW < 70 && roomScreenH >= 32);
+      if ((roomScreenW >= 24 && roomScreenH >= 16) || compactDuct || rotateLabel) {
+        const availableSpan = Math.max(12, (rotateLabel ? roomScreenH : roomScreenW) - 6);
+        const availableDepth = Math.max(10, (rotateLabel ? roomScreenW : roomScreenH) - 4);
         const baseFontSize = Math.max(5.2, Math.min(8.6, scaleToScreen(annotation.height, transform)));
         const maxFontBySpan = availableSpan / Math.max(4, displayName.length * 0.58);
         let fontSize = Math.max(4.4, Math.min(baseFontSize, maxFontBySpan, availableDepth * 0.55));
         let dimFontSize = Math.max(4.2, fontSize - 1.1);
         const maxDimFontBySpan = availableSpan / Math.max(4, dimText.length * 0.55);
         const fitsTwoLines = availableDepth >= fontSize + dimFontSize + 3.5 && maxDimFontBySpan >= 4.2;
-        const showDimLine = isNarrowVerticalBalcony
+        const showDimLine = rotateLabel
           ? roomScreenH >= 44 && roomScreenW >= 16 && fitsTwoLines
           : roomScreenW >= 42 && roomScreenH >= 24 && fitsTwoLines;
         // Fit the two lines as one block; both must clear the room boundary and the furniture.
@@ -574,8 +596,8 @@ function renderRooms(
         const depth=(showDimLine?fontSize+dimFontSize+2:fontSize*1.25)/2+1;
         let labelCenter=center, fit=1, found=false;
         for (const factor of [1,.9,.8,.7,.6,.5,.4,.3]) {
-          const dx=(isNarrowVerticalBalcony?depth:span)*factor/transform.scale;
-          const dy=(isNarrowVerticalBalcony?span:depth)*factor/transform.scale;
+          const dx=(rotateLabel?depth:span)*factor/transform.scale;
+          const dy=(rotateLabel?span:depth)*factor/transform.scale;
           for (const c of candidates) {
             if (obstacles.some(o=>c.x+dx>o.x && c.x-dx<o.x+o.w && c.y+dy>o.y && c.y-dy<o.y+o.h)) continue;
             if (![-dx,dx].every(x=>[-dy,dy].every(y=>pointInPolygon({x:c.x+x,y:c.y+y},room.boundary)))) continue;
@@ -586,16 +608,16 @@ function renderRooms(
         if (!found) {
           // In a fully furnished narrow bay the remaining space can be shorter
           // than the room name. Use the measured inscribed label box as a bound.
-          const horizontal = isNarrowVerticalBalcony ? depth : span;
-          const vertical = isNarrowVerticalBalcony ? span : depth;
+          const horizontal = rotateLabel ? depth : span;
+          const vertical = rotateLabel ? span : depth;
           fit = Math.min(1, annotation.box.width*transform.scale/(2*horizontal), annotation.box.height*transform.scale/(2*vertical));
         }
-        const labelHalfW=(isNarrowVerticalBalcony?depth:span)*fit/transform.scale;
-        const labelHalfH=(isNarrowVerticalBalcony?span:depth)*fit/transform.scale;
+        const labelHalfW=(rotateLabel?depth:span)*fit/transform.scale;
+        const labelHalfH=(rotateLabel?span:depth)*fit/transform.scale;
         placedLabels.push({x:labelCenter.x-labelHalfW,y:labelCenter.y-labelHalfH,w:2*labelHalfW,h:2*labelHalfH});
         const sc = worldToScreen(labelCenter, transform);
         fontSize*=fit;dimFontSize*=fit;
-        const rotAttr = isNarrowVerticalBalcony ? ` transform="rotate(-90 ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';
+        const rotAttr = rotateLabel ? ` transform="rotate(-90 ${sc.x.toFixed(1)} ${sc.y.toFixed(1)})"` : '';
         if (showLabels) {
           elements.push(
             `<text${rotAttr} x="${sc.x.toFixed(1)}" y="${(showDimLine ? sc.y - dimFontSize * 0.55 : sc.y).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, Arial, sans-serif" font-size="${fontSize.toFixed(1)}" font-weight="700" letter-spacing="0.02em" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.9" stroke-linejoin="round" data-fixed-annotation="true" data-room-name="${escapeXml(room.name)}">${escapeXml(displayName)}</text>`,
@@ -646,8 +668,8 @@ function renderRooms(
       const len = Math.max(1, Math.hypot(dx, dy));
       const ux = dx / len;
       const uy = dy / len;
-      const numMatch = /\d+/.exec(unitId);
-      const flatNum = numMatch ? String(100 + Number(numMatch[0])) : String(drawnUnits.size + 100);
+      const flatNum = flatNumbers?.get(unitId);
+      if (!flatNum) continue;
       const ax1 = cPt.x - ux * 16;
       const ay1 = cPt.y - uy * 16;
       const ax2 = cPt.x - ux * 2;
@@ -665,7 +687,7 @@ function renderRooms(
         `<g class="flat-entry-badge" data-entry-door="${escapeXml(d.id)}">` +
         `<line x1="${bx.toFixed(1)}" y1="${by.toFixed(1)}" x2="${ax1.toFixed(1)}" y2="${ay1.toFixed(1)}" stroke="#dc2626" stroke-width="0.8"/><line x1="${ax1.toFixed(1)}" y1="${ay1.toFixed(1)}" x2="${ax2.toFixed(1)}" y2="${ay2.toFixed(1)}" stroke="#dc2626" stroke-width="1.6"/>` +
         `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="7.5" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>` +
-        `<text x="${bx.toFixed(1)}" y="${(by + 2.4).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="6.2" font-weight="700" fill="#dc2626">${flatNum}</text>` +
+        `<text x="${bx.toFixed(1)}" y="${(by + 2.4).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${Math.min(6.2, 19 / flatNum.length).toFixed(1)}" font-weight="700" fill="#dc2626">${escapeXml(flatNum)}</text>` +
         `</g>`,
       );
     }
@@ -1759,6 +1781,18 @@ function renderPlancraftFurniture(floor: Floor, transform: ViewTransform): strin
     const sy = scaleToScreen(baseD, transform) / symbol.viewBoxHeight;
 
     const isCeiling = (item as any).mountType === 'ceiling';
+    let opening = '';
+    const entry = item.showerEntry;
+    if (itemKind === 'shower_tray' && entry && baseW > 0 && Number.isFinite(entry.offsetMm) &&
+        Number.isFinite(entry.widthMm) && entry.offsetMm >= 0 && entry.widthMm > 0 &&
+        entry.offsetMm + entry.widthMm <= baseW) {
+      // Local positive Y is the front of the tray. Draw the canonical
+      // threshold on the same transform as the tray, including quarter turns.
+      const x = symbol.viewBoxWidth * entry.offsetMm / baseW;
+      const end = symbol.viewBoxWidth * (entry.offsetMm + entry.widthMm) / baseW;
+      const y = symbol.viewBoxHeight;
+      opening = `<g data-shower-opening-mm="${entry.widthMm}"><path d="M${x} ${y} H${end}" stroke="white" stroke-width="24"/><path d="M${x} ${y-50} V${y} H${end} V${y-50}" stroke="#087987" stroke-width="16" stroke-dasharray="44 14" fill="none"/></g>`;
+    }
     const opacity = isCeiling ? 0.75 : 0.85;
 
     const tr = `translate(${sCenter.x.toFixed(2)} ${sCenter.y.toFixed(2)}) rotate(${rot}) scale(${sx.toFixed(5)} ${sy.toFixed(5)}) translate(${(-symbol.viewBoxWidth / 2).toFixed(2)} ${(-symbol.viewBoxHeight / 2).toFixed(2)})`;
@@ -1766,7 +1800,7 @@ function renderPlancraftFurniture(floor: Floor, transform: ViewTransform): strin
     elements.push(
       `<g class="cad-furniture-item ${isCeiling ? 'cad-ceiling-element' : ''}" data-entity-type="${isCeiling ? 'ceiling_element' : 'furniture'}" data-furniture-id="${escapeXml(item.id)}" data-entity-id="${escapeXml(item.id)}" data-furniture-type="${escapeXml(itemKind)}" transform="${tr}" opacity="${opacity}" pointer-events="visiblePainted">` +
       `<title>${escapeXml((item as any).label ?? itemKind)} (${itemW} × ${itemD} mm)</title>` +
-      symbol.inner +
+      symbol.inner + opening +
       `</g>`,
     );
   }
@@ -1883,7 +1917,7 @@ export function renderFloor(
       ? renderDimensions(floor, building, transform) : '',
     // 6. Centered Room Label Halo Pills (Topmost)
     resolved.layers[RenderLayer.Rooms]
-      ? renderRooms(floor, transform, resolved.showRoomLabels, resolved.showRoomAreas, true, resolved.layers[RenderLayer.Furniture]) : '',
+      ? renderRooms(floor, transform, resolved.showRoomLabels, resolved.showRoomAreas, true, resolved.layers[RenderLayer.Furniture], flatEntryNumbers(building, floor)) : '',
     resolved.showNorthArrow ? renderNorthArrow(building, transform, viewportWidth) : '',
     resolved.showScaleBar ? renderScaleBar(viewportHeight, exportOptions?.scale ?? 'NTS') : '',
     resolved.showTitleBlock

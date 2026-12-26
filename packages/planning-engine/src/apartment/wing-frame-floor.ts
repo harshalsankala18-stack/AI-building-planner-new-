@@ -1,6 +1,7 @@
 import {
   pairedThreeBedroomWingBay,
   pairedWingBay,
+  shallowThreeBedroomBay,
   singleThreeBedroomWingBay,
   threeBedroomEdgeBay,
   twoBedroomEdgeBay,
@@ -31,7 +32,9 @@ import {
 } from "@ai-floor-planner/geometry-engine";
 import { sliceFlatRooms } from "../interpretation/space-filling-snapper";
 import { wallOwners } from "./radial-apartment-floor";
-import { applyRoomProgram } from "./room-program";
+import { applyRoomProgram, usesExtendedLivingTerrace } from "./room-program";
+import type { FrameLink } from "./frame-openings";
+import { shareBedroomFrontage, shareLivingFrontage, exposePublicZoneForSeparateDining } from "./bedroom-frontage";
 
 type MapPoint = (x: number, y: number) => Point;
 function rect(
@@ -89,6 +92,33 @@ export function wingRoom(
   };
 }
 
+// A rotated three-bedroom bay can lose the prayer room that fits in
+// the end strip of a deep bay. Use the unused inside corner of the
+// combined hall. The gallery entrance is on the opposite (east) edge.
+function fitWingPooja(floor: Floor, hall: Room, span: number) {
+  const depth = 1800;
+  if (hall.area < 36e6 || hall.width < 2 * depth || hall.height < 3 * depth ||
+      hall.y + hall.height !== span ||
+      floor.rooms.some(r => r.type === RoomType.Pooja)) return;
+  const x = hall.x, y = span - depth;
+  if (floor.doors.some(d => d.connectsRooms.includes(hall.id) &&
+      d.position.x - d.width / 2 < x + depth + 150 &&
+      d.position.y + d.width / 2 > y - 150)) return;
+  const corner = rect((x, y) => ({ x, y }), x, y, depth, depth);
+  const ring = (p: Polygon): Ring => p.points.map(v => [v.x, v.y]);
+  const remaining = clip.difference([ring(hall.boundary)], [ring(corner)]);
+  if (remaining.length !== 1 || remaining[0]!.length !== 1) return;
+  const boundary = { points: remaining[0]![0]!.slice(0, -1).map(([x, y]) => ({ x, y })) };
+  const area = polygonArea(boundary);
+  if (!isValidPolygon(boundary) || Math.abs(hall.area - area - depth * depth) >= 0.001) return;
+  const pooja = wingRoom(floor, hall.id.replace(/__living$/, "__pooja"),
+    RoomType.Pooja, hall.name.replace(/Living.*/, "Pooja Room"), corner, hall.unitId);
+  if (pooja.id === hall.id) return;
+  const link: FrameLink = { a: hall.id, b: pooja.id, type: DoorType.Single,
+    id: pooja.id + "-door", width: 850 };
+  return { hall: { ...hall, boundary, area, ...polygonBoundingBox(boundary) }, pooja, link };
+}
+
 export function frameApartment(
   floor: Floor,
   config: MultiSheetApartmentConfig,
@@ -102,7 +132,15 @@ export function frameApartment(
     unitType = config.units?.[index]?.bhkType ?? "2BHK";
   const identity: MapPoint = (x, y) => ({ x, y });
   const local = { x: 0, y: 0, w: depth, h: width };
-  const sliced =
+  const compactWing = config.buildingShape === "t_shape" &&
+    config.areaMode === "auto_built_up" && config.structuralLayoutMode !== "PROVISIONAL_EXISTING_PROFILE" &&
+    config.includeSeparateDining === false && config.includeStudyRoom === false;
+  const shallow = config.buildingShape === "s_shape_serpentine" && unitType === "3BHK"
+    && !config.includeSeparateDining && !config.includeStudyRoom
+    && depth >= 12500 && depth <= 14400 && width >= 7300 && width <= 8200;
+  const sliced = shallow
+    ? shallowThreeBedroomBay(unitId, "Flat " + (100 * Math.max(1, floor.level) + index + 1), depth, width)
+    :
     config.buildingShape === "triangle_wedge" &&
     unitType === "2BHK" &&
     !config.includeStudyRoom &&
@@ -119,8 +157,9 @@ export function frameApartment(
         )
       : paired &&
           unitType === "3BHK" &&
+          config.buildingShape !== "y_shape_triwing" &&
           depth >= 14600 &&
-          width >= 6200 &&
+          width >= 5800 &&
           !config.includeStudyRoom
         ? threeBedroomEdgeBay(
             unitId,
@@ -161,8 +200,12 @@ export function frameApartment(
               Math.max(18, config.spaceBlueprint?.unitRoomBudgets[index]?.living ?? 25),
               config.includeSeparateDining ?? false,
               config.buildingShape === "y_shape_triwing" && config.interFlatOtsMode === "compact_ots",
+              compactWing,
             )
           : sliceFlatRooms({
+              compactPrivateZone: compactWing
+                ? (usesExtendedLivingTerrace(config) ? "terracedWing" : "wing")
+                : undefined,
               flatId: unitId,
               flatLabel: "Flat " + (100 * Math.max(1, floor.level) + index + 1),
               unitType,
@@ -190,6 +233,15 @@ export function frameApartment(
         rect(identity, x, y, w, h),
         unitId,
       ),
+      ...(type === RoomType.OTS
+        ? { openToSky: true, spaceUse: "VOID" as const, architecturalRole: "OPEN_TO_SKY_VOID" as const }
+        : type === RoomType.ServiceShaft && r.id.endsWith("__bath_duct") && Math.min(w, h) >= 1500 && w * h >= 4e6
+          ? { openToSky: true }
+          : {}),
+      // The utility slider does not replace the kitchen casement. Reserve
+      // the entire window target on the remaining wall alongside the door.
+      ...(compactWing && type === RoomType.Kitchen
+        ? { tags: ["window:independent-area"] } : {}),
       planningZone: r.planningZone,
       bathroomOwnerRoomId: r.bathroomOwnerRoomId
         ? "apt-room:" + r.bathroomOwnerRoomId
@@ -250,8 +302,34 @@ export function frameApartment(
     },
     config,
   );
+  const living = program.rooms.find((r) => r.type === RoomType.Living)!;
+  const prayer = compactWing && unitType === "3BHK" && depth > width
+    && program.rooms.some(r => r.type === RoomType.Storage && r.planningZone === "PRIVATE")
+    ? fitWingPooja(program, living, width) : undefined;
+  // Share the straight street edge before rotating the triangular wing.
+  // The opposite edge faces the common gallery, not a private facade.
+  const street = config.buildingShape === "triangle_wedge" && paired && unitType === "2BHK" &&
+    config.areaMode === "auto_built_up" && config.structuralLayoutMode !== "PROVISIONAL_EXISTING_PROFILE";
+  const butterfly = config.buildingShape === "butterfly_pinwheel" && config.areaMode === "auto_built_up" &&
+    config.structuralLayoutMode !== "PROVISIONAL_EXISTING_PROFILE" && paired && !config.includeSeparateDining && unitType === "3BHK";
+  const sepDayZone =
+    !prayer && !street && !butterfly &&
+    config.areaMode === "auto_built_up" &&
+    config.structuralLayoutMode !== "PROVISIONAL_EXISTING_PROFILE" &&
+    (config.includeSeparateDining ?? parseInt(unitType) >= 3)
+      ? exposePublicZoneForSeparateDining(program.rooms, program.doors, depth, width)
+      : undefined;
+  const fitted = prayer
+    ? [...program.rooms.map(r => r.id === living.id ? prayer.hall : r), prayer.pooja]
+    : street ? shareBedroomFrontage(program.rooms, program.doors, [
+        { points: [{ x: 0, y: 0 }, { x: depth, y: 0 }] },
+      ])
+    : butterfly ? shareLivingFrontage(program.rooms)
+    : sepDayZone?.changed ? sepDayZone.rooms
+    : program.rooms;
+  const effectiveDoors = sepDayZone?.changed ? sepDayZone.doors : program.doors;
   const rooms: Room[] = [];
-  for (const r of program.rooms) {
+  for (const r of fitted) {
     const boundary = { points: r.boundary.points.map((p) => map(p.x, p.y)) };
     if (polygonSignedArea(boundary) < 0) boundary.points.reverse();
     rooms.push({
@@ -262,10 +340,12 @@ export function frameApartment(
     });
   }
 
-  const living = program.rooms.find((r) => r.type === RoomType.Living)!;
   return {
     rooms,
-    doors: program.doors,
+    prayerLink: prayer?.link,
+    balconyFront: butterfly && fitted !== program.rooms
+      ? fitted.find(r => r.type === RoomType.Balcony)?.width : undefined,
+    doors: effectiveDoors,
     livingId: living.id,
     unit: { ...apartment, boundary: rect(map, 0, 0, depth, width) },
   };
@@ -335,9 +415,10 @@ export function solveTriwingFloor(
       );
       return key;
     };
-    const pocket = 2200,
+    const canFullStair = wing.length >= 15500 && wing.width >= 12000;
+    const pocket = canFullStair ? 3350 : 2200,
       gallery = 1200,
-      stairWidth = 4100,
+      stairWidth = canFullStair ? 5350 : 4100,
       liftWidth = 2000;
     const stair = add(
       "stair",
@@ -471,6 +552,15 @@ export function solveTriwingFloor(
       .sort((a, b) => b.run - a.run);
     const host = candidates[0];
     if (!host || host.run < 900) return [];
+    // A kitchen doorway sized on the original short frontage can move
+    // onto a longer wall after the foyer joins the living room. Recheck
+    // against that final shared wall, keeping both 150 mm returns.
+    if (type === DoorType.OpenPassage && host.run >= 2100 && width < 1800) {
+      const pair = [a, b].map(key => rooms.find(r => r.id === key)?.type);
+      if (pair.includes(RoomType.Kitchen) && (pair.includes(RoomType.Living) || pair.includes(RoomType.Dining))) {
+        width = 1800;
+      }
+    }
     width = Math.min(width, Math.floor(host.run - 200));
     const { startPoint: p, endPoint: q } = host.w;
     return [
@@ -582,7 +672,15 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   };
   const common = typical.rooms.filter(
     (r) =>
-      (r.openToSky && (r.tags.includes("shaft:interflat") || r.tags.includes("recess:perimeter"))) ||
+      r.type === RoomType.ServiceShaft ||
+      r.architecturalRole === "SERVICE_SHAFT" ||
+      r.architecturalRole === "LIFT_SHAFT" ||
+      r.architecturalRole === "STAIR_ENCLOSURE" ||
+      (r.openToSky &&
+        (r.tags.includes("shaft:interflat") ||
+          r.tags.includes("recess:perimeter") ||
+          r.tags.includes("courtyard:wing") ||
+          r.architecturalRole === "OPEN_TO_SKY_VOID")) ||
       r.id === "triwing-hub" ||
       r.id.startsWith("wing-") ||
       r.id.startsWith("triangle-"),
@@ -616,10 +714,16 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       poly.map(contour => contour.map(v => { const p = world(v); return [p.x,p.y] as [number,number]; }))
     )).map(poly => ({points:poly[0]!.slice(0,-1).map(([x,y])=>({x,y}))}));
     let free: MultiPolygon = [[ring(unit.boundary)]];
-    // A party-wall court can span two unit boundaries. Carry the shaft through
-    // parking and terrace decks and remove its intersection from each bay.
-    for (const court of cores.filter(r => r.openToSky && r.tags.includes("shaft:interflat"))) {
-      free = safeClip("difference", free, [[ring(court.boundary)]]);
+    // A party-wall court or service shaft can span inside a unit boundary. Carry
+    // every cutout through parking and terrace decks before slicing access bays.
+    for (const hole of cores.filter(
+      (r) =>
+        r.type === RoomType.ServiceShaft ||
+        r.architecturalRole === "SERVICE_SHAFT" ||
+        (r.openToSky &&
+          (r.tags.includes("shaft:interflat") || r.tags.includes("courtyard:wing"))),
+    )) {
+      free = safeClip("difference", free, [[ring(hole.boundary)]]);
     }
     for (const source of mapped.rooms) {
       if (!free.length) break;
@@ -668,11 +772,114 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
       });
     }
   }
+  // Merge clipped non-functional stilt fragments (sub-0.5 m² or sub-900 mm wide
+  // parking/driveway/clearance slices left by wing polygon cuts) into an adjacent
+  // open service bay via exact polygon union when the result stays a single simple
+  // polygon. Preserves exact area conservation while eliminating fake micro-stalls
+  // and sub-900 mm OPEN_BOUNDARY disconnects.
+  const isMergeableStiltSliver = (r: Room): boolean => {
+    if (roof || r.openToSky || r.spaceUse !== "COMMON") return false;
+    if (
+      r.type === RoomType.Staircase ||
+      r.type === RoomType.Lift ||
+      r.type === RoomType.ServiceShaft ||
+      r.type === RoomType.Bathroom
+    ) return false;
+    if (/grand_lobby|staff_toilet|society_office|gymnasium|meter_bms|core_lobby/i.test(r.id)) return false;
+    if (!r.id.startsWith("stilt__")) return false;
+    const bb = polygonBoundingBox(r.boundary);
+    return r.area < 500_000 || Math.min(bb.width, bb.height) < 900;
+  };
+  const isOpenMergeHost = (r: Room): boolean =>
+    !r.openToSky &&
+    r.spaceUse === "COMMON" &&
+    r.type !== RoomType.Parking &&
+    r.type !== RoomType.Staircase &&
+    r.type !== RoomType.Lift &&
+    r.type !== RoomType.ServiceShaft &&
+    r.type !== RoomType.Bathroom &&
+    r.architecturalRole !== "STAIR_ENCLOSURE" &&
+    r.architecturalRole !== "STAIR_MUMTY" &&
+    r.architecturalRole !== "LIFT_SHAFT" &&
+    r.architecturalRole !== "SERVICE_SHAFT";
+  const toRing = (poly: Polygon): Ring => {
+    const pts = poly.points.map((p): [number, number] => [p.x, p.y]);
+    return [...pts, pts[0]!];
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    let mergedAny = false;
+    for (let si = rooms.length - 1; si >= 0; si--) {
+      const sliver = rooms[si]!;
+      if (!isMergeableStiltSliver(sliver)) continue;
+      const sBb = polygonBoundingBox(sliver.boundary);
+      const sMulti: MultiPolygon = [[toRing(sliver.boundary)]];
+      const hostIndices = rooms
+        .map((cand, idx) => ({ cand, idx }))
+        .filter(({ cand, idx }) => {
+          if (idx === si || !isOpenMergeHost(cand)) return false;
+          const hBb = polygonBoundingBox(cand.boundary);
+          return !(
+            hBb.x + hBb.width < sBb.x - 5 ||
+            sBb.x + sBb.width < hBb.x - 5 ||
+            hBb.y + hBb.height < sBb.y - 5 ||
+            sBb.y + sBb.height < hBb.y - 5
+          );
+        })
+        .sort((a, b) => b.cand.area - a.cand.area);
+      for (const { cand, idx } of hostIndices) {
+        try {
+          const u = clip.union([[toRing(cand.boundary)]], sMulti);
+          if (u.length !== 1 || u[0]!.length !== 1) continue;
+          const mergedPoly: Polygon = {
+            points: u[0]![0]!.slice(0, -1).map(([x, y]) => ({ x, y })),
+          };
+          const mergedArea = polygonArea(mergedPoly);
+          if (!isValidPolygon(mergedPoly)) continue;
+          if (Math.abs(mergedArea - (cand.area + sliver.area)) > 5) continue;
+          rooms[idx] = {
+            ...cand,
+            ...polygonBoundingBox(mergedPoly),
+            boundary: mergedPoly,
+            area: mergedArea,
+          };
+          rooms.splice(si, 1);
+          mergedAny = true;
+          break;
+        } catch {
+          // leave unmerged if polygon-clipping rejects a degenerate vertex
+        }
+      }
+    }
+    if (!mergedAny) break;
+  }
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const isOpenServiceBay = (r: Room | undefined): boolean =>
+    Boolean(
+      r &&
+        !r.openToSky &&
+        r.spaceUse === "COMMON" &&
+        r.type !== RoomType.Staircase &&
+        r.type !== RoomType.Lift &&
+        r.type !== RoomType.ServiceShaft &&
+        r.type !== RoomType.Bathroom &&
+        r.architecturalRole !== "STAIR_ENCLOSURE" &&
+        r.architecturalRole !== "STAIR_MUMTY" &&
+        r.architecturalRole !== "LIFT_SHAFT" &&
+        r.architecturalRole !== "SERVICE_SHAFT",
+    );
   const walls = generateApartmentWalls(
     wallOwners(rooms),
     mapped.id,
     typical.boundary,
     true,
+  ).map((w) =>
+    w.roomIds.length === 2 &&
+    w.boundaryRole !== "PARAPET" &&
+    w.boundaryRole !== "GUARDRAIL" &&
+    isOpenServiceBay(roomById.get(w.roomIds[0]!)) &&
+    isOpenServiceBay(roomById.get(w.roomIds[1]!))
+      ? { ...w, boundaryRole: "OPEN_BOUNDARY" as const }
+      : w,
   );
   const doors: Door[] = [];
   for (const d of typical.doors) {
@@ -684,6 +891,8 @@ export function alignWingServiceLevel(mapped: Floor, typical: Floor): Floor {
   for (const w of walls) {
     if (
       w.roomIds.length !== 2 ||
+      w.boundaryRole === "PARAPET" ||
+      w.boundaryRole === "GUARDRAIL" ||
       !w.roomIds.some((id) => id.endsWith("-gallery")) ||
       w.roomIds.every((id) => common.some((r) => r.id === id))
     )

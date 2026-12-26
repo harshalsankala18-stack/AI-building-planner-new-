@@ -1,3 +1,4 @@
+import { apartmentInputs } from './flat-areas';
 import { resolveIntakePlot } from './intake-plot';
 import { INDIAN_FLOOR_PLATES, type BuildingShape } from '@ai-floor-planner/core';
 import type { WizardState } from '../stores/useStudioStore';
@@ -37,10 +38,17 @@ export function normalizeBuildingShape(shape: unknown): BuildingShape {
 }
 
 export function composeArchitecturalBriefFromWizard(wizard: WizardState): string {
-  const mix = Object.entries(wizard.bhkCounts)
-    .filter(([, count]) => count > 0)
-    .map(([type, count]) => String(count) + ' ' + type + ' at ' + wizard.bhkCarpetAreas[type as keyof typeof wizard.bhkCarpetAreas] + ' ft² carpet each')
-    .join(', ');
+  const mix = wizard.areaMode === 'specified_unit_areas'
+    ? apartmentInputs(wizard).map(({ type, input }) => type + ' ' + input.targetCarpetSqFt + ' ft² carpet (' + input.priority + ')').join(', ')
+    : wizard.areaMode === 'custom_rera'
+      ? Object.entries(wizard.bhkCounts)
+        .filter(([, count]) => count > 0)
+        .map(([type, count]) => String(count) + ' ' + type + ' at ' + wizard.customAreaConfig?.targetCarpetAreaSqft + ' ft² carpet each')
+        .join(', ')
+      : Object.entries(wizard.bhkCounts)
+        .filter(([, count]) => count > 0)
+        .map(([type, count]) => String(count) + ' ' + type + ' (~' + wizard.bhkCarpetAreas[type as keyof typeof wizard.bhkCarpetAreas] + ' ft² optional sizing hint; final area measured)')
+        .join(', ');
   const plotWidthFt = Math.round(wizard.plotWidthM * 3.28084);
   const plotDepthFt = Math.round(wizard.plotDepthM * 3.28084);
   const grossAreaM2 = Math.round(wizard.plotWidthM * wizard.plotDepthM * 100) / 100;
@@ -74,7 +82,7 @@ export function composeArchitecturalBriefFromWizard(wizard: WizardState): string
 
   return [
     `Design a residential building on a ${wizard.plotWidthM} × ${wizard.plotDepthM} m (${plotWidthFt} × ${plotDepthFt} ft, ${grossAreaM2} m² / ${grossAreaSqFt} ft² gross plot) with a ${wizard.roadWidthM} m ${wizard.roadFacing} facing road. Apply statutory setbacks of ${setbacksMm.front / 1000} m front, ${setbacksMm.rear / 1000} m rear, ${setbacksMm.left / 1000} m left and ${setbacksMm.right / 1000} m right (buildable envelope ${buildableW} × ${buildableD} m; ${authority}, ${areaType}).`,
-    `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. ${wizard.areaMode === 'custom_rera' ? 'Size the footprint to the custom carpet target.' : 'Center the footprint within the four setbacks and use 97% of the available span.'}`,
+    `Provide ${wizard.floorsCount} residential floors ${wizard.hasStiltParking ? 'above a ground stilt parking floor' : 'starting at ground residential level'} plus accessible roof terrace, with ${typologyLine}. ${wizard.areaMode === 'custom_rera' ? 'Size the footprint to the custom carpet target.' : wizard.areaMode === 'specified_unit_areas' ? 'Preserve the specified apartment order and exact area requirements.' : 'Size the footprint proportionally to the residential programme and leave surplus land open (achieved unit areas are measured estimates, not exact targets).'}`,
     wizard.includeStudyRoom ? 'Provide a study with independent access.' : 'Allocate spare study area to bedrooms and living.',
     wizard.includeSeparateDining === undefined ? 'Use a combined living and dining hall for 1BHK and 2BHK flats, and dedicated dining for larger units.'
       : wizard.includeSeparateDining ? 'Provide a dedicated dining hall with open portals.' : 'Combine living and dining into one hall beside the open kitchen.',

@@ -52,6 +52,7 @@ describe('Phase 3 Renderer: Engineering Discipline Overlays & Stilt Road Access'
             symbols: [
               { id: 'e1', kind: 'DB', discipline: 'ELECTRICAL', layer: 'M-ELEC-SYMB', position: { x: 4000, y: 4000 }, label: 'DB' },
               { id: 'p1', kind: 'PLUMB_SHAFT', discipline: 'PLUMBING', layer: 'M-PLUMB-FIXT', position: { x: 6000, y: 4000 }, widthMm: 600, depthMm: 900, label: 'SHAFT' },
+              { id: 'unresolved', kind: 'PLUMB_SHAFT', discipline: 'PLUMBING', layer: 'M-PLUMB-FIXT', position: { x: 7000, y: 4000 }, unresolvedShaft: true, label: 'UNRESOLVED' },
               { id: 'f1', kind: 'SPRINKLER', discipline: 'FIRE', layer: 'F-FIRE-SYMB', position: { x: 8000, y: 6000 }, label: 'SPK' },
             ],
             runs: [
@@ -110,6 +111,8 @@ describe('Phase 3 Renderer: Engineering Discipline Overlays & Stilt Road Access'
     expect(svg).toContain('M-ELEC-WIRE');
     expect(svg).toContain('M-PLUMB-PIPE');
     expect(svg).toContain('M-PLUMB-FIXT');
+    expect(svg).toContain('data-unresolved="true"');
+    expect(svg).toContain('No clear continuous duct');
     expect(svg).toContain('A-CEIL-GRID');
     expect(svg).toContain('F-FIRE-SYMB');
     expect(svg).toContain('S-BEAM-CANTILEVER');

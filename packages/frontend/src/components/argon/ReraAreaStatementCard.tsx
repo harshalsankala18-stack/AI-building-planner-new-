@@ -1,4 +1,6 @@
-import React, { useMemo } from 'react';
+import { withAreaAssessment } from '@ai-floor-planner/planning-engine';
+import { ApartmentAreaReport } from './ApartmentAreaReport';
+import React, { useEffect, useMemo, useRef } from 'react';
 import type { Building } from '@ai-floor-planner/core';
 import { computeReraAreaStatement } from '@ai-floor-planner/planning-engine';
 
@@ -6,6 +8,31 @@ export interface ReraAreaStatementCardProps {
   readonly building: Building;
   readonly compact?: boolean;
   readonly onClose?: () => void;
+}
+
+/** Dialog owns scrolling so the report can grow without displacing the close action. */
+export function ReraAreaStatementDialog({ building, onClose }: { building: Building; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="RERA Area and FSI Statement"
+      className="m-auto w-[calc(100%-2rem)] max-w-3xl max-h-[calc(100dvh-2rem)] rounded-xl bg-slate-900 p-0 text-slate-100 overflow-y-auto overscroll-contain backdrop:bg-slate-950/70"
+      onCancel={onClose}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-700 bg-slate-900 px-4 py-2">
+        <strong>RERA Area and FSI Statement</strong>
+        <button type="button" className="rounded bg-slate-700 px-3 py-1 hover:bg-slate-600" onClick={onClose}>Close</button>
+      </div>
+      <ReraAreaStatementCard building={building} />
+    </dialog>
+  );
 }
 
 export const ReraAreaStatementCard: React.FC<ReraAreaStatementCardProps> = ({
@@ -17,6 +44,12 @@ export const ReraAreaStatementCard: React.FC<ReraAreaStatementCardProps> = ({
     () => building.metadata?.reraAreaStatement ?? computeReraAreaStatement(building),
     [building],
   );
+  const report = useMemo(() => withAreaAssessment(building).metadata.areaAssessment, [building]);
+  if (report) return <div data-testid="rera-area-statement" className="rounded-xl bg-slate-900 p-3 text-slate-100">
+    {onClose && <button type="button" className="float-right ml-3 px-3 py-1" onClick={onClose}>Close</button>}
+    <p className="px-4 py-1 text-xs">Plot {statement.plotAreaSqft.toLocaleString()} sq ft · Indicative FSI {statement.consumedFsi} · Coverage {statement.groundCoveragePct}%</p>
+    <ApartmentAreaReport report={report} />
+  </div>;
   const fsiOk = statement.consumedFsi <= statement.permissibleFsi + 0.05;
   const covOk = statement.groundCoveragePct <= statement.maxGroundCoveragePct + 1;
 

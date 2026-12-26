@@ -7,7 +7,15 @@ import './index.css';
 import { addCollection } from '@iconify/react';
 import editorIcons from './scene/offline-icons.json';
 
-for (const collection of editorIcons) addCollection(collection as Parameters<typeof addCollection>[0]);
+for (const collection of editorIcons) {
+  // JSON arrays infer optional keys for icons present only in other collections.
+  const icons: Parameters<typeof addCollection>[0]['icons'] = {};
+  for (const [name, icon] of Object.entries(collection.icons)) {
+    if (icon) icons[name] = icon;
+  }
+  const { prefix, width, height, aliases } = collection;
+  addCollection({ prefix, width, height, icons, aliases });
+}
 
 useGLTF.setDecoderPath('/pascal-studio/decoders/draco/');
 

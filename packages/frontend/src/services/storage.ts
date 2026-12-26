@@ -42,7 +42,19 @@ import {
   validateGenerationControl,
   createUnreviewedBudget,
   refreshBudgetApproval,
+  canonicalGeometryHash,
 } from '@ai-floor-planner/core';
+
+export type ProjectSyncState = 'synced' | 'local_draft' | 'syncing' | 'conflict' | 'error';
+export type ComplianceStatus = 'ASSESSED' | 'STALE' | 'UNASSESSED';
+
+export interface ProjectRevisionConflict {
+  readonly expectedBaseRevision: number;
+  readonly currentRevision: number;
+  readonly currentHash?: string;
+  readonly currentBuilding?: Building;
+  readonly receivedAt: string;
+}
 
 export interface ProjectEnvelope {
   readonly schemaVersion: number;
@@ -57,6 +69,18 @@ export interface ProjectEnvelope {
   readonly spaceProgram?: SpaceProgram;
   readonly footprintIntent?: FootprintIntent;
   readonly buildingBudget?: BuildingBudgetIntent;
+  /** Last known server revision that this project snapshot synced from or committed to. */
+  readonly serverRevision?: number;
+  /** Canonical hash of the last confirmed server revision. */
+  readonly serverCanonicalHash?: string;
+  /** Honest sync status distinguishing local drafts from server-synced revisions. */
+  readonly syncState?: ProjectSyncState;
+  /** Stable idempotency key for safely retrying an interrupted commit. */
+  readonly pendingIdempotencyKey?: string | null;
+  /** Preserved conflict payload when a stale save fails against a newer head revision. */
+  readonly conflict?: ProjectRevisionConflict | null;
+  /** Non-geometric Pascal scene settings associated with the base revision. */
+  readonly sceneSettings?: Record<string, unknown>;
   /** null is a save-time tombstone used to invalidate stale alternatives. */
   readonly generationSession?: GenerationSession | null;
   readonly generationControl?: GenerationControlState;
@@ -181,6 +205,37 @@ export interface ProjectHeader {
   readonly plotDepth: number;
   readonly category: BuildingCategory;
   readonly status: ProjectLifecycleStatus;
+  readonly complianceScore: number | null;
+  readonly complianceStatus: ComplianceStatus;
+  readonly serverRevision?: number;
+  readonly syncState?: ProjectSyncState;
+}
+
+export function extractEnvelopeCompliance(building: Building | undefined): {
+  readonly complianceScore: number | null;
+  readonly complianceStatus: ComplianceStatus;
+} {
+  const report = (building?.metadata as any)?.complianceReport;
+  const rawScore = report && typeof report.score === 'number' && Number.isFinite(report.score)
+    ? report.score
+    : null;
+  if (rawScore === null) {
+    return { complianceScore: null, complianceStatus: 'UNASSESSED' };
+  }
+  const assessedHash =
+    typeof report?.assessedCanonicalHash === 'string'
+      ? report.assessedCanonicalHash
+      : typeof report?.canonicalHash === 'string'
+        ? report.canonicalHash
+        : undefined;
+  const currentHash = building ? canonicalGeometryHash(building) : undefined;
+  const isStale =
+    report?.stale === true ||
+    (Boolean(assessedHash && currentHash) && assessedHash !== currentHash);
+  return {
+    complianceScore: rawScore,
+    complianceStatus: isStale ? 'STALE' : 'ASSESSED',
+  };
 }
 
 const STORAGE_KEY_PREFIX = 'ai_floor_planner_proj_';
@@ -265,6 +320,12 @@ export class LocalStorageProjectStorage {
     const previousGeneration = previous?.generationSession as GenerationSession | undefined;
     const previousControl = previous?.generationControl as GenerationControlState | undefined;
     const previousImage = previous?.floorPlanImage as FloorPlanImageSession | undefined;
+    const previousServerRevision = typeof previous?.serverRevision === 'number' ? previous.serverRevision : undefined;
+    const previousServerHash = typeof previous?.serverCanonicalHash === 'string' ? previous.serverCanonicalHash : undefined;
+    const previousSyncState = previous?.syncState as ProjectSyncState | undefined;
+    const previousIdempotencyKey = typeof previous?.pendingIdempotencyKey === 'string' ? previous.pendingIdempotencyKey : undefined;
+    const previousConflict = previous?.conflict as ProjectRevisionConflict | undefined;
+    const previousSceneSettings = previous?.sceneSettings as Record<string, unknown> | undefined;
 
     const candidateProgram = envelope.spaceProgram ?? previousProgram;
     const spaceProgram = candidateProgram?.category === category
@@ -287,6 +348,16 @@ export class LocalStorageProjectStorage {
       spaceProgram,
       buildingBudget,
       footprintIntent,
+      serverRevision: envelope.serverRevision ?? previousServerRevision,
+      serverCanonicalHash: envelope.serverCanonicalHash ?? previousServerHash,
+      syncState: envelope.syncState ?? previousSyncState,
+      pendingIdempotencyKey: envelope.pendingIdempotencyKey === null
+        ? undefined
+        : envelope.pendingIdempotencyKey ?? previousIdempotencyKey,
+      conflict: envelope.conflict === null
+        ? undefined
+        : envelope.conflict ?? previousConflict,
+      sceneSettings: envelope.sceneSettings ?? previousSceneSettings,
       generationSession: envelope.generationSession === null
         ? undefined
         : envelope.generationSession ?? previousGeneration,
@@ -352,6 +423,12 @@ export class LocalStorageProjectStorage {
         floorPlanImage: normalizeFloorPlanImageSession(parsed.floorPlanImage),
         architecturalEvaluation: normalizeArchitecturalEvaluation(parsed.architecturalEvaluation),
         generationControl: control,
+        serverRevision: typeof parsed.serverRevision === 'number' ? parsed.serverRevision : undefined,
+        serverCanonicalHash: typeof parsed.serverCanonicalHash === 'string' ? parsed.serverCanonicalHash : undefined,
+        syncState: parsed.syncState as ProjectSyncState | undefined,
+        pendingIdempotencyKey: typeof parsed.pendingIdempotencyKey === 'string' ? parsed.pendingIdempotencyKey : undefined,
+        conflict: parsed.conflict as ProjectRevisionConflict | undefined,
+        sceneSettings: parsed.sceneSettings as Record<string, unknown> | undefined,
       };
     } catch (err) {
       if (onInvalid) onInvalid(err instanceof Error ? err.message : 'Invalid project snapshot');
@@ -368,6 +445,7 @@ export class LocalStorageProjectStorage {
       if (!data || !data.projectId) continue;
       if (seenIds.has(data.projectId)) continue;
       seenIds.add(data.projectId);
+      const comp = extractEnvelopeCompliance(data.building as Building | undefined);
       list.push({
         id: data.projectId,
         name: data.name ?? 'Untitled Project',
@@ -382,6 +460,10 @@ export class LocalStorageProjectStorage {
         plotDepth: data.building?.site?.plotDepth ?? 0,
         category: normalizeBuildingCategory(data.category),
         status: normalizeProjectStatus(data.status),
+        complianceScore: comp.complianceScore,
+        complianceStatus: comp.complianceStatus,
+        serverRevision: typeof data.serverRevision === 'number' ? data.serverRevision : undefined,
+        syncState: data.syncState as ProjectSyncState | undefined,
       });
     }
     return list.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));

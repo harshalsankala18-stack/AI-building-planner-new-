@@ -19,7 +19,12 @@ export interface ServiceConfig {
   readonly geminiApiKey: string;
   readonly geminiModel: string;
   readonly geminiImageModel: string;
+  readonly fluxModel: string;
+  readonly cloudflareAccountId?: string;
+  readonly cloudflareApiToken?: string;
+  readonly fluxSteps?: number;
   readonly providerTimeoutMs: number;
+  readonly imageTimeoutMs?: number;
   readonly port: number;
 
   /** Phase 5 Production Cloud Split Configuration */
@@ -27,7 +32,7 @@ export interface ServiceConfig {
   readonly supabaseUrl?: string;
   readonly supabaseServiceRoleKey?: string;
 
-  readonly storageProvider: 'local' | 'r2';
+  readonly storageProvider: 'local' | 'r2' | 's3';
   readonly r2Endpoint?: string;
   readonly r2AccessKeyId?: string;
   readonly r2SecretAccessKey?: string;
@@ -51,7 +56,8 @@ export function resolveServiceConfig(env: NodeJS.ProcessEnv = process.env): Serv
   const interpreterKind = (env.BRIEF_INTERPRETER ?? 'gemini').trim().toLowerCase();
 
   const dbProvider = (env.DATABASE_PROVIDER ?? 'local').trim().toLowerCase() === 'supabase' ? 'supabase' : 'local';
-  const storeProvider = (env.STORAGE_PROVIDER ?? 'local').trim().toLowerCase() === 'r2' ? 'r2' : 'local';
+  const provider = env.STORAGE_PROVIDER?.trim().toLowerCase();
+  const storeProvider = provider === 'r2' || provider === 's3' ? provider : 'local';
   const validRoles: ServiceConfig['workerRole'][] = ['api', 'linux-worker', 'windows-worker', 'all'];
   const rawRole = (env.WORKER_ROLE ?? 'all').trim().toLowerCase() as ServiceConfig['workerRole'];
   const workerRole = validRoles.includes(rawRole) ? rawRole : 'all';
@@ -61,7 +67,12 @@ export function resolveServiceConfig(env: NodeJS.ProcessEnv = process.env): Serv
     geminiApiKey: env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || '',
     geminiModel: env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
     geminiImageModel: env.GEMINI_IMAGE_MODEL?.trim() || DEFAULT_GEMINI_IMAGE_MODEL,
+    cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID?.trim(),
+    cloudflareApiToken: env.CLOUDFLARE_API_TOKEN?.trim(),
+    fluxSteps: positiveInt(env.FLUX_STEPS, 4),
+    fluxModel: env.FLUX_MODEL?.trim() || '@cf/black-forest-labs/flux-2-klein-4b',
     providerTimeoutMs: positiveInt(env.PROVIDER_TIMEOUT_MS, 60_000),
+    imageTimeoutMs: Math.min(300_000, positiveInt(env.GEMINI_IMAGE_TIMEOUT_MS, 180_000)),
     port: positiveInt(env.PORT, 4200),
 
     databaseProvider: dbProvider,

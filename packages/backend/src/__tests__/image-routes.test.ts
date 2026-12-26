@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FloorPlanImagePromptRequest, GeneratedPlanImage, ImageGenerationProvider } from '@ai-floor-planner/ai-orchestration';
 import { ImageProviderError } from '@ai-floor-planner/ai-orchestration';
 import { handleArtifactGet, handleFloorPlanGeneration, parseFloorPlanImageRequest } from '../api/image-routes';
@@ -108,6 +108,33 @@ describe('parseFloorPlanImageRequest (untrusted boundary)', () => {
 });
 
 describe('Phase 2 — backend HTTP boundary (real server)', () => {
+  it('stores and reloads image bytes under LOCAL_OUTPUT_DIR when no store is injected', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'afp-default-store-'));
+    dirs.push(dir);
+    vi.stubEnv('LOCAL_OUTPUT_DIR', dir);
+    const server = createBackendServer({ gemini: null, provider: fakeProvider() });
+    try {
+      const port = await new Promise<number>(resolve => {
+        server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port));
+      });
+      const base = `http://127.0.0.1:${port}/api/v1/image`;
+      const generated = await fetch(`${base}/floor-plan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: 'proj-1', request }),
+      });
+      expect(generated.status).toBe(200);
+      const { artifact } = await generated.json() as { artifact: { generationId: string; imageBase64: string } };
+      const saved = await new ImageArtifactStore(path.join(dir, 'image-artifacts')).get(artifact.generationId);
+      expect(saved?.imageBase64).toBe(artifact.imageBase64);
+      const response = await fetch(`${base}/artifacts/${artifact.generationId}`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ artifact });
+    } finally {
+      vi.unstubAllEnvs();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it('exposes health, CORS, floor-plan generation and artifact retrieval over HTTP', async () => {
     const { deps } = await newDeps();
     const server = createBackendServer(deps);

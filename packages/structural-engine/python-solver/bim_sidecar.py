@@ -131,7 +131,7 @@ def _ifc_nominal_value(ifc: Any, val: Any) -> Any:
     return ifc.create_entity("IfcLabel", str(val)[:255])
 
 
-def _create_polycurve_profile(ifc: Any, points_xy: list[list[float]] | list[tuple[float, float]]):
+def _create_polycurve(ifc: Any, points_xy: list[list[float]] | list[tuple[float, float]]):
     pts = [(float(p[0]), float(p[1])) for p in points_xy]
     if len(pts) < 3:
         return None
@@ -141,8 +141,42 @@ def _create_polycurve_profile(ifc: Any, points_xy: list[list[float]] | list[tupl
     n = len(pts)
     line_indices = list(range(1, n + 1)) + [1]
     segments = [ifc.create_entity("IfcLineIndex", line_indices)]
-    poly_curve = ifc.create_entity("IfcIndexedPolyCurve", Points=pt_list, Segments=segments, SelfIntersect=False)
-    return ifc.create_entity("IfcArbitraryClosedProfileDef", ProfileType="AREA", OuterCurve=poly_curve)
+    return ifc.create_entity("IfcIndexedPolyCurve", Points=pt_list, Segments=segments, SelfIntersect=False)
+
+
+def _create_polycurve_profile(ifc: Any, points_xy: list[list[float]] | list[tuple[float, float]]):
+    return ifc.create_entity("IfcArbitraryClosedProfileDef", ProfileType="AREA", OuterCurve=_create_polycurve(ifc, points_xy))
+
+
+class InvalidSlabFootprint(ValueError):
+    """A supplied structural slab cannot be faithfully represented."""
+
+
+def _create_slab_shape(ifc: Any, body_ctx: Any, axis_3d: Any, dir_z: Any, el: Any, cx: float, cy: float, depth: float):
+    from shapely.geometry import MultiPolygon, Polygon
+
+    plate = el.footprintMm
+    invalid = InvalidSlabFootprint(f"Invalid structural footprint or depth for slab {el.id}")
+    if not plate or depth <= 0 or any(not p or any(len(ring) < 3 for ring in p) for p in plate):
+        raise invalid
+    polygons = [Polygon(p[0], p[1:]) for p in plate]
+    if not MultiPolygon(polygons).is_valid:
+        raise invalid
+    solids = []
+    for polygon in plate:
+        curves = [_create_polycurve(ifc, [(x - cx, y - cy) for x, y in ring]) for ring in polygon]
+        if len(curves) > 1:
+            profile = ifc.create_entity("IfcArbitraryProfileDefWithVoids", ProfileType="AREA",
+                                        OuterCurve=curves[0], InnerCurves=curves[1:])
+        else:
+            profile = ifc.create_entity("IfcArbitraryClosedProfileDef", ProfileType="AREA", OuterCurve=curves[0])
+        solids.append(ifc.create_entity("IfcExtrudedAreaSolid", SweptArea=profile, Position=axis_3d,
+                                        ExtrudedDirection=dir_z, Depth=depth))
+    shape = ifc.create_entity("IfcShapeRepresentation", ContextOfItems=body_ctx, RepresentationIdentifier="Body",
+                              RepresentationType="SweptSolid", Items=solids)
+    gross_m2 = sum(Polygon(p.exterior).area for p in polygons) / 1_000_000.0
+    net_m2 = sum(p.area for p in polygons) / 1_000_000.0
+    return ifc.create_entity("IfcProductDefinitionShape", Representations=[shape]), gross_m2, net_m2
 
 
 def _create_box_shape_rv12(
@@ -405,8 +439,6 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
     element_entity_by_id: dict[str, Any] = {}
     elements_by_ifc_class: dict[str, list[Any]] = {}
     elements_by_discipline: dict[str, list[Any]] = {}
-    slabs_meta: list[tuple[Any, str, tuple[float, float, float], tuple[float, float, float]]] = []
-    vertical_risers_meta: list[tuple[str, float, float, float, float, float, float]] = []
 
     for idx, el in enumerate(req.elements):
         cls = el.ifcClass if el.ifcClass in SUPPORTED_IFC4_CLASSES else "IfcBuildingElementProxy"
@@ -430,6 +462,7 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
         cz = float(el.minMm[2])
 
         seg_axis = getattr(el, "segmentAxis", None)
+        slab_areas = None
         oriented_ok = False
         if seg_axis and isinstance(seg_axis, dict) and cls in ("IfcPipeSegment", "IfcDuctSegment", "IfcCableCarrierSegment"):
             s_pt = seg_axis.get("startMm") or []
@@ -463,19 +496,6 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
                         ifc, body_ctx, pos_2d, axis_3d, dir_z, cls, w_mm, h_mm, d_mm, seg_len
                     )
                     oriented_ok = True
-                    if abs(vx) < 10.0 and abs(vy) < 10.0 and abs(vz) >= 1000.0:
-                        half_ext = max(w_mm, d_mm) * 0.5 + 25.0
-                        vertical_risers_meta.append(
-                            (
-                                el.id,
-                                float(s_pt[0]) - half_ext,
-                                float(s_pt[0]) + half_ext,
-                                float(s_pt[1]) - half_ext,
-                                float(s_pt[1]) + half_ext,
-                                min(float(s_pt[2]), float(e_pt[2])),
-                                max(float(s_pt[2]), float(e_pt[2])),
-                            )
-                        )
 
         if not oriented_ok:
             pt = ifc.create_entity("IfcCartesianPoint", Coordinates=(cx, cy, cz))
@@ -499,10 +519,14 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
                     [-dx * 0.5, dy * 0.5],
                 ]
 
-            ent.Representation = _create_box_shape_rv12(ifc, body_ctx, pos_2d, axis_3d, dir_z, dx, dy, dz, prof, poly_local)
-
-        if cls == "IfcSlab":
-            slabs_meta.append((ent, el.id, el.minMm, el.maxMm))
+            if cls == "IfcSlab" and getattr(el, "footprintMm", None) is not None:
+                dz = float(el.maxMm[2]) - float(el.minMm[2])
+                ent.Representation, gross, net = _create_slab_shape(
+                    ifc, body_ctx, axis_3d, dir_z, el, origin_cx + cx, origin_cy + cy, dz
+                )
+                slab_areas = (gross, net)
+            else:
+                ent.Representation = _create_box_shape_rv12(ifc, body_ctx, pos_2d, axis_3d, dir_z, dx, dy, dz, prof, poly_local)
 
         element_entity_by_id[el.id] = ent
         elements_by_ifc_class.setdefault(cls, []).append(ent)
@@ -581,6 +605,10 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
         net_side_m2 = round(max(0.01, gross_side_m2 - void_area_m2), 4)
         net_area_m2 = round(max(0.01, gross_area_m2 - (void_area_m2 * 0.25 if cls == "IfcSlab" else 0.0)), 4)
         net_vol_m3 = round(max(0.001, gross_vol_m3 - void_vol_m3), 5)
+        if slab_areas is not None:
+            gross_area_m2, net_area_m2 = slab_areas
+            gross_vol_m3 = gross_area_m2 * dz / 1000.0
+            net_vol_m3 = net_area_m2 * dz / 1000.0
 
         qto_name = QTO_NAME_MAP.get(cls, "Qto_ElementBaseQuantities")
         q_items = []
@@ -712,54 +740,8 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
             RelatedOpeningElement=op_ent,
         )
 
-    # Real MEP Shaft Cutout IfcOpeningElement + IfcRelVoidsElement on pierced floor slabs
-    for slab_ent, slab_id, s_min, s_max in slabs_meta:
-        piercing = [
-            r for r in vertical_risers_meta
-            if r[5] <= s_max[2] + 5.0 and r[6] >= s_min[2] - 5.0
-            and r[2] >= s_min[0] and r[1] <= s_max[0]
-            and r[4] >= s_min[1] and r[3] <= s_max[1]
-        ]
-        # Cluster nearby risers (within 750mm) into clean fire-rated shaft cutouts
-        clusters: list[list[float]] = []
-        for _, rminx, rmaxx, rminy, rmaxy, _, _ in piercing:
-            merged = False
-            for cl in clusters:
-                if not (rmaxx + 750.0 < cl[0] or rminx - 750.0 > cl[1] or rmaxy + 750.0 < cl[2] or rminy - 750.0 > cl[3]):
-                    cl[0] = min(cl[0], rminx)
-                    cl[1] = max(cl[1], rmaxx)
-                    cl[2] = min(cl[2], rminy)
-                    cl[3] = max(cl[3], rmaxy)
-                    merged = True
-                    break
-            if not merged:
-                clusters.append([rminx, rmaxx, rminy, rmaxy])
-        for c_idx, (cminx, cmaxx, cminy, cmaxy) in enumerate(clusters):
-            odx = max(250.0, cmaxx - cminx + 40.0)
-            ody = max(250.0, cmaxy - cminy + 40.0)
-            odz = max(80.0, float(s_max[2]) - float(s_min[2]) + 40.0)
-            ocx = (cminx + cmaxx) * 0.5 - origin_cx
-            ocy = (cminy + cmaxy) * 0.5 - origin_cy
-            ocz = float(s_min[2]) - 20.0
-            op_pt = ifc.create_entity("IfcCartesianPoint", Coordinates=(ocx, ocy, ocz))
-            op_ax = ifc.create_entity("IfcAxis2Placement3D", Location=op_pt)
-            op_lp = ifc.create_entity("IfcLocalPlacement", RelativePlacement=op_ax)
-            op_rep = _create_box_shape_rv12(ifc, body_ctx, pos_2d, axis_3d, dir_z, odx, ody, odz, "RECT")
-            op_guid = fast_ifc_guid(f"SHAFT_OP:{slab_id}:{c_idx}")
-            op_ent = ifc.create_entity(
-                "IfcOpeningElement",
-                GlobalId=op_guid,
-                Name=f"MEP Service Shaft Cutout {slab_id}-{c_idx+1}",
-                ObjectPlacement=op_lp,
-                Representation=op_rep,
-                PredefinedType="OPENING",
-            )
-            ifc.create_entity(
-                "IfcRelVoidsElement",
-                GlobalId=fast_ifc_guid(f"RELV_SHAFT:{slab_id}:{c_idx}"),
-                RelatingBuildingElement=slab_ent,
-                RelatedOpeningElement=op_ent,
-            )
+    # Only structural footprints and explicit BWIC openings can remove concrete.
+    # A riser passing through a slab is potential clash evidence, not permission to cut it.
 
     # Real IfcDistributionSystem + IfcDistributionPort (SOURCE/SINK) + IfcRelConnectsPorts
     for s_idx, sys_in in enumerate(req.distributionSystems):
@@ -902,6 +884,7 @@ def compile_ifc4_rv12(req: Any) -> dict[str, Any]:
     ifc_text = ifc.to_string()
     return {
         "ifcText": ifc_text,
+        "slabGeometryVersion": 1,
         "entityCount": len(list(ifc)),
         "spaceBoundariesCount": sb_count,
         "hybridShapesVerified": hybrid_shapes,

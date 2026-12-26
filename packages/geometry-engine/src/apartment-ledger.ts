@@ -12,6 +12,13 @@ const planarIntegrations = new Map<string, {
   roomAreas: number[];
 }>();
 
+const isPhysicalThroughVoid = (rm: Room): boolean =>
+  rm.spaceUse === 'VOID' ||
+  rm.architecturalRole === 'OPEN_TO_SKY_VOID' ||
+  rm.type === 'ots' ||
+  (rm.openToSky === true &&
+    Boolean(rm.tags?.includes('shaft:interflat') || rm.tags?.includes('shaft:ots')));
+
 /** Disjoint, clipped planar cells measure the union of walls exactly once.
  * Orthogonal cells retain their historical accounting; skewed simple polygons use an exact straight-edge arrangement.
  * Areas are mm2; boundaries are centreline cells, usable area excludes wall solids.
@@ -58,19 +65,24 @@ export function measureApartmentAreaLedger(floor: Floor) {
   };
   const firstRoom = 1 + (floor.voidBoundaries?.length ?? 0);
   const firstWall = firstRoom + floor.rooms.length;
-  const integrationKey = JSON.stringify([polys, floor.rooms.map(r => [r.spaceUse ?? roomSpaceUse(r), Boolean(r.unitId)])]);
+  const integrationKey = JSON.stringify([
+    polys,
+    floor.rooms.map(r => [isPhysicalThroughVoid(r) ? 'VOID' : (r.spaceUse ?? roomSpaceUse(r)), Boolean(r.unitId)]),
+  ]);
   const previous = planarIntegrations.get(integrationKey);
   const supported = previous?.supported ?? visitPlanarCells(polys, (_x, _y, a, inside) => {
     if (!inside.has(0)) return;
-    let wall = false, hole = false, ownerCount = 0, firstOwner = Infinity;
+    let wall = false, hole = false, ownerCount = 0, hasNonVoidOwner = false, firstOwner = Infinity;
     for (const index of inside) {
       if (index >= firstWall) wall = true;
       else if (index >= firstRoom) {
+        const rm = floor.rooms[index - firstRoom]!;
+        if (!isPhysicalThroughVoid(rm)) hasNonVoidOwner = true;
         ownerCount++;
         firstOwner = Math.min(firstOwner, index - firstRoom);
       } else if (index !== 0) hole = true;
     }
-    if (ownerCount && hole) totals.roomVoidOverlap += a;
+    if (hasNonVoidOwner && hole) totals.roomVoidOverlap += a;
     if (ownerCount > 1) totals.overlap += a;
     if (wall) {
       totals.wall += a;
@@ -86,7 +98,7 @@ export function measureApartmentAreaLedger(floor: Floor) {
       return;
     }
     roomUsable[r.id] = (roomUsable[r.id] ?? 0) + a;
-    const use = r.spaceUse ?? roomSpaceUse(r);
+    const use = isPhysicalThroughVoid(r) ? 'VOID' : (r.spaceUse ?? roomSpaceUse(r));
     const category =
       use === "VOID"
         ? "void"

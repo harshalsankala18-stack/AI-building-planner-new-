@@ -1,4 +1,5 @@
-import React, { useMemo, useEffect, useRef } from 'react';
+import React, { useMemo, useEffect, useLayoutEffect, useRef } from 'react';
+import { observeOpenEndMarkers } from './open-wall-end-markers';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -41,6 +42,7 @@ import { studioStageStore, useStudioStageStore, type StageTPickKind } from './st
 import { buildSiteAmenitiesAndParking, type BuiltSiteAmenities3D } from './SiteAmenitiesAndParkingBuilder';
 import { SemanticQueryOverlays } from './SemanticQueryOverlays';
 import { WalkthroughController } from './WalkthroughController';
+import { ParcelSnapOverlay3D } from './ParcelSnapOverlay3D';
 
 const SHADOW_MAP_SIZE_2K: [number, number] = [2048, 2048];
 
@@ -1348,23 +1350,9 @@ export const ArchitecturalEnvironment: React.FC = () => {
     return () => window.clearTimeout(tCompile);
   }, [sceneStructureKey, gl, scene, camera]);
 
-  useFrame((state) => {
-    siteBuiltRef.current?.update(state.clock.elapsedTime);
-    const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
-    gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = ultraGiActive ? cfg.exposure * 1.04 : cfg.exposure;
-    (window as any).__STAGE_S_LIGHTING__ = lightingPreset;
-
-    // Stage Z2: Hide developer open-wall-end 3D overlay markers ("Not joined") in production
-    scene.traverse((obj) => {
-      if (
-        obj instanceof THREE.Mesh &&
-        (obj.renderOrder === 1005 || obj.renderOrder === 1006 || obj.renderOrder === 1007)
-      ) {
-        obj.visible = false;
-      }
-    });
-    (window as any).__STAGE_Z2_INTERIOR_CLEAN__ = () => {
+  useLayoutEffect(() => observeOpenEndMarkers(scene), [scene]);
+  useEffect(() => {
+    const report = () => {
       const openEndEls = Array.from(document.querySelectorAll('[data-open-wall-end], [aria-label="Not joined"], [aria-label="Wall end not joined"]'));
       const visibleDom = openEndEls.filter((el) => {
         const s = getComputedStyle(el);
@@ -1384,7 +1372,18 @@ export const ArchitecturalEnvironment: React.FC = () => {
       }
       return { visibleOpenEndEls: visibleDom, visibleNotJoinedBadges: notJoinedTextCount };
     };
+    (window as any).__STAGE_Z2_INTERIOR_CLEAN__ = report;
+    return () => {
+      if ((window as any).__STAGE_Z2_INTERIOR_CLEAN__ === report) delete (window as any).__STAGE_Z2_INTERIOR_CLEAN__;
+    };
+  }, []);
 
+  useFrame((state) => {
+    siteBuiltRef.current?.update(state.clock.elapsedTime);
+    const cfg = LIGHTING_CONFIGS[lightingPreset] ?? LIGHTING_CONFIGS.midday;
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = ultraGiActive ? cfg.exposure * 1.04 : cfg.exposure;
+    (window as any).__STAGE_S_LIGHTING__ = lightingPreset;
     const nowBadge = performance.now();
     if (showRoomLabels && !walkthroughProActive && nowBadge - lastBadgeEmitRef.current >= 160) {
       lastBadgeEmitRef.current = nowBadge;
@@ -1891,6 +1890,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
           if (rawType === 'item') return { ...resolved, nType: 'item', pickKind: 'furniture' as const, priority: 1, hitObject: hitObj };
           if (rawType === 'door') return { ...resolved, nType: 'door', pickKind: 'door' as const, priority: 2, hitObject: hitObj };
           if (rawType === 'window') return { ...resolved, nType: 'window', pickKind: 'window' as const, priority: 3, hitObject: hitObj };
+          if (rawType === 'wall') return { ...resolved, nType: 'wall', pickKind: 'wall' as const, priority: 4, hitObject: hitObj };
           if (rawType === 'room' || rawType === 'zone') return { ...resolved, nType: 'room', pickKind: 'room' as const, priority: 4, hitObject: hitObj };
           return null;
         };
@@ -3236,9 +3236,9 @@ export const ArchitecturalEnvironment: React.FC = () => {
 
       {/* Distinct Architect-Grade Room Floor Plates + Wall-Base AO Skirt + Cutaway Caps + Interior Trim & Drapes */}
       <RoomFloorPlates />
-      <WallBaseAOSkirt activeLevelId={selectedLevelId} levelMode={levelMode} />
+      <WallBaseAOSkirt activeLevelId={selectedLevelId ?? undefined} levelMode={levelMode} />
       <ArchitecturalInteriorDetailing
-        activeLevelId={selectedLevelId}
+        activeLevelId={selectedLevelId ?? undefined}
         levelMode={levelMode}
         wallMode={wallMode}
         walkthroughProActive={walkthroughProActive}
@@ -3316,6 +3316,7 @@ export const ArchitecturalEnvironment: React.FC = () => {
       {/* Stage W2 Semantic Building Query 3D Overlays & Pro Walkthrough */}
       <SemanticQueryOverlays />
       <WalkthroughController />
+      <ParcelSnapOverlay3D />
 
       {/* Stage W1 Unified Site, Society Amenities & Basement/Mechanized Parking */}
       {builtSiteContext && (

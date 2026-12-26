@@ -84,6 +84,15 @@ export type { SitePlanningParams, SitePlanningResult } from './site/site-planner
 export { SiteAnalyzer } from './site/site-analyzer';
 export type { SiteAnalysisResult } from './site/site-analyzer';
 export {
+  applyRigidTransformToBuilding,
+  floorFootprintPolygons,
+  rankedAdaptiveSpansForParcel,
+  transformPolygonRigid,
+  verifyApartmentOwnershipConsistency,
+  verifyBuildingInParcel,
+  type ApartmentOwnershipCheckResult,
+} from './site/parcel-placement';
+export {
   type ExtractedRoom,
   type ExtractedDoor,
   type ExtractedWindow,
@@ -174,6 +183,7 @@ export {
   solveTypicalFloorSheet,
   solveRefugeFloorSheet,
   solveTerraceSheet,
+  sanitizeParkingBaysForPhysicalClearance,
   generateApartmentProjectSchedule,
   type BuildingStackParameters,
   type SitePlanSheetResult,
@@ -246,8 +256,10 @@ export * from './layout/opening-integrity-solver';
 
 export * from './pipeline/multi-story-residential-synthesizer';
 export { generateApartmentOutcome } from './apartment/generation-outcome';
+export { describeWashroomDucts, auditBuildingServiceRoutes, type WashroomDuct, type ServiceRouteAudit } from './mep/washroom-ducts';
 export {
   synthesizeMepEngineering,
+  matchesLegacyGeneratedMepPlan,
   withMepEngineering,
   PLUMB_SHAFT_MIN,
   COVE_INSET_MM,
@@ -256,7 +268,11 @@ export {
   SWITCH_OFFSET_FROM_FRAME_MM,
 } from './mep/mep-synthesizer';
 export { CRUCIFORM_VARIANT } from './topology/cruciform-partition';
-export { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
+export {
+  scoreArchitecturalPlan,
+  reconcileArchitecturalScorecard,
+  type ScoreReconciliationResult,
+} from '@ai-floor-planner/constraint-engine';
 export {
   SQM_TO_SQFT,
   SQFT_TO_SQM,
@@ -272,3 +288,10 @@ export {
 export { auditWingPlan } from './apartment/wing-plan-audit';
 
 export { sanitizeAndClampOpeningsToHostWalls } from './apartment/residential-openings';
+
+export * from './area-assessment';
+export { stiltAlternatives, checkStiltFit, openingConflicts, fitStiltHeights } from './apartment/coordinated-frame';
+export { fitStiltWindows } from './apartment/stilt-windows';
+export { hasStiltJambContact, refineStiltGrid } from './apartment/stilt-refinement';
+export { auditStiltVertical, reviewRoofStairArrivals } from './apartment/stilt-vertical';
+export { exactFamily, multiExactFamily, isMeasuredFamily, diagnoseExactTargetPrecision } from './apartment/exact-apartment';

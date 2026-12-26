@@ -7,7 +7,10 @@
  */
 
 import type { Building } from '@ai-floor-planner/core';
-import { withMepEngineering, computeReraAreaStatement, sanitizeAndClampOpeningsToHostWalls } from '@ai-floor-planner/planning-engine';
+import {
+  isMeasuredFamily, withAreaAssessment, withMepEngineering, computeReraAreaStatement, sanitizeAndClampOpeningsToHostWalls,
+  sanitizeParkingBaysForPhysicalClearance,
+} from '@ai-floor-planner/planning-engine';
 import { synthesizeBuildingOpenings } from './opening-synthesizer.js';
 import { solveBuildingStructuralGrid } from './structural-grid-solver.js';
 import { synthesizeBasicInteriors } from './interior-furnishing-engine.js';
@@ -17,12 +20,40 @@ export function synthesizeCanonicalBuilding(building: Building): Building {
     return building;
   }
 
+  // The measured dwelling already has hosted openings, stairs and a core.
+  // A second opening/grid pass changes the measured thresholds and can
+  // introduce unaccounted columns into a deferred structural design.
+  if (isMeasuredFamily(building.metadata?.generationReport?.selectedFamily)) {
+    return withAreaAssessment(withMepEngineering(synthesizeBasicInteriors(building)));
+  }
+
   // 1. Synthesize categorized openings (100% reachability & ventilation)
   const synthesized = synthesizeBuildingOpenings(building);
   const withOpenings = { ...synthesized, floors: synthesized.floors.map(sanitizeAndClampOpeningsToHostWalls) };
 
   // 2. Synthesize structural column grid and multi-story stairs
-  const { building: withStructure } = solveBuildingStructuralGrid(withOpenings);
+  const { building: rawWithStructure } = solveBuildingStructuralGrid(withOpenings);
+  // Once the synthesizer populates columns/beams, never leave the misleading
+  // STRUCTURAL_DESIGN_DEFERRED tag on the building; mark it clearly as an
+  // unverified provisional synthesized grid.
+  const hasMembers = rawWithStructure.floors.some(
+    (fl) => (fl.columns?.length ?? 0) > 0 || (fl.beams?.length ?? 0) > 0,
+  );
+  const priorTags = rawWithStructure.metadata?.tags ?? [];
+  const nextTags =
+    hasMembers && priorTags.includes('STRUCTURAL_DESIGN_DEFERRED')
+      ? [...priorTags.filter((t) => t !== 'STRUCTURAL_DESIGN_DEFERRED'), 'PROVISIONAL_SYNTHESIZED_GRID']
+      : priorTags;
+  // Ensure auto-mode stilt/basement parking never credits a bay colliding with final structural columns.
+  const withStructure = {
+    ...rawWithStructure,
+    metadata: { ...rawWithStructure.metadata, tags: nextTags },
+    floors: rawWithStructure.floors.map((fl) =>
+      fl.floorUse === 'STILT_PARKING' || fl.floorUse === 'BASEMENT' || fl.level < 0
+        ? sanitizeParkingBaysForPhysicalClearance(fl)
+        : fl,
+    ),
+  };
 
   // 3. Synthesize collision-free basic house interiors & MEP ceiling fixtures (§Stage B2)
   const withInteriors = synthesizeBasicInteriors(withStructure);

@@ -177,7 +177,7 @@ export function indianFloorPlate(
  * Between consecutive vertex heights each boundary intersection is linear, so
  * intersecting the two end widths certifies the whole strip, including recesses.
  */
-export function inscribedFurnishingBox(boundary: Polygon) {
+export function inscribedFurnishingBox(boundary: Polygon, minimumSpanMm = 0) {
   const points = boundary.points;
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
@@ -192,7 +192,7 @@ export function inscribedFurnishingBox(boundary: Polygon) {
       (p) => (p.x === minX || p.x === maxX) && (p.y === minY || p.y === maxY),
     )
   )
-    return full;
+    return Math.min(maxX - minX, maxY - minY) >= minimumSpanMm ? full : undefined;
   const levels = [
     ...new Set([
       ...ys,
@@ -242,6 +242,7 @@ export function inscribedFurnishingBox(boundary: Polygon) {
           }),
         );
       for (const [left, right] of spans) {
+        if (Math.min(levels[j + 1]! - levels[i]!, right - left) < minimumSpanMm) continue;
         const size = (levels[j + 1]! - levels[i]!) * (right - left);
         if (size > area) {
           area = size;

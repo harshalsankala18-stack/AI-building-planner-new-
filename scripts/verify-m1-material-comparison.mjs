@@ -18,7 +18,9 @@ const shapes = ['h_shape','u_shape','t_shape','l_shape','cruciform_plus','curved
 const input = process.argv[2];
 assert.ok(input,'Pass the capture directory from --all-footprints');
 const rows = [];
+const failed = [];
 for (const shape of shapes) {
+  try {
   const source = JSON.parse(await readFile(path.join(input,shape+'-4.json'),'utf8'));
   const sample = source.floors.find(f=>f.floorUse==='RESIDENTIAL');
   const xs = sample.boundary.points.map(p=>p.x), ys = sample.boundary.points.map(p=>p.y);
@@ -51,6 +53,13 @@ for (const shape of shapes) {
     steelSavedTonnes:boundingBox.steelTonnes-clipped.steelTonnes};
   rows.push(row);
   console.log(JSON.stringify(row));
+  } catch (error) {
+    failed.push({shape, error: error.message});
+    console.error(shape, error.message);
+  }
 }
 await writeFile(path.join(input,'material-comparison.json'),JSON.stringify(rows,null,2)+'\n');
+await writeFile(path.join(input,'material-failures.json'),JSON.stringify(failed,null,2)+'\n');
+assert.deepEqual(failed, []);
+assert.equal(rows.length, shapes.length);
 assert.deepEqual(rows.filter(r=>!(r.concreteSavedM3>0 && r.steelSavedTonnes>0)).map(r=>r.shape),[]);

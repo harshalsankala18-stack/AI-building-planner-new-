@@ -301,14 +301,14 @@ export class BackendAPI {
         reachable: false,
         status: 'UNREACHABLE',
         model: '@cf/black-forest-labs/flux-2-klein-4b',
-        detail: 'Backend server is unreachable on port 4200',
+        detail: 'Cannot reach the configured backend',
       },
       gemini: {
         configured: false,
         reachable: false,
         status: 'UNREACHABLE',
         model: DEFAULT_GEMINI_MODEL,
-        detail: 'Backend server is unreachable on port 4200',
+        detail: 'Cannot reach the configured backend',
       },
     };
   }
@@ -340,7 +340,7 @@ export class BackendAPI {
       if (err instanceof BackendError) throw err;
       throw new BackendError(
         'BACKEND_UNAVAILABLE',
-        'Backend server is unreachable on port 4200. Start backend server or use deterministic generator.',
+        'Cannot reach the configured backend. Start backend server or use deterministic generator.',
       );
     }
   }
@@ -380,7 +380,7 @@ export class BackendAPI {
       if (err instanceof BackendError) throw err;
       throw new BackendError(
         'BACKEND_UNAVAILABLE',
-        'Backend server is unreachable on port 4200. Start backend server or use deterministic generator.',
+        'Cannot reach the configured backend. Start backend server or use deterministic generator.',
       );
     }
   }
@@ -415,6 +415,7 @@ export class BackendAPI {
 }
 
 export interface BackendHealthResponse {
+  readonly effectivePlanGeneration?: 'hybrid-gemini' | 'deterministic';
   readonly status: 'ok' | 'degraded';
   readonly imageProvider: 'configured' | 'not_configured';
   readonly cloudflare: {

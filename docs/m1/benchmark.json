@@ -1,0 +1,1009 @@
+{
+  "seed": 1,
+  "repetitions": 3,
+  "cases": [
+    {
+      "id": "R01",
+      "shape": "rectangular",
+      "status": 200,
+      "requestSha256": "d966946ff45e06de48cdb03dd0e940776093d4de1de5e03391580c9a622538a5",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 11363.132500000003
+      },
+      "geometrySha256": "cefbfe60f36004d8836818155fde625a74eef507f2886ce921ffe85f1d1c9eba",
+      "frameSha256": "e4f15a1eda4ed0d36f2d28f1dfe53b93c45a4275a719c5d7e31e88f6ffd28920",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        2,
+        2,
+        2
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 34,
+        "windows": 15,
+        "columns": 18,
+        "beams": 42,
+        "frameColumns": 6,
+        "frameBeams": 3
+      }
+    },
+    {
+      "id": "R02",
+      "shape": "rectangular",
+      "status": 200,
+      "requestSha256": "dc8b8c9e2d899793225d6acb7ffe96e52757babafe00643d94ea121c19daf102",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 27279.196
+      },
+      "geometrySha256": "2083a5d207e2db496189a8cf6e26f922897553b85a66b2ed144114c0cccc1c97",
+      "frameSha256": "aa76b604bdd15c885901b2431fd02794e2095cca79af38dba5b13b89ebf49a0e",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0,
+      "violations": [
+        "UNASSIGNED_AREA"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        29
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 62,
+        "windows": 33,
+        "columns": 38,
+        "beams": 70,
+        "frameColumns": 29,
+        "frameBeams": 35
+      }
+    },
+    {
+      "id": "R03",
+      "shape": "h_shape",
+      "status": 200,
+      "requestSha256": "c00bbfa8b594765a41c26474f4a09bd1644e0cb74d81a5b4edf25079a3ce2f0f",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 30284.255500000003
+      },
+      "geometrySha256": "f75b4c08cc539944be8d64bd1d182c54c0d51fc05d4f95921c316b24bf18be12",
+      "frameSha256": "d436caa5276587f41603e0498abaf73909c0693d2fd7468db24b38a72c9bce43",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        31,
+        1
+      ],
+      "isolated": [
+        "C26"
+      ],
+      "firstResidential": {
+        "rooms": 61,
+        "windows": 30,
+        "columns": 39,
+        "beams": 82,
+        "frameColumns": 32,
+        "frameBeams": 36
+      }
+    },
+    {
+      "id": "R04",
+      "shape": "s_shape_serpentine",
+      "status": 200,
+      "requestSha256": "9f0b4d1afd5fa18fc6a4df482c9260321f03680d7bd10b6d034e21f56c3406ae",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 24716.89250631875
+      },
+      "geometrySha256": "48170e543ad2bceb4d140fd70a98c24b679668789daf67ad78657c88803f3f18",
+      "frameSha256": "3203aa5b87dc13f574924adc36373ee96e3ce5639d5ef820f227487dfe4bb255",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0.0000013113021850585938,
+      "violations": [
+        "FLOATING_COLUMN",
+        "UNASSIGNED_AREA"
+      ],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        25,
+        1
+      ],
+      "isolated": [
+        "C24"
+      ],
+      "firstResidential": {
+        "rooms": 71,
+        "windows": 24,
+        "columns": 39,
+        "beams": 63,
+        "frameColumns": 26,
+        "frameBeams": 26
+      }
+    },
+    {
+      "id": "R05",
+      "shape": "triangle_wedge",
+      "status": 200,
+      "requestSha256": "0ebbbb415078cae68833903cdda06e78daea61c9d3a92d9562baae688c6482e7",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 40101.76522849179
+      },
+      "geometrySha256": "2fe54fa0d80cf9eafa16ad48922f0b0ea961e6e25abdbe51a6f5aefda7e62da1",
+      "frameSha256": "c480e5f12b0d59e6f0c97844d568f506630f21e75b5eec98dcbb58cce60ca41b",
+      "reportedValid": true,
+      "freshValid": false,
+      "planarDeltaMm2": 0.00001895427703857422,
+      "violations": [
+        "FLOATING_COLUMN"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        36
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 58,
+        "windows": 28,
+        "columns": 80,
+        "beams": 126,
+        "frameColumns": 36,
+        "frameBeams": 50
+      }
+    },
+    {
+      "id": "R06",
+      "shape": "triangle_wedge",
+      "status": 422,
+      "cause": "TRIANGLE_ATRIUM_CLEARANCE"
+    },
+    {
+      "id": "R07",
+      "shape": "o_shape_donut",
+      "status": 200,
+      "requestSha256": "8fcc288ce7b83a6e3d5e45278fcc86131f24142f055e6ac4d21c1a3a9f17e5e5",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 44617.877174050016
+      },
+      "geometrySha256": "eacaa4e438a008553c856ee0632ca09181bc1bbfc35ddd4dab5483fc0df3ab96",
+      "frameSha256": "03c2be26ca2fbf861d848289f810367956833edd3f7e412b1837b22afd071b2e",
+      "reportedValid": false,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        52
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 70,
+        "windows": 26,
+        "columns": 58,
+        "beams": 101,
+        "frameColumns": 52,
+        "frameBeams": 58
+      }
+    },
+    {
+      "id": "R08",
+      "shape": "rectangular",
+      "status": 200,
+      "requestSha256": "dc8b8c9e2d899793225d6acb7ffe96e52757babafe00643d94ea121c19daf102",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 28496.145827294717
+      },
+      "geometrySha256": "2083a5d207e2db496189a8cf6e26f922897553b85a66b2ed144114c0cccc1c97",
+      "frameSha256": "25867bb0e9b47e163761cd1b7440a049ae07d7f03a55ea7522ed424bd0394b4d",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0,
+      "violations": [
+        "UNASSIGNED_AREA"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        33
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 62,
+        "windows": 33,
+        "columns": 38,
+        "beams": 70,
+        "frameColumns": 33,
+        "frameBeams": 42
+      }
+    },
+    {
+      "id": "R09",
+      "shape": "rectangular",
+      "status": 200,
+      "requestSha256": "e4c475ca0d1bf0c465e96eaae1dcdacacbea29199243c44ac86d76b3ddcdb380",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 32843.30825
+      },
+      "geometrySha256": "43acae8f9a001ae98ba3d57fc0523198edafb1141e745211589277977aee3ad8",
+      "frameSha256": "dd61508163af1a530961a5ff23bb49ec83ec07b47f18125e1186a0d7f35666ec",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        32,
+        1
+      ],
+      "isolated": [
+        "C11"
+      ],
+      "firstResidential": {
+        "rooms": 63,
+        "windows": 35,
+        "columns": 37,
+        "beams": 70,
+        "frameColumns": 33,
+        "frameBeams": 40
+      }
+    },
+    {
+      "id": "R10",
+      "shape": "h_shape",
+      "status": 200,
+      "requestSha256": "c00bbfa8b594765a41c26474f4a09bd1644e0cb74d81a5b4edf25079a3ce2f0f",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 1,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 30284.255500000003
+      },
+      "geometrySha256": "f75b4c08cc539944be8d64bd1d182c54c0d51fc05d4f95921c316b24bf18be12",
+      "frameSha256": "d436caa5276587f41603e0498abaf73909c0693d2fd7468db24b38a72c9bce43",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        31,
+        1
+      ],
+      "isolated": [
+        "C26"
+      ],
+      "firstResidential": {
+        "rooms": 61,
+        "windows": 30,
+        "columns": 39,
+        "beams": 82,
+        "frameColumns": 32,
+        "frameBeams": 36
+      },
+      "foundation": {
+        "selected": "combined_strap",
+        "settlementVerified": false,
+        "settlementMm": null,
+        "status": "WARN",
+        "sbcKnM2": [
+          272,
+          320
+        ],
+        "concreteM3": [
+          153.3,
+          142.9
+        ],
+        "installedCostInr": [
+          2629393,
+          2459975
+        ]
+      }
+    },
+    {
+      "id": "R11",
+      "shape": "h_shape",
+      "status": 200,
+      "requestSha256": "c00bbfa8b594765a41c26474f4a09bd1644e0cb74d81a5b4edf25079a3ce2f0f",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "piled_raft_cprf",
+        "seismicWeightKn": 30284.255500000003
+      },
+      "geometrySha256": "f75b4c08cc539944be8d64bd1d182c54c0d51fc05d4f95921c316b24bf18be12",
+      "frameSha256": "d436caa5276587f41603e0498abaf73909c0693d2fd7468db24b38a72c9bce43",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        31,
+        1
+      ],
+      "isolated": [
+        "C26"
+      ],
+      "firstResidential": {
+        "rooms": 61,
+        "windows": 30,
+        "columns": 39,
+        "beams": 82,
+        "frameColumns": 32,
+        "frameBeams": 36
+      },
+      "foundation": {
+        "selected": "piled_raft_cprf",
+        "settlementVerified": true,
+        "settlementMm": 8,
+        "status": "PASS",
+        "sbcKnM2": [
+          320,
+          320
+        ],
+        "concreteM3": [
+          1125.4,
+          1125.4
+        ],
+        "installedCostInr": [
+          15866850,
+          15866850
+        ]
+      }
+    },
+    {
+      "id": "R12",
+      "shape": "rectangular",
+      "status": 200,
+      "requestSha256": "dc8b8c9e2d899793225d6acb7ffe96e52757babafe00643d94ea121c19daf102",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 27279.196
+      },
+      "geometrySha256": "2083a5d207e2db496189a8cf6e26f922897553b85a66b2ed144114c0cccc1c97",
+      "frameSha256": "f35e8ba6c6ee2f228fefae4fc7689f3374f4470f1930b921dd462cf06b468e23",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0,
+      "violations": [
+        "UNASSIGNED_AREA"
+      ],
+      "connected": false,
+      "affectedFloors": [
+        1
+      ],
+      "components": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "isolated": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7",
+        "C8",
+        "C9",
+        "C10",
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+        "C17",
+        "C18",
+        "C19",
+        "C20",
+        "C21",
+        "C22",
+        "C23",
+        "C24",
+        "C25",
+        "C26",
+        "C27",
+        "C28",
+        "C29"
+      ],
+      "firstResidential": {
+        "rooms": 62,
+        "windows": 33,
+        "columns": 38,
+        "beams": 70,
+        "frameColumns": 29,
+        "frameBeams": 0
+      }
+    },
+    {
+      "id": "S01",
+      "shape": "u_shape",
+      "status": 200,
+      "requestSha256": "6c8f2db8e088336838ec66b94c5291bbf51e33e9d23afd7ff405ebc563cca385",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 32083.11
+      },
+      "geometrySha256": "7256f2b5f6ed27a0b62ea36ab317f2cfe9a59e7bdb55ac6be0e9db5d2f94ca42",
+      "frameSha256": "7dd94548741da344d79b70f7c39a361e34a7e925d6a7b9529f7d6ad3ec00006f",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        30
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 61,
+        "windows": 30,
+        "columns": 39,
+        "beams": 78,
+        "frameColumns": 30,
+        "frameBeams": 35
+      }
+    },
+    {
+      "id": "S02",
+      "shape": "t_shape",
+      "status": 200,
+      "requestSha256": "61da6f1198700caa5e2e6cf0bda80406c83f31ab19d160ffa3869c7bffc4a198",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 38842.31949999999
+      },
+      "geometrySha256": "7d9cd152b515f094733055b7fa675d2f54b7a687e401a53ab50b7fbcf4db4d8e",
+      "frameSha256": "601aeab875b574d26bc8d86a720d2444300c34000f20bbf4f7a1f6bb5ac050ac",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0,
+      "violations": [
+        "BALCONY_CLEAR_DEPTH_SUBSTANDARD"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        32
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 65,
+        "windows": 32,
+        "columns": 45,
+        "beams": 83,
+        "frameColumns": 32,
+        "frameBeams": 35
+      }
+    },
+    {
+      "id": "S03",
+      "shape": "l_shape",
+      "status": 200,
+      "requestSha256": "2c6c24a075c147fcdc361af9538e8d98cb019113383710fc6f707cf4b286dc4e",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 27779.013999999996
+      },
+      "geometrySha256": "0da060ab8c40ed8306c80bfd15b5eedd480ee10f109cd6fd586798a192bcd73a",
+      "frameSha256": "e84ef290da25feaf3dcd573fbd9d3f220be61cf956a39fa26a4a438201761417",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        20
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 65,
+        "windows": 30,
+        "columns": 36,
+        "beams": 69,
+        "frameColumns": 20,
+        "frameBeams": 21
+      }
+    },
+    {
+      "id": "S04",
+      "shape": "cruciform_plus",
+      "status": 200,
+      "requestSha256": "d5e9a912dc24387dbb8d719b4b9e1f2f1e20507c5f02c25e0e66d055165d9200",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 21839.810000000005
+      },
+      "geometrySha256": "7972b85e6576e756504e25667431ef737c3eb3d86f7e4eb0a521b82b632dedbc",
+      "frameSha256": "16ea6936eebbd64f11090c534a3a3f455a0a84a99e1b6cb352accf71c7a95e26",
+      "reportedValid": true,
+      "freshValid": true,
+      "planarDeltaMm2": 0,
+      "violations": [],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        14,
+        2
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 56,
+        "windows": 24,
+        "columns": 33,
+        "beams": 51,
+        "frameColumns": 16,
+        "frameBeams": 14
+      }
+    },
+    {
+      "id": "S05",
+      "shape": "curved_arc",
+      "status": 200,
+      "requestSha256": "f4caf803e19652b06f527c82d17c9a74653aaa7d9990edcace13352a60f219b8",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 27033.57718111297
+      },
+      "geometrySha256": "f38124ac0673365fe38bd09b9e58db7dc86cc8f42068e5821f18faf9a2d47736",
+      "frameSha256": "b4021e2c3ae3d2e3dde4ef2f2f4fe52a2da1eea7186482ad30b28be1f45061f9",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 4.76837158203125e-7,
+      "violations": [
+        "AREA_UNASSIGNED",
+        "FLOATING_COLUMN",
+        "UNASSIGNED_AREA"
+      ],
+      "connected": false,
+      "affectedFloors": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "components": [
+        28,
+        1
+      ],
+      "isolated": [
+        "C24"
+      ],
+      "firstResidential": {
+        "rooms": 65,
+        "windows": 32,
+        "columns": 46,
+        "beams": 73,
+        "frameColumns": 29,
+        "frameBeams": 30
+      }
+    },
+    {
+      "id": "S06",
+      "shape": "y_shape_triwing",
+      "status": 200,
+      "requestSha256": "e470a5b4c79dad034e20121af9bb22c9ada64eb5a4fde09f7c022bc6af27402c",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 43451.72345490928
+      },
+      "geometrySha256": "0a2198eaa43968b9e8235d3fb57a2666960969f61f849a85250576cb197ceab6",
+      "frameSha256": "856c48c64203a6d0f1d45c54ff00d0ce610c7d1d0bbcb4f3e07094c172a59632",
+      "reportedValid": true,
+      "freshValid": false,
+      "planarDeltaMm2": 0.0000095367431640625,
+      "violations": [
+        "FLOATING_COLUMN"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        38
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 62,
+        "windows": 27,
+        "columns": 67,
+        "beams": 130,
+        "frameColumns": 38,
+        "frameBeams": 55
+      }
+    },
+    {
+      "id": "S07",
+      "shape": "c_shape_courtyard",
+      "status": 200,
+      "requestSha256": "8ee006cb9db38de23ddbf4fa334031cc67af1aad54d6f4a17b5331454f29967a",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 43521.6476
+      },
+      "geometrySha256": "961064e0147389b5c2e4ea7b49315f8f6b554421f906f07d1e9c434cc1a622b3",
+      "frameSha256": "007f479baa9dcdd0007f30868d315d676095b5ddf90a089f3297b997aef021fc",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0,
+      "violations": [
+        "ROOM_ACCESS_DISCONNECTED"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        28
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 67,
+        "windows": 32,
+        "columns": 44,
+        "beams": 114,
+        "frameColumns": 28,
+        "frameBeams": 31
+      }
+    },
+    {
+      "id": "S08",
+      "shape": "butterfly_pinwheel",
+      "status": 200,
+      "requestSha256": "3b14cdbc3faf0084728c368578444428284a087beb817e07068520d230b0906f",
+      "inputs": {
+        "designCode": "IS_456_2000",
+        "zone": "III",
+        "concrete": "M30",
+        "steel": "Fe500",
+        "soilType": "II",
+        "settlementProfileSupplied": false,
+        "waterTableDepthM": 6,
+        "sbcKnM2": 320,
+        "framingSystem": "smrf",
+        "foundationPreference": "auto",
+        "seismicWeightKn": 27164.024949598806
+      },
+      "geometrySha256": "9fb98752189015a8701d06814c6e6f8fc5c773a0896ae1c3212cab47a608ddf3",
+      "frameSha256": "cc79bb78e75ee3649774b7563490c92613284da5f7326b8c6b7b8a51f13e25d7",
+      "reportedValid": false,
+      "freshValid": false,
+      "planarDeltaMm2": 0.0000015497207641601562,
+      "violations": [
+        "BALCONY_CLEAR_DEPTH_SUBSTANDARD",
+        "FLOATING_COLUMN"
+      ],
+      "connected": true,
+      "affectedFloors": [],
+      "components": [
+        23
+      ],
+      "isolated": [],
+      "firstResidential": {
+        "rooms": 66,
+        "windows": 29,
+        "columns": 37,
+        "beams": 53,
+        "frameColumns": 23,
+        "frameBeams": 25
+      }
+    }
+  ],
+  "direct": [
+    {
+      "shape": "rectangular",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "h_shape",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "s_shape_serpentine",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "triangle_wedge",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "o_shape_donut",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "u_shape",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "t_shape",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "l_shape",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "cruciform_plus",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "curved_arc",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "y_shape_triwing",
+      "valid": true,
+      "connected": true
+    },
+    {
+      "shape": "c_shape_courtyard",
+      "valid": false,
+      "connected": true
+    },
+    {
+      "shape": "butterfly_pinwheel",
+      "valid": false,
+      "connected": true
+    }
+  ]
+}

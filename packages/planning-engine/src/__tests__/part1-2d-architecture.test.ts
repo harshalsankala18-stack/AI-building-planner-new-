@@ -350,7 +350,8 @@ describe('R1 buildable plot and room program', () => {
       const audit = f.openingAudit!;
       const courts = f.rooms.filter(
         (r) =>
-          r.tags.includes('shaft:interflat') &&
+          (r.tags.includes('shaft:interflat') ||
+            (shape === 'o_shape_donut' && r.tags.includes('shaft:ots'))) &&
           r.architecturalRole === 'OPEN_TO_SKY_VOID',
       );
       const bathrooms = f.rooms.filter(

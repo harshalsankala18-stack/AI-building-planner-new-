@@ -67,8 +67,17 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
           }
         }
       }
-      if (floor.voidBoundaries?.some(p => polygonIntersectionArea(p, r.boundary) > 1)) add('ROOM_OVERLAPS_VOID', r.id);
-      if (!containsPolygon(floor.boundary, r.boundary)) add('ROOM_OUTSIDE_FLOOR', r.id);
+      const isExplicitVoid =
+        r.openToSky === true ||
+        r.architecturalRole === 'OPEN_TO_SKY_VOID' ||
+        r.type === 'ots' ||
+        r.spaceUse === 'VOID' ||
+        r.tags.includes('recess:perimeter');
+      if (!isExplicitVoid && floor.voidBoundaries?.some(p => polygonIntersectionArea(p, r.boundary) > 1)) {
+        add('ROOM_OVERLAPS_VOID', r.id);
+      }
+      const enclosingBoundary = isExplicitVoid ? (floor.envelopeBoundary ?? floor.boundary) : floor.boundary;
+      if (!containsPolygon(enclosingBoundary, r.boundary)) add('ROOM_OUTSIDE_FLOOR', r.id);
     }
     for (let i = 0; i < rooms.length; i++) {
       for (let j = i + 1; j < rooms.length; j++) {
@@ -124,10 +133,24 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
         if (!onEdge(wall.startPoint) || !onEdge(wall.endPoint)) add('WALL_ROOM_BOUNDARY_MISMATCH', `${wall.id}/${id}`);
       }
     }
+    const isExtToken = (id: string) =>
+      id === 'EXTERIOR' || id === '__outside__' || id === 'outside' || id.endsWith('::EXTERIOR');
     const validDoors = new Set<string>();
     for (const door of floor.doors) {
       const host = floor.walls.find(w => w.id === door.wallId);
-      const a = rooms.find(r => r.id === door.connectsRooms[0]), b = rooms.find(r => r.id === door.connectsRooms[1]);
+      const idA = door.connectsRooms[0], idB = door.connectsRooms[1];
+      const extA = isExtToken(idA), extB = isExtToken(idB);
+      if (extA || extB) {
+        const interiorId = extA ? idB : idA;
+        const interior = rooms.find(r => r.id === interiorId);
+        if (!host || !interior || host.roomIds.length !== 1 || !host.roomIds.includes(interior.id) || !openingFitsApartmentWall(host, door.position, door.width)) {
+          add('OPENING_HOST_INVALID', door.id);
+          continue;
+        }
+        validDoors.add(door.id);
+        continue;
+      }
+      const a = rooms.find(r => r.id === idA), b = rooms.find(r => r.id === idB);
       if (!host || !openingFitsApartmentWall(host, door.position, door.width) || !a || !b || !host.roomIds.includes(a.id) || !host.roomIds.includes(b.id)) {
         add('OPENING_HOST_INVALID', door.id);
         continue;
@@ -212,7 +235,92 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
       return visited;
     };
     const commonRooms = rooms.filter(r => r.spaceUse === 'COMMON');
-    const commonReach = walk(commonRooms.slice(0, 1).map(r => r.id), r => r.spaceUse === 'COMMON' || r.spaceUse === 'CORE');
+    const isServiceFloor =
+      units.length === 0 &&
+      (floor.floorUse === 'STILT_PARKING' || floor.floorUse === 'BASEMENT' || floor.floorUse === 'ROOF');
+    const isCommonAccessible = (r: Room) =>
+      r.spaceUse === 'COMMON' ||
+      r.spaceUse === 'CORE' ||
+      (floor.floorUse === 'ROOF' && !r.unitId && r.type === 'terrace');
+    if (isServiceFloor) {
+      const openEdgeTotals = new Map<string, number>();
+      const allOpenTotals = new Map<string, number>();
+      const isOpenStrip = (r: Room) =>
+        r.tags?.includes('STILT_CIRCULATION') ||
+        r.architecturalRole === 'OPEN_CIRCULATION' ||
+        r.id.includes('stilt__clear_') ||
+        r.id.includes('stilt__open_remainder_');
+      const polyPerim = (r: Room) => {
+        const pts = r.boundary.points;
+        let s = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
+          s += Math.hypot(b.x - a.x, b.y - a.y);
+        }
+        return s;
+      };
+      for (const wall of floor.walls) {
+        if (wall.boundaryRole !== 'OPEN_BOUNDARY') continue;
+        const len = Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y);
+        if (wall.roomIds.length === 1) {
+          const rA = rooms.find(r => r.id === wall.roomIds[0]);
+          if (rA && isOpenStrip(rA)) {
+            allOpenTotals.set(rA.id, (allOpenTotals.get(rA.id) ?? 0) + len);
+            if (len >= 150) openEdgeTotals.set(rA.id, (openEdgeTotals.get(rA.id) ?? 0) + len);
+          }
+          continue;
+        }
+        if (wall.roomIds.length !== 2) continue;
+        const rA = rooms.find(r => r.id === wall.roomIds[0]);
+        const rB = rooms.find(r => r.id === wall.roomIds[1]);
+        if (
+          !rA || !rB ||
+          !isCommonAccessible(rA) || !isCommonAccessible(rB) ||
+          rA.type === 'staircase' || rB.type === 'staircase' ||
+          rA.type === 'lift' || rB.type === 'lift'
+        ) continue;
+        allOpenTotals.set(rA.id, (allOpenTotals.get(rA.id) ?? 0) + len);
+        allOpenTotals.set(rB.id, (allOpenTotals.get(rB.id) ?? 0) + len);
+        if (len >= 900) {
+          graph.get(rA.id)?.add(rB.id);
+          graph.get(rB.id)?.add(rA.id);
+          continue;
+        }
+        // Open stilt parking/clearance strips sliced by a shaft may share two
+        // perpendicular OPEN_BOUNDARY edges (each < 900 mm, e.g. 640 + 690 mm)
+        // with the surrounding open driveway/bays or open perimeter. Connect only
+        // open-stilt strips whose cumulative OPEN_BOUNDARY frontage is >= 900 mm.
+        if (len >= 150 && (isOpenStrip(rA) || isOpenStrip(rB))) {
+          openEdgeTotals.set(rA.id, (openEdgeTotals.get(rA.id) ?? 0) + len);
+          openEdgeTotals.set(rB.id, (openEdgeTotals.get(rB.id) ?? 0) + len);
+        }
+      }
+      const isFullyOpenSliver = (r: Room) => {
+        if (!isOpenStrip(r) || r.area > 150_000) return false;
+        const p = polyPerim(r);
+        return p > 0 && (allOpenTotals.get(r.id) ?? 0) >= p * 0.85;
+      };
+      for (const wall of floor.walls) {
+        if (wall.boundaryRole !== 'OPEN_BOUNDARY' || wall.roomIds.length !== 2) continue;
+        const len = Math.hypot(wall.endPoint.x - wall.startPoint.x, wall.endPoint.y - wall.startPoint.y);
+        if (len >= 900) continue;
+        const rA = rooms.find(r => r.id === wall.roomIds[0]);
+        const rB = rooms.find(r => r.id === wall.roomIds[1]);
+        if (!rA || !rB) continue;
+        if (
+          (len >= 150 && (
+            (isOpenStrip(rA) && (openEdgeTotals.get(rA.id) ?? 0) >= 900) ||
+            (isOpenStrip(rB) && (openEdgeTotals.get(rB.id) ?? 0) >= 900)
+          )) ||
+          isFullyOpenSliver(rA) ||
+          isFullyOpenSliver(rB)
+        ) {
+          graph.get(rA.id)?.add(rB.id);
+          graph.get(rB.id)?.add(rA.id);
+        }
+      }
+    }
+    const commonReach = walk(commonRooms.slice(0, 1).map(r => r.id), isCommonAccessible);
     for (const r of rooms.filter(r => r.spaceUse === 'COMMON' || r.spaceUse === 'CORE')) {
       if (!commonReach.has(r.id)) add('COMMON_CORE_ACCESS_DISCONNECTED', r.id);
     }
@@ -271,8 +379,20 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
       if (r.bathroomAccessClass === 'UNKNOWN') add('BATHROOM_OWNERSHIP_UNKNOWN', r.id, 'warning');
       if (r.bathroomOwnerRoomId) {
         const owner = rooms.find(o => o.id === r.bathroomOwnerRoomId);
-        if (!owner || owner.unitId !== r.unitId || owner.type !== 'bedroom' || !graph.get(r.id)?.has(owner.id)) add('BATHROOM_OWNER_ACCESS_MISSING', r.id);
-        if ([...graph.get(r.id) ?? []].some(id => id !== owner?.id)) add('ATTACHED_BATHROOM_NOT_PRIVATE', r.id);
+        const isPrivateOwnerVestibule = (adjId: string): boolean => {
+          if (!owner) return false;
+          const adj = rooms.find(o => o.id === adjId);
+          if (!adj || adj.unitId !== r.unitId || (adj.type !== 'storage' && adj.type !== 'dressing')) return false;
+          const adjNbrs = [...(graph.get(adj.id) ?? [])];
+          return adjNbrs.length > 0 && adjNbrs.includes(owner.id) && adjNbrs.every(nid => nid === owner.id || nid === r.id);
+        };
+        const bathNbrs = [...(graph.get(r.id) ?? [])];
+        const hasOwnerAccess = Boolean(
+          owner && owner.unitId === r.unitId && owner.type === 'bedroom' &&
+          (bathNbrs.includes(owner.id) || bathNbrs.some(isPrivateOwnerVestibule)),
+        );
+        if (!hasOwnerAccess) add('BATHROOM_OWNER_ACCESS_MISSING', r.id);
+        if (bathNbrs.some(id => id !== owner?.id && !isPrivateOwnerVestibule(id))) add('ATTACHED_BATHROOM_NOT_PRIVATE', r.id);
       }
       const hasBalconyOrUtilityVentilation = (
         ((r.type === 'living' || r.type === 'bedroom') && [...(graph.get(r.id) ?? [])].some(adjId => {
@@ -296,7 +416,24 @@ export function validateApartmentClosure(building: Building, manifest?: DynamicA
     if (ledger.overlap >= 0.001) add('AREA_LEDGER_OVERLAP', `${floor.id}: ${ledger.overlap} mm2`);
     if (ledger.unassigned >= 0.001) add('AREA_UNASSIGNED', `${floor.id}: ${ledger.unassigned} mm2`);
     for (const balcony of ledger.balconies) {
-      if (!balcony.unitId || !balcony.accessDoorIds.some(id => validDoors.has(id))) add('BALCONY_ACCESS_MISSING', balcony.id);
+      const bRoom = rooms.find(rm => rm.id === balcony.id);
+      // Rooftop open terraces and solar PV decks are not apartment unit balconies.
+      if (floor.floorUse === 'ROOF' && !bRoom?.unitId && bRoom?.type === 'terrace') continue;
+      const isCommonRefuge = Boolean(bRoom?.tags?.includes('common:refuge'));
+      if (isCommonRefuge) {
+        const hasCommonDoor = floor.doors.some(
+          d =>
+            validDoors.has(d.id) &&
+            d.connectsRooms.includes(balcony.id) &&
+            d.connectsRooms.some(id => {
+              const q = rooms.find(rm => rm.id === id);
+              return q && !q.unitId && ['corridor', 'foyer', 'staircase'].includes(String(q.type));
+            }),
+        );
+        if (!hasCommonDoor) add('REFUGE_COMMON_ACCESS_MISSING', balcony.id);
+      } else if (!balcony.unitId || !balcony.accessDoorIds.some(id => validDoors.has(id))) {
+        add('BALCONY_ACCESS_MISSING', balcony.id);
+      }
       const hasExteriorOrOtsEdge = floor.walls.some(
         w =>
           w.roomIds.includes(balcony.id) &&

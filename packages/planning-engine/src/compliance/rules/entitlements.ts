@@ -140,3 +140,25 @@ export function requiredParkingCount(base: number, factorTenths = 10): number {
     ((numerator % denominator) * 2 > denominator ? 1 : 0)
   );
 }
+
+/** Residential Table 8-B and 8-C (2025-01-30 consolidation). Compute once
+ * over the complete building. A missing category must never mean zero. */
+export function apartmentParkingDemand(areasMm2: readonly number[], c: RegulatoryContextInput) {
+  const category = c.parkingFactorCategory;
+  const isCouncil = category && ['A_COUNCIL','BC_COUNCIL'].includes(category);
+  const factor = category && (isCouncil ? c.authorityType==='MUNICIPAL_COUNCIL' : c.authorityType==='MUNICIPAL_CORPORATION')
+    ? parkingFactors[category] : undefined;
+  const known = areasMm2.length > 0 && ['CONGESTED','NON_CONGESTED'].includes(c.congestionZone ?? '') &&
+    areasMm2.every(a=>Number.isFinite(a) && a>0 && a!==30e6);
+  let cars=0, bikes=0;
+  for (const a of areasMm2) {
+    cars += a>=150e6 ? 2 : a>=80e6 ? 1 : a>30e6 ? 0.5 : 0;
+    bikes += a>30e6 && a<40e6 && c.congestionZone==='CONGESTED' ? 0.5 : 1;
+  }
+  const carBase = known && Number.isFinite(factor) ? cars * Math.round(factor! * 10) / 10 : null;
+  return {
+    requiredCars: carBase===null ? null : requiredParkingCount(cars, Math.round(factor! * 10)),
+    requiredBikes: known ? requiredParkingCount(bikes) : null,
+    carBase, bikeBase: known ? bikes : null,
+  };
+}

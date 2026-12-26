@@ -149,12 +149,16 @@ export interface BimClashGroupSummaryUi {
   readonly hard: number;
   readonly clearance: number;
   readonly clashIds: readonly string[];
+  readonly segmentIds?: readonly string[];
+  readonly sampleDescription?: string;
+  readonly maxPenetrationMm?: number;
 }
 
 export interface BimClashGroupsUi {
   readonly byRun: readonly BimClashGroupSummaryUi[];
   readonly byLevelGrid: readonly BimClashGroupSummaryUi[];
   readonly byZone: readonly BimClashGroupSummaryUi[];
+  readonly byPhysicalConflict?: readonly BimClashGroupSummaryUi[];
 }
 
 export interface BimAutoRerouteResult {
@@ -182,6 +186,12 @@ export interface IdsCheckItem {
 
 export interface BimScorecard {
   readonly bimScore: number;
+  readonly metadataScore?: number;
+  readonly coordinationStatus?: 'PASS' | 'FAIL';
+  readonly coordinationReady?: boolean;
+  readonly systemsModeledCount?: number;
+  readonly systemsCoordinatedCount?: number;
+  readonly blockingReasons?: readonly string[];
   readonly revisionId?: string;
   readonly codeRegime?: IndianCodeRegime;
   readonly grade: 'EXCELLENT' | 'GOOD' | 'NEEDS_COORDINATION' | 'CRITICAL';
@@ -200,6 +210,11 @@ export interface Boq5dLineItem {
   readonly unit: string;
   readonly unitRate: number;
   readonly totalCost: number;
+  readonly materialRate?: number;
+  readonly labourRate?: number;
+  readonly materialCost?: number;
+  readonly labourCost?: number;
+  readonly rateBasis?: string;
   readonly currency: 'INR' | 'USD';
 }
 
@@ -208,12 +223,26 @@ export interface Boq5dSummary {
   readonly architectureGeometryHash?: string;
   readonly currency: 'INR' | 'USD';
   readonly totalProjectCost: number;
+  readonly totalMaterialCost?: number;
+  readonly totalLabourCost?: number;
+  readonly materialSharePct?: number;
+  readonly labourSharePct?: number;
+  readonly structuralConcreteGrade?: string;
+  readonly rateLocality?: string;
+  readonly rateEffectiveDate?: string;
+  readonly rateSource?: string;
+  readonly assumptions?: string;
+  readonly rateCompletenessStatus?: 'REFERENCE_SCHEDULE' | 'CUSTOM_COMPLETE' | 'INCOMPLETE_MISSING_RATES';
+  readonly missingRateFields?: readonly string[];
+  readonly preliminaryOnlyReason?: string;
   readonly builtUpAreaSqM: number;
   readonly costPerSqM: number;
   readonly subtotals: readonly {
     readonly discipline: Boq5dLineItem['discipline'];
     readonly itemCount: number;
     readonly totalCost: number;
+    readonly materialCost?: number;
+    readonly labourCost?: number;
     readonly sharePct: number;
   }[];
   readonly items: readonly Boq5dLineItem[];
@@ -267,6 +296,8 @@ export interface EmbodiedCarbonSummaryUi {
 }
 
 export interface BimApiResponse {
+  readonly sourceRevisionHash: string;
+  readonly reviewOnly?: boolean;
   readonly schemaVersion: string;
   readonly projectId: string;
   readonly buildingId: string;
@@ -396,6 +427,12 @@ export interface BimApiResponse {
   readonly idsAudit: BimScorecard;
   readonly boq5d: Boq5dSummary;
   readonly metrics?: {
+    readonly routingIntegrity?: {
+      readonly originalConnectionCount: number;
+      readonly lostConnectionIds: readonly string[];
+      readonly gravitySlopeDeficitIds: readonly string[];
+      readonly affectedDisciplines: readonly string[];
+    };
     readonly flatSlopeGravityRuns: number;
     readonly fakeSyntheticSleeves: number;
     readonly shaftMixingViolations: number;

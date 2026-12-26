@@ -5,6 +5,7 @@ import {
   GeometryValidator,
   evaluateArchitecturalComplianceScore,
 } from '@ai-floor-planner/planning-engine';
+import { evaluateVerticalContinuityGate } from '@ai-floor-planner/geometry-engine';
 import type { EditorContextValue } from '../../stores/editor-store';
 import { ArchitecturalCanvas } from '../canvas/ArchitecturalCanvas';
 import { PropertyInspector } from '../inspector/PropertyInspector';
@@ -27,6 +28,7 @@ export interface ArchitecturalCADWorkspaceProps {
   onModeChange?: (mode: StudioWorkspaceMode) => void;
   hideToolbars?: boolean;
   showInspector?: boolean;
+  onCloseInspector?: () => void;
   activeDiscipline?: string;
   onDisciplineChange?: (discipline: string) => void;
 }
@@ -42,6 +44,7 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
   onModeChange,
   hideToolbars = false,
   showInspector = true,
+  onCloseInspector,
   activeDiscipline = 'ARCHITECTURAL',
   onDisciplineChange,
 }) => {
@@ -128,6 +131,15 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
     () => new GeometryValidator({ autoCorrect: false }).audit(editor.building, false).report,
     [editor.building],
   );
+  const engineeringGate = useMemo(
+    () =>
+      evaluateVerticalContinuityGate(editor.building, {
+        planarValid: report.isValid,
+        planarDeltaMm2: report.planarDeltaMm2,
+        planarErrorCount: report.errors.filter((e) => !e.autoCorrected).length,
+      }),
+    [editor.building, report],
+  );
   const complianceReport = useMemo(
     () =>
       (editor.building.metadata as { complianceReport?: ReturnType<typeof evaluateArchitecturalComplianceScore> })
@@ -144,22 +156,24 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs">
             {/* Left: Floor Selector + Quick Actions */}
-            <div className="flex items-center gap-2 overflow-x-auto" aria-label="Model floors">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Floor:</span>
-              {editor.building.floors.map((floor) => (
-                <button
-                  key={floor.id}
-                  onClick={() => editor.switchFloor(floor.id)}
-                  className={`shrink-0 rounded px-2.5 py-1 text-xs font-semibold transition ${
-                    floor.id === editor.activeFloor.id
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  }`}
-                >
-                  {floor.name}
-                </button>
-              ))}
-
+            <div className="flex items-center gap-2 overflow-x-auto">
+              <div className="flex items-center gap-2" role="group" aria-label="Model floors">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Floor:</span>
+                {editor.building.floors.map((floor) => (
+                  <button
+                    key={floor.id}
+                    onClick={() => editor.switchFloor(floor.id)}
+                    aria-pressed={floor.id === editor.activeFloor.id}
+                    className={`shrink-0 rounded px-2.5 py-1 text-xs font-semibold transition ${
+                      floor.id === editor.activeFloor.id
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {floor.name}
+                  </button>
+                ))}
+              </div>
               {onRegeneratePlan && (
                 <button
                   type="button"
@@ -225,12 +239,15 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
               </span>
               <span
                 className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${
-                  complianceReport.score >= 85 && complianceReport.redConflictCount === 0
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  (complianceReport as { stale?: boolean }).stale
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : complianceReport.score >= 85 && complianceReport.redConflictCount === 0
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                 }`}
               >
-                Compliance Score: {complianceReport.score} / 100
+                Internal Compliance Check: {complianceReport.score} / 100
+                {(complianceReport as { stale?: boolean }).stale ? ' (Stale)' : ''}
               </span>
               {(['dwg', 'dxf', 'pdf'] as const).map((format) => (
                 <button
@@ -375,7 +392,7 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
           {/* Main 2D Canvas */}
           <div
             data-testid="cad-canvas-host"
-            className="cad-canvas-host relative min-h-[320px] min-w-0 flex-1 overflow-hidden"
+            className="cad-canvas-host relative min-h-0 min-w-0 flex-1 overflow-hidden"
           >
             <ArchitecturalCanvas
               modelOnly
@@ -390,7 +407,9 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
             {/* Floating Layer Pill Bar (Pinned 16px above bottom-left) */}
             <div
               data-testid="cad-layer-pill-bar"
-              className="absolute bottom-4 left-4 z-20 flex flex-wrap items-center gap-1 p-1 rounded-full border border-slate-700/80 bg-slate-950/85 backdrop-blur-md shadow-2xl text-[11px]"
+              role="group"
+              aria-label="CAD layers"
+              className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] overflow-x-auto whitespace-nowrap items-center gap-1 p-1 rounded-xl border border-slate-700/80 bg-slate-950/85 backdrop-blur-md shadow-2xl text-[11px]"
             >
               <span className="text-[9px] font-mono font-bold text-slate-400 uppercase px-2">Layers</span>
               {(['walls', 'openings', 'stairs', 'dimensions'] as const).map((layer) => (
@@ -527,15 +546,36 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
           {showInspector && (
             <aside
               data-testid="property-inspector-drawer"
-              className="w-[300px] shrink-0 border-l border-[#E2DDD5] bg-[#FFFFFF] p-4 overflow-y-auto text-xs text-[#181D23] shadow-lg animate-slideInRight"
+              className="absolute inset-y-0 right-0 z-30 md:static w-[300px] max-w-full shrink-0 border-l border-[#E2DDD5] bg-[#FFFFFF] p-4 overflow-y-auto text-xs text-[#181D23] shadow-lg animate-slideInRight"
             >
+              {onCloseInspector && <button type="button" onClick={onCloseInspector}
+                className="sticky top-0 z-10 w-full rounded border bg-white px-2 py-2 md:hidden">Close inspector</button>}
               <PropertyInspector editor={editor} embedded />
               <div className="border-t border-[#E2DDD5] my-4 pt-3">
                 <h2 className="font-bold text-[#181D23]">Geometry Audit · Rev #{editor.building.version}</h2>
-                <p className={`my-2 text-xs font-semibold ${report.isValid ? 'text-emerald-700' : 'text-amber-700'}`}>
-                  {report.isValid ? '✓ INTERNAL GEOMETRY CHECK PASSED' : '⚠ CORRECTION REQUIRED'}
+                <p
+                  data-testid="cad-geometry-audit-status"
+                  className={`my-2 text-xs font-semibold ${
+                    engineeringGate.overallStatus === 'PASSED'
+                      ? 'text-emerald-700'
+                      : engineeringGate.overallStatus === 'FAILED'
+                        ? 'text-red-700'
+                        : 'text-amber-700'
+                  }`}
+                >
+                  {engineeringGate.overallStatus === 'PASSED'
+                    ? '✓ INTERNAL GEOMETRY CHECK PASSED'
+                    : engineeringGate.overallStatus === 'FAILED'
+                      ? '✕ INTERNAL ENGINEERING GATE FAILED'
+                      : '⚠ ENGINEERING GATE UNVERIFIED'}
                 </p>
                 <p className="text-[11px] text-[#5C6672] font-mono">Planar delta: {report.planarDeltaMm2} mm²</p>
+                <p className="text-[11px] text-[#5C6672] font-mono mt-0.5">
+                  Vertical continuity: {engineeringGate.continuityStatus} ({engineeringGate.checkedCrossingCount} crossings · {engineeringGate.obstructedCount} obstructed · {engineeringGate.missingOpeningCount} missing)
+                </p>
+                <p className="text-[10px] text-[#5C6672] font-mono mt-0.5">
+                  {engineeringGate.projectId} · Rev #{engineeringGate.revision} · {engineeringGate.revisionHash.slice(0, 12)}
+                </p>
                 <div className="my-3 flex flex-wrap gap-1.5">
                   {(
                     ['rooms', 'walls', 'openings', 'stairs', 'dimensions', 'grid'] as WorkspaceLayer[]
@@ -555,6 +595,22 @@ export const ArchitecturalCADWorkspace: React.FC<ArchitecturalCADWorkspaceProps>
                     </button>
                   ))}
                 </div>
+                {engineeringGate.failingCrossings.length > 0 && (
+                  <ul className="space-y-2 text-[11px] mt-2" data-testid="cad-vertical-continuity-failures">
+                    {engineeringGate.failingCrossings.map((crossing, index) => (
+                      <li
+                        key={`${crossing.id}-${crossing.slabFloorId}-${index}`}
+                        className="rounded border border-red-200 bg-red-50 p-2 text-red-900"
+                      >
+                        <strong>{crossing.id}</strong> · {crossing.status} (L{crossing.lowerLevel}→L{crossing.upperLevel}, slab {crossing.slabFloorId})
+                        <p className="mt-0.5 font-mono text-[10px]">
+                          Required: {crossing.requiredAreaMm2?.toLocaleString() ?? 'N/A'} mm² · Provided: {crossing.providedAreaMm2?.toLocaleString() ?? 'N/A'} mm² · Rev #{engineeringGate.revision}
+                        </p>
+                        <p className="mt-0.5">{crossing.reason}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {report.errors.length > 0 && (
                   <ul className="space-y-2 text-[11px] mt-2">
                     {report.errors

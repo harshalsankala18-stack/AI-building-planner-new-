@@ -723,6 +723,7 @@ class BimElementCompileInput(StrictBase):
     minMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
     maxMm: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
     polygonMm: list[tuple[FiniteFloat, FiniteFloat]] | None = None
+    footprintMm: list[list[list[tuple[FiniteFloat, FiniteFloat]]]] | None = None
     segmentAxis: dict[str, Any] | None = None
     psetName: str = "Pset_ElementCommon"
     properties: dict[str, Any] = Field(default_factory=dict)
@@ -961,7 +962,12 @@ def bim_compile_ifc(req: BimCompileRequest):
     if not HAS_IFCOPENSHELL or ifcopenshell is None:
         raise HTTPException(503, "ifcopenshell is not installed in this solver environment.")
     if HAS_BIM_SIDECAR and bim_sidecar is not None:
-        return bim_sidecar.compile_ifc4_rv12(req)
+        try:
+            return bim_sidecar.compile_ifc4_rv12(req)
+        except bim_sidecar.InvalidSlabFootprint as exc:
+            raise HTTPException(422, str(exc)) from exc
+    if any(el.footprintMm is not None for el in req.elements):
+        raise HTTPException(503, "Canonical slab footprints require the BIM sidecar.")
 
     ifc = ifcopenshell.api.run("project.create_file", version="IFC4")
     project = ifcopenshell.api.run("root.create_entity", ifc, ifc_class="IfcProject", name=req.projectName)

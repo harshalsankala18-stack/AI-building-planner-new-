@@ -7,7 +7,7 @@
  * is not a certified engineering design: every element is a proposal for
  * professional review.
  */
-import type { Point as Point2D } from '../types/geometry';
+import type { Point as Point2D, Polygon } from '../types/geometry';
 
 export type MepDiscipline = 'ELECTRICAL' | 'PLUMBING' | 'CEILING' | 'FIRE' | 'STRUCTURAL';
 
@@ -59,6 +59,8 @@ export interface MepSymbol {
   /** Plan footprint for rectangular items (shafts, ODUs); otherwise a symbol. */
   readonly widthMm?: number;
   readonly depthMm?: number;
+  /** A coordination demand without a clear duct through the served levels. */
+  readonly unresolvedShaft?: boolean;
   readonly label: string;
 }
 
@@ -129,8 +131,10 @@ export interface CoordinatedMepEngineeringPlan {
     readonly position: Point2D;
     readonly widthMm: number;
     readonly depthMm: number;
+    readonly boundary?: Polygon;
     readonly floorIds: readonly string[];
     readonly terminatesAtStiltCollector: boolean;
+    readonly unresolvedShaft?: boolean;
   }[];
   readonly summary: Readonly<Record<string, number>>;
 }

@@ -173,7 +173,7 @@ export function buildSiteAmenitiesAndParking(input: SiteAmenities3DInput): Built
     castShadow = true,
   ): void => {
     {
-      let prepared = geo.index ? geo.toNonIndexed() : geo;
+      const prepared = geo.index ? geo.toNonIndexed() : geo;
       if (prepared !== geo) geo.dispose();
       if (!prepared.getAttribute('normal')) prepared.computeVertexNormals();
       if (!prepared.getAttribute('uv')) {

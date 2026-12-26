@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import * as interop from '@ai-floor-planner/interop';
 import type { Server } from 'node:http';
 import { createBackendServer } from '../server.js';
 import { resolveServiceConfig } from '../env.js';
@@ -64,6 +65,8 @@ describe('ArchLang HTTP Routes', () => {
     expect(svgRes.status).toBe(200);
     expect(svgData.artifact).toBeDefined();
     expect(svgData.artifact.fileType).toBe('SVG');
+    expect(svgData.manifest.overallStatus).toBe('SUCCESS');
+    expect(svgData.manifest.files).toEqual([svgData.artifact]);
     expect(svgData.downloadUrl).toBeDefined();
 
     // Verify download works
@@ -96,6 +99,26 @@ describe('ArchLang HTTP Routes', () => {
     expect(pdfRes.status).toBe(200);
     const pdfData = (await pdfRes.json()) as any;
     expect(pdfData.artifact.fileType).toBe('PDF');
+  });
+
+  it('marks a generated artifact FAILED when the compiler reports invalid geometry', async () => {
+    const compile = interop.compileCanonicalFloorWithArchLangAsync;
+    const spy = vi.spyOn(interop, 'compileCanonicalFloorWithArchLangAsync').mockImplementationOnce(async (...args) => {
+      const output = await compile(...args);
+      return { ...output, validation: { ...output.validation, valid: false } };
+    });
+    try {
+      const res = await fetch(`${baseUrl}/api/projects/invalid-geometry/archlang/export`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ building: createMockCanonicalBuilding(), format: 'svg' }),
+      });
+      expect(await res.json()).toMatchObject({
+        artifact: { verification: { isValid: false } },
+        manifest: { overallStatus: 'FAILED' },
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('POST /api/projects/:projectId/archlang/impact returns room lock adjacency and impact assessment', async () => {

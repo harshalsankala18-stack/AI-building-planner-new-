@@ -24,6 +24,8 @@ import {
   updateGenerationControl,
   validateGenerationControl,
   type DesignDiagnostics,
+  canonicalGeometryHash,
+  canonicalBuildingHash,
 } from '@ai-floor-planner/core';
 import { buildingRefinementRevision, evaluateDesign, diagnosticsToValidation, type ValidationSummary } from '@ai-floor-planner/planning-engine';
 import {
@@ -34,8 +36,34 @@ import {
   ProjectLifecycleStatus,
   createCanonical30x50_2BHK,
   type SaveOutcome,
+  type ProjectSyncState,
+  type ProjectRevisionConflict,
 } from '../services/storage';
 import type { PersistenceState } from '../services/durable-project-store';
+
+function generateIdempotencyKey(projectId: string): string {
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `idem_${projectId}_${rand}`;
+}
+
+export interface ServerSyncOptions {
+  readonly serverRevision?: number;
+  readonly serverCanonicalHash?: string;
+  readonly syncState?: ProjectSyncState;
+  readonly sceneSettings?: Record<string, unknown>;
+}
+
+export interface CommitServerResult {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly revision?: number;
+  readonly canonicalHash?: string;
+  readonly building?: Building;
+  readonly conflict?: ProjectRevisionConflict;
+  readonly error?: string;
+}
 
 export interface EditorContextValue {
   engine: EditorEngine;
@@ -76,7 +104,35 @@ export interface EditorContextValue {
     name?: string,
     requiredRoomCounts?: Partial<Record<RoomType, number>>,
     category?: BuildingCategory,
+    syncOptions?: ServerSyncOptions,
   ) => SaveOutcome;
+  serverRevision?: number;
+  serverCanonicalHash?: string;
+  syncState?: ProjectSyncState;
+  conflict?: ProjectRevisionConflict | null;
+  pendingIdempotencyKey?: string | null;
+  sceneSettings?: Record<string, unknown>;
+  applyExternalBuildingChange?: (
+    building: Building,
+    options?: {
+      source?: string;
+      description?: string;
+      serverRevision?: number;
+      canonicalHash?: string;
+      syncState?: ProjectSyncState;
+      sceneSettings?: Record<string, unknown>;
+    },
+  ) => void;
+  commitToServer?: (options?: {
+    source?: string;
+    expectedBaseRevision?: number;
+    buildingOverride?: Building;
+    sceneSettings?: Record<string, unknown>;
+  }) => Promise<CommitServerResult>;
+  reloadLatestFromServer?: (revision?: number) => Promise<boolean>;
+  reapplyDraftOnLatest?: () => void;
+  dismissConflict?: () => void;
+  updateSceneSettings?: (settings: Record<string, unknown>, options?: { syncState?: ProjectSyncState }) => void;
   /**
    * Durability of the last save. `SAVED` means the write reached durable
    * storage; anything else means the project is open and complete in this
@@ -96,11 +152,24 @@ export interface PersistenceStatus {
   readonly projectId?: string;
 }
 
-export function useEditorStore() {
+function readRequestedProjectIdFromWindow(): string | null {
+  if (typeof window === 'undefined') return null;
+  const searchParams = new URLSearchParams(window.location.search);
+  const queryPid = searchParams.get('project') || searchParams.get('projectId');
+  if (queryPid) return queryPid;
+  if (window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new') {
+    const seg = decodeURIComponent(window.location.pathname.slice('/projects/'.length));
+    if (seg) return seg;
+  }
+  return null;
+}
+
+export function useEditorStore(storeOptions?: { requestedProjectId?: string | null; persistDefault?: boolean }) {
   const recovery = useRef<{ projectId: string; reason: string } | null>(null);
-  // Initialize from active project or default 30x50
+  const initialRequestedId = storeOptions?.requestedProjectId ?? readRequestedProjectIdFromWindow();
+  // Initialize from explicitly requested or active project, or default 30x50 when none is requested
   const initialEnvelope = useMemo<ProjectEnvelope>(() => {
-    const activeId = projectStorage.getActiveProjectId();
+    const activeId = initialRequestedId || projectStorage.getActiveProjectId();
     if (activeId) {
       const loaded = projectStorage.load(activeId, reason => {
         recovery.current = { projectId: activeId, reason };
@@ -129,7 +198,9 @@ export function useEditorStore() {
       category: 'residential',
       status: 'CONCEPT',
     };
-    if (!recovery.current) projectStorage.save(env);
+    // Never overwrite the active project slot with the demo fallback when an explicit
+    // project was requested (server-backed projects are fetched asynchronously by the shell).
+    if (!recovery.current && !initialRequestedId && storeOptions?.persistDefault !== false) projectStorage.save(env);
     return env;
   }, []);
 
@@ -167,6 +238,69 @@ export function useEditorStore() {
   const requiredRoomCountsRef = useRef<Partial<Record<RoomType, number>>>(
     initialEnvelope.requiredRoomCounts ?? {},
   );
+  const initialSyncState: ProjectSyncState = initialEnvelope.conflict
+    ? 'conflict'
+    : (initialEnvelope.syncState ?? (initialEnvelope.serverRevision !== undefined ? 'synced' : 'local_draft'));
+  const [serverRevision, setServerRevision] = useState<number | undefined>(initialEnvelope.serverRevision);
+  const [serverCanonicalHash, setServerCanonicalHash] = useState<string | undefined>(initialEnvelope.serverCanonicalHash);
+  const [syncState, setSyncState] = useState<ProjectSyncState>(initialSyncState);
+  const [conflict, setConflict] = useState<ProjectRevisionConflict | null>(initialEnvelope.conflict ?? null);
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<string | null>(
+    initialEnvelope.pendingIdempotencyKey ?? null,
+  );
+  const [sceneSettings, setSceneSettings] = useState<Record<string, unknown> | undefined>(
+    initialEnvelope.sceneSettings,
+  );
+  const serverRevisionRef = useRef<number | undefined>(initialEnvelope.serverRevision);
+  const serverCanonicalHashRef = useRef<string | undefined>(initialEnvelope.serverCanonicalHash);
+  const syncStateRef = useRef<ProjectSyncState>(initialSyncState);
+  const conflictRef = useRef<ProjectRevisionConflict | null>(initialEnvelope.conflict ?? null);
+  const pendingIdempotencyKeyRef = useRef<string | null>(initialEnvelope.pendingIdempotencyKey ?? null);
+  const pendingIdempotencyHashRef = useRef<string | null>(
+    initialEnvelope.pendingIdempotencyKey ? canonicalGeometryHash(initialEnvelope.building) : null,
+  );
+  const sceneSettingsRef = useRef<Record<string, unknown> | undefined>(initialEnvelope.sceneSettings);
+  const skipNextAutoDraftMetaRef = useRef(false);
+
+  const persistCurrentEnvelope = useCallback((
+    b: Building,
+    overrides?: {
+      updatedAt?: string;
+      serverRevision?: number;
+      serverCanonicalHash?: string;
+      syncState?: ProjectSyncState;
+      pendingIdempotencyKey?: string | null;
+      conflict?: ProjectRevisionConflict | null;
+      sceneSettings?: Record<string, unknown>;
+      generationControl?: GenerationControlState;
+      requiredRoomCounts?: Partial<Record<RoomType, number>>;
+    },
+  ): SaveOutcome => {
+    const validatedControl = validateGenerationControl(
+      overrides?.generationControl ?? generationControlRef.current,
+      b,
+    ).state;
+    return projectStorage.save({
+      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
+      projectId: projectIdentityRef.current.id,
+      name: projectIdentityRef.current.name,
+      createdAt: b.createdAt,
+      updatedAt: overrides?.updatedAt ?? b.updatedAt,
+      building: b,
+      requiredRoomCounts: overrides?.requiredRoomCounts ?? requiredRoomCountsRef.current,
+      category: projectIdentityRef.current.category,
+      status: projectIdentityRef.current.status,
+      generationControl: validatedControl,
+      serverRevision: overrides?.serverRevision !== undefined ? overrides.serverRevision : serverRevisionRef.current,
+      serverCanonicalHash: overrides?.serverCanonicalHash !== undefined ? overrides.serverCanonicalHash : serverCanonicalHashRef.current,
+      syncState: overrides?.syncState ?? syncStateRef.current,
+      pendingIdempotencyKey: overrides?.pendingIdempotencyKey !== undefined
+        ? overrides.pendingIdempotencyKey
+        : pendingIdempotencyKeyRef.current,
+      conflict: overrides?.conflict !== undefined ? overrides.conflict : conflictRef.current,
+      sceneSettings: overrides?.sceneSettings !== undefined ? overrides.sceneSettings : sceneSettingsRef.current,
+    });
+  }, []);
 
   // Real-time non-blocking design diagnostics & legacy-compatible validation summary
   const [diagnostics, setDiagnostics] = useState<DesignDiagnostics>(() => {
@@ -199,19 +333,26 @@ export function useEditorStore() {
         // `persistence` rather than logged and forgotten: the user needs to
         // know their edits are not durably stored, and the edits themselves
         // are never discarded because of it.
+        const currentHash = canonicalGeometryHash(b);
+        if (skipNextAutoDraftMetaRef.current) {
+          skipNextAutoDraftMetaRef.current = false;
+        } else {
+          const nextSyncState: ProjectSyncState = 'local_draft';
+          let nextIdem = pendingIdempotencyKeyRef.current;
+          if (!nextIdem || pendingIdempotencyHashRef.current !== currentHash) {
+            nextIdem = generateIdempotencyKey(projectIdentityRef.current.id);
+          }
+          syncStateRef.current = nextSyncState;
+          conflictRef.current = null;
+          pendingIdempotencyKeyRef.current = nextIdem;
+          pendingIdempotencyHashRef.current = currentHash;
+          setSyncState(nextSyncState);
+          setConflict(null);
+          setPendingIdempotencyKey(nextIdem);
+        }
+
         try {
-          const outcome = projectStorage.save({
-            schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-            projectId: projectIdentityRef.current.id,
-            name: projectIdentityRef.current.name,
-            createdAt: b.createdAt,
-            updatedAt: b.updatedAt,
-            building: b,
-            requiredRoomCounts: requiredRoomCountsRef.current,
-            category: projectIdentityRef.current.category,
-            status: projectIdentityRef.current.status,
-            generationControl: validateGenerationControl(generationControlRef.current, b).state,
-          });
+          const outcome = persistCurrentEnvelope(b, { updatedAt: b.updatedAt });
           void outcome.durable.then(result => {
             setPersistence({
               state: result.state,
@@ -233,7 +374,7 @@ export function useEditorStore() {
     });
 
     return () => unsubscribe();
-  }, [engine]);
+  }, [engine, persistCurrentEnvelope]);
 
   const activeFloor = useMemo(() => {
     const currentFloor = building.floors.find(f => f.id === editorState.activeFloorId);
@@ -295,37 +436,18 @@ export function useEditorStore() {
   }, [engine, editorState.selection]);
 
   const saveProject = useCallback(() => {
-    projectStorage.save({
-      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-      projectId,
-      name: projectName,
-      createdAt: building.createdAt,
-      updatedAt: new Date().toISOString(),
-      building,
-      requiredRoomCounts: requiredRoomCountsRef.current,
-      category: projectCategory,
-      status: projectStatus,
-      generationControl,
-    });
-  }, [projectId, projectName, building, projectCategory, projectStatus, generationControl]);
+    persistCurrentEnvelope(building, { updatedAt: new Date().toISOString() });
+  }, [building, persistCurrentEnvelope]);
 
   const persistControl = useCallback((next: GenerationControlState) => {
     const validated = validateGenerationControl(next, engine.getBuilding()).state;
     generationControlRef.current = validated;
     setGenerationControlState(validated);
-    projectStorage.save({
-      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-      projectId: projectIdentityRef.current.id,
-      name: projectIdentityRef.current.name,
-      createdAt: engine.getBuilding().createdAt,
+    persistCurrentEnvelope(engine.getBuilding(), {
       updatedAt: new Date().toISOString(),
-      building: engine.getBuilding(),
-      requiredRoomCounts: requiredRoomCountsRef.current,
-      category: projectIdentityRef.current.category,
-      status: projectIdentityRef.current.status,
       generationControl: validated,
     });
-  }, [engine]);
+  }, [engine, persistCurrentEnvelope]);
 
   const setRoomLocks = useCallback((roomIds: readonly string[], locked: boolean) => {
     const current = new Set(generationControlRef.current.lockedEntityIds);
@@ -374,6 +496,25 @@ export function useEditorStore() {
     const loadedControl = validateGenerationControl(loaded.generationControl, loaded.building).state;
     generationControlRef.current = loadedControl;
     setGenerationControlState(loadedControl);
+    const nextSync: ProjectSyncState = loaded.conflict
+      ? 'conflict'
+      : (loaded.syncState ?? (loaded.serverRevision !== undefined ? 'synced' : 'local_draft'));
+    serverRevisionRef.current = loaded.serverRevision;
+    serverCanonicalHashRef.current = loaded.serverCanonicalHash;
+    syncStateRef.current = nextSync;
+    conflictRef.current = loaded.conflict ?? null;
+    pendingIdempotencyKeyRef.current = loaded.pendingIdempotencyKey ?? null;
+    pendingIdempotencyHashRef.current = loaded.pendingIdempotencyKey
+      ? canonicalGeometryHash(loaded.building)
+      : null;
+    sceneSettingsRef.current = loaded.sceneSettings;
+    setServerRevision(loaded.serverRevision);
+    setServerCanonicalHash(loaded.serverCanonicalHash);
+    setSyncState(nextSync);
+    setConflict(loaded.conflict ?? null);
+    setPendingIdempotencyKey(loaded.pendingIdempotencyKey ?? null);
+    setSceneSettings(loaded.sceneSettings);
+    skipNextAutoDraftMetaRef.current = true;
     engine.setBuilding(loaded.building);
   }, [engine]);
 
@@ -382,6 +523,7 @@ export function useEditorStore() {
     newName?: string,
     requiredRoomCounts: Partial<Record<RoomType, number>> = {},
     category: BuildingCategory = 'residential',
+    syncOptions?: ServerSyncOptions,
   ) => {
     recovery.current = null;
     const resolvedName = newName || newBuilding.name;
@@ -400,13 +542,26 @@ export function useEditorStore() {
     generationControlRef.current = nextControl;
     setGenerationControlState(nextControl);
 
-    // The completed, validated geometry is handed to the editor FIRST.
-    //
-    // This used to run after the save, so a storage failure threw and the
-    // generated building never reached the editor — the user lost a plan that
-    // had already passed every geometric and regulatory check. Generation
-    // success and persistence success are different facts: the plan exists
-    // either way, and the save reports its own durability separately.
+    const nextServerRev = syncOptions?.serverRevision;
+    const nextServerHash = syncOptions?.serverCanonicalHash;
+    const nextSyncState: ProjectSyncState = syncOptions?.syncState
+      ?? (nextServerRev !== undefined ? 'synced' : 'local_draft');
+    const nextSceneSettings = syncOptions?.sceneSettings;
+    serverRevisionRef.current = nextServerRev;
+    serverCanonicalHashRef.current = nextServerHash;
+    syncStateRef.current = nextSyncState;
+    conflictRef.current = null;
+    pendingIdempotencyKeyRef.current = null;
+    pendingIdempotencyHashRef.current = null;
+    sceneSettingsRef.current = nextSceneSettings;
+    setServerRevision(nextServerRev);
+    setServerCanonicalHash(nextServerHash);
+    setSyncState(nextSyncState);
+    setConflict(null);
+    setPendingIdempotencyKey(null);
+    setSceneSettings(nextSceneSettings);
+
+    skipNextAutoDraftMetaRef.current = true;
     engine.setBuilding(newBuilding);
 
     const outcome = projectStorage.save({
@@ -420,6 +575,12 @@ export function useEditorStore() {
       category,
       status: 'CONCEPT',
       generationControl: nextControl,
+      serverRevision: nextServerRev,
+      serverCanonicalHash: nextServerHash,
+      syncState: nextSyncState,
+      pendingIdempotencyKey: null,
+      conflict: null,
+      sceneSettings: nextSceneSettings,
     });
 
     // Surface the real durability once the write settles, without blocking the
@@ -441,6 +602,309 @@ export function useEditorStore() {
     return outcome;
   }, [engine]);
 
+  const applyExternalBuildingChange = useCallback((
+    nextBuilding: Building,
+    options?: {
+      source?: string;
+      description?: string;
+      serverRevision?: number;
+      canonicalHash?: string;
+      syncState?: ProjectSyncState;
+      sceneSettings?: Record<string, unknown>;
+    },
+  ) => {
+    if (nextBuilding.projectId !== projectIdentityRef.current.id) {
+      setBuilding(
+        nextBuilding,
+        nextBuilding.name,
+        requiredRoomCountsRef.current,
+        projectIdentityRef.current.category,
+        {
+          serverRevision: options?.serverRevision,
+          serverCanonicalHash: options?.canonicalHash,
+          syncState: options?.syncState,
+          sceneSettings: options?.sceneSettings,
+        },
+      );
+      return;
+    }
+
+    const nextGeometryHash = canonicalGeometryHash(nextBuilding);
+    const nextHash = options?.canonicalHash ?? canonicalBuildingHash(nextBuilding);
+    const sameGeometry = canonicalGeometryHash(engine.getBuilding()) === nextGeometryHash;
+
+    if (options?.syncState === 'synced') {
+      skipNextAutoDraftMetaRef.current = true;
+      const rev = options.serverRevision !== undefined ? options.serverRevision : serverRevisionRef.current;
+      serverRevisionRef.current = rev;
+      serverCanonicalHashRef.current = nextHash;
+      syncStateRef.current = 'synced';
+      pendingIdempotencyKeyRef.current = null;
+      pendingIdempotencyHashRef.current = null;
+      conflictRef.current = null;
+      setServerRevision(rev);
+      setServerCanonicalHash(nextHash);
+      setSyncState('synced');
+      setPendingIdempotencyKey(null);
+      setConflict(null);
+      if (options.sceneSettings !== undefined) {
+        sceneSettingsRef.current = options.sceneSettings;
+        setSceneSettings(options.sceneSettings);
+      }
+      if (sameGeometry) {
+        // Revisions can change without a geometry edit. Publish the actual
+        // server snapshot without adding an undo step or clearing history.
+        engine.setBuilding(nextBuilding, false);
+        return;
+      }
+    } else if (options?.serverRevision !== undefined) {
+      serverRevisionRef.current = options.serverRevision;
+      setServerRevision(options.serverRevision);
+      if (options.canonicalHash) {
+        serverCanonicalHashRef.current = options.canonicalHash;
+        setServerCanonicalHash(options.canonicalHash);
+      }
+    }
+
+    engine.execute(
+      new ReplaceBuildingCommand(
+        engine.getBuilding(),
+        nextBuilding,
+        options?.description ?? 'External update',
+      ),
+    );
+  }, [engine, persistCurrentEnvelope, setBuilding]);
+
+  const commitToServer = useCallback(async (options?: {
+    source?: string;
+    expectedBaseRevision?: number;
+    buildingOverride?: Building;
+    sceneSettings?: Record<string, unknown>;
+  }): Promise<CommitServerResult> => {
+    const identity = projectIdentityRef.current;
+    const targetPid = identity.id;
+    const submitted = engine.getBuilding();
+    const b = options?.buildingOverride ?? submitted;
+    const outdated = () => projectIdentityRef.current !== identity ||
+      serverRevisionRef.current !== startingRevision;
+    const startingRevision = serverRevisionRef.current;
+    const baseRev = options?.expectedBaseRevision !== undefined
+      ? options.expectedBaseRevision
+      : serverRevisionRef.current;
+    const hash = canonicalGeometryHash(b);
+    let idemKey = pendingIdempotencyKeyRef.current;
+    if (!idemKey || pendingIdempotencyHashRef.current !== hash) {
+      idemKey = generateIdempotencyKey(targetPid);
+      pendingIdempotencyKeyRef.current = idemKey;
+      pendingIdempotencyHashRef.current = hash;
+      setPendingIdempotencyKey(idemKey);
+    }
+
+    syncStateRef.current = 'syncing';
+    setSyncState('syncing');
+    persistCurrentEnvelope(b, {
+      syncState: 'syncing',
+      pendingIdempotencyKey: idemKey,
+    });
+
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(targetPid)}/canonical`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          building: b,
+          expectedBaseRevision: baseRev,
+          idempotencyKey: idemKey,
+          source: options?.source ?? 'manual_save',
+          lockedRoomIds: generationControlRef.current.lockedEntityIds,
+          sceneSettings: options?.sceneSettings ?? sceneSettingsRef.current,
+        }),
+      });
+      let data: any = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
+
+      // A delayed reply belongs to the original project and base revision.
+      if (outdated()) return { ok: false, status: 409, error: 'The active project or revision changed during save.' };
+      if (res.status === 409) {
+        const conflictObj: ProjectRevisionConflict = {
+          expectedBaseRevision: typeof data?.expectedBaseRevision === 'number'
+            ? data.expectedBaseRevision
+            : (baseRev ?? 0),
+          currentRevision: typeof data?.currentRevision === 'number' ? data.currentRevision : 0,
+          currentHash: data?.currentHash,
+          currentBuilding: data?.currentBuilding,
+          receivedAt: new Date().toISOString(),
+        };
+        conflictRef.current = conflictObj;
+        syncStateRef.current = 'conflict';
+        setConflict(conflictObj);
+        setSyncState('conflict');
+        persistCurrentEnvelope(engine.getBuilding(), {
+          syncState: 'conflict',
+          conflict: conflictObj,
+          pendingIdempotencyKey: idemKey,
+        });
+        return {
+          ok: false,
+          status: 409,
+          conflict: conflictObj,
+          error: data?.error ?? 'Revision conflict',
+        };
+      }
+
+      if (!res.ok) {
+        syncStateRef.current = 'error';
+        setSyncState('error');
+        persistCurrentEnvelope(engine.getBuilding(), {
+          syncState: 'error',
+          pendingIdempotencyKey: idemKey,
+        });
+        return {
+          ok: false,
+          status: res.status,
+          error: data?.error ?? `HTTP ${res.status}`,
+        };
+      }
+
+      const committedRev = data?.revision;
+      const savedBuilding = data?.building as Building | undefined;
+      if (!savedBuilding || !Number.isInteger(committedRev) || committedRev < 1 ||
+          savedBuilding.projectId !== targetPid || savedBuilding.version !== committedRev) {
+        throw new Error('Save returned an inconsistent project revision. Refresh before retrying.');
+      }
+      const committedHash = data.canonicalHash ?? canonicalBuildingHash(savedBuilding);
+      serverRevisionRef.current = committedRev;
+      serverCanonicalHashRef.current = committedHash;
+      if (engine.getBuilding() !== submitted) {
+        // A newer local edit arrived during the PUT. Keep the draft and
+        // advance only its base. Never persist the late response over it.
+        setServerRevision(committedRev);
+        setServerCanonicalHash(committedHash);
+        syncStateRef.current = 'local_draft';
+        setSyncState('local_draft');
+        if (pendingIdempotencyKeyRef.current === idemKey) {
+          pendingIdempotencyKeyRef.current = generateIdempotencyKey(targetPid);
+          setPendingIdempotencyKey(pendingIdempotencyKeyRef.current);
+        }
+        persistCurrentEnvelope(engine.getBuilding());
+        return { ok: true, status: res.status, revision: committedRev, canonicalHash: committedHash, building: savedBuilding };
+      }
+      syncStateRef.current = 'synced';
+      pendingIdempotencyKeyRef.current = null;
+      pendingIdempotencyHashRef.current = null;
+      conflictRef.current = null;
+      setServerRevision(committedRev);
+      setServerCanonicalHash(committedHash);
+      setSyncState('synced');
+      setPendingIdempotencyKey(null);
+      setConflict(null);
+      if (data?.sceneSettings !== undefined) {
+        sceneSettingsRef.current = data.sceneSettings;
+        setSceneSettings(data.sceneSettings);
+      }
+
+      skipNextAutoDraftMetaRef.current = true;
+      engine.setBuilding(savedBuilding, false);
+
+      return {
+        ok: true,
+        status: res.status,
+        revision: committedRev,
+        canonicalHash: committedHash,
+        building: savedBuilding,
+      };
+    } catch (err) {
+      if (outdated()) return { ok: false, status: 409, error: 'The project changed while saving.' };
+      syncStateRef.current = 'error';
+      setSyncState('error');
+      persistCurrentEnvelope(engine.getBuilding(), {
+        syncState: 'error',
+        pendingIdempotencyKey: idemKey,
+      });
+      return {
+        ok: false,
+        status: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [engine, persistCurrentEnvelope]);
+
+  const reloadLatestFromServer = useCallback(async (revision?: number): Promise<boolean> => {
+    const pid = projectIdentityRef.current.id;
+    try {
+      const qs = revision !== undefined ? `?revision=${revision}` : '';
+      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/canonical${qs}`);
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data?.building) return false;
+      applyExternalBuildingChange(data.building, {
+        source: 'reload',
+        description: revision !== undefined ? `Load revision #${revision}` : 'Reload latest server revision',
+        serverRevision: data.revision,
+        canonicalHash: data.canonicalHash,
+        syncState: 'synced',
+        sceneSettings: data.sceneSettings,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyExternalBuildingChange]);
+
+  const reapplyDraftOnLatest = useCallback(() => {
+    const currentConflict = conflictRef.current;
+    if (!currentConflict) return;
+    const currentB = engine.getBuilding();
+    const freshIdem = generateIdempotencyKey(projectIdentityRef.current.id);
+    const hash = canonicalGeometryHash(currentB);
+    serverRevisionRef.current = currentConflict.currentRevision;
+    serverCanonicalHashRef.current = currentConflict.currentHash;
+    conflictRef.current = null;
+    syncStateRef.current = 'local_draft';
+    pendingIdempotencyKeyRef.current = freshIdem;
+    pendingIdempotencyHashRef.current = hash;
+    setServerRevision(currentConflict.currentRevision);
+    setServerCanonicalHash(currentConflict.currentHash);
+    setConflict(null);
+    setSyncState('local_draft');
+    setPendingIdempotencyKey(freshIdem);
+    persistCurrentEnvelope(currentB, {
+      serverRevision: currentConflict.currentRevision,
+      serverCanonicalHash: currentConflict.currentHash,
+      conflict: null,
+      syncState: 'local_draft',
+      pendingIdempotencyKey: freshIdem,
+    });
+  }, [engine, persistCurrentEnvelope]);
+
+  const dismissConflict = useCallback(() => {
+    conflictRef.current = null;
+    const fallbackSync: ProjectSyncState = serverRevisionRef.current !== undefined ? 'local_draft' : 'local_draft';
+    syncStateRef.current = fallbackSync;
+    setConflict(null);
+    setSyncState(fallbackSync);
+    persistCurrentEnvelope(engine.getBuilding(), {
+      conflict: null,
+      syncState: fallbackSync,
+    });
+  }, [engine, persistCurrentEnvelope]);
+
+  const updateSceneSettings = useCallback((
+    settings: Record<string, unknown>,
+    options?: { syncState?: ProjectSyncState },
+  ) => {
+    sceneSettingsRef.current = settings;
+    setSceneSettings(settings);
+    persistCurrentEnvelope(engine.getBuilding(), {
+      sceneSettings: settings,
+      syncState: options?.syncState ?? syncStateRef.current,
+    });
+  }, [engine, persistCurrentEnvelope]);
+
   const updateSite = useCallback((params: UpdateSiteParams) => {
     engine.execute(new UpdateSiteCommand(engine.getBuilding(), params));
   }, [engine]);
@@ -448,19 +912,11 @@ export function useEditorStore() {
   const setRequiredRoomCounts = useCallback((counts: Partial<Record<RoomType, number>>) => {
     requiredRoomCountsRef.current = counts;
     const b = engine.getBuilding();
-    projectStorage.save({
-      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-      projectId: projectIdentityRef.current.id,
-      name: projectIdentityRef.current.name,
-      createdAt: b.createdAt,
+    persistCurrentEnvelope(b, {
       updatedAt: new Date().toISOString(),
-      building: b,
       requiredRoomCounts: counts,
-      category: projectIdentityRef.current.category,
-      status: projectIdentityRef.current.status,
-      generationControl: generationControlRef.current,
     });
-  }, [engine]);
+  }, [engine, persistCurrentEnvelope]);
 
   const addFloor = useCallback((name?: string, floorHeight?: number) => {
     engine.addFloor(name, floorHeight);
@@ -507,6 +963,18 @@ export function useEditorStore() {
     applyRefinement,
     loadProject,
     setBuilding,
+    serverRevision,
+    serverCanonicalHash,
+    syncState,
+    conflict,
+    pendingIdempotencyKey,
+    sceneSettings,
+    applyExternalBuildingChange,
+    commitToServer,
+    reloadLatestFromServer,
+    reapplyDraftOnLatest,
+    dismissConflict,
+    updateSceneSettings,
     updateSite,
     setRequiredRoomCounts,
     addFloor,

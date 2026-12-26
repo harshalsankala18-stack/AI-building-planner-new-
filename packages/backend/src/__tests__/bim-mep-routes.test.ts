@@ -138,6 +138,10 @@ describe('Stage R OpenBIM IFC4 & 3D MEP backend routes', () => {
     };
     expect(rerouted.clashes.filter(c => c.severity === 'HARD').map(c => `${c.pairKind}:${c.elementAId}->${c.elementBId}@${c.centerMm.join(',')}`)).toEqual([]);
     expect(rerouted.rerouteSummary.hardClashesAfter).toBe(0);
+    expect(rerouted).toMatchObject({
+      reviewOnly: false,
+      metrics: { routingIntegrity: { lostConnectionIds: [], gravitySlopeDeficitIds: [] } },
+    });
     expect(rerouted.rerouteSummary.minClearHeadroomMm).toBeGreaterThanOrEqual(2400);
     expect(rerouted.idsAudit.bimScore).toBeGreaterThanOrEqual(85);
     expect(rerouted.idsAudit.badgeColor).toBe('emerald');

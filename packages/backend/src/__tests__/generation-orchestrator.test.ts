@@ -272,7 +272,10 @@ describe('Two-AI Generation Orchestrator', () => {
 
     const health = await checkProviderHealth(config, mockDeps);
     expect(health.status).toBe('ok');
-    expect(health.gemini.status).toBe('REACHABLE'); // local-stub active
+    expect(health.briefInterpreter).toMatchObject({ status: 'REACHABLE', model: 'local-stub' });
+    expect(health.gemini.status).toBe(config.geminiApiKey ? 'NOT_VERIFIED' : 'NOT_CONFIGURED');
+    expect(health.gemini.reachable).toBe(false);
+    expect(health.effectivePlanGeneration).toBe('deterministic');
   });
 
   it('Image persistence: FLUX success -> Gemini 503 failure -> original image still preserved in store', async () => {

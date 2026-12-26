@@ -76,7 +76,7 @@ export function CadStudioFrame({
     '/api/projects/' +
     encodeURIComponent(projectId) +
     '/cad-dxf/' +
-    encodeURIComponent(floorId);
+    encodeURIComponent(floorId) + '?expectedVersion=' + canonicalVersion;
   const post = useCallback(
     (message: CadHostMessage) =>
       frame.current?.contentWindow?.postMessage(message, location.origin),
@@ -183,7 +183,7 @@ export function CadStudioFrame({
     void (async () => {
       try {
         const res = await request(
-          url + (fresh ? '?fresh=true' : ''),
+          url + (fresh ? '&fresh=true' : ''),
           'GET',
           undefined,
           controller.signal,

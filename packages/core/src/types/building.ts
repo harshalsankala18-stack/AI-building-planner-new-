@@ -106,6 +106,11 @@ export interface Site {
   readonly unitSystem?: SiteUnitSystem;
   /** Classified non-overlapping site zones accounting for 100% of the plot area. */
   readonly siteZones?: readonly SiteZone[];
+  /** Batch 01.14: Canonical versioned irregular parcel definition, revision & buildable regions. */
+  readonly parcel?: import('../site-parcel').NormalizedParcel;
+  readonly siteRevision?: number;
+  readonly siteGeometryHash?: string;
+  readonly buildableRegions?: readonly import('../site-parcel').ParcelBuildableRegion[];
 }
 
 // ─── Stage S Interior Customization Types ───────────────────────────────────
@@ -296,7 +301,7 @@ export interface CornerWindowConfig {
   readonly curveRadiusMm?: number;
 }
 
-export type ReraAreaMode = 'auto_built_up' | 'custom_rera';
+export type ReraAreaMode = 'auto_built_up' | 'custom_rera' | 'specified_unit_areas';
 
 export interface CustomReraAreaConfig {
   readonly targetCarpetAreaSqft: number;
@@ -312,6 +317,10 @@ export interface CustomReraAreaConfig {
 }
 
 export interface ReraFlatAreaEntry {
+  readonly areaId?: string;
+  readonly floorId?: string;
+  readonly unitId?: string;
+  readonly apartmentKey?: string;
   readonly flatNumber: string;
   readonly floorLabel: string;
   readonly bhkType: string;
@@ -559,6 +568,9 @@ export interface Floor {
   readonly parkingClearHeightMm?: number;
   readonly elevationMm?: number;
   readonly floorUse?: 'BASEMENT' | 'RESIDENTIAL' | 'STILT_PARKING' | 'ROOF';
+  /** Explicit framing intent when a datum/terrace level has no structural frame above it. */
+  readonly isUnframedLevel?: boolean;
+  readonly unframedReason?: string;
   readonly slabThicknessMm?: number;
   readonly buildingShape?: BuildingShape;
   /** Column dimensions (mm) — used for P-M interaction checks in ETABS */
@@ -568,7 +580,11 @@ export interface Floor {
   readonly beamWidthMm?: number;
   readonly beamDepthMm?: number;
   readonly voidBoundaries?: readonly Polygon[];
-  readonly apartmentUnits?: readonly { id: string; boundary: Polygon; unitType: string }[];
+  /** Rectangular buildable envelope box distinct from the occupied perimeter polygon (`boundary`). */
+  readonly envelopeBoundary?: Polygon;
+  readonly apartmentUnits?: readonly {
+    id: string; boundary: Polygon; unitType: string; unitIndex?: number; areaId?: string;
+  }[];
   readonly id: string;
   readonly buildingId: string;
   readonly level: number;
@@ -591,7 +607,55 @@ export interface Floor {
 // ─── Building ───────────────────────────────────────────────────────────────
 
 /** Metadata associated with a building. */
+export interface BuildingVariantLineage {
+  readonly branchKind: 'initial' | 'branch' | 'revision_regen';
+  readonly parentProjectId?: string;
+  readonly parentRevision?: number;
+  readonly parentSeed?: number;
+  readonly rootProjectId?: string;
+}
+
+export interface BuildingVariantDiff {
+  readonly summary: string;
+  readonly deltaRooms: number;
+  readonly deltaWalls: number;
+  readonly deltaEnclosedAreaM2: number;
+  readonly outlineChanged: boolean;
+}
+
+export interface BuildingGenerationBrief {
+  readonly areaRequirements?: import('../area-requirements').AreaRequirements;
+  readonly source: 'DETERMINISTIC' | 'HYBRID' | 'AI_ASSISTED';
+  readonly aiPrompt?: string;
+  readonly referenceImage?: { readonly name: string; readonly mimeType: string };
+  readonly units: readonly { readonly unitIndex: number; readonly bhkType: string; readonly targetCarpetSqFt?: number }[];
+  readonly generationSeed?: number;
+  readonly topologyHash?: string;
+  readonly archetype?: string;
+  readonly buildingShape?: BuildingShape;
+  readonly requestedBuildingShape?: BuildingShape;
+  readonly effectiveBuildingShape?: BuildingShape;
+  readonly buildingMassingShape?: string;
+  readonly includeWindowChajjas?: boolean;
+  readonly staggeredBalconies?: boolean;
+  readonly wizardBrief?: Record<string, unknown>;
+  readonly rejectedTopologyHashes?: readonly string[];
+  readonly variantLineage?: BuildingVariantLineage;
+  readonly variantDiff?: BuildingVariantDiff;
+  readonly aiProposal?: Record<string, unknown>;
+  readonly aiTelemetry?: {
+    readonly geminiInvoked: boolean;
+    readonly provider: string;
+    readonly modelUsed?: string;
+    readonly fallbackReason?: string;
+    readonly referenceImageUsedForGeometry: boolean;
+  };
+}
+
 export interface BuildingMetadata {
+  readonly heightAudit?: ReturnType<typeof import('../models/plan-heights').auditPlanHeights>;
+  readonly siteLevels?: { readonly finishedGroundElevationMm?: number; readonly plinthFloorLevel?: number };
+  readonly areaAssessment?: import('../area-requirements').AreaAssessment;
   readonly spaceStrategy?: { readonly audit?: { readonly qualityScore:number; readonly maxLivingRoomSqm:number; readonly maxLivingAspectRatio:number; readonly overlappingEntryBadges:number; readonly floatingWindowTagCount:number; readonly redValidationCount:number; readonly violations:readonly string[] }; readonly aiGuided: boolean; readonly aiModel?: string; readonly aiLatencyMs?: number; readonly aiFallbackReason?: string; readonly model?: string; readonly latencyMs?: number; readonly repairPasses: number; readonly strategySummary: string; readonly blueprint?: import('./space-strategy').AiArchitecturalBlueprint };
   readonly generationReport?: import('./multi-sheet-apartment').ApartmentGenerationReport;
   readonly bedroomBalconySchedule?: readonly {
@@ -602,27 +666,7 @@ export interface BuildingMetadata {
   }[];
   readonly projectId: string;
   readonly clientName?: string;
-  readonly generationBrief?: {
-    readonly source: 'DETERMINISTIC' | 'HYBRID' | 'AI_ASSISTED';
-    readonly aiPrompt?: string;
-    readonly referenceImage?: { readonly name: string; readonly mimeType: string };
-    readonly units: readonly { readonly unitIndex: number; readonly bhkType: string; readonly targetCarpetSqFt?: number }[];
-    readonly generationSeed?: number;
-    readonly topologyHash?: string;
-    readonly archetype?: string;
-    readonly buildingShape?: BuildingShape;
-    readonly buildingMassingShape?: string;
-    readonly includeWindowChajjas?: boolean;
-    readonly staggeredBalconies?: boolean;
-    readonly aiProposal?: Record<string, unknown>;
-    readonly aiTelemetry?: {
-      readonly geminiInvoked: boolean;
-      readonly provider: string;
-      readonly modelUsed?: string;
-      readonly fallbackReason?: string;
-      readonly referenceImageUsedForGeometry: boolean;
-    };
-  };
+  readonly generationBrief?: BuildingGenerationBrief;
   readonly description?: string;
   readonly tags?: readonly string[];
   readonly interiorTheme?: InteriorThemeId | string;
@@ -636,6 +680,32 @@ export interface BuildingMetadata {
   readonly staircaseStyleId?: import('./stage-z3').StaircaseStyleId;
   readonly structuralPreferences?: import('./stage-z3').BuildingStructuralPreferences;
   readonly exteriorEditSpec?: import('./stage-z3').ExteriorInstructionSpec;
+}
+
+export interface ArchitecturalScoreDeduction {
+  readonly id: string;
+  readonly label: string;
+  readonly points: number;
+}
+
+export interface ArchitecturalScoreCap {
+  readonly id: string;
+  readonly label: string;
+  readonly maxScore: number;
+  readonly applied: boolean;
+  readonly beforeScore: number;
+  readonly afterScore: number;
+}
+
+export interface ArchitecturalScoreBreakdown {
+  readonly pillarSubtotal: number;
+  readonly deductions: readonly ArchitecturalScoreDeduction[];
+  readonly capsApplied: readonly ArchitecturalScoreCap[];
+  readonly finalScore: number;
+  readonly grade: 'A+' | 'A' | 'B' | 'C' | 'F';
+  readonly ruleVersion: number;
+  readonly assessmentRevision?: number;
+  readonly geometryHash?: string;
 }
 
 export interface ArchitecturalQualityPillar {
@@ -652,6 +722,7 @@ export interface ArchitecturalQualityScorecard {
   readonly pillars: readonly ArchitecturalQualityPillar[];
   readonly issues: readonly string[];
   readonly strengths: readonly string[];
+  readonly breakdown?: ArchitecturalScoreBreakdown;
 }
 
 /** The root building entity — source of truth for all plan data. */
@@ -716,6 +787,7 @@ export interface CanonicalStructuralDesign {
   readonly shearWalls: readonly { readonly id: string; readonly storyIndex: number; readonly startMm: readonly [number, number]; readonly endMm: readonly [number, number]; readonly thicknessMm: number; readonly baseElevationMm: number; readonly heightMm: number }[];
   readonly foundations: {
     readonly type: 'pad_footing' | 'combined_strap' | 'mat_raft' | 'bored_pile_cap' | 'piled_raft_cprf';
+    readonly footingProfile?: 'stepped' | 'uniform' | 'sloped';
     readonly sbcKnM2: number;
     readonly anchorElevationMm: number;
     readonly uniformPccBottomElevationMm?: number;
@@ -725,6 +797,7 @@ export interface CanonicalStructuralDesign {
     readonly items: readonly {
       readonly tag: string;
       readonly kind: string;
+      readonly footingProfile?: 'stepped' | 'uniform' | 'sloped';
       readonly centreMm: readonly [number, number];
       readonly lengthMm: number;
       readonly widthMm: number;
@@ -823,27 +896,7 @@ export interface Project {
   readonly name: string;
   readonly description?: string;
   readonly clientName?: string;
-  readonly generationBrief?: {
-    readonly source: 'DETERMINISTIC' | 'HYBRID' | 'AI_ASSISTED';
-    readonly aiPrompt?: string;
-    readonly referenceImage?: { readonly name: string; readonly mimeType: string };
-    readonly units: readonly { readonly unitIndex: number; readonly bhkType: string; readonly targetCarpetSqFt?: number }[];
-    readonly generationSeed?: number;
-    readonly topologyHash?: string;
-    readonly archetype?: string;
-    readonly buildingShape?: BuildingShape;
-    readonly buildingMassingShape?: string;
-    readonly includeWindowChajjas?: boolean;
-    readonly staggeredBalconies?: boolean;
-    readonly aiProposal?: Record<string, unknown>;
-    readonly aiTelemetry?: {
-      readonly geminiInvoked: boolean;
-      readonly provider: string;
-      readonly modelUsed?: string;
-      readonly fallbackReason?: string;
-      readonly referenceImageUsedForGeometry: boolean;
-    };
-  };
+  readonly generationBrief?: BuildingGenerationBrief;
   readonly status: ProjectStatus;
   readonly buildings: readonly Building[];
   readonly createdAt: string;

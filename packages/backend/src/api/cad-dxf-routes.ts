@@ -56,9 +56,12 @@ export async function handleCadDxfRoute(
     'proj-1',
   ].includes(projectId);
   const building =
-    getStoredProjectBuilding(projectId) ??
-    (await repository.getProjectSnapshot(projectId, undefined, !demo))
-      ?.building;
+    (await repository.getProjectSnapshot(projectId, undefined, !demo))?.building ??
+    getStoredProjectBuilding(projectId);
+  const expected = url.searchParams.get('expectedVersion');
+  if (building && expected !== null && expected !== String(building.version)) {
+    return error(409, 'STALE_REVISION', 'The saved drawing revision changed. Refresh the project to open CAD.');
+  }
   const isStructuralSheet = floorId === 'STRUCTURAL_DETAILING';
   const floor = isStructuralSheet
     ? building?.floors[0]

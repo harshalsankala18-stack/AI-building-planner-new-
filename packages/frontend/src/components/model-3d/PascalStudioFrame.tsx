@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flatEntryNumbers } from '@ai-floor-planner/renderer';
 import type {
   Building,
   CanonicalFurnitureItem,
@@ -60,8 +61,22 @@ export interface PascalStudioFrameProps {
   readonly projectId: string;
   readonly building?: Building;
   readonly syncSource?: '2d' | '3d' | 'parametric' | 'init';
-  readonly onBuildingUpdate?: (building: Building, source?: '2d' | '3d') => void;
-  readonly onSyncStatusChange?: (status: 'synced' | 'syncing' | 'error') => void;
+  readonly expectedBaseRevision?: number;
+  readonly lockedRoomIds?: readonly string[];
+  readonly onBuildingUpdate?: (
+    building: Building,
+    source?: '2d' | '3d',
+    meta?: { revision?: number; canonicalHash?: string; sceneSettings?: Record<string, unknown> },
+  ) => void;
+  readonly onSyncStatusChange?: (status: 'synced' | 'syncing' | 'error' | 'conflict') => void;
+  readonly onRevisionConflict?: (conflict: {
+    expectedBaseRevision?: number;
+    currentRevision?: number;
+    currentHash?: string;
+    currentBuilding?: Building;
+  }) => void;
+  readonly onUndoRequest?: () => void;
+  readonly onSceneSettingsSaved?: (sceneSettings: Record<string, unknown>) => void;
   readonly onFallbackToStandard?: () => void;
   readonly reloadKey?: number;
   readonly activeFloorId?: string;
@@ -75,6 +90,7 @@ function getShortFloorBadge(name: string, level: number): string {
   if (n.includes('terrace') || n.includes('roof')) return 'TERR';
   if (n.includes('stilt') || n.includes('parking')) return 'STILT';
   if (n.includes('ground')) return 'GF';
+  if (n.includes('refuge')) return `R${level}`;
   const match = n.match(/(\d+)/);
   if (match) return `${match[1]}F`;
   return level === 0 ? '1F' : `${level + 1}F`;
@@ -84,8 +100,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   projectId,
   building,
   syncSource = 'init',
+  expectedBaseRevision,
+  lockedRoomIds,
   onBuildingUpdate,
   onSyncStatusChange,
+  onRevisionConflict,
+  onUndoRequest,
+  onSceneSettingsSaved,
   onFallbackToStandard: _onFallbackToStandard,
   reloadKey,
   activeFloorId,
@@ -191,7 +212,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const [roomBadges, setRoomBadges] = useState<RoomBadgeProjection[]>([]);
   const [semanticQueryInput, setSemanticQueryInput] = useState('');
   const [semanticResult, setSemanticResult] = useState<SemanticQueryEvaluation | null>(null);
-  const [semanticBarExpanded, setSemanticBarExpanded] = useState(true);
+  const [semanticBarExpanded, setSemanticBarExpanded] = useState(false);
   const [walkthroughTelemetry, setWalkthroughTelemetry] = useState<WalkthroughTelemetryMessage | null>(null);
   const [isBakingHq, setIsBakingHq] = useState(false);
   const [bakeStatusMsg, setBakeStatusMsg] = useState<string | null>(null);
@@ -199,7 +220,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const semanticInputRef = useRef<HTMLInputElement>(null);
 
   // Stage X: Live Gemini 4 AI Interior Designer & Nano Banana 2.1 Photoreal Render
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; textModel: string; imageModel: string } | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; textModel: string; imageModel: string; textStatus?: string } | null>(null);
   const [isAiInteriorOpen, setIsAiInteriorOpen] = useState(false);
   const [aiInteriorPrompt, setAiInteriorPrompt] = useState('Warm Indian Luxury Penthouse with Italian marble floors, teak doors & brass accents');
   const [isApplyingAiInterior, setIsApplyingAiInterior] = useState(false);
@@ -228,8 +249,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     const unitRooms = rooms.filter((r) => Boolean(r.unitId));
     const srcRooms = unitRooms.length > 0 ? unitRooms : rooms;
     const byUnit = new Map<string, { id: string; label: string; areaSqm: number; roomCount: number }>();
-    const floorNum = Math.max(1, activeFloor?.level ?? 0);
-    let seq = 1;
+    const flatNumbers = building && activeFloor ? flatEntryNumbers(building, activeFloor) : undefined;
     for (const r of srcRooms) {
       const uid = r.unitId || 'unit_main';
       const existing = byUnit.get(uid);
@@ -238,20 +258,16 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         existing.areaSqm += areaSqm;
         existing.roomCount += 1;
       } else {
-        const flatMatch = uid.match(/(\d+)$/);
-        const flatSeq = flatMatch ? Math.max(1, Number(flatMatch[1])) : seq;
-        const flatNum = r.unitId ? `${floorNum * 100 + flatSeq}` : 'Main';
         byUnit.set(uid, {
           id: uid,
-          label: r.unitId ? `Flat ${flatNum}` : 'Main Residence',
+          label: r.unitId ? `Flat ${flatNumbers?.get(uid) ?? uid}` : 'Main Residence',
           areaSqm,
           roomCount: 1,
         });
-        seq += 1;
       }
     }
     return Array.from(byUnit.values()).sort((a, b) => a.id.localeCompare(b.id));
-  }, [activeFloor]);
+  }, [activeFloor, building]);
 
   const walkthroughJumpRooms = useMemo(() => {
     const rooms = (activeFloor?.rooms ?? []).filter((r) => r && r.spaceUse !== 'VOID');
@@ -299,6 +315,28 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   useEffect(() => {
     syncSourceRef.current = syncSource;
   }, [syncSource]);
+  const expectedBaseRevisionRef = useRef<number | undefined>(expectedBaseRevision);
+  useEffect(() => {
+    expectedBaseRevisionRef.current = expectedBaseRevision;
+  }, [expectedBaseRevision]);
+  const lockedRoomIdsRef = useRef<readonly string[]>(lockedRoomIds ?? []);
+  useEffect(() => {
+    lockedRoomIdsRef.current = lockedRoomIds ?? [];
+  }, [lockedRoomIds]);
+  const pending3dIdemKeyRef = useRef<string | null>(null);
+  const pendingSaveModeRef = useRef<'manual' | 'scene_settings'>('manual');
+  const ensure3dIdempotencyKey = useCallback(() => {
+    if (!pending3dIdemKeyRef.current) {
+      const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      pending3dIdemKeyRef.current = `idem_3d_${projectId}_${rand}`;
+    }
+    return pending3dIdemKeyRef.current;
+  }, [projectId]);
+  const clear3dIdempotencyKey = useCallback(() => {
+    pending3dIdemKeyRef.current = null;
+  }, []);
   const wasPausedRef = useRef(paused);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -356,11 +394,11 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         setStatusMessage('Syncing 3D scene...');
         let res: Response;
         if (currentBuilding) {
-          res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
+          res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene/compile`, {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ building: currentBuilding }),
+            body: JSON.stringify({ building: currentBuilding, previewOnly: true }),
           });
         } else {
           res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
@@ -373,6 +411,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         const data = (await res.json()) as any;
         if (data.scene) {
           lastLoadedSceneKeyRef.current = revisionKey;
+          if (force) {
+            setSelectedNode(null);
+            setIsDirty(false);
+          }
           const activeLevelId = activeFloorIdRef.current
             ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
             : undefined;
@@ -398,9 +440,17 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     [projectId, postToStudio, onSyncStatusChange],
   );
 
+  // Keep the editor mounted with pending edits, but stop drawing hidden WebGL frames.
+  useEffect(() => {
+    if (!studioReady) return;
+    const updateVisibility = () => postToStudio({ type: 'SET_PAUSED', paused: paused || document.hidden });
+    updateVisibility();
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, [studioReady, paused, postToStudio]);
+
   useEffect(() => {
     if (studioReady) {
-      postToStudio({ type: 'SET_PAUSED', paused });
       if (wasPausedRef.current && !paused) {
         const revKey = `${buildingRef.current?.projectId ?? projectId}_${buildingRef.current?.version ?? 0}_${buildingRef.current?.updatedAt ?? ''}`;
         if (lastLoadedSceneKeyRef.current !== revKey) {
@@ -424,7 +474,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   }, [studioReady, building?.projectId, building?.version, building?.updatedAt, paused, loadSceneFromBackend]);
 
   useEffect(() => {
-    if (activeFloorId && studioReady && levelModeRef.current === 'solo') {
+    if (activeFloorId && studioReady && !pausedRef.current && levelModeRef.current === 'solo') {
       postToStudio({
         type: 'SELECT_LEVEL',
         levelId: `level_${activeFloorId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
@@ -448,7 +498,9 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       if (pingAttempts >= 8) {
         clearInterval(interval);
         setStudioReady(true);
-        void loadSceneFromBackend();
+        if (!pausedRef.current) {
+          void loadSceneFromBackend();
+        }
       }
     }, 400);
     return () => clearInterval(interval);
@@ -560,6 +612,9 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
         case 'SCENE_DIRTY': {
           setIsDirty(message.dirty);
+          if (message.dirty) {
+            ensure3dIdempotencyKey();
+          }
           break;
         }
 
@@ -597,25 +652,55 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
             try {
               isSyncingFrom3dRef.current = true;
               onSyncStatusChange?.('syncing');
+              const idemKey = ensure3dIdempotencyKey();
               const putRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
                 method: 'PUT',
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ scene: message.scene }),
+                body: JSON.stringify({
+                  scene: message.scene,
+                  expectedBaseRevision: expectedBaseRevisionRef.current,
+                  idempotencyKey: idemKey,
+                  saveMode: 'autosave',
+                  lockedRoomIds: lockedRoomIdsRef.current,
+                }),
               });
+              let resData: any = {};
+              try {
+                resData = await putRes.json();
+              } catch {
+                resData = {};
+              }
               if (putRes.ok) {
-                const resData = (await putRes.json()) as any;
-                if (resData.building) {
+                clear3dIdempotencyKey();
+                setIsDirty(false);
+                if (resData.kind === 'scene_settings') {
+                  onSceneSettingsSaved?.(resData.sceneSettings ?? {});
+                } else if (resData.building) {
                   lastLoadedSceneKeyRef.current = `${resData.building.projectId ?? projectId}_${resData.building.version ?? 0}_${resData.building.updatedAt ?? ''}`;
                   last3dPatchedRevisionRef.current = resData.building.version ?? null;
-                  onBuildingUpdate?.(resData.building, '3d');
+                  onBuildingUpdate?.(resData.building, '3d', {
+                    revision: resData.revision,
+                    canonicalHash: resData.canonicalHash,
+                    sceneSettings: resData.sceneSettings,
+                  });
                 }
                 onSyncStatusChange?.('synced');
+              } else if (putRes.status === 409) {
+                setIsDirty(true);
+                setStatusMessage(`Conflict: Server at Rev #${resData?.currentRevision ?? '?'}`);
+                onSyncStatusChange?.('conflict');
+                onRevisionConflict?.(resData);
               } else {
+                setIsDirty(true);
+                if (resData?.error) {
+                  setStatusMessage(`3D edit rejected: ${resData.error}`);
+                }
                 onSyncStatusChange?.('error');
               }
             } catch (err) {
               console.warn('Failed to live-sync 3D scene mutation to backend:', err);
+              setIsDirty(true);
               onSyncStatusChange?.('error');
             } finally {
               setTimeout(() => {
@@ -627,26 +712,75 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         }
 
         case 'SCENE_SAVED_PAYLOAD': {
+          const requestedSaveMode = pendingSaveModeRef.current;
+          pendingSaveModeRef.current = 'manual';
           try {
+            const idemKey = ensure3dIdempotencyKey();
+            onSyncStatusChange?.('syncing');
             const putRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene`, {
               method: 'PUT',
               credentials: 'include',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ scene: message.scene }),
+              body: JSON.stringify({
+                scene: message.scene,
+                expectedBaseRevision: expectedBaseRevisionRef.current,
+                idempotencyKey: idemKey,
+                saveMode: requestedSaveMode,
+                lockedRoomIds: lockedRoomIdsRef.current,
+                sceneSettings: requestedSaveMode === 'scene_settings'
+                  ? { lightingPreset, levelMode, showSiteContext }
+                  : undefined,
+              }),
             });
-            if (!putRes.ok) throw new Error(`Save failed (${putRes.status})`);
-            const resData = (await putRes.json()) as any;
+            let resData: any = {};
+            try {
+              resData = await putRes.json();
+            } catch {
+              resData = {};
+            }
+            if (putRes.status === 409) {
+              setSaving(false);
+              setIsDirty(true);
+              setStatusMessage(`Conflict: Server at Rev #${resData?.currentRevision ?? '?'}`);
+              onSyncStatusChange?.('conflict');
+              onRevisionConflict?.(resData);
+              break;
+            }
+            if (!putRes.ok) {
+              setSaving(false);
+              setIsDirty(true);
+              const errMsg = resData?.error || `Save failed (${putRes.status})`;
+              setStatusMessage(`Failed to save: ${errMsg}`);
+              onSyncStatusChange?.('error');
+              break;
+            }
+            clear3dIdempotencyKey();
+            if (resData.kind === 'scene_settings') {
+              onSceneSettingsSaved?.(resData.sceneSettings ?? {});
+              setIsDirty(false);
+              setSaving(false);
+              onSyncStatusChange?.('synced');
+              setStatusMessage('Saved 3D view settings (2D geometry unchanged)');
+              break;
+            }
             if (resData.building) {
               lastLoadedSceneKeyRef.current = `${resData.building.projectId ?? projectId}_${resData.building.version ?? 0}_${resData.building.updatedAt ?? ''}`;
               last3dPatchedRevisionRef.current = resData.building.version ?? null;
-              onBuildingUpdate?.(resData.building, '3d');
+              onBuildingUpdate?.(resData.building, '3d', {
+                revision: resData.revision,
+                canonicalHash: resData.canonicalHash,
+                sceneSettings: resData.sceneSettings,
+              });
             }
             setIsDirty(false);
             setSaving(false);
+            onSyncStatusChange?.('synced');
             setStatusMessage('Saved & synced to 2D');
           } catch (err) {
             setSaving(false);
+            setIsDirty(true);
             const msg = err instanceof Error ? err.message : String(err);
+            onSyncStatusChange?.('error');
             setStatusMessage(`Failed to save: ${msg}`);
           }
           break;
@@ -1238,6 +1372,56 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setStatusMessage('Moved 10 cm');
   };
 
+  const handleMoveWall = (wallId: string, dxMm: number, dyMm: number) => {
+    if (!building) return;
+    const floor = building.floors.find((f) => f.id === activeFloorId) ?? building.floors[0];
+    const wall = floor?.walls.find((w) => w.id === wallId);
+    if (!wall) return;
+    const baseStart =
+      selectedNode?.data?.metadata?.canonicalWallId === wallId && selectedNode?.data?.startPoint
+        ? selectedNode.data.startPoint
+        : wall.startPoint;
+    const baseEnd =
+      selectedNode?.data?.metadata?.canonicalWallId === wallId && selectedNode?.data?.endPoint
+        ? selectedNode.data.endPoint
+        : wall.endPoint;
+    const nextStart = {
+      x: Math.round(baseStart.x + dxMm),
+      y: Math.round(baseStart.y + dyMm),
+    };
+    const nextEnd = {
+      x: Math.round(baseEnd.x + dxMm),
+      y: Math.round(baseEnd.y + dyMm),
+    };
+    const sanitizedWallId = wall.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const pascalId = sanitizedWallId.startsWith('wall_') ? sanitizedWallId : `wall_${sanitizedWallId}`;
+    ensure3dIdempotencyKey();
+    setIsDirty(true);
+    setSelectedNode({
+      id: pascalId,
+      type: 'wall',
+      data: {
+        id: pascalId,
+        type: 'wall',
+        name: wall.id,
+        startPoint: nextStart,
+        endPoint: nextEnd,
+        metadata: { canonicalWallId: wall.id, canonicalId: wall.id, thickness: wall.thickness },
+      },
+    });
+    postToStudio({
+      type: 'UPDATE_NODE',
+      nodeId: pascalId,
+      deferAutosave: true,
+      patch: {
+        start: [nextStart.x / 1000, nextStart.y / 1000],
+        end: [nextEnd.x / 1000, nextEnd.y / 1000],
+        metadata: { canonicalId: wall.id },
+      },
+    });
+    setStatusMessage(`Shifted ${wall.id} by (${dxMm}, ${dyMm}) mm — click Save 3D Edits to commit`);
+  };
+
   const handleBulkApplyFurniture = (kindFilter: string, updates: Partial<CanonicalFurnitureItem>) => {
     if (!building) return;
     const norm = kindFilter.toLowerCase();
@@ -1267,14 +1451,19 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     onSyncStatusChange?.('syncing');
     setStatusMessage('Optimizing interior zoning & circulation...');
     try {
+      const baseRevision = expectedBaseRevisionRef.current ?? building?.version;
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/interior/auto-optimize`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ building, floorId: activeFloorId }),
+        body: JSON.stringify({ building, floorId: activeFloorId, expectedBaseRevision: baseRevision }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          onSyncStatusChange?.('conflict');
+          onRevisionConflict?.(errData);
+        }
         throw new Error(errData?.error?.message || `Optimization failed (${res.status})`);
       }
       const data = (await res.json()) as any;
@@ -1282,7 +1471,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         const nextBldg = data.building as Building;
         lastLoadedSceneKeyRef.current = `${nextBldg.projectId ?? projectId}_${nextBldg.version ?? 0}_${nextBldg.updatedAt ?? ''}`;
         last3dPatchedRevisionRef.current = nextBldg.version ?? null;
-        onBuildingUpdate?.(nextBldg, '3d');
+        onBuildingUpdate?.(nextBldg, '3d', {
+          revision: data.revision ?? nextBldg.version,
+          canonicalHash: data.canonicalHash,
+        });
         const activeLevelId = activeFloorIdRef.current
           ? `level_${activeFloorIdRef.current.replace(/[^a-zA-Z0-9_-]/g, '_')}`
           : undefined;
@@ -1319,17 +1511,26 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     if (!prevBldg) return;
     setIsOptimizingInterior(true);
     try {
+      const baseRevision = expectedBaseRevisionRef.current ?? building?.version;
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-from-2d`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ building: prevBldg }),
+        body: JSON.stringify({ building: prevBldg, expectedBaseRevision: baseRevision }),
       });
-      if (res.ok) {
+      if (res.status === 409) {
+        const errData = await res.json().catch(() => ({}));
+        onSyncStatusChange?.('conflict');
+        onRevisionConflict?.(errData);
+      } else if (res.ok) {
         const data = (await res.json()) as any;
-        lastLoadedSceneKeyRef.current = `${prevBldg.projectId ?? projectId}_${prevBldg.version ?? 0}_${prevBldg.updatedAt ?? ''}`;
-        last3dPatchedRevisionRef.current = prevBldg.version ?? null;
-        onBuildingUpdate?.(prevBldg, '3d');
+        const nextBldg = (data.building as Building | undefined) ?? prevBldg;
+        lastLoadedSceneKeyRef.current = `${nextBldg.projectId ?? projectId}_${nextBldg.version ?? 0}_${nextBldg.updatedAt ?? ''}`;
+        last3dPatchedRevisionRef.current = nextBldg.version ?? null;
+        onBuildingUpdate?.(nextBldg, '3d', {
+          revision: data.revision ?? nextBldg.version,
+          canonicalHash: data.canonicalHash,
+        });
         if (data.scene) {
           postToStudio({
             type: 'LOAD_SCENE',
@@ -1386,9 +1587,18 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   };
 
   const handleSave = () => {
+    pendingSaveModeRef.current = 'manual';
     setSaving(true);
     setStatusMessage('Saving 3D edits...');
     const requestId = `save_${Date.now()}`;
+    postToStudio({ type: 'REQUEST_SAVE', requestId });
+  };
+
+  const handleSaveSceneSettings = () => {
+    pendingSaveModeRef.current = 'scene_settings';
+    setSaving(true);
+    setStatusMessage('Saving 3D view settings...');
+    const requestId = `save_settings_${Date.now()}`;
     postToStudio({ type: 'REQUEST_SAVE', requestId });
   };
 
@@ -1401,13 +1611,21 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
     setResetting(true);
     setStatusMessage('Resetting from 2D plan...');
     try {
+      const baseRevision = expectedBaseRevisionRef.current ?? building?.version;
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pascal-scene/reset`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ building }),
+        body: JSON.stringify({ building, expectedBaseRevision: baseRevision }),
       });
-      if (!res.ok) throw new Error(`Reset failed (${res.status})`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          onSyncStatusChange?.('conflict');
+          onRevisionConflict?.(errData);
+        }
+        throw new Error(errData?.error?.message || `Reset failed (${res.status})`);
+      }
       const data = (await res.json()) as any;
       if (data.scene) {
         postToStudio({
@@ -1441,20 +1659,38 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
   const handleApplyAiEditPrompt = async (promptText: string): Promise<{ appliedCount: number }> => {
     setAiEditing3d(true);
     try {
+      const baseRevision = expectedBaseRevisionRef.current ?? building?.version;
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai-edit/3d`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: promptText.trim() }),
+        body: JSON.stringify({ prompt: promptText.trim(), expectedBaseRevision: baseRevision }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          onSyncStatusChange?.('conflict');
+          onRevisionConflict?.(errData);
+        }
         throw new Error(errData?.error?.message || `AI 3D edit failed (${res.status})`);
       }
       const data = await res.json();
       if (data.status === 'applied') {
-        postToStudio({ type: 'LOAD_SCENE', projectId, scene: data.scene, forceSync: true });
-        setIsDirty(true);
+        if (data.building) {
+          onBuildingUpdate?.(data.building as Building, '3d', {
+            revision: data.revision ?? data.building.version,
+            canonicalHash: data.canonicalHash,
+          });
+        }
+        postToStudio({
+          type: 'LOAD_SCENE',
+          projectId,
+          scene: data.scene,
+          revision: data.revision ?? data.building?.version ?? 1,
+          forceSync: true,
+        });
+        setIsDirty(false);
+        onSyncStatusChange?.('synced');
         return { appliedCount: data.appliedOperations?.length || 1 };
       }
       throw new Error(data.refusals?.join('; ') || data.error || '3D edit could not be applied');
@@ -1529,7 +1765,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       data-testid="3d-studio-root"
       className={`${
         isFullscreen ? 'fixed inset-0 z-50' : 'relative w-full h-full'
-      } bg-[#0B0F17] text-[#F8FAFC] overflow-hidden select-none`}
+      } pascal-viewport bg-[#0B0F17] text-[#F8FAFC] overflow-hidden select-none`}
     >
       {/* Hidden IFC Upload input */}
       <input type="file" ref={fileInputRef} onChange={handleIfcFileSelect} accept=".ifc" className="hidden" />
@@ -1540,7 +1776,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         src="/pascal-studio/"
         title="Pascal 3D Studio"
         className="w-full h-full border-0 block"
-        style={{ width: '100%', height: '100%', minHeight: '420px', border: 0 }}
+        style={{ width: '100%', height: '100%', border: 0 }}
         allow="accelerometer; camera; encrypted-media; gyroscope; microphone; fullscreen"
         onLoad={() => postToStudio({ type: 'PING' })}
       />
@@ -1613,10 +1849,10 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
       {hoverInfo && (
         <div
           data-testid="3d-hover-tooltip"
-          className="pointer-events-none fixed z-40 px-2.5 py-1.5 rounded-lg bg-[#1B1F24]/95 border border-amber-400/50 text-[#F8FAFC] shadow-xl backdrop-blur-md text-[11px]"
+          className="pointer-events-none absolute z-40 px-2.5 py-1.5 rounded-lg bg-[#1B1F24]/95 border border-amber-400/50 text-[#F8FAFC] shadow-xl backdrop-blur-md text-[11px]"
           style={{
-            left: `${Math.min(window.innerWidth - 240, hoverInfo.x + 14)}px`,
-            top: `${Math.max(64, hoverInfo.y + 80)}px`,
+            left: `clamp(0px, ${hoverInfo.x + 14}px, 100% - 240px)`,
+            top: `clamp(0px, ${hoverInfo.y + 14}px, 100% - 48px)`,
           }}
         >
           <div className="font-semibold text-amber-300 leading-tight">{hoverInfo.label}</div>
@@ -1850,7 +2086,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
       {/* Stage W2 Floating Room Callout Badges (pointer-events-none so canvas picking never blocks) */}
       {!walkthroughActive && showRoomLabels && roomBadges.length > 0 && (
-        <div className="pointer-events-none fixed md:absolute inset-0 z-10 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           {roomBadges
             .filter((b) => b.visible)
             .map((b) => (
@@ -2009,7 +2245,7 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
 
       {/* Stage W2 Pro First-Person Walkthrough HUD */}
       {walkthroughActive && (
-        <div data-testid="walkthrough-pro-hud" className="pointer-events-none fixed md:absolute inset-0 z-40">
+        <div data-testid="walkthrough-pro-hud" className="pointer-events-none absolute inset-0 z-40">
           <div className="pointer-events-none absolute top-3 inset-x-3 flex flex-col items-end gap-1.5">
             <div className="pointer-events-auto w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#11161D]/95 border border-white/15 backdrop-blur-md shadow-2xl text-[11px] text-slate-100">
               <div className="flex flex-wrap items-center gap-2">
@@ -2184,17 +2420,21 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           data-testid="3d-gemini-status-badge"
           className={`absolute top-[52px] right-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-xl border backdrop-blur-md shadow-lg text-[10px] font-semibold ${
             aiStatus.configured
-              ? 'bg-[#12161E]/90 text-emerald-300 border-emerald-400/35'
+              ? 'bg-[#12161E]/90 text-amber-200 border-amber-400/35'
               : 'bg-[#12161E]/90 text-rose-300 border-rose-400/35'
           }`}
           title={`Text: ${aiStatus.textModel} | Render: ${aiStatus.imageModel}`}
         >
           <span
             className={`w-1.5 h-1.5 rounded-full ${
-              aiStatus.configured ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+              aiStatus.configured ? 'bg-amber-400' : 'bg-rose-400'
             }`}
           />
-          <span>{aiStatus.configured ? 'Gemini 4 + Nano Banana Ready' : 'AI Key Required'}</span>
+          <span>{!aiStatus.configured ? 'AI Key Required' : aiStatus.textStatus === 'REACHABLE'
+            ? 'Gemini text verified · Images unverified'
+            : !aiStatus.textStatus || aiStatus.textStatus === 'NOT_VERIFIED'
+              ? 'Gemini configured · Access unverified'
+              : 'Gemini text unavailable · ' + aiStatus.textStatus}</span>
         </div>
       )}
 
@@ -2415,6 +2655,18 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
           <span>Save 3D Edits</span>
         </button>
 
+        {/* Save Scene Settings Only */}
+        <button
+          type="button"
+          data-testid="3d-save-scene-settings-btn"
+          onClick={handleSaveSceneSettings}
+          disabled={!studioReady || saving}
+          className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+          title="Save 3D camera/lighting settings without changing 2D geometry"
+        >
+          <span>Save Scene Settings</span>
+        </button>
+
         {/* Reset from 2D */}
         <button
           type="button"
@@ -2432,7 +2684,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         <button
           type="button"
           data-testid="3d-undo-btn"
-          onClick={() => postToStudio({ type: 'UNDO_3D' })}
+          onClick={() => {
+            if (onUndoRequest) {
+              onUndoRequest();
+            } else {
+              postToStudio({ type: 'UNDO_3D' });
+            }
+          }}
           className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition cursor-pointer whitespace-nowrap"
           title="Undo last 3D customization"
         >
@@ -2449,9 +2707,11 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         selectedNode={selectedNode}
         building={building}
         activeFloorId={activeFloorId}
+        lockedRoomIds={lockedRoomIds}
         thumbnails={thumbnails}
         onRequestThumbnails={requestThumbnails}
         onNudgeElement={handleNudgeElement}
+        onMoveWall={handleMoveWall}
         onBulkApplyFurniture={handleBulkApplyFurniture}
         onUpdateDoor={handleUpdateDoor}
         onUpdateWindow={handleUpdateWindow}
@@ -2463,7 +2723,13 @@ export const PascalStudioFrame: React.FC<PascalStudioFrameProps> = ({
         onBulkApplyRoomType={handleBulkApplyRoomType}
         onDeleteElement={handleDeleteElement}
         onSelectElement={(nodeId, nodeType, nodeData) => {
-          setSelectedNode({ id: nodeId, type: nodeType, data: nodeData });
+          if (!nodeId || nodeType === 'empty') {
+            setSelectedNode(null);
+            postToStudio({ type: 'SELECT_NODE', nodeId: null });
+          } else {
+            setSelectedNode({ id: nodeId, type: nodeType, data: nodeData });
+            postToStudio({ type: 'SELECT_NODE', nodeId });
+          }
           setIsCustomizerOpen(true);
         }}
       />

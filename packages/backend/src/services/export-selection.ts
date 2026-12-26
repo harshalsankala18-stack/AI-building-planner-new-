@@ -1,4 +1,5 @@
 import type { Building, Floor, VerifiedArtifactOptions } from '@ai-floor-planner/core';
+import { isValidPolygon } from '@ai-floor-planner/geometry-engine';
 
 export class ExportError extends Error {
   constructor(
@@ -24,7 +25,7 @@ export function resolveExportScope(options: {
 }
 export function selectExportFloors(
   building: Building,
-  options: { floorId?: string; exportScope?: string },
+  options: { floorId?: string; exportScope?: string; includeSite?: boolean },
 ): readonly Floor[] {
   if (
     !building ||
@@ -58,15 +59,20 @@ export function selectExportFloors(
     options.exportScope === 'site_plan' ||
     options.floorId === 'site' ||
     options.floorId === 'sheet_01_site_plan';
-  if (site) {
-    if (
-      !building.site?.plotBoundary?.points ||
-      building.site.plotBoundary.points.length < 3 ||
-      !building.site.plotBoundary.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
-    )
+  if (site || resolveExportScope(options) === 'complete_project' || options.includeSite) {
+    const points = building.site?.plotBoundary?.points;
+    if (!Array.isArray(points) || points.length < 3)
       throw new ExportError('EMPTY_GEOMETRY', 'Site boundary is missing');
-    return [];
+    if (!points.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y)))
+      throw new ExportError('INVALID_GEOMETRY', 'Site boundary contains invalid coordinates');
+    // The geometry engine closes rings implicitly. Imports can repeat the first vertex.
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    const ring = first.x === last.x && first.y === last.y ? points.slice(0, -1) : points;
+    if (!isValidPolygon({ points: ring }))
+      throw new ExportError('INVALID_GEOMETRY', 'Site boundary must be a simple polygon with positive area');
   }
+  if (site) return [];
   if (
     options.floorId &&
     !['all', 'complete_project'].includes(options.floorId) &&

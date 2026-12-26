@@ -369,6 +369,11 @@ function renderMepSymbols(
           <text data-fixed-annotation="true" x="0" y="-5" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="6" font-weight="700" fill="#0369a1">${sym.kind === 'AC_IDU' ? 'AC' : 'ODU'}</text>
         </g>`;
       case 'PLUMB_SHAFT': {
+        if (sym.unresolvedShaft) return `<g data-mep-kind="PLUMB_SHAFT" data-unresolved="true" transform="translate(${x.toFixed(1)},${y.toFixed(1)})">
+          <title>Unresolved plumbing stack. No clear continuous duct.</title>
+          <circle r="6" fill="#fff7ed" stroke="#b45309"/>
+          <text data-fixed-annotation="true" x="0" y="3" text-anchor="middle" font-size="9" font-weight="800" fill="#92400e">?</text>
+        </g>`;
         const wPx = Math.max(8, scaleToScreen(sym.widthMm ?? 600, transform));
         const dPx = Math.max(10, scaleToScreen(sym.depthMm ?? 900, transform));
         return `<g data-mep-kind="PLUMB_SHAFT" transform="translate(${x.toFixed(1)},${y.toFixed(1)})">

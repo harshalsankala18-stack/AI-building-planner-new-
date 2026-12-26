@@ -1,9 +1,19 @@
-import { canonicalStairSolids, mumtyCoverSolids, architecturalSlabCutouts } from '@ai-floor-planner/geometry-engine';
-import { isPhysicalBoundary, architecturalWallHeight, architecturalSpaceRole } from '@ai-floor-planner/core';
-import { MEP_MATERIALS } from "@ai-floor-planner/core";
+import { canonicalStairSolids, mumtyCoverSolids, architecturalSlabCutouts, deriveUnifiedStructuralFrame } from '@ai-floor-planner/geometry-engine';
+import {
+  hasDeferredApartmentFrame,
+  isPhysicalBoundary,
+  architecturalWallHeight,
+  architecturalSpaceRole,
+  resolveFurnitureAsset,
+  resolveFurnitureMaterialSpec,
+  INTERIOR_CATALOG,
+  FURNITURE_STYLE_CATALOG,
+  MEP_MATERIALS,
+} from '@ai-floor-planner/core';
 import { appendMepScene } from './mep-scene-projector';
 import type {
   Building,
+  CanonicalFurnitureItem,
   Polygon,
   Floor,
   Room,
@@ -27,6 +37,7 @@ import {
   Path,
   Vector2,
   ExtrudeGeometry,
+  BoxGeometry,
   BufferGeometry,
   Float32BufferAttribute,
   Group,
@@ -54,6 +65,40 @@ export interface SceneMesh {
   boolean?: { base: SceneGeometry; cutters: SceneGeometry[] };
   provenance: "CANONICAL" | "DERIVED_PRESENTATION";
 }
+export interface SceneFurnitureMaterial {
+  finishId?: string;
+  label: string;
+  hex: string;
+  roughness: number;
+  metalness: number;
+  isCustomColor: boolean;
+}
+
+export interface SceneFurnitureItem {
+  id: string;
+  sourceEntityId: string;
+  floorId: string;
+  roomId: string;
+  buildingId: string;
+  canonicalRevision: number;
+  kind: string;
+  type: string;
+  label: string;
+  assetId: string | null;
+  requestedAsset: string;
+  assetAvailable: boolean;
+  mountType: "floor" | "wall" | "ceiling";
+  centerMm: { x: number; y: number; z: number };
+  dimensionsMm: { width: number; depth: number; height: number };
+  rawBoundsMm: { x: number; y: number; width: number; depth: number; height: number };
+  floorElevationMm: number;
+  elevationMm: number;
+  rotationDeg: number;
+  scaleFactor: number;
+  material?: SceneFurnitureMaterial;
+  provenance: "CANONICAL" | "UNAVAILABLE_ASSET_PROXY";
+}
+
 export interface BuildingScene {
   buildingId: string;
   canonicalRevision: number;
@@ -61,6 +106,7 @@ export interface BuildingScene {
   upAxis: "Z";
   floors: { id: string; name: string; elevationMm: number; fileName: string }[];
   meshes: SceneMesh[];
+  furniture: SceneFurnitureItem[];
   warnings: string[];
 }
 function ring(p: Polygon): Ring {
@@ -139,6 +185,73 @@ const isBalcony = (room: Room) =>
   room.type === "balcony" ||
   (room.type === "utility" &&
     (room.spaceUse === "OUTDOOR" || room.planningZone === "OUTDOOR"));
+const furnitureForFloor = (
+  building: Building,
+  floor: Floor,
+  floorIndex: number,
+  allRoomFloorMap: ReadonlyMap<string, string>,
+  seenIds: Set<string>,
+): CanonicalFurnitureItem[] => {
+  const candidates: CanonicalFurnitureItem[] = [
+    ...(floor.furniture ?? []),
+    ...(building.furniture ?? []).filter((item) => {
+      if (item.floorId) return item.floorId === floor.id;
+      const roomOwnerFloor = item.roomId ? allRoomFloorMap.get(item.roomId) : undefined;
+      if (roomOwnerFloor) return roomOwnerFloor === floor.id;
+      return floorIndex === 0;
+    }),
+  ];
+  const unique: CanonicalFurnitureItem[] = [];
+  for (const item of candidates) {
+    if (!item?.id || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    unique.push(item);
+  }
+  return unique;
+};
+
+function resolveUnrotatedFurnitureDimensionsMm(
+  item: CanonicalFurnitureItem,
+  assetId: string | null,
+  rawWidthMm: number,
+  rawDepthMm: number,
+  rawHeightMm: number,
+  rotationDeg: number,
+): { width: number; depth: number; height: number } {
+  const odd90 = Math.abs(Math.round(rotationDeg / 90) % 2) === 1;
+  if (!odd90 || Math.abs(rawWidthMm - rawDepthMm) < 1e-3) {
+    return { width: rawWidthMm, depth: rawDepthMm, height: rawHeightMm };
+  }
+  const styleSpec = item.styleId
+    ? FURNITURE_STYLE_CATALOG.find((s) => s.id === item.styleId)
+    : undefined;
+  const catalogSpec = assetId
+    ? INTERIOR_CATALOG.find((c) => c.kind === assetId)
+    : undefined;
+  const refW = styleSpec?.defaultWidthMm ?? catalogSpec?.defaultWidthMm;
+  const refD = styleSpec?.defaultDepthMm ?? catalogSpec?.defaultDepthMm;
+  if (refW && refD && Math.abs(refW - refD) > 1e-3) {
+    const refRatio = refW / refD;
+    const directDiff = Math.abs(rawWidthMm / rawDepthMm - refRatio);
+    const swappedDiff = Math.abs(rawDepthMm / rawWidthMm - refRatio);
+    if (swappedDiff < directDiff) {
+      return { width: rawDepthMm, depth: rawWidthMm, height: rawHeightMm };
+    }
+    return { width: rawWidthMm, depth: rawDepthMm, height: rawHeightMm };
+  }
+  return { width: rawDepthMm, depth: rawWidthMm, height: rawHeightMm };
+}
+
+function finitePositiveOr(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 export function projectBuildingScene(building: Building): BuildingScene {
   if (
     !building.id ||
@@ -171,8 +284,18 @@ export function projectBuildingScene(building: Building): BuildingScene {
       fileName: `floor_${i}_${f.floorUse === "ROOF" ? "terrace" : f.floorUse === "STILT_PARKING" ? "stilt" : "residential"}.glb`,
     })),
     meshes: [],
+    furniture: [],
     warnings: [],
   };
+  // Do not turn an architecture-only revision into a proposed frame
+  // just because it contains rooms. Comparisons belong in the study.
+  const useUnifiedFrame = !hasDeferredApartmentFrame(building) && building.floors.some(
+    (f) =>
+      (f.columns?.length ?? 0) >= 4 ||
+      (f.beams?.length ?? 0) >= 4 ||
+      (f.rooms?.length ?? 0) >= 2,
+  );
+  const unifiedFrame = useUnifiedFrame ? deriveUnifiedStructuralFrame(building) : undefined;
   const add = (
     f: Floor,
     source: string,
@@ -477,8 +600,19 @@ export function projectBuildingScene(building: Building): BuildingScene {
         };
       scene.meshes.push(m);
     }
-    for (const col of f.columns)
-      if (next !== undefined) {
+    const unifiedFloor = unifiedFrame?.byFloorId.get(f.id);
+    const roofSuperstructureTopZ =
+      next === undefined &&
+      f.floorUse === 'ROOF' &&
+      !f.isUnframedLevel &&
+      unifiedFloor &&
+      unifiedFloor.columns.length > 0
+        ? z + height
+        : undefined;
+    const frameTopZ = next ?? roofSuperstructureTopZ;
+    const colsToProject = unifiedFloor?.columns ?? f.columns;
+    for (const col of colsToProject)
+      if (frameTopZ !== undefined) {
         const footprint =
           col.shape === "circular"
             ? {
@@ -492,7 +626,7 @@ export function projectBuildingScene(building: Building): BuildingScene {
                 })),
               }
             : columnFootprint(col);
-        add(f, col.id, "S-COLS", "MAT_Concrete_Structural", footprint, z, next);
+        add(f, col.id, "S-COLS", "MAT_Concrete_Structural", footprint, z, frameTopZ);
       }
     const builtRooms = f.rooms.filter(
       (r) =>
@@ -528,15 +662,17 @@ export function projectBuildingScene(building: Building): BuildingScene {
           pointInPolygon(pB, r.boundary),
       );
     };
-    const beams = [
-      ...new Map(
-        [
-          ...(building.beams ?? []).filter((b) => b.floorId === f.id),
-          ...(f.beams ?? []),
-        ].map((b) => [b.id, b]),
-      ).values(),
-    ].filter(isBeamSupported);
-    if (next !== undefined)
+    const beams = unifiedFloor
+      ? [...unifiedFloor.beams]
+      : [
+          ...new Map(
+            [
+              ...(building.beams ?? []).filter((b) => b.floorId === f.id),
+              ...(f.beams ?? []),
+            ].map((b) => [b.id, b]),
+          ).values(),
+        ].filter(isBeamSupported);
+    if (frameTopZ !== undefined)
       for (const beam of beams)
         add(
           f,
@@ -544,8 +680,8 @@ export function projectBuildingScene(building: Building): BuildingScene {
           "S-BEAM",
           "MAT_Concrete_Structural",
           beamFootprint(beam),
-          next - beam.depthMm,
-          next,
+          frameTopZ - beam.depthMm,
+          frameTopZ,
         );
     for (const stair of stairs) {
       for (const solid of canonicalStairSolids(stair, height, slab).filter(p => next !== undefined || p.top === 0))
@@ -603,6 +739,70 @@ export function projectBuildingScene(building: Building): BuildingScene {
       }
   }
   appendMepScene(building,scene);
+
+  // Project deduplicated floor-level and building-level furniture onto Z-up mm BuildingScene
+  const roomToFloor = new Map<string, string>();
+  for (const fl of floors) {
+    for (const r of fl.rooms ?? []) roomToFloor.set(r.id, fl.id);
+  }
+  const seenFurnitureIds = new Set<string>();
+  for (let i = 0; i < floors.length; i++) {
+    const f = floors[i]!;
+    const floorElevMm = elevations[i]!;
+    const items = furnitureForFloor(building, f, i, roomToFloor, seenFurnitureIds);
+    for (const item of items) {
+      const asset = resolveFurnitureAsset(item);
+      const rawX = finiteOr(item.xMm, finiteOr(item.positionMm?.x, 0));
+      const rawY = finiteOr(item.yMm, finiteOr(item.positionMm?.y, 0));
+      const rawW = finitePositiveOr(item.widthMm, finitePositiveOr(item.dimensionsMm?.width, 1000));
+      const rawD = finitePositiveOr(item.depthMm, finitePositiveOr(item.dimensionsMm?.depth, 800));
+      const rawH = finitePositiveOr(item.heightMm, finitePositiveOr(item.dimensionsMm?.height, 800));
+      const rotDeg = finiteOr(item.rotationDeg, 0);
+      const scaleFactor = finitePositiveOr(item.scaleFactor, 1);
+      const mountType = item.mountType ?? "floor";
+      const defaultElevMm = mountType === "ceiling"
+        ? Math.max(0, (f.floorHeight ?? 3000) - rawH * scaleFactor)
+        : 0;
+      const itemElevMm = finiteOr(item.elevationMm, finiteOr(item.positionMm?.z, defaultElevMm));
+      const dimsMm = resolveUnrotatedFurnitureDimensionsMm(item, asset.assetId, rawW, rawD, rawH, rotDeg);
+      const centerMm = {
+        x: rawX + rawW / 2,
+        y: rawY + rawD / 2,
+        z: floorElevMm + itemElevMm,
+      };
+      const resolvedMat = resolveFurnitureMaterialSpec(item);
+      if (!asset.available) {
+        scene.warnings.push(
+          `FURNITURE_ASSET_UNAVAILABLE: ${item.id} on floor ${f.id} (requested "${asset.requestedAsset}")`,
+        );
+      }
+      scene.furniture.push({
+        id: `furn:${item.id}`,
+        sourceEntityId: item.id,
+        floorId: f.id,
+        roomId: item.roomId ?? "",
+        buildingId: building.id,
+        canonicalRevision: building.version,
+        kind: item.kind ?? item.type,
+        type: item.type,
+        label: item.label ?? item.kind ?? item.type,
+        assetId: asset.assetId,
+        requestedAsset: asset.requestedAsset,
+        assetAvailable: asset.available,
+        mountType,
+        centerMm,
+        dimensionsMm: dimsMm,
+        rawBoundsMm: { x: rawX, y: rawY, width: rawW, depth: rawD, height: rawH },
+        floorElevationMm: floorElevMm,
+        elevationMm: itemElevMm,
+        rotationDeg: rotDeg,
+        scaleFactor,
+        ...(resolvedMat ? { material: resolvedMat } : {}),
+        provenance: asset.available ? "CANONICAL" : "UNAVAILABLE_ASSET_PROXY",
+      });
+    }
+  }
+
   scene.warnings.push(
     "Architectural projection only; structural adequacy NOT_VERIFIED. Presentation frames, chajjas, finishes and 1000 mm railings are derived defaults requiring professional review.",
   );
@@ -662,6 +862,37 @@ export function createThreeBuildingScene(scene: BuildingScene): Group {
       mesh.name = node.id;
       const { geometry: _geometry, boolean: _boolean, ...provenance } = node;
       mesh.userData = provenance;
+      level.add(mesh);
+    }
+    for (const item of (scene.furniture ?? []).filter((n) => n.floorId === f.id)) {
+      const box = new BoxGeometry(
+        item.dimensionsMm.width * item.scaleFactor,
+        item.dimensionsMm.depth * item.scaleFactor,
+        item.dimensionsMm.height * item.scaleFactor,
+      );
+      box.translate(0, 0, (item.dimensionsMm.height * item.scaleFactor) / 2);
+      const matHex = item.assetAvailable ? (item.material?.hex ?? "#C29B6C") : "#EB4729";
+      const matKey = `MAT_Furn_${item.assetAvailable ? (item.material?.finishId ?? matHex) : "Unavailable"}`;
+      if (!materials.has(matKey)) {
+        materials.set(
+          matKey,
+          new MeshStandardMaterial({
+            color: matHex,
+            roughness: item.material?.roughness ?? 0.65,
+            metalness: item.material?.metalness ?? 0.05,
+          }),
+        );
+      }
+      const mesh = new Mesh(box, materials.get(matKey));
+      mesh.name = item.id;
+      mesh.position.set(item.centerMm.x, item.centerMm.y, item.centerMm.z);
+      mesh.rotation.z = ((180 - item.rotationDeg) * Math.PI) / 180;
+      mesh.userData = {
+        ...item,
+        kind: "furniture",
+        furnitureKind: item.kind,
+        assetStatus: item.assetAvailable ? "AVAILABLE" : "UNAVAILABLE",
+      };
       level.add(mesh);
     }
   }

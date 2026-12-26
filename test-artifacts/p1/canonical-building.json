@@ -1906,8 +1906,7 @@
           "hasOpening": true,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "OPEN_BOUNDARY",
-          "heightMm": 0,
+          "boundaryRole": "FULL_HEIGHT_WALL",
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -2004,7 +2003,8 @@
           "hasOpening": false,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "FULL_HEIGHT_WALL",
+          "boundaryRole": "OPEN_BOUNDARY",
+          "heightMm": 0,
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -2445,18 +2445,18 @@
         {
           "id": "synthesis:p1-elements:floor:0:door:0",
           "floorId": "synthesis:p1-elements:floor:0",
-          "wallId": "synthesis:p1-elements:floor:0:wall:0",
+          "wallId": "synthesis:p1-elements:floor:0:wall:4",
           "position": {
-            "x": 8250,
-            "y": 9382.5
+            "x": 9300,
+            "y": 14050
           },
-          "width": 1300,
+          "width": 1100,
           "height": 2100,
           "type": "open_passage",
           "swingDirection": "inward",
           "connectsRooms": [
             "synthesis:p1-elements:floor:0:room:Stair enclosure",
-            "synthesis:p1-elements:floor:0:room:Common entrance"
+            "synthesis:p1-elements:floor:0:room:Common lift lobby"
           ],
           "openingGeometryVersion": 1,
           "positionReference": "CENTER"
@@ -2872,19 +2872,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
-              },
-              {
-                "x": 8149.333333333333,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 8149.333333333333,
                 "y": 12735
+              },
+              {
+                "x": 8149.333333333333,
+                "y": 10697.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -2892,19 +2892,19 @@
             "points": [
               {
                 "x": 8350.666666666666,
-                "y": 10697.5
-              },
-              {
-                "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 9846.666666666666,
                 "y": 12735
+              },
+              {
+                "x": 9846.666666666666,
+                "y": 10697.5
               },
               {
                 "x": 8350.666666666666,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -2912,19 +2912,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 13935
+                "y": 9497.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 13935
+                "y": 9497.5
               }
             ]
           },
@@ -2932,19 +2932,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
+                "y": 12735
               }
             ]
           },
@@ -2958,12 +2958,12 @@
           "accessEdge": {
             "type": "OPEN_PASSAGE",
             "startPoint": {
-              "x": 7650,
-              "y": 9382.5
+              "x": 8700,
+              "y": 14050
             },
             "endPoint": {
-              "x": 8850,
-              "y": 9382.5
+              "x": 9900,
+              "y": 14050
             }
           }
         }
@@ -4104,9 +4104,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:0:wall:0:architecture:OPEN_BOUNDARY",
+            "id": "synthesis:p1-elements:floor:0:wall:0:architecture:FULL_HEIGHT_WALL",
             "floorId": "synthesis:p1-elements:floor:0",
-            "role": "OPEN_BOUNDARY",
+            "role": "FULL_HEIGHT_WALL",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:0:wall:0"
@@ -4144,9 +4144,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:0:wall:4:architecture:FULL_HEIGHT_WALL",
+            "id": "synthesis:p1-elements:floor:0:wall:4:architecture:OPEN_BOUNDARY",
             "floorId": "synthesis:p1-elements:floor:0",
-            "role": "FULL_HEIGHT_WALL",
+            "role": "OPEN_BOUNDARY",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:0:wall:4"
@@ -5618,8 +5618,7 @@
           "hasOpening": true,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "OPEN_BOUNDARY",
-          "heightMm": 0,
+          "boundaryRole": "FULL_HEIGHT_WALL",
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -5796,7 +5795,8 @@
           "hasOpening": false,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "FULL_HEIGHT_WALL",
+          "boundaryRole": "OPEN_BOUNDARY",
+          "heightMm": 0,
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -7394,18 +7394,18 @@
         {
           "id": "synthesis:p1-elements:floor:1:door:0",
           "floorId": "synthesis:p1-elements:floor:1",
-          "wallId": "synthesis:p1-elements:floor:1:wall:4",
+          "wallId": "synthesis:p1-elements:floor:1:wall:11",
           "position": {
-            "x": 8250,
-            "y": 9382.5
+            "x": 9300,
+            "y": 14050
           },
-          "width": 1300,
+          "width": 1100,
           "height": 2100,
           "type": "open_passage",
           "swingDirection": "inward",
           "connectsRooms": [
             "synthesis:p1-elements:floor:1:room:Stair enclosure",
-            "synthesis:p1-elements:floor:1:room:Common entrance"
+            "synthesis:p1-elements:floor:1:room:Common lift lobby"
           ],
           "openingGeometryVersion": 1,
           "positionReference": "CENTER"
@@ -8357,19 +8357,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
-              },
-              {
-                "x": 8149.333333333333,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 8149.333333333333,
                 "y": 12735
+              },
+              {
+                "x": 8149.333333333333,
+                "y": 10697.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -8377,19 +8377,19 @@
             "points": [
               {
                 "x": 8350.666666666666,
-                "y": 10697.5
-              },
-              {
-                "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 9846.666666666666,
                 "y": 12735
+              },
+              {
+                "x": 9846.666666666666,
+                "y": 10697.5
               },
               {
                 "x": 8350.666666666666,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -8397,19 +8397,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 13935
+                "y": 9497.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 13935
+                "y": 9497.5
               }
             ]
           },
@@ -8417,19 +8417,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
+                "y": 12735
               }
             ]
           },
@@ -8443,12 +8443,12 @@
           "accessEdge": {
             "type": "OPEN_PASSAGE",
             "startPoint": {
-              "x": 7650,
-              "y": 9382.5
+              "x": 8700,
+              "y": 14050
             },
             "endPoint": {
-              "x": 8850,
-              "y": 9382.5
+              "x": 9900,
+              "y": 14050
             }
           }
         }
@@ -9373,9 +9373,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:1:wall:4:architecture:OPEN_BOUNDARY",
+            "id": "synthesis:p1-elements:floor:1:wall:4:architecture:FULL_HEIGHT_WALL",
             "floorId": "synthesis:p1-elements:floor:1",
-            "role": "OPEN_BOUNDARY",
+            "role": "FULL_HEIGHT_WALL",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:1:wall:4"
@@ -9443,9 +9443,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:1:wall:11:architecture:FULL_HEIGHT_WALL",
+            "id": "synthesis:p1-elements:floor:1:wall:11:architecture:OPEN_BOUNDARY",
             "floorId": "synthesis:p1-elements:floor:1",
-            "role": "FULL_HEIGHT_WALL",
+            "role": "OPEN_BOUNDARY",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:1:wall:11"
@@ -11627,8 +11627,7 @@
           "hasOpening": true,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "OPEN_BOUNDARY",
-          "heightMm": 0,
+          "boundaryRole": "FULL_HEIGHT_WALL",
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -11805,7 +11804,8 @@
           "hasOpening": false,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "FULL_HEIGHT_WALL",
+          "boundaryRole": "OPEN_BOUNDARY",
+          "heightMm": 0,
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -13403,18 +13403,18 @@
         {
           "id": "synthesis:p1-elements:floor:2:door:0",
           "floorId": "synthesis:p1-elements:floor:2",
-          "wallId": "synthesis:p1-elements:floor:2:wall:4",
+          "wallId": "synthesis:p1-elements:floor:2:wall:11",
           "position": {
-            "x": 8250,
-            "y": 9382.5
+            "x": 9300,
+            "y": 14050
           },
-          "width": 1300,
+          "width": 1100,
           "height": 2100,
           "type": "open_passage",
           "swingDirection": "inward",
           "connectsRooms": [
             "synthesis:p1-elements:floor:2:room:Stair enclosure",
-            "synthesis:p1-elements:floor:2:room:Common entrance"
+            "synthesis:p1-elements:floor:2:room:Common lift lobby"
           ],
           "openingGeometryVersion": 1,
           "positionReference": "CENTER"
@@ -14366,19 +14366,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
-              },
-              {
-                "x": 8149.333333333333,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 8149.333333333333,
                 "y": 12735
+              },
+              {
+                "x": 8149.333333333333,
+                "y": 10697.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -14386,19 +14386,19 @@
             "points": [
               {
                 "x": 8350.666666666666,
-                "y": 10697.5
-              },
-              {
-                "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 9846.666666666666,
                 "y": 12735
+              },
+              {
+                "x": 9846.666666666666,
+                "y": 10697.5
               },
               {
                 "x": 8350.666666666666,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -14406,19 +14406,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 13935
+                "y": 9497.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 13935
+                "y": 9497.5
               }
             ]
           },
@@ -14426,19 +14426,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
+                "y": 12735
               }
             ]
           },
@@ -14452,12 +14452,12 @@
           "accessEdge": {
             "type": "OPEN_PASSAGE",
             "startPoint": {
-              "x": 7650,
-              "y": 9382.5
+              "x": 8700,
+              "y": 14050
             },
             "endPoint": {
-              "x": 8850,
-              "y": 9382.5
+              "x": 9900,
+              "y": 14050
             }
           }
         }
@@ -15382,9 +15382,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:2:wall:4:architecture:OPEN_BOUNDARY",
+            "id": "synthesis:p1-elements:floor:2:wall:4:architecture:FULL_HEIGHT_WALL",
             "floorId": "synthesis:p1-elements:floor:2",
-            "role": "OPEN_BOUNDARY",
+            "role": "FULL_HEIGHT_WALL",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:2:wall:4"
@@ -15452,9 +15452,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:2:wall:11:architecture:FULL_HEIGHT_WALL",
+            "id": "synthesis:p1-elements:floor:2:wall:11:architecture:OPEN_BOUNDARY",
             "floorId": "synthesis:p1-elements:floor:2",
-            "role": "FULL_HEIGHT_WALL",
+            "role": "OPEN_BOUNDARY",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:2:wall:11"
@@ -17636,8 +17636,7 @@
           "hasOpening": true,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "OPEN_BOUNDARY",
-          "heightMm": 0,
+          "boundaryRole": "FULL_HEIGHT_WALL",
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -17814,7 +17813,8 @@
           "hasOpening": false,
           "loadBearing": false,
           "wallUse": "CORE",
-          "boundaryRole": "FULL_HEIGHT_WALL",
+          "boundaryRole": "OPEN_BOUNDARY",
+          "heightMm": 0,
           "unitIds": [],
           "provenance": "PROVISIONAL_HEURISTIC"
         },
@@ -19412,18 +19412,18 @@
         {
           "id": "synthesis:p1-elements:floor:3:door:0",
           "floorId": "synthesis:p1-elements:floor:3",
-          "wallId": "synthesis:p1-elements:floor:3:wall:4",
+          "wallId": "synthesis:p1-elements:floor:3:wall:11",
           "position": {
-            "x": 8250,
-            "y": 9382.5
+            "x": 9300,
+            "y": 14050
           },
-          "width": 1300,
+          "width": 1100,
           "height": 2100,
           "type": "open_passage",
           "swingDirection": "inward",
           "connectsRooms": [
             "synthesis:p1-elements:floor:3:room:Stair enclosure",
-            "synthesis:p1-elements:floor:3:room:Common entrance"
+            "synthesis:p1-elements:floor:3:room:Common lift lobby"
           ],
           "openingGeometryVersion": 1,
           "positionReference": "CENTER"
@@ -20375,19 +20375,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
-              },
-              {
-                "x": 8149.333333333333,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 8149.333333333333,
                 "y": 12735
+              },
+              {
+                "x": 8149.333333333333,
+                "y": 10697.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -20395,19 +20395,19 @@
             "points": [
               {
                 "x": 8350.666666666666,
-                "y": 10697.5
-              },
-              {
-                "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 9846.666666666666,
                 "y": 12735
+              },
+              {
+                "x": 9846.666666666666,
+                "y": 10697.5
               },
               {
                 "x": 8350.666666666666,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -20415,19 +20415,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 13935
+                "y": 9497.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 13935
+                "y": 9497.5
               }
             ]
           },
@@ -20435,19 +20435,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
+                "y": 12735
               }
             ]
           },
@@ -20461,12 +20461,12 @@
           "accessEdge": {
             "type": "OPEN_PASSAGE",
             "startPoint": {
-              "x": 7650,
-              "y": 9382.5
+              "x": 8700,
+              "y": 14050
             },
             "endPoint": {
-              "x": 8850,
-              "y": 9382.5
+              "x": 9900,
+              "y": 14050
             }
           }
         }
@@ -21391,9 +21391,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:3:wall:4:architecture:OPEN_BOUNDARY",
+            "id": "synthesis:p1-elements:floor:3:wall:4:architecture:FULL_HEIGHT_WALL",
             "floorId": "synthesis:p1-elements:floor:3",
-            "role": "OPEN_BOUNDARY",
+            "role": "FULL_HEIGHT_WALL",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:3:wall:4"
@@ -21461,9 +21461,9 @@
             "reviewStatus": "DESIGN_PROPOSAL"
           },
           {
-            "id": "synthesis:p1-elements:floor:3:wall:11:architecture:FULL_HEIGHT_WALL",
+            "id": "synthesis:p1-elements:floor:3:wall:11:architecture:OPEN_BOUNDARY",
             "floorId": "synthesis:p1-elements:floor:3",
-            "role": "FULL_HEIGHT_WALL",
+            "role": "OPEN_BOUNDARY",
             "source": {
               "collection": "walls",
               "id": "synthesis:p1-elements:floor:3:wall:11"
@@ -23463,18 +23463,18 @@
         {
           "id": "synthesis:p1-elements:floor:4:door:0",
           "floorId": "synthesis:p1-elements:floor:4",
-          "wallId": "synthesis:p1-elements:floor:4:wall:2",
+          "wallId": "synthesis:p1-elements:floor:4:wall:7",
           "position": {
-            "x": 8250,
-            "y": 9382.5
+            "x": 9300,
+            "y": 14050
           },
-          "width": 1300,
+          "width": 1100,
           "height": 2100,
           "type": "open_passage",
           "swingDirection": "inward",
           "connectsRooms": [
             "synthesis:p1-elements:floor:4:room:Stair cover",
-            "synthesis:p1-elements:floor:4:room:Common entrance"
+            "synthesis:p1-elements:floor:4:room:Common lift lobby"
           ],
           "openingGeometryVersion": 1,
           "positionReference": "CENTER"
@@ -23890,19 +23890,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
-              },
-              {
-                "x": 8149.333333333333,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 8149.333333333333,
                 "y": 12735
+              },
+              {
+                "x": 8149.333333333333,
+                "y": 10697.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -23910,19 +23910,19 @@
             "points": [
               {
                 "x": 8350.666666666666,
-                "y": 10697.5
-              },
-              {
-                "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 9846.666666666666,
                 "y": 12735
+              },
+              {
+                "x": 9846.666666666666,
+                "y": 10697.5
               },
               {
                 "x": 8350.666666666666,
-                "y": 12735
+                "y": 10697.5
               }
             ]
           },
@@ -23930,19 +23930,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 12735
+                "y": 10697.5
               },
               {
                 "x": 9846.666666666666,
-                "y": 13935
+                "y": 9497.5
               },
               {
                 "x": 6653.333333333333,
-                "y": 13935
+                "y": 9497.5
               }
             ]
           },
@@ -23950,19 +23950,19 @@
             "points": [
               {
                 "x": 6653.333333333333,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 9382.5
+                "y": 14050
               },
               {
                 "x": 9846.666666666666,
-                "y": 10697.5
+                "y": 12735
               },
               {
                 "x": 6653.333333333333,
-                "y": 10697.5
+                "y": 12735
               }
             ]
           },
@@ -23976,12 +23976,12 @@
           "accessEdge": {
             "type": "OPEN_PASSAGE",
             "startPoint": {
-              "x": 7650,
-              "y": 9382.5
+              "x": 8700,
+              "y": 14050
             },
             "endPoint": {
-              "x": 8850,
-              "y": 9382.5
+              "x": 9900,
+              "y": 14050
             }
           }
         }
@@ -25068,8 +25068,8 @@
     }
   },
   "version": 2,
-  "createdAt": "2026-12-06T09:35:54.419Z",
-  "updatedAt": "2026-12-06T09:35:54.485Z",
+  "createdAt": "2026-12-24T12:22:11.998Z",
+  "updatedAt": "2026-12-24T12:22:12.228Z",
   "beams": [
     {
       "id": "hardening:synthesis:p1-elements:floor:0:beam:0",
@@ -28305,19 +28305,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 10697.5
-          },
-          {
-            "x": 8149.333333333333,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 8149.333333333333,
             "y": 12735
+          },
+          {
+            "x": 8149.333333333333,
+            "y": 10697.5
           },
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28325,19 +28325,19 @@
         "points": [
           {
             "x": 8350.666666666666,
-            "y": 10697.5
-          },
-          {
-            "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 9846.666666666666,
             "y": 12735
+          },
+          {
+            "x": 9846.666666666666,
+            "y": 10697.5
           },
           {
             "x": 8350.666666666666,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28345,19 +28345,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 13935
+            "y": 9497.5
           },
           {
             "x": 6653.333333333333,
-            "y": 13935
+            "y": 9497.5
           }
         ]
       },
@@ -28365,19 +28365,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 6653.333333333333,
-            "y": 10697.5
+            "y": 12735
           }
         ]
       },
@@ -28391,12 +28391,12 @@
       "accessEdge": {
         "type": "OPEN_PASSAGE",
         "startPoint": {
-          "x": 7650,
-          "y": 9382.5
+          "x": 8700,
+          "y": 14050
         },
         "endPoint": {
-          "x": 8850,
-          "y": 9382.5
+          "x": 9900,
+          "y": 14050
         }
       }
     },
@@ -28427,19 +28427,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 10697.5
-          },
-          {
-            "x": 8149.333333333333,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 8149.333333333333,
             "y": 12735
+          },
+          {
+            "x": 8149.333333333333,
+            "y": 10697.5
           },
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28447,19 +28447,19 @@
         "points": [
           {
             "x": 8350.666666666666,
-            "y": 10697.5
-          },
-          {
-            "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 9846.666666666666,
             "y": 12735
+          },
+          {
+            "x": 9846.666666666666,
+            "y": 10697.5
           },
           {
             "x": 8350.666666666666,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28467,19 +28467,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 13935
+            "y": 9497.5
           },
           {
             "x": 6653.333333333333,
-            "y": 13935
+            "y": 9497.5
           }
         ]
       },
@@ -28487,19 +28487,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 6653.333333333333,
-            "y": 10697.5
+            "y": 12735
           }
         ]
       },
@@ -28513,12 +28513,12 @@
       "accessEdge": {
         "type": "OPEN_PASSAGE",
         "startPoint": {
-          "x": 7650,
-          "y": 9382.5
+          "x": 8700,
+          "y": 14050
         },
         "endPoint": {
-          "x": 8850,
-          "y": 9382.5
+          "x": 9900,
+          "y": 14050
         }
       }
     },
@@ -28549,19 +28549,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 10697.5
-          },
-          {
-            "x": 8149.333333333333,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 8149.333333333333,
             "y": 12735
+          },
+          {
+            "x": 8149.333333333333,
+            "y": 10697.5
           },
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28569,19 +28569,19 @@
         "points": [
           {
             "x": 8350.666666666666,
-            "y": 10697.5
-          },
-          {
-            "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 9846.666666666666,
             "y": 12735
+          },
+          {
+            "x": 9846.666666666666,
+            "y": 10697.5
           },
           {
             "x": 8350.666666666666,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28589,19 +28589,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 13935
+            "y": 9497.5
           },
           {
             "x": 6653.333333333333,
-            "y": 13935
+            "y": 9497.5
           }
         ]
       },
@@ -28609,19 +28609,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 6653.333333333333,
-            "y": 10697.5
+            "y": 12735
           }
         ]
       },
@@ -28635,12 +28635,12 @@
       "accessEdge": {
         "type": "OPEN_PASSAGE",
         "startPoint": {
-          "x": 7650,
-          "y": 9382.5
+          "x": 8700,
+          "y": 14050
         },
         "endPoint": {
-          "x": 8850,
-          "y": 9382.5
+          "x": 9900,
+          "y": 14050
         }
       }
     },
@@ -28671,19 +28671,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 10697.5
-          },
-          {
-            "x": 8149.333333333333,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 8149.333333333333,
             "y": 12735
+          },
+          {
+            "x": 8149.333333333333,
+            "y": 10697.5
           },
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28691,19 +28691,19 @@
         "points": [
           {
             "x": 8350.666666666666,
-            "y": 10697.5
-          },
-          {
-            "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 9846.666666666666,
             "y": 12735
+          },
+          {
+            "x": 9846.666666666666,
+            "y": 10697.5
           },
           {
             "x": 8350.666666666666,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28711,19 +28711,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 13935
+            "y": 9497.5
           },
           {
             "x": 6653.333333333333,
-            "y": 13935
+            "y": 9497.5
           }
         ]
       },
@@ -28731,19 +28731,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 6653.333333333333,
-            "y": 10697.5
+            "y": 12735
           }
         ]
       },
@@ -28757,12 +28757,12 @@
       "accessEdge": {
         "type": "OPEN_PASSAGE",
         "startPoint": {
-          "x": 7650,
-          "y": 9382.5
+          "x": 8700,
+          "y": 14050
         },
         "endPoint": {
-          "x": 8850,
-          "y": 9382.5
+          "x": 9900,
+          "y": 14050
         }
       }
     },
@@ -28793,19 +28793,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 10697.5
-          },
-          {
-            "x": 8149.333333333333,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 8149.333333333333,
             "y": 12735
+          },
+          {
+            "x": 8149.333333333333,
+            "y": 10697.5
           },
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28813,19 +28813,19 @@
         "points": [
           {
             "x": 8350.666666666666,
-            "y": 10697.5
-          },
-          {
-            "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 9846.666666666666,
             "y": 12735
+          },
+          {
+            "x": 9846.666666666666,
+            "y": 10697.5
           },
           {
             "x": 8350.666666666666,
-            "y": 12735
+            "y": 10697.5
           }
         ]
       },
@@ -28833,19 +28833,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 12735
+            "y": 10697.5
           },
           {
             "x": 9846.666666666666,
-            "y": 13935
+            "y": 9497.5
           },
           {
             "x": 6653.333333333333,
-            "y": 13935
+            "y": 9497.5
           }
         ]
       },
@@ -28853,19 +28853,19 @@
         "points": [
           {
             "x": 6653.333333333333,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 9382.5
+            "y": 14050
           },
           {
             "x": 9846.666666666666,
-            "y": 10697.5
+            "y": 12735
           },
           {
             "x": 6653.333333333333,
-            "y": 10697.5
+            "y": 12735
           }
         ]
       },
@@ -28879,12 +28879,12 @@
       "accessEdge": {
         "type": "OPEN_PASSAGE",
         "startPoint": {
-          "x": 7650,
-          "y": 9382.5
+          "x": 8700,
+          "y": 14050
         },
         "endPoint": {
-          "x": 8850,
-          "y": 9382.5
+          "x": 9900,
+          "y": 14050
         }
       }
     }

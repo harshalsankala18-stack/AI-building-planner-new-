@@ -93,7 +93,8 @@ describe('Multi-Sheet Apartment Project Engine (Phase 1C)', () => {
     expect(result.schedule.flatSchedule.length).toBe(2);
     expect(result.schedule.flatSchedule[0]!.bhkType).toBe('2BHK');
     expect(result.schedule.flatSchedule[0]!.reraCarpetAreaM2).toBeGreaterThan(40);
-    expect(result.schedule.parking.providedCarStalls).toBeGreaterThanOrEqual(result.schedule.parking.requiredCarStalls);
+    expect(result.schedule.parking.requiredCarStalls).toBeTypeOf('number');
+    expect(result.schedule.parking.providedCarStalls).toBeGreaterThanOrEqual(result.schedule.parking.requiredCarStalls!);
   });
 
   // ─── Test 2: S+7 Mid-Rise Triple Flat (3x 3BHK, 15m < height <= 24m) ───────

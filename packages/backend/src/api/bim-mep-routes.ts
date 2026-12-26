@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
+  BimSidecarError,
   buildFederatedBimModel,
   compileIfcToFragments,
   exportClashesToBcfZip,
@@ -13,10 +14,9 @@ import {
   type BimFederatedModel,
   type IndianCodeRegime,
 } from '@ai-floor-planner/bim-engine';
-import type { Building } from '@ai-floor-planner/core';
+import { canonicalBuildingHash, hasDeferredApartmentFrame, stableValueHash, type Building } from '@ai-floor-planner/core';
 import { architectureGeometryHash, type BuildingToFrameOptions } from '@ai-floor-planner/structural-engine';
 import { renderBimCoordinationPdf } from '../services/bim-coordination-pdf.js';
-import { canonicalRevisionHash } from '../services/geometry-report.js';
 import type { ProjectRepository } from '../persistence/project-repository.js';
 import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { sessionForRequest } from './auth-routes.js';
@@ -50,10 +50,11 @@ const safeFileSlug = (name: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'project';
 
-function serializeCompactBimResponse(model: BimFederatedModel) {
+function serializeCompactBimResponse(model: BimFederatedModel, sourceRevisionHash: string) {
   const { ifcStepContent, structuralEvaluation: _structuralEvaluation, ...rest } = model;
   return {
     ...rest,
+    sourceRevisionHash,
     ifcByteLength: Buffer.byteLength(ifcStepContent, 'utf8'),
   };
 }
@@ -95,7 +96,7 @@ export function createBimMepRoutes() {
     }
   };
 
-  return async function handleBimMepRoute(
+  async function handleBimMepRoute(
     request: IncomingMessage,
     response: ServerResponse,
     url: URL,
@@ -169,30 +170,41 @@ export function createBimMepRoutes() {
       return true;
     }
 
-    const fallback = await repository.getProjectSnapshot(projectId);
-    let building = getProjectBuilding(projectId, false) ?? fallback?.building;
+    const snapshot = await repository.getProjectSnapshot(projectId, undefined, true);
+    const current = snapshot?.building ?? getProjectBuilding(projectId, false);
     const posted = payload.building && Array.isArray(payload.building.floors) ? payload.building : undefined;
-    if (
-      posted &&
-      building &&
-      building.projectId === projectId &&
-      (posted.projectId ?? projectId) === projectId &&
-      canonicalRevisionHash(posted) !== canonicalRevisionHash(building)
-    ) {
-      building = { ...posted, projectId };
-      registerProjectBuilding(projectId, building);
+    if (posted?.projectId && posted.projectId !== projectId) {
+      reply(409, 'BIM_PROJECT_MISMATCH', 'The supplied building belongs to a different project.');
+      return true;
     }
-    if ((!building || building.projectId !== projectId) && posted) {
-      building = posted.projectId === projectId ? posted : { ...posted, projectId };
-      registerProjectBuilding(projectId, building);
+    const draft = posted && (posted.projectId === projectId ? posted : { ...posted, projectId });
+    if ((current && hasDeferredApartmentFrame(current)) || (draft && hasDeferredApartmentFrame(draft))) {
+      reply(422, 'STRUCTURAL_DESIGN_DEFERRED', 'Select and verify a frame on this revision before coordinating structural BIM and quantities.');
+      return true;
     }
+    // A posted model is never a write to a saved project. Structural analysis
+    // may attach a derived design; only use the authoritative copy of that field.
+    const architectureHash = (source: Building) => canonicalBuildingHash({ ...source, structuralDesign: undefined });
+    const conflict = () => reply(409, 'STALE_BIM_REVISION', 'The project revision changed. Refresh the saved building before coordinating BIM.');
+    if (current && draft && (draft.version < current.version ||
+        (snapshot && architectureHash(draft) !== architectureHash(current)))) {
+      conflict();
+      return true;
+    }
+    const building = snapshot?.building ?? draft ?? current;
     if (!building || building.projectId !== projectId) {
       reply(404, 'PROJECT_NOT_FOUND', 'The architectural project could not be found.');
       return true;
     }
 
+    const activePrefs = building.metadata?.structuralPreferences;
+    const resolvedStructuralInput = payload.structuralInput
+      ? { ...(activePrefs as Record<string, unknown>), ...payload.structuralInput }
+      : (activePrefs as Partial<import('@ai-floor-planner/structural-engine').BuildingToFrameOptions> | undefined);
+    const sourceRevisionHash = canonicalBuildingHash(building);
+    response.setHeader('X-Source-Revision-Hash', sourceRevisionHash);
     const archOnlyBuilding: Building = { ...building, structuralDesign: undefined };
-    const revision = canonicalRevisionHash(archOnlyBuilding);
+    const revision = `${sourceRevisionHash}:${stableValueHash(resolvedStructuralInput ?? {})}`;
     const archGeomHash = architectureGeometryHash(archOnlyBuilding);
     const currency: BimCurrencyCode =
       payload.currency === 'USD' || url.searchParams.get('currency') === 'USD' ? 'USD' : 'INR';
@@ -200,33 +212,17 @@ export function createBimMepRoutes() {
     const codeRegime: IndianCodeRegime = rawRegime === 'NBCS_2026' ? 'NBCS_2026' : 'NBC_2016';
     const cacheKey = `${session.token}:${projectId}:${codeRegime}`;
 
-    /** Atomically commits derived BIM + BWIC structuralDesign/BBS feedback only after full build succeeds. */
-    const commitAtomicBimRevision = (model: BimFederatedModel, rerouted: boolean): CachedBimEntry => {
-      if (building!.structuralDesign) {
-        const syncedBuilding: Building = {
-          ...building!,
-          structuralDesign: {
-            ...building!.structuralDesign,
-            revisionId: model.revisionId,
-            architectureGeometryHash: model.architectureGeometryHash,
-            bwicSleeves: model.bwicSleeves.map(s => ({
-              sleeveId: s.sleeveId,
-              storyName: s.storyName,
-              hostMemberId: s.hostMemberId,
-              sourceSegmentId: s.sourceSegmentId,
-              discipline: s.discipline,
-              diameterMm: s.diameterMm,
-              distanceFromSupportMm: s.distanceFromSupportMm,
-              minRequiredMm: s.minRequiredMm,
-              status: s.status,
-              openingGlobalId: s.openingGlobalId,
-            })),
-            bwicConfiningStirrups: model.bwicConfiningStirrups,
-          },
-        };
-        building = syncedBuilding;
-        registerProjectBuilding(projectId, syncedBuilding);
+    // Builds can outlive a save in another tab. Keep derived sleeves and
+    // quantities in the session model, never overwrite a canonical revision.
+    const commitAtomicBimRevision = async (model: BimFederatedModel, rerouted: boolean): Promise<CachedBimEntry | undefined> => {
+      const latest = await repository.getProjectSnapshot(projectId, undefined, true);
+      const latestBuilding = latest?.building ?? getProjectBuilding(projectId, false);
+      if ((snapshot && !latest) || (current && !latestBuilding) ||
+          (latestBuilding && canonicalBuildingHash(latestBuilding) !== canonicalBuildingHash(current ?? building))) {
+        conflict();
+        return undefined;
       }
+      if (!latestBuilding) registerProjectBuilding(projectId, building);
       const entry: CachedBimEntry = {
         revision,
         revisionId: model.revisionId,
@@ -236,7 +232,9 @@ export function createBimMepRoutes() {
         codeRegime,
         model,
       };
-      setCache(cacheKey, entry);
+      // A rejected reroute is evidence only. Keep downloads, quantities and
+      // subsequent builds bound to the last non-trial model.
+      if (!rerouted || model.idsAudit?.coordinationReady === true) setCache(cacheKey, entry);
       return entry;
     };
 
@@ -252,7 +250,7 @@ export function createBimMepRoutes() {
         existing.currency === currency &&
         existing.codeRegime === codeRegime
       ) {
-        sendJson(response, 200, serializeCompactBimResponse(existing.model));
+        sendJson(response, 200, serializeCompactBimResponse(existing.model, sourceRevisionHash));
         return true;
       }
       const preserveReroute =
@@ -263,29 +261,39 @@ export function createBimMepRoutes() {
       const reroute = action === 'auto-reroute' ? true : (Boolean(payload.rerouteClashes) || preserveReroute);
       const model = await buildFederatedBimModel({
         building,
+        structuralInput: resolvedStructuralInput,
         currency,
         codeRegime,
         rerouteClashes: reroute,
         useIfcOpenShell: payload.useIfcOpenShell ?? true,
         structuralEvaluation:
-          existing?.architectureGeometryHash === archGeomHash ? existing.model.structuralEvaluation : undefined,
+          existing?.architectureGeometryHash === archGeomHash && existing?.revision === revision
+            ? existing.model.structuralEvaluation
+            : undefined,
       });
-      commitAtomicBimRevision(model, reroute);
-      sendJson(response, 200, serializeCompactBimResponse(model));
+      if (!await commitAtomicBimRevision(model, reroute)) return true;
+      sendJson(response, 200, {
+        ...serializeCompactBimResponse(model, sourceRevisionHash),
+        reviewOnly: reroute && model.idsAudit?.coordinationReady !== true,
+      });
       return true;
     }
 
     // Binary/file/interop routes reuse coordinated cache matching (revision, codeRegime), else build atomically
     let cached = cache.get(cacheKey);
-    if (!cached || cached.revision !== revision || cached.codeRegime !== codeRegime) {
+    if (!cached || cached.revision !== revision || cached.codeRegime !== codeRegime || cached.currency !== currency) {
+      // A cold download must not silently coordinate a new alternative.
+      const reroute = cached?.revision === revision && cached.rerouted;
       const model = await buildFederatedBimModel({
         building,
+        structuralInput: resolvedStructuralInput,
         currency,
         codeRegime,
-        rerouteClashes: true,
+        rerouteClashes: reroute,
         useIfcOpenShell: true,
       });
-      cached = commitAtomicBimRevision(model, true);
+      cached = await commitAtomicBimRevision(model, reroute);
+      if (!cached) return true;
     }
 
     const slug = safeFileSlug(cached.model.buildingName);
@@ -498,5 +506,16 @@ export function createBimMepRoutes() {
     });
     response.end(Buffer.from(pdfBytes));
     return true;
+  }
+
+  return async (...args: Parameters<typeof handleBimMepRoute>) => {
+    try {
+      return await handleBimMepRoute(...args);
+    } catch (error) {
+      if (!(error instanceof BimSidecarError)) throw error;
+      const [, response, , , sendJson] = args;
+      sendJson(response, error.status, { error: { code: error.code, message: error.message } });
+      return true;
+    }
   };
 }

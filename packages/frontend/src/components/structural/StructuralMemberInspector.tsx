@@ -214,6 +214,22 @@ export interface InspectorFootingItem {
   crackWidthMm?: number;
   knowHow?: KnowHowInfo;
   crossSection?: CrossSectionSpec;
+  footingProfile?: 'stepped' | 'uniform' | 'sloped';
+  slopedHaunch?: {
+    baseEdgeMm: number;
+    pedestalTopMm: number;
+    slopeDropMm: number;
+    topPadWidthMm: number;
+    topPadLengthMm: number;
+    concreteSavedVsUniformPct: number;
+  };
+  profileQuantities?: {
+    pccM3: number;
+    excavationM3: number;
+    concreteM3: number;
+    formworkM2: number;
+    steelKg: number;
+  };
   steppedPedestal?: {
     baseThicknessMm: number;
     pedestalDropMm: number;
@@ -241,9 +257,20 @@ interface CrossSectionSvgProps {
     stepFromBelowMm?: number;
   };
   footingPedestal?: InspectorFootingItem['steppedPedestal'];
+  footingProfile?: InspectorFootingItem['footingProfile'];
+  footingSlopedHaunch?: InspectorFootingItem['slopedHaunch'];
+  footingProfileQuantities?: InspectorFootingItem['profileQuantities'];
 }
 
-function RebarCrossSectionSvg({ spec, spanM = 4.2, columnMeta, footingPedestal }: CrossSectionSvgProps) {
+function RebarCrossSectionSvg({
+  spec,
+  spanM = 4.2,
+  columnMeta,
+  footingPedestal,
+  footingProfile,
+  footingSlopedHaunch,
+  footingProfileQuantities,
+}: CrossSectionSvgProps) {
   const vbW = 280;
   const vbH = 220;
   const maxDrawW = 176;
@@ -289,25 +316,55 @@ function RebarCrossSectionSvg({ spec, spanM = 4.2, columnMeta, footingPedestal }
     const fVbW = 320;
     const fVbH = 204;
     const ped = footingPedestal;
+    const profile: 'stepped' | 'uniform' | 'sloped' =
+      footingProfile ?? (ped ? 'stepped' : footingSlopedHaunch ? 'sloped' : 'uniform');
     const edgeHook = ped?.edgeHookMm ?? 150;
     const pccMm = ped?.pccThicknessMm ?? 125;
     const pccMix = ped?.pccMix ?? '1:2:4';
     const ohX = ped?.overhangXMm ?? Math.round((spec.widthMm - 450) / 2);
     const ohY = ped?.overhangYMm ?? ohX;
     const dTotal = spec.depthMm;
+    const profileTitle =
+      profile === 'uniform'
+        ? `Uniform Flat Footing · ${spec.widthMm}×${dTotal}mm`
+        : profile === 'sloped'
+          ? `Sloped Haunched Footing · ${spec.widthMm}×${dTotal}mm`
+          : `Stepped Pedestal Footing · ${spec.widthMm}×${dTotal}mm (Equal Overhang ${ohX}/${ohY}mm)`;
+    const bodySvg =
+      profile === 'uniform' ? (
+        <rect x={40} y={108} width={240} height={40} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+      ) : profile === 'sloped' ? (
+        <polygon points="40,148 280,148 280,130 198,96 122,96 40,130" fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+      ) : (
+        <path d="M40,148 L280,148 L280,122 L212,122 L212,96 L108,96 L108,122 L40,122 Z" fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+      );
+    const economyLabel =
+      profile === 'uniform'
+        ? 'Uniform 1-pour slab'
+        : profile === 'sloped'
+          ? `-${footingSlopedHaunch?.concreteSavedVsUniformPct ?? 14}% Concrete vs Flat`
+          : ped
+            ? `-${ped.concreteSavedVsFlatPct}% Concrete vs Flat`
+            : 'Stepped Economy';
+    const footerSpec =
+      profile === 'uniform'
+        ? `Uniform Depth ${dTotal}mm${footingProfileQuantities ? ` · ${footingProfileQuantities.concreteM3} m³ RCC / ${footingProfileQuantities.formworkM2} m² Form` : ''} · ${spec.longitudinalLabel}`
+        : profile === 'sloped'
+          ? `Edge ${footingSlopedHaunch?.baseEdgeMm ?? 250}mm -> ${footingSlopedHaunch?.pedestalTopMm ?? dTotal}mm${footingProfileQuantities ? ` · ${footingProfileQuantities.concreteM3} m³ RCC / ${footingProfileQuantities.formworkM2} m² Form` : ''} · ${spec.longitudinalLabel}`
+          : `Pedestal ${ped?.pedestalLengthMm ?? 650}×${ped?.pedestalWidthMm ?? 650}mm (+${ped?.pedestalDropMm ?? 150} drop) · ${spec.longitudinalLabel}`;
 
     return (
       <svg data-testid="inspector-cross-section-svg" viewBox={`0 0 ${fVbW} ${fVbH}`} className="w-full h-52 rounded-lg border border-[#DDD6CC] bg-[#FAF8F5]">
         <text x={fVbW / 2} y={16} textAnchor="middle" fontSize={9.3} fontWeight={700} fill="#0F172A">
-          Stepped Pedestal Footing · {spec.widthMm}×{dTotal}mm (Equal Overhang {ohX}/{ohY}mm)
+          {profileTitle}
         </text>
-        {/* 125mm PCC 1:2:4 Blinding Course (+100mm projection each side) */}
+        {/* PCC Blinding Course (+100mm projection each side) */}
         <rect x={28} y={148} width={264} height={14} fill="#CBD5E1" stroke="#475569" strokeWidth={1.1} />
-        {/* Stepped Trapezoidal Pad + Pedestal */}
-        <polygon points="40,148 280,148 280,126 206,96 114,96 40,126" fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.6} />
+        {/* Profiled Concrete Pad + Pedestal */}
+        {bodySvg}
         {/* Column Neck */}
-        <rect x={134} y={32} width={52} height={64} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.5} />
-        {/* Bottom mesh + 150mm vertical L-hooks up at pad perimeter */}
+        <rect x={134} y={32} width={52} height={profile === 'uniform' ? 76 : 64} fill="#E2E8F0" stroke="#1E293B" strokeWidth={1.5} />
+        {/* Bottom mesh + vertical L-hooks up at pad perimeter */}
         <polyline points="48,118 48,142 272,142 272,118" fill="none" stroke="#0284C7" strokeWidth={2.4} />
         {[64, 96, 128, 160, 192, 224, 256].map((bx, i) => (
           <circle key={`fm-${i}`} cx={bx} cy={137} r={2.8} fill="#0F172A" stroke="#38BDF8" strokeWidth={1.1} />
@@ -323,13 +380,13 @@ function RebarCrossSectionSvg({ spec, spanM = 4.2, columnMeta, footingPedestal }
           Starters ≥ 46d ({ped?.starterDowelLengthMm ?? 740}mm) + 300mm L
         </text>
         <text x={200} y={68} fontSize={7.6} fill="#047857" fontWeight={600}>
-          Founding ≥ {ped?.foundingDepthMm ?? 1500}mm · {ped ? `-${ped.concreteSavedVsFlatPct}% Concrete vs Flat` : 'Stepped Economy'}
+          Founding ≥ {ped?.foundingDepthMm ?? 1500}mm · {economyLabel}
         </text>
         <text x={fVbW / 2} y={178} textAnchor="middle" fontSize={8.2} fill="#334155" fontWeight={600}>
           {pccMm}mm PCC ({pccMix}) + {ped?.pccProjectionMm ?? 100}mm Proj · Clear Cover {spec.coverMm}mm
         </text>
         <text x={fVbW / 2} y={193} textAnchor="middle" fontSize={7.8} fill="#475569">
-          Pedestal {ped?.pedestalLengthMm ?? 650}×{ped?.pedestalWidthMm ?? 650}mm (+{ped?.pedestalDropMm ?? 150} drop) · {spec.longitudinalLabel}
+          {footerSpec}
         </text>
       </svg>
     );
@@ -724,6 +781,9 @@ export function StructuralMemberInspector({
               spanM={beam?.spanM ?? slab?.lxM ?? 4.2}
               columnMeta={col ? { columnGroupId: col.columnGroupId, flushFace: col.flushFace, stepFromBelowMm: col.stepFromBelowMm } : undefined}
               footingPedestal={footing?.steppedPedestal}
+              footingProfile={footing?.footingProfile}
+              footingSlopedHaunch={footing?.slopedHaunch}
+              footingProfileQuantities={footing?.profileQuantities}
             />
             <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F5] p-3 space-y-1.5 text-[11px]">
               <div className="flex justify-between">

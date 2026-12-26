@@ -142,7 +142,7 @@ describe('Closed-Loop Hard & Soft Error Auto-Repair Engine (Phase 1D)', () => {
     const sameX = Math.abs(commonBath.x - (bath2 ? bath2.x : commonBath.x)) <= 2 &&
       Math.abs(commonBath.width - (bath2 ? bath2.width : commonBath.width)) <= 2;
     const removedIds = new Set([bed3.id, ...(bed3Balcony ? [bed3Balcony.id] : [])]);
-    let replacements = new Map<string, typeof masterBath>([[masterBed.id, combinedMasterBed]]);
+    const replacements = new Map<string, typeof masterBath>([[masterBed.id, combinedMasterBed]]);
 
     if (bath2 && sameX) {
       const mergedBathH = commonBath.height + bath2.height;

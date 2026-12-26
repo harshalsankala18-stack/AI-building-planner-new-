@@ -22,6 +22,8 @@ export interface FragmentsCompilationResult {
 
 function resolveWebIfcWasmDir(): string {
   const candidates: string[] = [
+    // Packaged backends may start outside the project directory.
+    ...(typeof __dirname === 'string' ? [__dirname] : []),
     path.join(process.cwd(), 'packages', 'backend', 'dist-server'),
     path.join(process.cwd(), 'dist-server'),
     path.join(process.cwd(), 'packages', 'frontend', 'public', 'wasm'),
@@ -35,11 +37,11 @@ function resolveWebIfcWasmDir(): string {
     // Ignore when bundled into CJS dist-server where dist-server itself hosts web-ifc.wasm
   }
   for (const dir of candidates) {
-    if (existsSync(path.join(dir, 'web-ifc-node.wasm')) || existsSync(path.join(dir, 'web-ifc.wasm'))) {
+    if (existsSync(path.join(dir, 'web-ifc-node.wasm'))) {
       return dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`;
     }
   }
-  return candidates[0]!.endsWith(path.sep) ? candidates[0]! : `${candidates[0]!}${path.sep}`;
+  throw new Error('Missing web-ifc-node.wasm. Rebuild the backend with its Web IFC assets.');
 }
 
 /**

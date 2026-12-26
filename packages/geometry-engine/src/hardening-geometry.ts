@@ -13,16 +13,7 @@ import type {
   Site,
   Floor,
 } from "@ai-floor-planner/core";
-export function columnFootprint(c: Column): Polygon {
-  return {
-    points: [
-      { x: c.position.x - c.width / 2, y: c.position.y - c.depth / 2 },
-      { x: c.position.x + c.width / 2, y: c.position.y - c.depth / 2 },
-      { x: c.position.x + c.width / 2, y: c.position.y + c.depth / 2 },
-      { x: c.position.x - c.width / 2, y: c.position.y + c.depth / 2 },
-    ],
-  };
-}
+export { columnFootprint } from './structural-plate';
 export function segmentFootprint(a: Point, b: Point, width: number): Polygon {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   if (!length || width <= 0) throw new Error("Invalid segment footprint");

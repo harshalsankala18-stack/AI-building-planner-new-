@@ -466,8 +466,22 @@ export function synthesizeFloorOpenings(floor: Floor): {
   let doorSeq = doors.length + 1;
   let winSeq = windows.length + 1;
 
-  // 1. Group residential rooms by unit (keep Common/Core circulation separate when units exist)
+  // 1. Group residential rooms by unit (keep Common/Core circulation separate when units exist).
+  // Service/parking/roof floors without dwelling units must never be treated as a
+  // synthetic "default-unit" apartment with residential main-entry doors.
   const hasExplicitUnits = rooms.some(r => Boolean(r.unitId));
+  const isNonDwellingServiceFloor =
+    !hasExplicitUnits &&
+    (String(floor.floorUse) === 'STILT_PARKING' || String(floor.floorUse) === 'BASEMENT' || String(floor.floorUse) === 'ROOF');
+  if (isNonDwellingServiceFloor) {
+    return {
+      floor: { ...floor, doors, windows },
+      doorlessRoomCount: 0,
+      unventilatedRoomCount: 0,
+      synthesizedDoors: 0,
+      synthesizedWindows: 0,
+    };
+  }
   const commonCirculationRooms = rooms.filter(isWalkableCommonCirculation);
   const unitRoomsMap = new Map<string, Room[]>();
   for (const r of rooms) {
@@ -535,11 +549,12 @@ export function synthesizeFloorOpenings(floor: Floor): {
       for (const target of entryTargets) {
         for (const w of walls) {
           if (w.wallUse === 'BALCONY' || w.wallUse === 'PARAPET' || w.wallUse === 'SHAFT') continue;
-          if (!isWallAdjacentToRoom(w, target)) continue;
+          const isCanonicalAptWall = w.id.includes('::apt-wall:');
+          if (isCanonicalAptWall ? !w.roomIds.includes(target.id) : !isWallAdjacentToRoom(w, target)) continue;
 
           // Tier 1: Wall separating target (Living/Foyer) from Common Circulation (corridor/lobby/foyer)
           for (const common of commonCirculationRooms) {
-            if (isWallAdjacentToRoom(w, common)) {
+            if (isCanonicalAptWall ? w.roomIds.includes(common.id) : isWallAdjacentToRoom(w, common)) {
               const prio = target.id === livingRoom?.id ? 1 : 2;
               entryCandidates.push({ wall: w, targetRoom: target, commonRoom: common, priority: prio });
             }
@@ -602,8 +617,10 @@ export function synthesizeFloorOpenings(floor: Floor): {
             type: 'door',
             id: newDoor.id,
           });
-          if (!w.roomIds.includes(cand.targetRoom.id)) (w.roomIds as string[]).push(cand.targetRoom.id);
-          if (cand.commonRoom && !w.roomIds.includes(cand.commonRoom.id)) (w.roomIds as string[]).push(cand.commonRoom.id);
+          if (!w.id.includes('::apt-wall:')) {
+            if (!w.roomIds.includes(cand.targetRoom.id)) (w.roomIds as string[]).push(cand.targetRoom.id);
+            if (cand.commonRoom && !w.roomIds.includes(cand.commonRoom.id)) (w.roomIds as string[]).push(cand.commonRoom.id);
+          }
           (w as any).hasOpening = true;
           newlyAddedDoors++;
           break;

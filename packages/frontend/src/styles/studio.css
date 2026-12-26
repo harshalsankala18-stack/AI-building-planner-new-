@@ -1864,7 +1864,87 @@
 /* Stage F: Fix right inspector light-mode contrast & cramped wrapping in CAD workspace */
 .argon-shell [data-testid="property-inspector-drawer"],
 .studio-root [data-testid="property-inspector-drawer"] {
-  min-width: 300px;
+  min-width: min(300px, 100%);
+}
+
+/* Measure the actual 3D pane. In split view this can be half the desktop width. */
+.pascal-viewport {
+  container: pascal / size;
+}
+
+.pascal-viewport [data-testid="3d-top-hud-left"] {
+  max-width: calc(100% - 500px);
+}
+
+.pascal-viewport [data-testid="3d-bottom-dock"] {
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+
+.pascal-viewport [data-testid="3d-semantic-query-bar"] {
+  top: 64px;
+  max-width: min(560px, 100% - 316px);
+}
+
+.pascal-viewport [data-testid="3d-gemini-status-badge"] {
+  top: 64px;
+  max-width: 285px;
+}
+
+.pascal-viewport [data-testid="3d-semantic-query-bar"] > div,
+.pascal-viewport [data-testid="3d-top-hud-left"],
+.pascal-viewport [data-testid="3d-bottom-dock"] {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.pascal-viewport [data-testid="3d-semantic-query-bar"] > div > *,
+.pascal-viewport [data-testid="3d-top-hud-left"] > *,
+.pascal-viewport [data-testid="3d-bottom-dock"] > * {
+  flex-shrink: 0;
+}
+
+.pascal-viewport [data-testid="3d-story-rail"] {
+  top: 50%;
+  margin-top: 40px;
+  max-height: calc(100% - 220px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pascal-viewport [data-testid="3d-ai-interior-panel"],
+.pascal-viewport [data-testid="ai-interior-result-banner"] {
+  top: 64px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 76px);
+  overflow: auto;
+}
+
+@container pascal (max-width: 1250px) {
+  .pascal-viewport [data-testid="3d-top-hud-right"] button span {
+    display: none;
+  }
+  .pascal-viewport [data-testid="3d-top-hud-left"] {
+    max-width: calc(100% - 220px);
+  }
+}
+
+@container pascal (max-width: 720px) {
+  .pascal-viewport [data-testid="3d-gemini-status-badge"] {
+    max-width: 35%;
+  }
+  .pascal-viewport [data-testid="3d-semantic-query-bar"] {
+    max-width: calc(65% - 32px);
+  }
+}
+
+@container pascal (max-height: 340px) {
+  .pascal-viewport [data-testid="3d-story-rail"] {
+    display: none; /* The same floors remain available in the shared floor selector. */
+  }
 }
 
 .argon-shell [data-testid="property-inspector-drawer"] .inspector-body,

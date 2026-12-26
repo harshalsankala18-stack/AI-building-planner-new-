@@ -45,12 +45,26 @@ export class UpdateSiteCommand implements IEditorCommand {
     const roadFacing = params.roadFacing ?? building.site.roadFacing;
     const plotShape = params.plotShape ?? building.site.plotShape;
 
+    const preserveParcel =
+      Boolean(building.site.parcel) &&
+      !building.site.parcel?.isAxisAlignedRectangle &&
+      params.plotWidth === undefined &&
+      params.plotDepth === undefined &&
+      params.plotShape === undefined;
+
     const updatedSite: Site = {
       ...building.site,
-      plotWidth,
-      plotDepth,
-      plotArea: plotWidth * plotDepth,
-      plotBoundary: rectToPolygon(0, 0, plotWidth, plotDepth),
+      plotWidth: preserveParcel ? building.site.plotWidth : plotWidth,
+      plotDepth: preserveParcel ? building.site.plotDepth : plotDepth,
+      plotArea: preserveParcel ? building.site.plotArea : plotWidth * plotDepth,
+      plotBoundary: preserveParcel ? building.site.plotBoundary : rectToPolygon(0, 0, plotWidth, plotDepth),
+      ...(preserveParcel
+        ? {
+            parcel: building.site.parcel,
+            siteGeometryHash: building.site.siteGeometryHash,
+            buildableRegions: building.site.buildableRegions,
+          }
+        : {}),
       setbacks,
       orientation,
       roadFacing,
@@ -61,7 +75,7 @@ export class UpdateSiteCommand implements IEditorCommand {
       siteZones: params.siteZones !== undefined ? params.siteZones : building.site.siteZones,
     };
 
-    const syncFloors = params.syncFloorBoundaries ?? true;
+    const syncFloors = (params.syncFloorBoundaries ?? true) && !preserveParcel;
     let floors: readonly Floor[] = building.floors;
 
     if (syncFloors) {

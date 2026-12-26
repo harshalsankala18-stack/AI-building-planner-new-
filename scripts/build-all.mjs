@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +8,46 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function run(cmd, cwd = root) {
   console.log(`\n> [build-all] Running: ${cmd}`);
   execSync(cmd, { cwd, stdio: 'inherit', env: { ...process.env } });
+}
+
+// Vite empties its output directory before writing. A locked embedded studio on
+// Windows could leave the live app half deleted. Assemble the whole tree first.
+function buildFrontend() {
+  const frontend = path.join(root, 'packages', 'frontend');
+  const cache = path.join(frontend, '.cache');
+  mkdirSync(cache, { recursive: true });
+  const staging = mkdtempSync(path.join(cache, 'production-'));
+  const next = path.join(staging, 'next');
+  const previous = path.join(staging, 'previous');
+  const dist = path.join(frontend, 'dist');
+  let published = false;
+  try {
+    run(`pnpm --filter @ai-floor-planner/frontend run build --outDir .cache/${path.basename(staging)}/next`);
+    console.log('\n[5/6] Embedding Pascal and CAD studios...');
+    for (const studio of ['pascal-studio', 'cad-studio']) {
+      cpSync(path.join(root, 'packages', studio, 'dist'), path.join(next, studio), { recursive: true });
+    }
+    for (const app of ['', 'pascal-studio', 'cad-studio']) {
+      if (!existsSync(path.join(next, app, 'index.html'))) throw new Error(`Missing ${app || 'frontend'} index.html`);
+    }
+    if (existsSync(dist)) renameSync(dist, previous);
+    try {
+      renameSync(next, dist);
+      published = true;
+    } catch (error) {
+      if (existsSync(previous)) renameSync(previous, dist);
+      throw error;
+    }
+  } finally {
+    // Keep the last good package available if Windows also blocked the rollback.
+    if (published || !existsSync(previous)) {
+      try {
+        rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch (error) {
+        console.warn(`Could not clear old build in ${staging}: ${error.message}`);
+      }
+    }
+  }
 }
 
 console.log('================================================================');
@@ -38,23 +78,7 @@ try {
 
   // 4. Build @ai-floor-planner/frontend (React 18 Production SPA)
   console.log('\n[4/6] Building @ai-floor-planner/frontend (React 18 SPA)...');
-  run('pnpm --filter @ai-floor-planner/frontend build');
-
-  // 5. Copy pascal-studio/dist to frontend/dist/pascal-studio for unified static deployment
-  console.log('\n[5/6] Embedding Pascal 3D Studio distribution into frontend static tree...');
-  const pascalDist = path.join(root, 'packages', 'pascal-studio', 'dist');
-  const frontendDist = path.join(root, 'packages', 'frontend', 'dist');
-  const targetPascalDir = path.join(frontendDist, 'pascal-studio');
-
-  if (existsSync(pascalDist) && existsSync(frontendDist)) {
-    mkdirSync(targetPascalDir, { recursive: true });
-    cpSync(pascalDist, targetPascalDir, { recursive: true });
-    console.log(`Successfully embedded: ${pascalDist} -> ${targetPascalDir}`);
-  } else {
-    console.warn(`Warning: Missing dist dirs (pascal: ${existsSync(pascalDist)}, frontend: ${existsSync(frontendDist)})`);
-  }
-
-  cpSync(path.join(root, 'packages/cad-studio/dist'), path.join(frontendDist, 'cad-studio'), { recursive: true });
+  buildFrontend();
 
   // 6. Bundle backend server & workers
   console.log('\n[6/6] Bundling Backend Server & Worker processes...');

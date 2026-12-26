@@ -187,6 +187,10 @@ export interface MultiSheetApartmentConfig {
   readonly setbacksMm?: Setbacks;
   readonly plotWidthMm: number;
   readonly plotDepthMm: number;
+  /** Batch 01.14: Optional authoritative irregular parcel boundary/contract (overrides rectangle bbox when present). */
+  readonly plotBoundary?: import('./geometry').Polygon;
+  readonly parcel?: import('../site-parcel').CanonicalParcelInput;
+  readonly siteParcel?: import('../site-parcel').CanonicalParcelInput;
   readonly roadWidthMm: number;
   readonly roadAccessSides: readonly Direction[];
   readonly lotAllotmentMode: LotAllotmentMode;
@@ -195,6 +199,10 @@ export interface MultiSheetApartmentConfig {
   readonly numTypicalFloors: number;
   readonly floorToFloorHeightMm?: number;
   readonly stiltHeightMm?: number;
+  /** External finished ground in the same local datum as floor elevations.
+   * Select the plinth floor explicitly. Stilt parking and a dwelling can differ. */
+  readonly finishedGroundElevationMm?: number;
+  readonly plinthFloorLevel?: number;
   readonly basementHeightMm?: number;
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly units?: readonly DynamicApartmentUnitSpec[];
@@ -203,6 +211,14 @@ export interface MultiSheetApartmentConfig {
   readonly terraceAmenities: TerraceAmenitiesConfig;
   readonly parkingMode: ParkingMode;
   readonly visitorParkingPercent?: number;
+  /** Explicit area contracts. The cap is per residential floor. Parking minima
+   * are whole-building totals inclusive of any builder visitor allocation. */
+  readonly efficiency?: {
+    readonly maxLoadingPct?: number;
+    readonly loadingPriority?: 'mandatory' | 'preferred';
+    readonly minimumCars?: number;
+    readonly minimumTwoWheelers?: number;
+  };
   /** Explicit area target in sq. ft. (when specified at floor or unit level). */
   readonly targetAreaSqFt?: number;
   /** Explicit interpretation scope for targetAreaSqFt. */
@@ -216,8 +232,17 @@ export interface MultiSheetApartmentConfig {
   /** Internal tag set during multi-floor coordination when generating Odd vs Even typical floor variants. */
   readonly floorVariant?: 'ODD' | 'EVEN';
   /** Stage V1: Auto full permissible footprint vs user-customized RERA Carpet / Built-Up / Super Built-Up. */
+  readonly areaContractVersion?: 1;
   readonly areaMode?: import('./building').ReraAreaMode;
   readonly customAreaConfig?: import('./building').CustomReraAreaConfig;
+  /** Batch 01.7: Additive controlled sizing strategy (exact / optimized range / max utilization). */
+  readonly sizingStrategy?: import('../sizing-strategy').SizingStrategy;
+  readonly sizingTolerancePct?: number;
+  readonly spaceUsePreference?: import('../sizing-strategy').SpaceUsePreference;
+  /** Batch 01.8: Optional archetype/staircase/structural defaults carried from wizard so generation and save hashes match identically. */
+  readonly archetypeId?: import('./stage-z3').BuildingArchetypeId;
+  readonly staircaseStyleId?: import('./stage-z3').StaircaseStyleId;
+  readonly structuralPreferences?: import('./stage-z3').BuildingStructuralPreferences;
   /** Stage V1: Architectural corner window style prioritized on bedrooms/living corners. */
   readonly cornerWindowStyle?: import('./building').CornerWindowStyle;
   readonly cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
@@ -262,6 +287,10 @@ export const DEFAULT_TERRACE_AMENITIES: TerraceAmenitiesConfig = {
 
 /** Individual flat schedule entry in the RERA / UDCPR area statement. */
 export interface FlatScheduleItem {
+  readonly areaId?: string;
+  readonly commonAreaShareSqFt?: number;
+  readonly superBuiltUpAreaSqFt?: number;
+  readonly apartmentKeys?: readonly string[];
   readonly flatId: string;
   readonly flatNumber: string;
   readonly bhkType: ApartmentBhkType;
@@ -275,15 +304,16 @@ export interface FlatScheduleItem {
 
 /** Comprehensive parking ledger under UDCPR / NBC standards. */
 export interface ParkingSchedule {
-  readonly requiredCarStalls: number;
+  readonly evidence?: import('../area-requirements').ParkingEvidence;
+  readonly requiredCarStalls: number | null;
   readonly providedCarStalls: number;
   readonly stiltCarStalls: number;
   readonly surfaceCarStalls: number;
   readonly stackParkingMultiplier: number;
-  readonly visitorCarStalls: number;
-  readonly requiredTwoWheelerStalls: number;
+  readonly visitorCarStalls: number | null;
+  readonly requiredTwoWheelerStalls: number | null;
   readonly providedTwoWheelerStalls: number;
-  readonly visitorTwoWheelerStalls: number;
+  readonly visitorTwoWheelerStalls: number | null;
 }
 
 /** Mathematical area ledger audit for a single 2D sheet. */
@@ -311,6 +341,7 @@ export interface ApartmentProjectSchedule {
   readonly totalBuiltUpAreaM2: number;
   readonly totalReraCarpetAreaM2: number;
   readonly floorPlateEfficiencyPercent: number;
+  readonly floorBudgets?: readonly import('../area-requirements').FloorBudget[];
   readonly flatSchedule: readonly FlatScheduleItem[];
   readonly parking: ParkingSchedule;
   readonly sheetAudits: readonly SheetLedgerAudit[];

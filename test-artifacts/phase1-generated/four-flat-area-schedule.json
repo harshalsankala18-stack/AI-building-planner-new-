@@ -7,13 +7,13 @@
         "id": "floor_stilt_00::stilt__stair_1",
         "type": "staircase",
         "name": "Staircase 01 (Main)",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_stilt_00::stilt__stair_2",
         "type": "staircase",
         "name": "Staircase 02 (Fire Escape)",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_stilt_00::stilt__lift_1",
@@ -30,8 +30,14 @@
       {
         "id": "floor_stilt_00::stilt__core_lobby",
         "type": "corridor",
-        "name": "Stilt Central Lift Lobby",
-        "areaM2": 16.8
+        "name": "Stilt Lift Lobby 01",
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_stilt_00::stilt__core_lobby_2",
+        "type": "corridor",
+        "name": "Stilt Lift Lobby 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_stilt_00::stilt__corridor_spine",
@@ -49,193 +55,349 @@
         "id": "floor_stilt_00::stilt__corridor_spine_3",
         "type": "corridor",
         "name": "Stilt Circulation Spine 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_stilt_00::stilt__shaft_1",
         "type": "service_shaft",
         "name": "MEP Service Shaft 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_stilt_00::stilt__shaft_2",
         "type": "service_shaft",
         "name": "MEP Service Shaft 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_stilt_00::stilt__shaft_3",
         "type": "service_shaft",
         "name": "Open-to-sky courtyard at stilt",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_stilt_00::stilt__shaft_4",
         "type": "service_shaft",
         "name": "Open-to-sky courtyard at stilt",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_stilt_00::stilt__grand_lobby",
         "type": "foyer",
         "name": "Grand Entrance Double-Height Lobby",
-        "areaM2": 19.458
+        "areaM2": 19.0212
       },
       {
         "id": "floor_stilt_00::stilt__society_office",
         "type": "custom",
         "name": "Society Administrative Office",
-        "areaM2": 7.9254
+        "areaM2": 7.803
       },
       {
         "id": "floor_stilt_00::stilt__staff_toilet",
         "type": "bathroom",
         "name": "Driver & Maintenance Staff Toilet",
-        "areaM2": 4.2476
+        "areaM2": 4.182
       },
       {
         "id": "floor_stilt_00::stilt__gymnasium",
         "type": "custom",
         "name": "Fitness Center & Health Gymnasium",
-        "areaM2": 11.9098
+        "areaM2": 11.7124
       },
       {
         "id": "floor_stilt_00::stilt__meter_bms_room",
         "type": "custom",
         "name": "Electric Meter & BMS Control Room",
-        "areaM2": 5.1042
+        "areaM2": 5.0196
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_west_18_n",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.4115
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_west_19_s",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.527
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_west_20_w",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.561
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_west_21_e",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.93
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p01",
-        "type": "parking",
-        "name": "Covered Car Parking Bay P-01 (2.5x5.0m)",
-        "areaM2": 12.5
+        "type": "foyer",
+        "name": "Open parking remainder (shaft-clipped, not a vehicle bay)",
+        "areaM2": 10.9748
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p02",
-        "type": "parking",
-        "name": "Covered Car Parking Bay P-02 (2.5x5.0m)",
+        "type": "foyer",
+        "name": "Open stilt circulation (wall clearance — not a vehicle bay)",
         "areaM2": 12.5
+      },
+      {
+        "id": "floor_stilt_00::stilt__bike_bay_b01",
+        "type": "parking",
+        "name": "B-01 Two-Wheeler Bay (1.0x2.0m)",
+        "areaM2": 2
       },
       {
         "id": "floor_stilt_00::stilt__bike_bay_b02",
         "type": "parking",
-        "name": "Two-Wheeler Parking Bay B-02",
-        "areaM2": 7.5
+        "name": "B-02 Two-Wheeler Bay (1.0x2.0m)",
+        "areaM2": 2
+      },
+      {
+        "id": "floor_stilt_00::stilt__open_remainder_west_26",
+        "type": "foyer",
+        "name": "Open parking remainder (not a vehicle bay)",
+        "areaM2": 1
+      },
+      {
+        "id": "floor_stilt_00::stilt__open_remainder_west_27",
+        "type": "foyer",
+        "name": "Open parking remainder (not a vehicle bay)",
+        "areaM2": 1
       },
       {
         "id": "floor_stilt_00::stilt__driveway_west",
         "type": "corridor",
-        "name": "One-Way Vehicular Driveway (5.3m Clear)",
-        "areaM2": 34.775
+        "name": "One-Way Vehicular Driveway (4.9m Clear)",
+        "areaM2": 30.256
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_01_29_n",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.527
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_01_30_s",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.527
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_01_31_w",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.591
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_01_31_w__part_1",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.6315
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_01_32_e",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.635
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p03",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-03 (2.5x5.0m)",
+        "name": "C-03 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p04",
-        "type": "parking",
-        "name": "Covered Car Parking Bay P-04 (2.5x5.0m)",
-        "areaM2": 12.5
+        "type": "foyer",
+        "name": "Open parking remainder (shaft-clipped, not a vehicle bay)",
+        "areaM2": 11.8428
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p05",
-        "type": "parking",
-        "name": "Covered Car Parking Bay P-05 (2.5x5.0m)",
-        "areaM2": 12.5
+        "type": "foyer",
+        "name": "Open parking remainder (shaft-clipped, not a vehicle bay)",
+        "areaM2": 11.4522
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p06",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-06 (2.5x5.0m)",
+        "name": "C-06 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
-        "id": "floor_stilt_00::stilt__open_remainder_east_01_25",
+        "id": "floor_stilt_00::stilt__open_remainder_east_01_37",
         "type": "foyer",
         "name": "Open parking remainder (not a vehicle bay)",
-        "areaM2": 1.75
+        "areaM2": 4.5
       },
       {
         "id": "floor_stilt_00::stilt__driveway_east_01",
         "type": "corridor",
-        "name": "Two-Way Vehicular Driveway (6.2m Clear)",
-        "areaM2": 64.17
+        "name": "One-Way Vehicular Driveway (4.9m Clear)",
+        "areaM2": 53.192
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_02_39_n",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.5255
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_02_40_s",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.5255
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_02_41_w",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.635
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_02_42_e",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.6615
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_02_42_e__part_1",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.561
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p07",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-07 (2.5x5.0m)",
+        "name": "C-07 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p08",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-08 (2.5x5.0m)",
+        "name": "C-08 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p09",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-09 (2.5x5.0m)",
+        "name": "C-09 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p10",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-10 (2.5x5.0m)",
+        "name": "C-10 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
-        "id": "floor_stilt_00::stilt__open_remainder_east_02_31",
+        "id": "floor_stilt_00::stilt__open_remainder_east_02_47",
         "type": "foyer",
         "name": "Open parking remainder (not a vehicle bay)",
-        "areaM2": 1.75
+        "areaM2": 4.5
       },
       {
         "id": "floor_stilt_00::stilt__driveway_east_02",
         "type": "corridor",
-        "name": "Two-Way Vehicular Driveway (6.2m Clear)",
-        "areaM2": 64.17
+        "name": "One-Way Vehicular Driveway (4.9m Clear)",
+        "areaM2": 51.378
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_03_49_n",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.5255
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_03_50_s",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.5255
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_03_51_w",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 1.635
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_03_52_e",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.588
+      },
+      {
+        "id": "floor_stilt_00::stilt__clear_east_03_52_e__part_1",
+        "type": "corridor",
+        "name": "Stilt wall clearance strip",
+        "areaM2": 0.6345
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p11",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-11 (2.5x5.0m)",
+        "name": "C-11 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p12",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-12 (2.5x5.0m)",
+        "name": "C-12 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p13",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-13 (2.5x5.0m)",
+        "name": "C-13 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
         "id": "floor_stilt_00::stilt__car_bay_p14",
         "type": "parking",
-        "name": "Covered Car Parking Bay P-14 (2.5x5.0m)",
+        "name": "C-14 Covered Car Bay (2.5x5.0m)",
         "areaM2": 12.5
       },
       {
-        "id": "floor_stilt_00::stilt__open_remainder_east_03_37",
+        "id": "floor_stilt_00::stilt__open_remainder_east_03_57",
         "type": "foyer",
         "name": "Open parking remainder (not a vehicle bay)",
-        "areaM2": 1.75
+        "areaM2": 4.5
       },
       {
         "id": "floor_stilt_00::stilt__driveway_east_03",
         "type": "corridor",
-        "name": "Two-Way Vehicular Driveway (6.2m Clear)",
-        "areaM2": 64.17
+        "name": "One-Way Vehicular Driveway (4.9m Clear)",
+        "areaM2": 51.378
+      },
+      {
+        "id": "floor_stilt_00::service__apt-room:flat_01__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct collector",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_stilt_00::service__apt-room:flat_02__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct collector",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_stilt_00::service__apt-room:flat_03__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct collector",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_stilt_00::service__apt-room:flat_04__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct collector",
+        "areaM2": 2.1175
       }
     ],
     "windows": [],
@@ -250,35 +412,35 @@
         "flatId": "flat_01",
         "type": "utility",
         "name": "Flat 101 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__kitchen",
         "flatId": "flat_01",
         "type": "kitchen",
         "name": "Flat 101 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__balcony",
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 101 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__dining",
         "flatId": "flat_01",
         "type": "dining",
         "name": "Flat 101 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__living",
         "flatId": "flat_01",
         "type": "living",
         "name": "Flat 101 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__master_bed",
@@ -292,14 +454,14 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 101 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 101 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__internal_passage",
@@ -334,56 +496,56 @@
         "flatId": "flat_02",
         "type": "utility",
         "name": "Flat 102 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__kitchen",
         "flatId": "flat_02",
         "type": "kitchen",
         "name": "Flat 102 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 102 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__dining",
         "flatId": "flat_02",
         "type": "dining",
         "name": "Flat 102 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__living",
         "flatId": "flat_02",
         "type": "living",
         "name": "Flat 102 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__master_bed",
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 102 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.27
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__master_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 102 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 102 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__internal_passage",
@@ -397,56 +559,56 @@
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 102 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.08
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__master_bed__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 102 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.135
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__bed_2__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 102 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.54
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__utility",
         "flatId": "flat_03",
         "type": "utility",
         "name": "Flat 103 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__kitchen",
         "flatId": "flat_03",
         "type": "kitchen",
         "name": "Flat 103 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__balcony",
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 103 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__dining",
         "flatId": "flat_03",
         "type": "dining",
         "name": "Flat 103 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__living",
         "flatId": "flat_03",
         "type": "living",
         "name": "Flat 103 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__master_bed",
@@ -460,14 +622,14 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 103 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 103 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__internal_passage",
@@ -502,56 +664,56 @@
         "flatId": "flat_04",
         "type": "utility",
         "name": "Flat 104 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__kitchen",
         "flatId": "flat_04",
         "type": "kitchen",
         "name": "Flat 104 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 104 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__dining",
         "flatId": "flat_04",
         "type": "dining",
         "name": "Flat 104 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__living",
         "flatId": "flat_04",
         "type": "living",
         "name": "Flat 104 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__master_bed",
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 104 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.21
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__master_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 104 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 104 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__internal_passage",
@@ -565,21 +727,21 @@
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 104 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.14
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__master_bed__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 104 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.105
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__bed_2__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 104 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.57
       },
       {
         "id": "floor_typical_01::apt-room:core_lift_1",
@@ -597,19 +759,25 @@
         "id": "floor_typical_01::apt-room:core_stair_1",
         "type": "staircase",
         "name": "Main Fire Staircase",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_typical_01::apt-room:core_stair_2",
         "type": "staircase",
         "name": "Fire Staircase 02",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_typical_01::apt-room:core_lobby_1",
         "type": "corridor",
-        "name": "Common Lift Lobby",
-        "areaM2": 16.8
+        "name": "Lift Lobby 01",
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_typical_01::apt-room:core_lobby_2",
+        "type": "corridor",
+        "name": "Lift Lobby 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_typical_01::apt-room:corridor_1",
@@ -627,113 +795,120 @@
         "id": "floor_typical_01::apt-room:corridor_3",
         "type": "corridor",
         "name": "Common Circulation 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_typical_01::apt-room:core_shaft_1",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_typical_01::apt-room:core_shaft_2",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_typical_01::apt-room:core_shaft_3",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_typical_01::apt-room:core_shaft_4",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__bath_duct",
         "type": "service_shaft",
         "name": "Flat 01 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_typical_01::apt-room:flat_02__bath_duct",
         "type": "service_shaft",
         "name": "Flat 02 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__bath_duct",
         "type": "service_shaft",
         "name": "Flat 03 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_typical_01::apt-room:flat_04__bath_duct",
         "type": "service_shaft",
         "name": "Flat 04 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       }
     ],
     "windows": [
       {
-        "id": "floor_typical_01::win_apt-room:flat_01__utility_floor_typical_01::apt-wall:x:12350:10250:13060",
+        "id": "floor_typical_01::win_apt-room:flat_01__utility_floor_typical_01::apt-wall:x:12350:10250:12980",
         "roomId": "floor_typical_01::apt-room:flat_01__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_02__utility_floor_typical_01::apt-wall:x:36150:10250:13060",
+        "id": "floor_typical_01::win_apt-room:flat_02__utility_floor_typical_01::apt-wall:x:36150:10250:12980",
         "roomId": "floor_typical_01::apt-room:flat_02__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_03__utility_floor_typical_01::apt-wall:x:12350:26940:29750",
+        "id": "floor_typical_01::win_apt-room:flat_03__utility_floor_typical_01::apt-wall:x:12350:27030:29750",
         "roomId": "floor_typical_01::apt-room:flat_03__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_04__utility_floor_typical_01::apt-wall:x:36150:26940:29750",
+        "id": "floor_typical_01::win_apt-room:flat_04__utility_floor_typical_01::apt-wall:x:36150:27030:29750",
         "roomId": "floor_typical_01::apt-room:flat_04__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:corridor_1_floor_typical_01::apt-wall:x:12350:16100:18500",
+        "id": "floor_typical_01::win_apt-room:corridor_1_floor_typical_01::apt-wall:x:12350:15930:18330",
         "roomId": "floor_typical_01::apt-room:corridor_1",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:corridor_2_floor_typical_01::apt-wall:x:12350:21500:23900",
+        "id": "floor_typical_01::win_apt-room:corridor_2_floor_typical_01::apt-wall:x:12350:21680:24080",
         "roomId": "floor_typical_01::apt-room:corridor_2",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:corridor_3_floor_typical_01::apt-wall:x:36150:16100:23900",
+        "id": "floor_typical_01::win_apt-room:corridor_3_floor_typical_01::apt-wall:x:36150:15930:24080",
         "roomId": "floor_typical_01::apt-room:corridor_3",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_01__living_floor_typical_01::apt-wall:x:23550:10250:16100",
-        "roomId": "floor_typical_01::apt-room:flat_01__living",
-        "widthMm": 2550,
+        "id": "floor_typical_01::apt-room:flat_01__dining::operable::floor_typical_01::apt-wall:x:14180:12980:15930::2200",
+        "roomId": "floor_typical_01::apt-room:flat_01__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_typical_01::win_apt-room:flat_01__living_floor_typical_01::apt-wall:x:23550:10250:15930",
+        "roomId": "floor_typical_01::apt-room:flat_01__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__master_bed::operable::floor_typical_01::apt-wall:y:7250:12350:16910::150",
@@ -743,18 +918,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_01__master_bath_floor_typical_01::apt-wall:y:6430:16910:18290",
+        "id": "floor_typical_01::win_apt-room:flat_01__master_bath_floor_typical_01::apt-wall:y:6520:16910:18290",
         "roomId": "floor_typical_01::apt-room:flat_01__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_01__common_bath_floor_typical_01::apt-wall:y:6430:18290:19660",
+        "id": "floor_typical_01::win_apt-room:flat_01__common_bath_floor_typical_01::apt-wall:y:6520:18290:19660",
         "roomId": "floor_typical_01::apt-room:flat_01__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_typical_01::apt-room:flat_01__bed_2::operable::floor_typical_01::apt-wall:y:7250:19660:23550::150",
@@ -764,46 +939,60 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_02__living_floor_typical_01::apt-wall:x:24950:10250:16100",
-        "roomId": "floor_typical_01::apt-room:flat_02__living",
-        "widthMm": 2550,
+        "id": "floor_typical_01::apt-room:flat_02__dining::operable::floor_typical_01::apt-wall:x:34320:12980:15930::2200",
+        "roomId": "floor_typical_01::apt-room:flat_02__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_typical_01::apt-room:flat_02__master_bed::operable::floor_typical_01::apt-wall:y:7250:24950:29170::150",
+        "id": "floor_typical_01::win_apt-room:flat_02__living_floor_typical_01::apt-wall:x:24950:10250:15930",
+        "roomId": "floor_typical_01::apt-room:flat_02__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
+      },
+      {
+        "id": "floor_typical_01::apt-room:flat_02__master_bed::operable::floor_typical_01::apt-wall:y:7250:24950:29040::150",
         "roomId": "floor_typical_01::apt-room:flat_02__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_02__master_bath_floor_typical_01::apt-wall:y:6430:29170:30550",
+        "id": "floor_typical_01::win_apt-room:flat_02__master_bath_floor_typical_01::apt-wall:y:6520:29040:30420",
         "roomId": "floor_typical_01::apt-room:flat_02__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_02__common_bath_floor_typical_01::apt-wall:y:6430:30550:31920",
+        "id": "floor_typical_01::win_apt-room:flat_02__common_bath_floor_typical_01::apt-wall:y:6520:30420:31790",
         "roomId": "floor_typical_01::apt-room:flat_02__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::apt-room:flat_02__bed_2::operable::floor_typical_01::apt-wall:y:7250:31920:36150::150",
+        "id": "floor_typical_01::apt-room:flat_02__bed_2::operable::floor_typical_01::apt-wall:y:7250:31790:36150::150",
         "roomId": "floor_typical_01::apt-room:flat_02__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_03__living_floor_typical_01::apt-wall:x:23550:23900:29750",
-        "roomId": "floor_typical_01::apt-room:flat_03__living",
-        "widthMm": 2550,
+        "id": "floor_typical_01::apt-room:flat_03__dining::operable::floor_typical_01::apt-wall:x:14180:24080:27030::2200",
+        "roomId": "floor_typical_01::apt-room:flat_03__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_typical_01::win_apt-room:flat_03__living_floor_typical_01::apt-wall:x:23550:24080:29750",
+        "roomId": "floor_typical_01::apt-room:flat_03__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__master_bed::operable::floor_typical_01::apt-wall:y:32750:12350:16910::150",
@@ -813,18 +1002,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_03__master_bath_floor_typical_01::apt-wall:y:33570:16910:18290",
+        "id": "floor_typical_01::win_apt-room:flat_03__master_bath_floor_typical_01::apt-wall:y:33480:16910:18290",
         "roomId": "floor_typical_01::apt-room:flat_03__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_03__common_bath_floor_typical_01::apt-wall:y:33570:18290:19660",
+        "id": "floor_typical_01::win_apt-room:flat_03__common_bath_floor_typical_01::apt-wall:y:33480:18290:19660",
         "roomId": "floor_typical_01::apt-room:flat_03__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_typical_01::apt-room:flat_03__bed_2::operable::floor_typical_01::apt-wall:y:32750:19660:23550::150",
@@ -834,35 +1023,42 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_04__living_floor_typical_01::apt-wall:x:24950:23900:29750",
-        "roomId": "floor_typical_01::apt-room:flat_04__living",
-        "widthMm": 2550,
+        "id": "floor_typical_01::apt-room:flat_04__dining::operable::floor_typical_01::apt-wall:x:34320:24080:27030::2200",
+        "roomId": "floor_typical_01::apt-room:flat_04__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_typical_01::apt-room:flat_04__master_bed::operable::floor_typical_01::apt-wall:y:32750:24950:29170::150",
+        "id": "floor_typical_01::win_apt-room:flat_04__living_floor_typical_01::apt-wall:x:24950:24080:29750",
+        "roomId": "floor_typical_01::apt-room:flat_04__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
+      },
+      {
+        "id": "floor_typical_01::apt-room:flat_04__master_bed::operable::floor_typical_01::apt-wall:y:32750:24950:29020::150",
         "roomId": "floor_typical_01::apt-room:flat_04__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_04__master_bath_floor_typical_01::apt-wall:y:33570:29170:30550",
+        "id": "floor_typical_01::win_apt-room:flat_04__master_bath_floor_typical_01::apt-wall:y:33480:29020:30400",
         "roomId": "floor_typical_01::apt-room:flat_04__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::win_apt-room:flat_04__common_bath_floor_typical_01::apt-wall:y:33570:30550:31920",
+        "id": "floor_typical_01::win_apt-room:flat_04__common_bath_floor_typical_01::apt-wall:y:33480:30400:31770",
         "roomId": "floor_typical_01::apt-room:flat_04__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_typical_01::apt-room:flat_04__bed_2::operable::floor_typical_01::apt-wall:y:32750:31920:36150::150",
+        "id": "floor_typical_01::apt-room:flat_04__bed_2::operable::floor_typical_01::apt-wall:y:32750:31770:36150::150",
         "roomId": "floor_typical_01::apt-room:flat_04__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
@@ -912,9 +1108,9 @@
         "accessDoorId": "floor_typical_01::flat_02__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4090
         },
-        "areaM2": 6.33,
+        "areaM2": 6.135,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -929,9 +1125,9 @@
         "accessDoorId": "floor_typical_01::flat_02__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4360
         },
-        "areaM2": 6.345,
+        "areaM2": 6.54,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -980,9 +1176,9 @@
         "accessDoorId": "floor_typical_01::flat_04__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4070
         },
-        "areaM2": 6.33,
+        "areaM2": 6.105,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -997,9 +1193,9 @@
         "accessDoorId": "floor_typical_01::flat_04__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4380
         },
-        "areaM2": 6.345,
+        "areaM2": 6.57,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -1017,35 +1213,35 @@
         "flatId": "flat_01",
         "type": "utility",
         "name": "Flat 201 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_02::apt-room:flat_01__kitchen",
         "flatId": "flat_01",
         "type": "kitchen",
         "name": "Flat 201 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_02::apt-room:flat_01__balcony",
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 201 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_02::apt-room:flat_01__dining",
         "flatId": "flat_01",
         "type": "dining",
         "name": "Flat 201 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_02::apt-room:flat_01__living",
         "flatId": "flat_01",
         "type": "living",
         "name": "Flat 201 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_02::apt-room:flat_01__master_bed",
@@ -1059,14 +1255,14 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 201 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_02::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 201 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_02::apt-room:flat_01__internal_passage",
@@ -1101,56 +1297,56 @@
         "flatId": "flat_02",
         "type": "utility",
         "name": "Flat 202 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_02::apt-room:flat_02__kitchen",
         "flatId": "flat_02",
         "type": "kitchen",
         "name": "Flat 202 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_02::apt-room:flat_02__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 202 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_02::apt-room:flat_02__dining",
         "flatId": "flat_02",
         "type": "dining",
         "name": "Flat 202 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_02::apt-room:flat_02__living",
         "flatId": "flat_02",
         "type": "living",
         "name": "Flat 202 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_02::apt-room:flat_02__master_bed",
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 202 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.27
       },
       {
         "id": "floor_level_02::apt-room:flat_02__master_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 202 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_02::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 202 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_02::apt-room:flat_02__internal_passage",
@@ -1164,56 +1360,56 @@
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 202 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.08
       },
       {
         "id": "floor_level_02::apt-room:flat_02__master_bed__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 202 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.135
       },
       {
         "id": "floor_level_02::apt-room:flat_02__bed_2__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 202 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.54
       },
       {
         "id": "floor_level_02::apt-room:flat_03__utility",
         "flatId": "flat_03",
         "type": "utility",
         "name": "Flat 203 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_02::apt-room:flat_03__kitchen",
         "flatId": "flat_03",
         "type": "kitchen",
         "name": "Flat 203 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_02::apt-room:flat_03__balcony",
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 203 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_02::apt-room:flat_03__dining",
         "flatId": "flat_03",
         "type": "dining",
         "name": "Flat 203 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_02::apt-room:flat_03__living",
         "flatId": "flat_03",
         "type": "living",
         "name": "Flat 203 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_02::apt-room:flat_03__master_bed",
@@ -1227,14 +1423,14 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 203 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_02::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 203 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_02::apt-room:flat_03__internal_passage",
@@ -1269,56 +1465,56 @@
         "flatId": "flat_04",
         "type": "utility",
         "name": "Flat 204 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_02::apt-room:flat_04__kitchen",
         "flatId": "flat_04",
         "type": "kitchen",
         "name": "Flat 204 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_02::apt-room:flat_04__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 204 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_02::apt-room:flat_04__dining",
         "flatId": "flat_04",
         "type": "dining",
         "name": "Flat 204 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_02::apt-room:flat_04__living",
         "flatId": "flat_04",
         "type": "living",
         "name": "Flat 204 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_02::apt-room:flat_04__master_bed",
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 204 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.21
       },
       {
         "id": "floor_level_02::apt-room:flat_04__master_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 204 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_02::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 204 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_02::apt-room:flat_04__internal_passage",
@@ -1332,21 +1528,21 @@
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 204 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.14
       },
       {
         "id": "floor_level_02::apt-room:flat_04__master_bed__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 204 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.105
       },
       {
         "id": "floor_level_02::apt-room:flat_04__bed_2__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 204 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.57
       },
       {
         "id": "floor_level_02::apt-room:core_lift_1",
@@ -1364,19 +1560,25 @@
         "id": "floor_level_02::apt-room:core_stair_1",
         "type": "staircase",
         "name": "Main Fire Staircase",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_02::apt-room:core_stair_2",
         "type": "staircase",
         "name": "Fire Staircase 02",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_02::apt-room:core_lobby_1",
         "type": "corridor",
-        "name": "Common Lift Lobby",
-        "areaM2": 16.8
+        "name": "Lift Lobby 01",
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_level_02::apt-room:core_lobby_2",
+        "type": "corridor",
+        "name": "Lift Lobby 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_level_02::apt-room:corridor_1",
@@ -1394,113 +1596,120 @@
         "id": "floor_level_02::apt-room:corridor_3",
         "type": "corridor",
         "name": "Common Circulation 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_level_02::apt-room:core_shaft_1",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_level_02::apt-room:core_shaft_2",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_level_02::apt-room:core_shaft_3",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_level_02::apt-room:core_shaft_4",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_level_02::apt-room:flat_01__bath_duct",
         "type": "service_shaft",
         "name": "Flat 201 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_02::apt-room:flat_02__bath_duct",
         "type": "service_shaft",
         "name": "Flat 202 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_02::apt-room:flat_03__bath_duct",
         "type": "service_shaft",
         "name": "Flat 203 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_02::apt-room:flat_04__bath_duct",
         "type": "service_shaft",
         "name": "Flat 204 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       }
     ],
     "windows": [
       {
-        "id": "floor_level_02::win_apt-room:flat_01__utility_floor_level_02::apt-wall:x:12350:10250:13060",
+        "id": "floor_level_02::win_apt-room:flat_01__utility_floor_level_02::apt-wall:x:12350:10250:12980",
         "roomId": "floor_level_02::apt-room:flat_01__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_02__utility_floor_level_02::apt-wall:x:36150:10250:13060",
+        "id": "floor_level_02::win_apt-room:flat_02__utility_floor_level_02::apt-wall:x:36150:10250:12980",
         "roomId": "floor_level_02::apt-room:flat_02__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_03__utility_floor_level_02::apt-wall:x:12350:26940:29750",
+        "id": "floor_level_02::win_apt-room:flat_03__utility_floor_level_02::apt-wall:x:12350:27030:29750",
         "roomId": "floor_level_02::apt-room:flat_03__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_04__utility_floor_level_02::apt-wall:x:36150:26940:29750",
+        "id": "floor_level_02::win_apt-room:flat_04__utility_floor_level_02::apt-wall:x:36150:27030:29750",
         "roomId": "floor_level_02::apt-room:flat_04__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:corridor_1_floor_level_02::apt-wall:x:12350:16100:18500",
+        "id": "floor_level_02::win_apt-room:corridor_1_floor_level_02::apt-wall:x:12350:15930:18330",
         "roomId": "floor_level_02::apt-room:corridor_1",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:corridor_2_floor_level_02::apt-wall:x:12350:21500:23900",
+        "id": "floor_level_02::win_apt-room:corridor_2_floor_level_02::apt-wall:x:12350:21680:24080",
         "roomId": "floor_level_02::apt-room:corridor_2",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:corridor_3_floor_level_02::apt-wall:x:36150:16100:23900",
+        "id": "floor_level_02::win_apt-room:corridor_3_floor_level_02::apt-wall:x:36150:15930:24080",
         "roomId": "floor_level_02::apt-room:corridor_3",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_01__living_floor_level_02::apt-wall:x:23550:10250:16100",
-        "roomId": "floor_level_02::apt-room:flat_01__living",
-        "widthMm": 2550,
+        "id": "floor_level_02::apt-room:flat_01__dining::operable::floor_level_02::apt-wall:x:14180:12980:15930::2200",
+        "roomId": "floor_level_02::apt-room:flat_01__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_02::win_apt-room:flat_01__living_floor_level_02::apt-wall:x:23550:10250:15930",
+        "roomId": "floor_level_02::apt-room:flat_01__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
       },
       {
         "id": "floor_level_02::apt-room:flat_01__master_bed::operable::floor_level_02::apt-wall:y:7250:12350:16910::150",
@@ -1510,18 +1719,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_01__master_bath_floor_level_02::apt-wall:y:6430:16910:18290",
+        "id": "floor_level_02::win_apt-room:flat_01__master_bath_floor_level_02::apt-wall:y:6520:16910:18290",
         "roomId": "floor_level_02::apt-room:flat_01__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_01__common_bath_floor_level_02::apt-wall:y:6430:18290:19660",
+        "id": "floor_level_02::win_apt-room:flat_01__common_bath_floor_level_02::apt-wall:y:6520:18290:19660",
         "roomId": "floor_level_02::apt-room:flat_01__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_02::apt-room:flat_01__bed_2::operable::floor_level_02::apt-wall:y:7250:19660:23550::150",
@@ -1531,46 +1740,60 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_02__living_floor_level_02::apt-wall:x:24950:10250:16100",
-        "roomId": "floor_level_02::apt-room:flat_02__living",
-        "widthMm": 2550,
+        "id": "floor_level_02::apt-room:flat_02__dining::operable::floor_level_02::apt-wall:x:34320:12980:15930::2200",
+        "roomId": "floor_level_02::apt-room:flat_02__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_02::apt-room:flat_02__master_bed::operable::floor_level_02::apt-wall:y:7250:24950:29170::150",
+        "id": "floor_level_02::win_apt-room:flat_02__living_floor_level_02::apt-wall:x:24950:10250:15930",
+        "roomId": "floor_level_02::apt-room:flat_02__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
+      },
+      {
+        "id": "floor_level_02::apt-room:flat_02__master_bed::operable::floor_level_02::apt-wall:y:7250:24950:29040::150",
         "roomId": "floor_level_02::apt-room:flat_02__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_02__master_bath_floor_level_02::apt-wall:y:6430:29170:30550",
+        "id": "floor_level_02::win_apt-room:flat_02__master_bath_floor_level_02::apt-wall:y:6520:29040:30420",
         "roomId": "floor_level_02::apt-room:flat_02__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_02__common_bath_floor_level_02::apt-wall:y:6430:30550:31920",
+        "id": "floor_level_02::win_apt-room:flat_02__common_bath_floor_level_02::apt-wall:y:6520:30420:31790",
         "roomId": "floor_level_02::apt-room:flat_02__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::apt-room:flat_02__bed_2::operable::floor_level_02::apt-wall:y:7250:31920:36150::150",
+        "id": "floor_level_02::apt-room:flat_02__bed_2::operable::floor_level_02::apt-wall:y:7250:31790:36150::150",
         "roomId": "floor_level_02::apt-room:flat_02__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_03__living_floor_level_02::apt-wall:x:23550:23900:29750",
-        "roomId": "floor_level_02::apt-room:flat_03__living",
-        "widthMm": 2550,
+        "id": "floor_level_02::apt-room:flat_03__dining::operable::floor_level_02::apt-wall:x:14180:24080:27030::2200",
+        "roomId": "floor_level_02::apt-room:flat_03__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_02::win_apt-room:flat_03__living_floor_level_02::apt-wall:x:23550:24080:29750",
+        "roomId": "floor_level_02::apt-room:flat_03__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
       },
       {
         "id": "floor_level_02::apt-room:flat_03__master_bed::operable::floor_level_02::apt-wall:y:32750:12350:16910::150",
@@ -1580,18 +1803,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_03__master_bath_floor_level_02::apt-wall:y:33570:16910:18290",
+        "id": "floor_level_02::win_apt-room:flat_03__master_bath_floor_level_02::apt-wall:y:33480:16910:18290",
         "roomId": "floor_level_02::apt-room:flat_03__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_03__common_bath_floor_level_02::apt-wall:y:33570:18290:19660",
+        "id": "floor_level_02::win_apt-room:flat_03__common_bath_floor_level_02::apt-wall:y:33480:18290:19660",
         "roomId": "floor_level_02::apt-room:flat_03__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_02::apt-room:flat_03__bed_2::operable::floor_level_02::apt-wall:y:32750:19660:23550::150",
@@ -1601,35 +1824,42 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_04__living_floor_level_02::apt-wall:x:24950:23900:29750",
-        "roomId": "floor_level_02::apt-room:flat_04__living",
-        "widthMm": 2550,
+        "id": "floor_level_02::apt-room:flat_04__dining::operable::floor_level_02::apt-wall:x:34320:24080:27030::2200",
+        "roomId": "floor_level_02::apt-room:flat_04__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_02::apt-room:flat_04__master_bed::operable::floor_level_02::apt-wall:y:32750:24950:29170::150",
+        "id": "floor_level_02::win_apt-room:flat_04__living_floor_level_02::apt-wall:x:24950:24080:29750",
+        "roomId": "floor_level_02::apt-room:flat_04__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
+      },
+      {
+        "id": "floor_level_02::apt-room:flat_04__master_bed::operable::floor_level_02::apt-wall:y:32750:24950:29020::150",
         "roomId": "floor_level_02::apt-room:flat_04__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_04__master_bath_floor_level_02::apt-wall:y:33570:29170:30550",
+        "id": "floor_level_02::win_apt-room:flat_04__master_bath_floor_level_02::apt-wall:y:33480:29020:30400",
         "roomId": "floor_level_02::apt-room:flat_04__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::win_apt-room:flat_04__common_bath_floor_level_02::apt-wall:y:33570:30550:31920",
+        "id": "floor_level_02::win_apt-room:flat_04__common_bath_floor_level_02::apt-wall:y:33480:30400:31770",
         "roomId": "floor_level_02::apt-room:flat_04__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_02::apt-room:flat_04__bed_2::operable::floor_level_02::apt-wall:y:32750:31920:36150::150",
+        "id": "floor_level_02::apt-room:flat_04__bed_2::operable::floor_level_02::apt-wall:y:32750:31770:36150::150",
         "roomId": "floor_level_02::apt-room:flat_04__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
@@ -1679,9 +1909,9 @@
         "accessDoorId": "floor_level_02::flat_02__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4090
         },
-        "areaM2": 6.33,
+        "areaM2": 6.135,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -1696,9 +1926,9 @@
         "accessDoorId": "floor_level_02::flat_02__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4360
         },
-        "areaM2": 6.345,
+        "areaM2": 6.54,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -1747,9 +1977,9 @@
         "accessDoorId": "floor_level_02::flat_04__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4070
         },
-        "areaM2": 6.33,
+        "areaM2": 6.105,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -1764,9 +1994,9 @@
         "accessDoorId": "floor_level_02::flat_04__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4380
         },
-        "areaM2": 6.345,
+        "areaM2": 6.57,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -1784,35 +2014,35 @@
         "flatId": "flat_01",
         "type": "utility",
         "name": "Flat 301 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_03::apt-room:flat_01__kitchen",
         "flatId": "flat_01",
         "type": "kitchen",
         "name": "Flat 301 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_03::apt-room:flat_01__balcony",
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 301 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_03::apt-room:flat_01__dining",
         "flatId": "flat_01",
         "type": "dining",
         "name": "Flat 301 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_03::apt-room:flat_01__living",
         "flatId": "flat_01",
         "type": "living",
         "name": "Flat 301 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_03::apt-room:flat_01__master_bed",
@@ -1826,14 +2056,14 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 301 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_03::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 301 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_03::apt-room:flat_01__internal_passage",
@@ -1868,56 +2098,56 @@
         "flatId": "flat_02",
         "type": "utility",
         "name": "Flat 302 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_03::apt-room:flat_02__kitchen",
         "flatId": "flat_02",
         "type": "kitchen",
         "name": "Flat 302 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_03::apt-room:flat_02__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 302 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_03::apt-room:flat_02__dining",
         "flatId": "flat_02",
         "type": "dining",
         "name": "Flat 302 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_03::apt-room:flat_02__living",
         "flatId": "flat_02",
         "type": "living",
         "name": "Flat 302 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_03::apt-room:flat_02__master_bed",
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 302 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.27
       },
       {
         "id": "floor_level_03::apt-room:flat_02__master_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 302 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_03::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 302 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_03::apt-room:flat_02__internal_passage",
@@ -1931,56 +2161,56 @@
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 302 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.08
       },
       {
         "id": "floor_level_03::apt-room:flat_02__master_bed__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 302 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.135
       },
       {
         "id": "floor_level_03::apt-room:flat_02__bed_2__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 302 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.54
       },
       {
         "id": "floor_level_03::apt-room:flat_03__utility",
         "flatId": "flat_03",
         "type": "utility",
         "name": "Flat 303 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_03::apt-room:flat_03__kitchen",
         "flatId": "flat_03",
         "type": "kitchen",
         "name": "Flat 303 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_03::apt-room:flat_03__balcony",
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 303 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_03::apt-room:flat_03__dining",
         "flatId": "flat_03",
         "type": "dining",
         "name": "Flat 303 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_03::apt-room:flat_03__living",
         "flatId": "flat_03",
         "type": "living",
         "name": "Flat 303 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_03::apt-room:flat_03__master_bed",
@@ -1994,14 +2224,14 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 303 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_03::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 303 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_03::apt-room:flat_03__internal_passage",
@@ -2036,56 +2266,56 @@
         "flatId": "flat_04",
         "type": "utility",
         "name": "Flat 304 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_03::apt-room:flat_04__kitchen",
         "flatId": "flat_04",
         "type": "kitchen",
         "name": "Flat 304 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_03::apt-room:flat_04__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 304 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_03::apt-room:flat_04__dining",
         "flatId": "flat_04",
         "type": "dining",
         "name": "Flat 304 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_03::apt-room:flat_04__living",
         "flatId": "flat_04",
         "type": "living",
         "name": "Flat 304 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_03::apt-room:flat_04__master_bed",
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 304 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.21
       },
       {
         "id": "floor_level_03::apt-room:flat_04__master_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 304 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_03::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 304 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_03::apt-room:flat_04__internal_passage",
@@ -2099,21 +2329,21 @@
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 304 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.14
       },
       {
         "id": "floor_level_03::apt-room:flat_04__master_bed__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 304 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.105
       },
       {
         "id": "floor_level_03::apt-room:flat_04__bed_2__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 304 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.57
       },
       {
         "id": "floor_level_03::apt-room:core_lift_1",
@@ -2131,19 +2361,25 @@
         "id": "floor_level_03::apt-room:core_stair_1",
         "type": "staircase",
         "name": "Main Fire Staircase",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_03::apt-room:core_stair_2",
         "type": "staircase",
         "name": "Fire Staircase 02",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_03::apt-room:core_lobby_1",
         "type": "corridor",
-        "name": "Common Lift Lobby",
-        "areaM2": 16.8
+        "name": "Lift Lobby 01",
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_level_03::apt-room:core_lobby_2",
+        "type": "corridor",
+        "name": "Lift Lobby 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_level_03::apt-room:corridor_1",
@@ -2161,113 +2397,120 @@
         "id": "floor_level_03::apt-room:corridor_3",
         "type": "corridor",
         "name": "Common Circulation 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_level_03::apt-room:core_shaft_1",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_level_03::apt-room:core_shaft_2",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_level_03::apt-room:core_shaft_3",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_level_03::apt-room:core_shaft_4",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_level_03::apt-room:flat_01__bath_duct",
         "type": "service_shaft",
         "name": "Flat 301 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_03::apt-room:flat_02__bath_duct",
         "type": "service_shaft",
         "name": "Flat 302 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_03::apt-room:flat_03__bath_duct",
         "type": "service_shaft",
         "name": "Flat 303 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_03::apt-room:flat_04__bath_duct",
         "type": "service_shaft",
         "name": "Flat 304 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       }
     ],
     "windows": [
       {
-        "id": "floor_level_03::win_apt-room:flat_01__utility_floor_level_03::apt-wall:x:12350:10250:13060",
+        "id": "floor_level_03::win_apt-room:flat_01__utility_floor_level_03::apt-wall:x:12350:10250:12980",
         "roomId": "floor_level_03::apt-room:flat_01__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_02__utility_floor_level_03::apt-wall:x:36150:10250:13060",
+        "id": "floor_level_03::win_apt-room:flat_02__utility_floor_level_03::apt-wall:x:36150:10250:12980",
         "roomId": "floor_level_03::apt-room:flat_02__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_03__utility_floor_level_03::apt-wall:x:12350:26940:29750",
+        "id": "floor_level_03::win_apt-room:flat_03__utility_floor_level_03::apt-wall:x:12350:27030:29750",
         "roomId": "floor_level_03::apt-room:flat_03__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_04__utility_floor_level_03::apt-wall:x:36150:26940:29750",
+        "id": "floor_level_03::win_apt-room:flat_04__utility_floor_level_03::apt-wall:x:36150:27030:29750",
         "roomId": "floor_level_03::apt-room:flat_04__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:corridor_1_floor_level_03::apt-wall:x:12350:16100:18500",
+        "id": "floor_level_03::win_apt-room:corridor_1_floor_level_03::apt-wall:x:12350:15930:18330",
         "roomId": "floor_level_03::apt-room:corridor_1",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:corridor_2_floor_level_03::apt-wall:x:12350:21500:23900",
+        "id": "floor_level_03::win_apt-room:corridor_2_floor_level_03::apt-wall:x:12350:21680:24080",
         "roomId": "floor_level_03::apt-room:corridor_2",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:corridor_3_floor_level_03::apt-wall:x:36150:16100:23900",
+        "id": "floor_level_03::win_apt-room:corridor_3_floor_level_03::apt-wall:x:36150:15930:24080",
         "roomId": "floor_level_03::apt-room:corridor_3",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_01__living_floor_level_03::apt-wall:x:23550:10250:16100",
-        "roomId": "floor_level_03::apt-room:flat_01__living",
-        "widthMm": 2550,
+        "id": "floor_level_03::apt-room:flat_01__dining::operable::floor_level_03::apt-wall:x:14180:12980:15930::2200",
+        "roomId": "floor_level_03::apt-room:flat_01__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_03::win_apt-room:flat_01__living_floor_level_03::apt-wall:x:23550:10250:15930",
+        "roomId": "floor_level_03::apt-room:flat_01__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
       },
       {
         "id": "floor_level_03::apt-room:flat_01__master_bed::operable::floor_level_03::apt-wall:y:7250:12350:16910::150",
@@ -2277,18 +2520,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_01__master_bath_floor_level_03::apt-wall:y:6430:16910:18290",
+        "id": "floor_level_03::win_apt-room:flat_01__master_bath_floor_level_03::apt-wall:y:6520:16910:18290",
         "roomId": "floor_level_03::apt-room:flat_01__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_01__common_bath_floor_level_03::apt-wall:y:6430:18290:19660",
+        "id": "floor_level_03::win_apt-room:flat_01__common_bath_floor_level_03::apt-wall:y:6520:18290:19660",
         "roomId": "floor_level_03::apt-room:flat_01__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_03::apt-room:flat_01__bed_2::operable::floor_level_03::apt-wall:y:7250:19660:23550::150",
@@ -2298,46 +2541,60 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_02__living_floor_level_03::apt-wall:x:24950:10250:16100",
-        "roomId": "floor_level_03::apt-room:flat_02__living",
-        "widthMm": 2550,
+        "id": "floor_level_03::apt-room:flat_02__dining::operable::floor_level_03::apt-wall:x:34320:12980:15930::2200",
+        "roomId": "floor_level_03::apt-room:flat_02__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_03::apt-room:flat_02__master_bed::operable::floor_level_03::apt-wall:y:7250:24950:29170::150",
+        "id": "floor_level_03::win_apt-room:flat_02__living_floor_level_03::apt-wall:x:24950:10250:15930",
+        "roomId": "floor_level_03::apt-room:flat_02__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
+      },
+      {
+        "id": "floor_level_03::apt-room:flat_02__master_bed::operable::floor_level_03::apt-wall:y:7250:24950:29040::150",
         "roomId": "floor_level_03::apt-room:flat_02__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_02__master_bath_floor_level_03::apt-wall:y:6430:29170:30550",
+        "id": "floor_level_03::win_apt-room:flat_02__master_bath_floor_level_03::apt-wall:y:6520:29040:30420",
         "roomId": "floor_level_03::apt-room:flat_02__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_02__common_bath_floor_level_03::apt-wall:y:6430:30550:31920",
+        "id": "floor_level_03::win_apt-room:flat_02__common_bath_floor_level_03::apt-wall:y:6520:30420:31790",
         "roomId": "floor_level_03::apt-room:flat_02__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::apt-room:flat_02__bed_2::operable::floor_level_03::apt-wall:y:7250:31920:36150::150",
+        "id": "floor_level_03::apt-room:flat_02__bed_2::operable::floor_level_03::apt-wall:y:7250:31790:36150::150",
         "roomId": "floor_level_03::apt-room:flat_02__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_03__living_floor_level_03::apt-wall:x:23550:23900:29750",
-        "roomId": "floor_level_03::apt-room:flat_03__living",
-        "widthMm": 2550,
+        "id": "floor_level_03::apt-room:flat_03__dining::operable::floor_level_03::apt-wall:x:14180:24080:27030::2200",
+        "roomId": "floor_level_03::apt-room:flat_03__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_03::win_apt-room:flat_03__living_floor_level_03::apt-wall:x:23550:24080:29750",
+        "roomId": "floor_level_03::apt-room:flat_03__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
       },
       {
         "id": "floor_level_03::apt-room:flat_03__master_bed::operable::floor_level_03::apt-wall:y:32750:12350:16910::150",
@@ -2347,18 +2604,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_03__master_bath_floor_level_03::apt-wall:y:33570:16910:18290",
+        "id": "floor_level_03::win_apt-room:flat_03__master_bath_floor_level_03::apt-wall:y:33480:16910:18290",
         "roomId": "floor_level_03::apt-room:flat_03__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_03__common_bath_floor_level_03::apt-wall:y:33570:18290:19660",
+        "id": "floor_level_03::win_apt-room:flat_03__common_bath_floor_level_03::apt-wall:y:33480:18290:19660",
         "roomId": "floor_level_03::apt-room:flat_03__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_03::apt-room:flat_03__bed_2::operable::floor_level_03::apt-wall:y:32750:19660:23550::150",
@@ -2368,35 +2625,42 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_04__living_floor_level_03::apt-wall:x:24950:23900:29750",
-        "roomId": "floor_level_03::apt-room:flat_04__living",
-        "widthMm": 2550,
+        "id": "floor_level_03::apt-room:flat_04__dining::operable::floor_level_03::apt-wall:x:34320:24080:27030::2200",
+        "roomId": "floor_level_03::apt-room:flat_04__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_03::apt-room:flat_04__master_bed::operable::floor_level_03::apt-wall:y:32750:24950:29170::150",
+        "id": "floor_level_03::win_apt-room:flat_04__living_floor_level_03::apt-wall:x:24950:24080:29750",
+        "roomId": "floor_level_03::apt-room:flat_04__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
+      },
+      {
+        "id": "floor_level_03::apt-room:flat_04__master_bed::operable::floor_level_03::apt-wall:y:32750:24950:29020::150",
         "roomId": "floor_level_03::apt-room:flat_04__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_04__master_bath_floor_level_03::apt-wall:y:33570:29170:30550",
+        "id": "floor_level_03::win_apt-room:flat_04__master_bath_floor_level_03::apt-wall:y:33480:29020:30400",
         "roomId": "floor_level_03::apt-room:flat_04__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::win_apt-room:flat_04__common_bath_floor_level_03::apt-wall:y:33570:30550:31920",
+        "id": "floor_level_03::win_apt-room:flat_04__common_bath_floor_level_03::apt-wall:y:33480:30400:31770",
         "roomId": "floor_level_03::apt-room:flat_04__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_03::apt-room:flat_04__bed_2::operable::floor_level_03::apt-wall:y:32750:31920:36150::150",
+        "id": "floor_level_03::apt-room:flat_04__bed_2::operable::floor_level_03::apt-wall:y:32750:31770:36150::150",
         "roomId": "floor_level_03::apt-room:flat_04__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
@@ -2446,9 +2710,9 @@
         "accessDoorId": "floor_level_03::flat_02__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4090
         },
-        "areaM2": 6.33,
+        "areaM2": 6.135,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -2463,9 +2727,9 @@
         "accessDoorId": "floor_level_03::flat_02__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4360
         },
-        "areaM2": 6.345,
+        "areaM2": 6.54,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -2514,9 +2778,9 @@
         "accessDoorId": "floor_level_03::flat_04__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4070
         },
-        "areaM2": 6.33,
+        "areaM2": 6.105,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -2531,9 +2795,9 @@
         "accessDoorId": "floor_level_03::flat_04__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4380
         },
-        "areaM2": 6.345,
+        "areaM2": 6.57,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -2551,35 +2815,35 @@
         "flatId": "flat_01",
         "type": "utility",
         "name": "Flat 401 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_04::apt-room:flat_01__kitchen",
         "flatId": "flat_01",
         "type": "kitchen",
         "name": "Flat 401 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_04::apt-room:flat_01__balcony",
         "flatId": "flat_01",
         "type": "balcony",
         "name": "Flat 401 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_04::apt-room:flat_01__dining",
         "flatId": "flat_01",
         "type": "dining",
         "name": "Flat 401 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_04::apt-room:flat_01__living",
         "flatId": "flat_01",
         "type": "living",
         "name": "Flat 401 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_04::apt-room:flat_01__master_bed",
@@ -2593,14 +2857,14 @@
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 401 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_04::apt-room:flat_01__common_bath",
         "flatId": "flat_01",
         "type": "bathroom",
         "name": "Flat 401 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_04::apt-room:flat_01__internal_passage",
@@ -2635,56 +2899,56 @@
         "flatId": "flat_02",
         "type": "utility",
         "name": "Flat 402 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.9039
       },
       {
         "id": "floor_level_04::apt-room:flat_02__kitchen",
         "flatId": "flat_02",
         "type": "kitchen",
         "name": "Flat 402 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.5034
       },
       {
         "id": "floor_level_04::apt-room:flat_02__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 402 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_04::apt-room:flat_02__dining",
         "flatId": "flat_02",
         "type": "dining",
         "name": "Flat 402 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.331
       },
       {
         "id": "floor_level_04::apt-room:flat_02__living",
         "flatId": "flat_02",
         "type": "living",
         "name": "Flat 402 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.4792
       },
       {
         "id": "floor_level_04::apt-room:flat_02__master_bed",
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 402 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.27
       },
       {
         "id": "floor_level_04::apt-room:flat_02__master_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 402 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_04::apt-room:flat_02__common_bath",
         "flatId": "flat_02",
         "type": "bathroom",
         "name": "Flat 402 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_04::apt-room:flat_02__internal_passage",
@@ -2698,56 +2962,56 @@
         "flatId": "flat_02",
         "type": "bedroom",
         "name": "Flat 402 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.08
       },
       {
         "id": "floor_level_04::apt-room:flat_02__master_bed__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 402 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.135
       },
       {
         "id": "floor_level_04::apt-room:flat_02__bed_2__balcony",
         "flatId": "flat_02",
         "type": "balcony",
         "name": "Flat 402 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.54
       },
       {
         "id": "floor_level_04::apt-room:flat_03__utility",
         "flatId": "flat_03",
         "type": "utility",
         "name": "Flat 403 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_04::apt-room:flat_03__kitchen",
         "flatId": "flat_03",
         "type": "kitchen",
         "name": "Flat 403 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_04::apt-room:flat_03__balcony",
         "flatId": "flat_03",
         "type": "balcony",
         "name": "Flat 403 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_04::apt-room:flat_03__dining",
         "flatId": "flat_03",
         "type": "dining",
         "name": "Flat 403 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_04::apt-room:flat_03__living",
         "flatId": "flat_03",
         "type": "living",
         "name": "Flat 403 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_04::apt-room:flat_03__master_bed",
@@ -2761,14 +3025,14 @@
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 403 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_04::apt-room:flat_03__common_bath",
         "flatId": "flat_03",
         "type": "bathroom",
         "name": "Flat 403 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_04::apt-room:flat_03__internal_passage",
@@ -2803,56 +3067,56 @@
         "flatId": "flat_04",
         "type": "utility",
         "name": "Flat 404 Kitchen Utility Balcony",
-        "areaM2": 4.0183
+        "areaM2": 3.8896
       },
       {
         "id": "floor_level_04::apt-room:flat_04__kitchen",
         "flatId": "flat_04",
         "type": "kitchen",
         "name": "Flat 404 Kitchen",
-        "areaM2": 12.5045
+        "areaM2": 12.512
       },
       {
         "id": "floor_level_04::apt-room:flat_04__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 404 Sit-out Balcony",
-        "areaM2": 5.5632
+        "areaM2": 5.3985
       },
       {
         "id": "floor_level_04::apt-room:flat_04__dining",
         "flatId": "flat_04",
         "type": "dining",
         "name": "Flat 404 Dining & Family Hall",
-        "areaM2": 12.312
+        "areaM2": 12.39
       },
       {
         "id": "floor_level_04::apt-room:flat_04__living",
         "flatId": "flat_04",
         "type": "living",
         "name": "Flat 404 Living Room",
-        "areaM2": 31.122
+        "areaM2": 29.3139
       },
       {
         "id": "floor_level_04::apt-room:flat_04__master_bed",
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 404 Master Bedroom",
-        "areaM2": 12.66
+        "areaM2": 12.21
       },
       {
         "id": "floor_level_04::apt-room:flat_04__master_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 404 Master Toilet",
-        "areaM2": 3.4086
+        "areaM2": 3.2844
       },
       {
         "id": "floor_level_04::apt-room:flat_04__common_bath",
         "flatId": "flat_04",
         "type": "bathroom",
         "name": "Flat 404 Common Bathroom",
-        "areaM2": 3.3839
+        "areaM2": 3.2606
       },
       {
         "id": "floor_level_04::apt-room:flat_04__internal_passage",
@@ -2866,21 +3130,21 @@
         "flatId": "flat_04",
         "type": "bedroom",
         "name": "Flat 404 Bedroom 02",
-        "areaM2": 12.69
+        "areaM2": 13.14
       },
       {
         "id": "floor_level_04::apt-room:flat_04__master_bed__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 404 Master Bedroom Balcony",
-        "areaM2": 6.33
+        "areaM2": 6.105
       },
       {
         "id": "floor_level_04::apt-room:flat_04__bed_2__balcony",
         "flatId": "flat_04",
         "type": "balcony",
         "name": "Flat 404 Bedroom 02 Balcony",
-        "areaM2": 6.345
+        "areaM2": 6.57
       },
       {
         "id": "floor_level_04::apt-room:core_lift_1",
@@ -2898,19 +3162,25 @@
         "id": "floor_level_04::apt-room:core_stair_1",
         "type": "staircase",
         "name": "Main Fire Staircase",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_04::apt-room:core_stair_2",
         "type": "staircase",
         "name": "Fire Staircase 02",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_level_04::apt-room:core_lobby_1",
         "type": "corridor",
-        "name": "Common Lift Lobby",
-        "areaM2": 16.8
+        "name": "Lift Lobby 01",
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_level_04::apt-room:core_lobby_2",
+        "type": "corridor",
+        "name": "Lift Lobby 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_level_04::apt-room:corridor_1",
@@ -2928,113 +3198,120 @@
         "id": "floor_level_04::apt-room:corridor_3",
         "type": "corridor",
         "name": "Common Circulation 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_level_04::apt-room:core_shaft_1",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_level_04::apt-room:core_shaft_2",
         "type": "service_shaft",
         "name": "MEP / Plumbing Duct 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_level_04::apt-room:core_shaft_3",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_level_04::apt-room:core_shaft_4",
         "type": "service_shaft",
         "name": "Open-to-Sky Court / Light and Air Void",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_level_04::apt-room:flat_01__bath_duct",
         "type": "service_shaft",
         "name": "Flat 401 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_04::apt-room:flat_02__bath_duct",
         "type": "service_shaft",
         "name": "Flat 402 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_04::apt-room:flat_03__bath_duct",
         "type": "service_shaft",
         "name": "Flat 403 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       },
       {
         "id": "floor_level_04::apt-room:flat_04__bath_duct",
         "type": "service_shaft",
         "name": "Flat 404 Plumbing DUCT",
-        "areaM2": 1.87
+        "areaM2": 2.1175
       }
     ],
     "windows": [
       {
-        "id": "floor_level_04::win_apt-room:flat_01__utility_floor_level_04::apt-wall:x:12350:10250:13060",
+        "id": "floor_level_04::win_apt-room:flat_01__utility_floor_level_04::apt-wall:x:12350:10250:12980",
         "roomId": "floor_level_04::apt-room:flat_01__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_02__utility_floor_level_04::apt-wall:x:36150:10250:13060",
+        "id": "floor_level_04::win_apt-room:flat_02__utility_floor_level_04::apt-wall:x:36150:10250:12980",
         "roomId": "floor_level_04::apt-room:flat_02__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_03__utility_floor_level_04::apt-wall:x:12350:26940:29750",
+        "id": "floor_level_04::win_apt-room:flat_03__utility_floor_level_04::apt-wall:x:12350:27030:29750",
         "roomId": "floor_level_04::apt-room:flat_03__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_04__utility_floor_level_04::apt-wall:x:36150:26940:29750",
+        "id": "floor_level_04::win_apt-room:flat_04__utility_floor_level_04::apt-wall:x:36150:27030:29750",
         "roomId": "floor_level_04::apt-room:flat_04__utility",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:corridor_1_floor_level_04::apt-wall:x:12350:16100:18500",
+        "id": "floor_level_04::win_apt-room:corridor_1_floor_level_04::apt-wall:x:12350:15930:18330",
         "roomId": "floor_level_04::apt-room:corridor_1",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:corridor_2_floor_level_04::apt-wall:x:12350:21500:23900",
+        "id": "floor_level_04::win_apt-room:corridor_2_floor_level_04::apt-wall:x:12350:21680:24080",
         "roomId": "floor_level_04::apt-room:corridor_2",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:corridor_3_floor_level_04::apt-wall:x:36150:16100:23900",
+        "id": "floor_level_04::win_apt-room:corridor_3_floor_level_04::apt-wall:x:36150:15930:24080",
         "roomId": "floor_level_04::apt-room:corridor_3",
         "widthMm": 1200,
         "heightMm": 1200,
         "areaM2": 1.44
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_01__living_floor_level_04::apt-wall:x:23550:10250:16100",
-        "roomId": "floor_level_04::apt-room:flat_01__living",
-        "widthMm": 2550,
+        "id": "floor_level_04::apt-room:flat_01__dining::operable::floor_level_04::apt-wall:x:14180:12980:15930::2200",
+        "roomId": "floor_level_04::apt-room:flat_01__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_04::win_apt-room:flat_01__living_floor_level_04::apt-wall:x:23550:10250:15930",
+        "roomId": "floor_level_04::apt-room:flat_01__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
       },
       {
         "id": "floor_level_04::apt-room:flat_01__master_bed::operable::floor_level_04::apt-wall:y:7250:12350:16910::150",
@@ -3044,18 +3321,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_01__master_bath_floor_level_04::apt-wall:y:6430:16910:18290",
+        "id": "floor_level_04::win_apt-room:flat_01__master_bath_floor_level_04::apt-wall:y:6520:16910:18290",
         "roomId": "floor_level_04::apt-room:flat_01__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_01__common_bath_floor_level_04::apt-wall:y:6430:18290:19660",
+        "id": "floor_level_04::win_apt-room:flat_01__common_bath_floor_level_04::apt-wall:y:6520:18290:19660",
         "roomId": "floor_level_04::apt-room:flat_01__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_04::apt-room:flat_01__bed_2::operable::floor_level_04::apt-wall:y:7250:19660:23550::150",
@@ -3065,46 +3342,60 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_02__living_floor_level_04::apt-wall:x:24950:10250:16100",
-        "roomId": "floor_level_04::apt-room:flat_02__living",
-        "widthMm": 2550,
+        "id": "floor_level_04::apt-room:flat_02__dining::operable::floor_level_04::apt-wall:x:34320:12980:15930::2200",
+        "roomId": "floor_level_04::apt-room:flat_02__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_04::apt-room:flat_02__master_bed::operable::floor_level_04::apt-wall:y:7250:24950:29170::150",
+        "id": "floor_level_04::win_apt-room:flat_02__living_floor_level_04::apt-wall:x:24950:10250:15930",
+        "roomId": "floor_level_04::apt-room:flat_02__living",
+        "widthMm": 2410,
+        "heightMm": 2450,
+        "areaM2": 5.9045
+      },
+      {
+        "id": "floor_level_04::apt-room:flat_02__master_bed::operable::floor_level_04::apt-wall:y:7250:24950:29040::150",
         "roomId": "floor_level_04::apt-room:flat_02__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_02__master_bath_floor_level_04::apt-wall:y:6430:29170:30550",
+        "id": "floor_level_04::win_apt-room:flat_02__master_bath_floor_level_04::apt-wall:y:6520:29040:30420",
         "roomId": "floor_level_04::apt-room:flat_02__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_02__common_bath_floor_level_04::apt-wall:y:6430:30550:31920",
+        "id": "floor_level_04::win_apt-room:flat_02__common_bath_floor_level_04::apt-wall:y:6520:30420:31790",
         "roomId": "floor_level_04::apt-room:flat_02__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::apt-room:flat_02__bed_2::operable::floor_level_04::apt-wall:y:7250:31920:36150::150",
+        "id": "floor_level_04::apt-room:flat_02__bed_2::operable::floor_level_04::apt-wall:y:7250:31790:36150::150",
         "roomId": "floor_level_04::apt-room:flat_02__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_03__living_floor_level_04::apt-wall:x:23550:23900:29750",
-        "roomId": "floor_level_04::apt-room:flat_03__living",
-        "widthMm": 2550,
+        "id": "floor_level_04::apt-room:flat_03__dining::operable::floor_level_04::apt-wall:x:14180:24080:27030::2200",
+        "roomId": "floor_level_04::apt-room:flat_03__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
+      },
+      {
+        "id": "floor_level_04::win_apt-room:flat_03__living_floor_level_04::apt-wall:x:23550:24080:29750",
+        "roomId": "floor_level_04::apt-room:flat_03__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
       },
       {
         "id": "floor_level_04::apt-room:flat_03__master_bed::operable::floor_level_04::apt-wall:y:32750:12350:16910::150",
@@ -3114,18 +3405,18 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_03__master_bath_floor_level_04::apt-wall:y:33570:16910:18290",
+        "id": "floor_level_04::win_apt-room:flat_03__master_bath_floor_level_04::apt-wall:y:33480:16910:18290",
         "roomId": "floor_level_04::apt-room:flat_03__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_03__common_bath_floor_level_04::apt-wall:y:33570:18290:19660",
+        "id": "floor_level_04::win_apt-room:flat_03__common_bath_floor_level_04::apt-wall:y:33480:18290:19660",
         "roomId": "floor_level_04::apt-room:flat_03__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
         "id": "floor_level_04::apt-room:flat_03__bed_2::operable::floor_level_04::apt-wall:y:32750:19660:23550::150",
@@ -3135,35 +3426,42 @@
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_04__living_floor_level_04::apt-wall:x:24950:23900:29750",
-        "roomId": "floor_level_04::apt-room:flat_04__living",
-        "widthMm": 2550,
+        "id": "floor_level_04::apt-room:flat_04__dining::operable::floor_level_04::apt-wall:x:34320:24080:27030::2200",
+        "roomId": "floor_level_04::apt-room:flat_04__dining",
+        "widthMm": 600,
         "heightMm": 2450,
-        "areaM2": 6.2475
+        "areaM2": 1.47
       },
       {
-        "id": "floor_level_04::apt-room:flat_04__master_bed::operable::floor_level_04::apt-wall:y:32750:24950:29170::150",
+        "id": "floor_level_04::win_apt-room:flat_04__living_floor_level_04::apt-wall:x:24950:24080:29750",
+        "roomId": "floor_level_04::apt-room:flat_04__living",
+        "widthMm": 2400,
+        "heightMm": 2450,
+        "areaM2": 5.88
+      },
+      {
+        "id": "floor_level_04::apt-room:flat_04__master_bed::operable::floor_level_04::apt-wall:y:32750:24950:29020::150",
         "roomId": "floor_level_04::apt-room:flat_04__master_bed",
         "widthMm": 600,
         "heightMm": 2000,
         "areaM2": 1.2
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_04__master_bath_floor_level_04::apt-wall:y:33570:29170:30550",
+        "id": "floor_level_04::win_apt-room:flat_04__master_bath_floor_level_04::apt-wall:y:33480:29020:30400",
         "roomId": "floor_level_04::apt-room:flat_04__master_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::win_apt-room:flat_04__common_bath_floor_level_04::apt-wall:y:33570:30550:31920",
+        "id": "floor_level_04::win_apt-room:flat_04__common_bath_floor_level_04::apt-wall:y:33480:30400:31770",
         "roomId": "floor_level_04::apt-room:flat_04__common_bath",
-        "widthMm": 600,
+        "widthMm": 580,
         "heightMm": 800,
-        "areaM2": 0.48
+        "areaM2": 0.464
       },
       {
-        "id": "floor_level_04::apt-room:flat_04__bed_2::operable::floor_level_04::apt-wall:y:32750:31920:36150::150",
+        "id": "floor_level_04::apt-room:flat_04__bed_2::operable::floor_level_04::apt-wall:y:32750:31770:36150::150",
         "roomId": "floor_level_04::apt-room:flat_04__bed_2",
         "widthMm": 600,
         "heightMm": 2000,
@@ -3213,9 +3511,9 @@
         "accessDoorId": "floor_level_04::flat_02__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4090
         },
-        "areaM2": 6.33,
+        "areaM2": 6.135,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -3230,9 +3528,9 @@
         "accessDoorId": "floor_level_04::flat_02__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4360
         },
-        "areaM2": 6.345,
+        "areaM2": 6.54,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -3281,9 +3579,9 @@
         "accessDoorId": "floor_level_04::flat_04__master_bed__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4220
+          "depth": 4070
         },
-        "areaM2": 6.33,
+        "areaM2": 6.105,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -3298,9 +3596,9 @@
         "accessDoorId": "floor_level_04::flat_04__bed_2__balcony_door",
         "dimensionsMm": {
           "width": 1500,
-          "depth": 4230
+          "depth": 4380
         },
-        "areaM2": 6.345,
+        "areaM2": 6.57,
         "externalExposure": "NOT_VERIFIED",
         "udcprStatus": "NOT_VERIFIED",
         "geometryStatus": "NOT_VERIFIED",
@@ -3317,13 +3615,13 @@
         "id": "floor_terrace_05::terrace__stair_mumty_1",
         "type": "staircase",
         "name": "Staircase 01 Mumty & Headroom",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_terrace_05::terrace__stair_mumty_2",
         "type": "staircase",
         "name": "Staircase 02 Mumty & Fire Escape Headroom",
-        "areaM2": 13.5
+        "areaM2": 18.09
       },
       {
         "id": "floor_terrace_05::terrace__lift_machine_room_1",
@@ -3341,7 +3639,13 @@
         "id": "floor_terrace_05::terrace__ohwt_tank",
         "type": "custom",
         "name": "Overhead Water Tank (OHWT — Domestic & Fire Reserve)",
-        "areaM2": 16.8
+        "areaM2": 2.76
+      },
+      {
+        "id": "floor_terrace_05::terrace__roof_plant_2",
+        "type": "custom",
+        "name": "Roof Services Plant Zone 02",
+        "areaM2": 12.73
       },
       {
         "id": "floor_terrace_05::terrace__corridor_vestibule",
@@ -3359,73 +3663,97 @@
         "id": "floor_terrace_05::terrace__corridor_vestibule_3",
         "type": "corridor",
         "name": "Terrace Access Vestibule 03",
-        "areaM2": 18.72
+        "areaM2": 19.56
       },
       {
         "id": "floor_terrace_05::terrace__shaft_head_1",
         "type": "service_shaft",
         "name": "Service duct vent head 01",
-        "areaM2": 3.52
+        "areaM2": 5.06
       },
       {
         "id": "floor_terrace_05::terrace__shaft_head_2",
         "type": "service_shaft",
         "name": "Service duct vent head 02",
-        "areaM2": 7.2
+        "areaM2": 5.28
       },
       {
         "id": "floor_terrace_05::terrace__shaft_head_3",
         "type": "service_shaft",
         "name": "Open-to-sky courtyard (no roof)",
-        "areaM2": 14.49
+        "areaM2": 14.252
       },
       {
         "id": "floor_terrace_05::terrace__shaft_head_4",
         "type": "service_shaft",
         "name": "Open-to-sky courtyard (no roof)",
-        "areaM2": 14.49
+        "areaM2": 14.238
       },
       {
         "id": "floor_terrace_05::terrace__solar_pv_array",
         "type": "terrace",
         "name": "Rooftop Solar PV Array & Inverter Deck",
-        "areaM2": 115.92
+        "areaM2": 111.8985
       },
       {
         "id": "floor_terrace_05::terrace__yoga_deck_1",
         "type": "terrace",
         "name": "Terrace Gazebo, Yoga & Landscaped Sitout Deck",
-        "areaM2": 52.164
+        "areaM2": 50.5757
       },
       {
         "id": "floor_terrace_05::terrace__open_waterproof_1",
         "type": "terrace",
         "name": "Open Waterproofed Rooftop Terrace",
-        "areaM2": 63.756
+        "areaM2": 61.3228
       },
       {
         "id": "floor_terrace_05::terrace__yoga_deck_2",
         "type": "terrace",
         "name": "Terrace Gazebo, Yoga & Landscaped Sitout Deck",
-        "areaM2": 52.164
+        "areaM2": 50.8872
       },
       {
         "id": "floor_terrace_05::terrace__open_waterproof_2",
         "type": "terrace",
         "name": "Open Waterproofed Rooftop Terrace",
-        "areaM2": 63.756
+        "areaM2": 60.8993
       },
       {
         "id": "floor_terrace_05::terrace__yoga_deck_3",
         "type": "terrace",
         "name": "Terrace Gazebo, Yoga & Landscaped Sitout Deck",
-        "areaM2": 52.164
+        "areaM2": 50.5099
       },
       {
         "id": "floor_terrace_05::terrace__open_waterproof_3",
         "type": "terrace",
         "name": "Open Waterproofed Rooftop Terrace",
-        "areaM2": 63.756
+        "areaM2": 61.2766
+      },
+      {
+        "id": "floor_terrace_05::service__apt-room:flat_01__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct vent head",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_terrace_05::service__apt-room:flat_02__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct vent head",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_terrace_05::service__apt-room:flat_03__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct vent head",
+        "areaM2": 2.1175
+      },
+      {
+        "id": "floor_terrace_05::service__apt-room:flat_04__bath_duct",
+        "type": "service_shaft",
+        "name": "Plumbing duct vent head",
+        "areaM2": 2.1175
       }
     ],
     "windows": [],

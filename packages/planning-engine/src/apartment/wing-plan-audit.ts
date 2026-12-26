@@ -68,7 +68,7 @@ export function auditWingPlan(
         "4BHK"
           ? 62
           : 48;
-      if (sqm > limit + 0.01 || sqm < 15.99 || aspect > 2.501) {
+      if (sqm > limit + 0.01 || sqm < 15.99 || aspect > 2.2) {
         const msg = `${floor.id}/${room.id}: living ${sqm.toFixed(2)} m², aspect ${aspect.toFixed(2)}; required 16–${limit} m² and ≤2.2.`;
         violations.push(msg);
 

@@ -23,9 +23,156 @@ import {
   type DynamicApartmentManifest,
   type Floor,
   type PlancraftFurnitureElementType,
+  type Polygon,
   type Room,
   type SiteZone,
 } from '@ai-floor-planner/core';
+import {
+  containsPolygon,
+  polygonArea,
+  polygonIntersectionArea,
+} from '@ai-floor-planner/geometry-engine';
+import { fitCompactRoom } from './fit-compact-room';
+
+function isPhysicalVoidOrShaft(r: Room): boolean {
+  return (
+    r.type === RoomType.OTS ||
+    r.type === RoomType.ServiceShaft ||
+    r.spaceUse === 'VOID' ||
+    r.architecturalRole === 'OPEN_TO_SKY_VOID' ||
+    r.architecturalRole === 'SERVICE_SHAFT' ||
+    (r.openToSky === true &&
+      Boolean(r.tags?.includes('shaft:interflat') || r.tags?.includes('shaft:ots')))
+  );
+}
+
+function rectToPoly(x: number, y: number, w: number, h: number): Polygon {
+  return {
+    points: [
+      { x, y },
+      { x: x + w, y },
+      { x: x + w, y: y + h },
+      { x, y: y + h },
+    ],
+  };
+}
+
+/**
+ * Exact polygon footprint for a canonical furniture item.
+ * Axis-aligned / orthogonal rotations (0, 90, 180, 270) store pre-swapped
+ * widthMm/depthMm in the canonical model; non-orthogonal rotations are rotated
+ * around the footprint center so diagonal rooms are never falsely exempted.
+ */
+export function furnitureFootprintPolygon(item: CanonicalFurnitureItem): Polygon {
+  const { xMm: x, yMm: y, widthMm: w, depthMm: d } = item;
+  const rot = ((item.rotationDeg ?? 0) % 360 + 360) % 360;
+  if (rot === 0 || rot === 90 || rot === 180 || rot === 270) {
+    return rectToPoly(x, y, w, d);
+  }
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const cx = x + w / 2;
+  const cy = y + d / 2;
+  const hw = w / 2;
+  const hh = d / 2;
+  return {
+    points: [
+      [-hw, -hh],
+      [hw, -hh],
+      [hw, hh],
+      [-hw, hh],
+    ].map(([dx, dy]) => ({
+      x: cx + dx! * cos - dy! * sin,
+      y: cy + dx! * sin + dy! * cos,
+    })),
+  };
+}
+
+const MOUNTED_OR_EXEMPT_TYPES = new Set<string>([
+  'stove', 'sink', 'oven', 'ceiling_fan', 'chandelier', 'wall_lamp', 'car', 'staircase',
+]);
+
+export interface FurnitureContainmentIssue {
+  code:
+    | 'FURNITURE_OUTSIDE_USABLE_ROOM'
+    | 'FURNITURE_INTERSECTS_VOID'
+    | 'FURNITURE_INTERSECTS_SHAFT'
+    | 'FURNITURE_ROOM_REFERENCE_INVALID';
+  severity: 'error' | 'warning';
+  floorId: string;
+  roomId: string;
+  itemId: string;
+  itemType: string;
+  overlapMm2: number;
+  message: string;
+}
+
+/**
+ * Validates every floor-mounted furniture item (including rotated items) against
+ * its assigned room's actual polygon and every OTS / lightwell / service shaft.
+ */
+export function validateFloorFurnitureContainment(floor: Floor): FurnitureContainmentIssue[] {
+  const issues: FurnitureContainmentIssue[] = [];
+  const byId = new Map(floor.rooms.map(r => [r.id, r]));
+  const voidsAndShafts = floor.rooms.filter(isPhysicalVoidOrShaft);
+
+  for (const item of floor.furniture ?? []) {
+    if (item.siteZoneId || MOUNTED_OR_EXEMPT_TYPES.has(item.type)) continue;
+    const room = byId.get(item.roomId);
+    if (!room) {
+      issues.push({
+        code: 'FURNITURE_ROOM_REFERENCE_INVALID',
+        severity: 'error',
+        floorId: floor.id,
+        roomId: item.roomId,
+        itemId: item.id,
+        itemType: item.type,
+        overlapMm2: item.widthMm * item.depthMm,
+        message: `Furniture "${item.id}" (${item.type}) references missing room "${item.roomId}".`,
+      });
+      continue;
+    }
+    const foot = furnitureFootprintPolygon(item);
+    const footArea = polygonArea(foot);
+    const insideArea = polygonIntersectionArea(room.boundary, foot);
+    const outsideMm2 = Math.max(0, footArea - insideArea);
+    if (outsideMm2 > 500) {
+      issues.push({
+        code: 'FURNITURE_OUTSIDE_USABLE_ROOM',
+        severity: 'error',
+        floorId: floor.id,
+        roomId: room.id,
+        itemId: item.id,
+        itemType: item.type,
+        overlapMm2: Math.round(outsideMm2),
+        message: `Furniture "${item.id}" (${item.type}) extends ${Math.round(outsideMm2)} mm² outside room "${room.name}".`,
+      });
+    }
+    for (const obs of voidsAndShafts) {
+      if (obs.id === room.id) continue;
+      const ov = polygonIntersectionArea(obs.boundary, foot);
+      if (ov > 500) {
+        const isVoid =
+          obs.type === RoomType.OTS ||
+          obs.spaceUse === 'VOID' ||
+          obs.architecturalRole === 'OPEN_TO_SKY_VOID' ||
+          Boolean(obs.openToSky && (obs.tags?.includes('shaft:interflat') || obs.tags?.includes('shaft:ots')));
+        issues.push({
+          code: isVoid ? 'FURNITURE_INTERSECTS_VOID' : 'FURNITURE_INTERSECTS_SHAFT',
+          severity: 'error',
+          floorId: floor.id,
+          roomId: room.id,
+          itemId: item.id,
+          itemType: item.type,
+          overlapMm2: Math.round(ov),
+          message: `Furniture "${item.id}" (${item.type}) overlaps ${isVoid ? 'OTS/void' : 'service shaft'} "${obs.name}" by ${Math.round(ov)} mm².`,
+        });
+      }
+    }
+  }
+  return issues;
+}
 
 interface DoorClearanceBox {
   minX: number;
@@ -86,15 +233,25 @@ export function furnishRoom(
   floor: Floor,
   _manifest?: DynamicApartmentManifest,
 ): CanonicalFurnitureItem[] {
+  if (room.tags?.includes('apartment:compact-access')) {
+    if (floor.furniture?.some(item => item.roomId === room.id && item.locked)) return [];
+    const fitted = fitCompactRoom(room, floor);
+    if (fitted.length) return fitted;
+  }
   const items: CanonicalFurnitureItem[] = [];
   const flatId = getRoomFlatId(room);
-  const polygonal = room.unitId && isIndianFloorPlate(floor.buildingShape);
+  const isNonRectPoly =
+    room.boundary?.points?.length >= 3 &&
+    (room.boundary.points.length > 4 ||
+      Math.abs(room.width * room.height - polygonArea(room.boundary)) > 2);
+  const polygonal = Boolean(room.unitId && (isIndianFloorPlate(floor.buildingShape) || isNonRectPoly));
   const clear = polygonal ? inscribedFurnishingBox(room.boundary) : undefined;
   if (polygonal && !clear) return items;
   const rx = clear?.minX ?? room.x;
   const ry = clear?.minY ?? room.y;
   const rw = clear ? clear.maxX - clear.minX : room.width;
   const rh = clear ? clear.maxY - clear.minY : room.height;
+  const floorObstacles = floor.rooms.filter(r => r.id !== room.id && isPhysicalVoidOrShaft(r));
   const rName = (room.name || '').toUpperCase();
   // Keep utility yards and circulation corridors/passages free of indoor fixtures.
   if (
@@ -151,6 +308,20 @@ export function furnishRoom(
     const clampedX = Math.max(innerMinX, Math.min(innerMaxX - w, rawX));
     const clampedY = Math.max(innerMinY, Math.min(innerMaxY - d, rawY));
 
+    // Hard physical containment guard (applies even when force=true!):
+    // never place any floor-mounted item outside the actual room polygon or
+    // inside any OTS / lightwell / duct / service shaft.
+    if (room.unitId && !MOUNTED_OR_EXEMPT_TYPES.has(type)) {
+      const footPoly = rectToPoly(clampedX, clampedY, w, d);
+      if (!containsPolygon(room.boundary, footPoly)) {
+        const insideArea = polygonIntersectionArea(room.boundary, footPoly);
+        if (w * d - insideArea > 1) return;
+      }
+      if (floorObstacles.some(obs => polygonIntersectionArea(obs.boundary, footPoly) > 1)) {
+        return;
+      }
+    }
+
     // Check door collision
     if (!force && collidesWithDoorClearance({ x: clampedX, y: clampedY, w, h: d }, doorBoxes)) {
       return;
@@ -181,6 +352,7 @@ export function furnishRoom(
     items.push({
       id: `${room.id}__furn_${type}_${itemIndex}`,
       type,
+      ...(type === 'shower' ? { kind: 'shower_tray' as const } : {}),
       roomId: room.id,
       flatId,
       xMm: Math.round(clampedX),
@@ -218,15 +390,39 @@ export function furnishRoom(
       wall: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST';
     }> = [
       { type: sofaType, x: rx + 300, y: ry + 300, w: sofaW, d: sofaD, rot: 0, wall: 'NORTH' },
+      { type: sofaType, x: rx + 300, y: ry + rh - sofaD - 300, w: sofaW, d: sofaD, rot: 180, wall: 'SOUTH' },
+      { type: sofaType, x: rx + rw - sofaW - 300, y: ry + rh - sofaD - 300, w: sofaW, d: sofaD, rot: 180, wall: 'SOUTH' },
       { type: sofaType, x: rx + 300, y: ry + 2800, w: sofaW, d: sofaD, rot: 0, wall: 'WEST' },
       { type: sofaType, x: rx + rw - sofaW - 300, y: ry + 2800, w: sofaW, d: sofaD, rot: 0, wall: 'EAST' },
       { type: sofaType, x: rx + 300, y: ry + Math.max(300, Math.min(rh - sofaD - 300, 4500)), w: sofaW, d: sofaD, rot: 0, wall: 'WEST' },
       { type: 'sofa', x: rx + 200, y: ry + 200, w: 2000, d: 900, rot: 0, wall: 'NORTH' },
+      { type: 'sofa', x: rx + 200, y: ry + rh - 1100, w: 2000, d: 900, rot: 180, wall: 'SOUTH' },
+      { type: 'sofa', x: rx + rw - 2200, y: ry + rh - 1100, w: 2000, d: 900, rot: 180, wall: 'SOUTH' },
       { type: 'sofa', x: rx + 200, y: ry + 2800, w: 2000, d: 900, rot: 0, wall: 'WEST' },
       { type: 'sofa', x: rx + 200, y: ry + Math.max(200, Math.min(rh - 1200, 4500)), w: 2000, d: 900, rot: 0, wall: 'WEST' },
     ];
 
-    for (const cand of sofaCandidates) {
+    // Prefer sofa placements that keep >= 850 mm clear of every doorway axis/landing
+    // so seating never blocks an entrance-to-passage or living-to-kitchen walkway.
+    const roomDoorsForSofa = (floor.doors ?? []).filter(d => d.connectsRooms.includes(room.id));
+    const doorClearScore = (cand: { x: number; y: number; w: number; d: number }): number => {
+      if (!roomDoorsForSofa.length) return 0;
+      let minDist = Infinity;
+      for (const dr of roomDoorsForSofa) {
+        const dx = Math.max(cand.x - dr.position.x, 0, dr.position.x - (cand.x + cand.w));
+        const dy = Math.max(cand.y - dr.position.y, 0, dr.position.y - (cand.y + cand.d));
+        minDist = Math.min(minDist, Math.hypot(dx, dy));
+      }
+      return minDist;
+    };
+    const orderedSofaCandidates = [...sofaCandidates].sort((a, b) => {
+      const sa = doorClearScore(a) >= 850 ? 1 : 0;
+      const sb = doorClearScore(b) >= 850 ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return 0;
+    });
+
+    for (const cand of orderedSofaCandidates) {
       if (rw >= cand.w + 400 && rh >= cand.d + 400) {
         const initialCount = items.length;
         addItem(cand.type, cand.x, cand.y, cand.w, cand.d, cand.rot, cand.wall);
@@ -238,12 +434,18 @@ export function furnishRoom(
     }
 
     if (placedSofa) {
-      // Coffee Table in front of or beside the placed sofa
+      // Coffee Table in front of the placed sofa (toward room interior, never clipped behind it)
+      const sofaOnSouth = placedSofa.y + placedSofa.d / 2 > ry + rh / 2;
+      const frontY = (d: number) =>
+        sofaOnSouth ? placedSofa!.y - d - 300 : placedSofa!.y + placedSofa!.d + 300;
+      const frontYCompact = (d: number) =>
+        sofaOnSouth ? placedSofa!.y - d - 200 : placedSofa!.y + placedSofa!.d + 200;
       const cTableCandidates = [
-        { x: placedSofa.x + (placedSofa.w - 1200) / 2, y: placedSofa.y + placedSofa.d + 300, w: 1200, d: 600, rot: 0 as const },
-        { x: placedSofa.x + (placedSofa.w - 1000) / 2, y: placedSofa.y + placedSofa.d + 200, w: 1000, d: 500, rot: 0 as const },
-        { x: placedSofa.x + (placedSofa.w - 800) / 2, y: placedSofa.y + placedSofa.d + 150, w: 800, d: 450, rot: 0 as const },
+        { x: placedSofa.x + (placedSofa.w - 1200) / 2, y: frontY(600), w: 1200, d: 600, rot: 0 as const },
+        { x: placedSofa.x + (placedSofa.w - 1000) / 2, y: frontYCompact(500), w: 1000, d: 500, rot: 0 as const },
+        { x: placedSofa.x + (placedSofa.w - 800) / 2, y: sofaOnSouth ? placedSofa.y - 450 - 150 : placedSofa.y + placedSofa.d + 150, w: 800, d: 450, rot: 0 as const },
         { x: placedSofa.x + placedSofa.w + 300, y: placedSofa.y + (placedSofa.d - 600) / 2, w: 600, d: 1000, rot: 90 as const },
+        { x: placedSofa.x - 900, y: placedSofa.y + (placedSofa.d - 600) / 2, w: 600, d: 1000, rot: 90 as const },
         { x: rx + (rw - 1000) / 2, y: ry + (rh - 500) / 2, w: 1000, d: 500, rot: 0 as const },
       ];
       for (const ctc of cTableCandidates) {
@@ -251,21 +453,23 @@ export function furnishRoom(
         addItem('coffee_table', ctc.x, ctc.y, ctc.w, ctc.d, ctc.rot, 'CENTER');
         if (items.length > init) break;
       }
-      if (!items.some(i => i.roomId === room.id && i.type === 'coffee_table')) {
-        const cX = Math.max(innerMinX, Math.min(innerMaxX - 800, placedSofa.x + (placedSofa.w - 800) / 2));
-        const cY = Math.max(innerMinY, Math.min(innerMaxY - 450, placedSofa.y + placedSofa.d + 200));
-        addItem('coffee_table', cX, cY, 800, 450, 0, 'CENTER', true);
-      }
 
-      // TV Console along facing/clear walls
+      // TV Console along facing/clear walls (never force-placed across a doorway)
       const tvW = Math.min(1800, Math.max(1000, rw - 600));
       const tvD = 450;
-      const tvCandidates = [
-        { x: rx + rw - tvD - 200, y: placedSofa.y, w: tvD, d: tvW, rot: 90 as const, wall: 'EAST' as const },
-        { x: rx + 200, y: placedSofa.y + 1000, w: tvD, d: tvW, rot: 90 as const, wall: 'WEST' as const },
-        { x: rx + (rw - tvW) / 2, y: ry + rh - tvD - 200, w: tvW, d: tvD, rot: 0 as const, wall: 'SOUTH' as const },
-        { x: rx + (rw - tvW) / 2, y: ry + 200, w: tvW, d: tvD, rot: 0 as const, wall: 'NORTH' as const },
-      ];
+      const tvCandidates = sofaOnSouth
+        ? [
+            { x: rx + (rw - tvW) / 2, y: ry + 200, w: tvW, d: tvD, rot: 0 as const, wall: 'NORTH' as const },
+            { x: rx + 200, y: Math.max(ry + 200, placedSofa.y - tvW - 300), w: tvD, d: tvW, rot: 90 as const, wall: 'WEST' as const },
+            { x: rx + rw - tvD - 200, y: Math.max(ry + 200, placedSofa.y - tvW - 300), w: tvD, d: tvW, rot: 90 as const, wall: 'EAST' as const },
+            { x: rx + (rw - tvW) / 2, y: ry + rh - tvD - 200, w: tvW, d: tvD, rot: 0 as const, wall: 'SOUTH' as const },
+          ]
+        : [
+            { x: rx + rw - tvD - 200, y: placedSofa.y, w: tvD, d: tvW, rot: 90 as const, wall: 'EAST' as const },
+            { x: rx + 200, y: placedSofa.y + 1000, w: tvD, d: tvW, rot: 90 as const, wall: 'WEST' as const },
+            { x: rx + (rw - tvW) / 2, y: ry + rh - tvD - 200, w: tvW, d: tvD, rot: 0 as const, wall: 'SOUTH' as const },
+            { x: rx + (rw - tvW) / 2, y: ry + 200, w: tvW, d: tvD, rot: 0 as const, wall: 'NORTH' as const },
+          ];
       for (const tvc of tvCandidates) {
         if (rw >= tvc.w + 200 && rh >= tvc.d + 200) {
           const init = items.length;
@@ -274,9 +478,16 @@ export function furnishRoom(
         }
       }
       if (!items.some(i => i.roomId === room.id && i.type === 'tv_console')) {
-        const tvX = Math.max(innerMinX, Math.min(innerMaxX - 450, rx + rw - 450 - 200));
-        const tvY = Math.max(innerMinY, Math.min(innerMaxY - 1200, ry + (rh - 1200) / 2));
-        addItem('tv_console', tvX, tvY, 450, 1200, 90, 'EAST', true);
+        for (const compactTv of [
+          { x: rx + (rw - 1000) / 2, y: ry + 200, w: 1000, d: 400, rot: 0 as const, wall: 'NORTH' as const },
+          { x: rx + (rw - 1000) / 2, y: ry + rh - 600, w: 1000, d: 400, rot: 0 as const, wall: 'SOUTH' as const },
+          { x: rx + 200, y: ry + 200, w: 400, d: 1000, rot: 90 as const, wall: 'WEST' as const },
+          { x: rx + rw - 600, y: ry + 200, w: 400, d: 1000, rot: 90 as const, wall: 'EAST' as const },
+        ]) {
+          const init = items.length;
+          addItem('tv_console', compactTv.x, compactTv.y, compactTv.w, compactTv.d, compactTv.rot, compactTv.wall);
+          if (items.length > init) break;
+        }
       }
     } else {
       // Fallback: place coffee table and tv console
@@ -415,9 +626,20 @@ export function furnishRoom(
       if (wc.wall === 'EAST' && hasEastWindow) return false;
       return true;
     });
-    const finalWardCandidates = wardCandidates.length > 0 ? wardCandidates : rawWardCandidates;
+    const placedBedItem = items.find(i => i.roomId === room.id && i.type === 'bed');
+    const gapFromBed = (wc: { x: number; y: number; w: number; d: number }): number => {
+      if (!placedBedItem) return Infinity;
+      const dx = Math.max(wc.x - (placedBedItem.xMm + placedBedItem.widthMm), placedBedItem.xMm - (wc.x + wc.w), 0);
+      const dy = Math.max(wc.y - (placedBedItem.yMm + placedBedItem.depthMm), placedBedItem.yMm - (wc.y + wc.d), 0);
+      return Math.hypot(dx, dy);
+    };
+    const finalWardCandidates = (wardCandidates.length > 0 ? wardCandidates : rawWardCandidates)
+      .filter(wc => gapFromBed(wc) >= 650);
+    const wardSearchOrder = finalWardCandidates.length > 0
+      ? finalWardCandidates
+      : [...(wardCandidates.length > 0 ? wardCandidates : rawWardCandidates)].sort((a, b) => gapFromBed(b) - gapFromBed(a));
 
-    for (const wc of finalWardCandidates) {
+    for (const wc of wardSearchOrder) {
       if (rw >= wc.w + 100 && rh >= wc.d + 100) {
         const init = items.length;
         addItem('wardrobe', wc.x, wc.y, wc.w, wc.d, wc.rot, wc.wall);
@@ -800,7 +1022,19 @@ export function populateCanonicalFurniture(
   manifest?: DynamicApartmentManifest,
 ): Building {
   const updatedFloors: Floor[] = building.floors.map(floor => {
-    const existing = Array.isArray(floor.furniture) ? floor.furniture : [];
+    const rawExisting = Array.isArray(floor.furniture) ? floor.furniture : [];
+    const byId = new Map(floor.rooms.map(r => [r.id, r]));
+    const voidsAndShafts = floor.rooms.filter(isPhysicalVoidOrShaft);
+    // Drop stale unlocked items whose assigned room was reshaped (e.g. OTS cut,
+    // pooja relocation, shaft carving) so they are freshly refitted cleanly.
+    const existing = rawExisting.filter(item => {
+      if (item.locked || item.siteZoneId || MOUNTED_OR_EXEMPT_TYPES.has(item.type)) return true;
+      const room = byId.get(item.roomId);
+      if (!room) return false;
+      const foot = furnitureFootprintPolygon(item);
+      if (polygonArea(foot) - polygonIntersectionArea(room.boundary, foot) > 1) return false;
+      return !voidsAndShafts.some(obs => obs.id !== room.id && polygonIntersectionArea(obs.boundary, foot) > 1);
+    });
     const newItems: CanonicalFurnitureItem[] = [];
 
     for (const room of floor.rooms) {

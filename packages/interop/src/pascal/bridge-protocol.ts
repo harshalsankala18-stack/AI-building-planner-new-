@@ -1,6 +1,17 @@
 import type { PascalScene } from './canonical-to-pascal';
 import type { SemanticQueryEvaluation } from './semantic-query-engine';
 export {
+  SNAP_TOLERANCE_PX_3D,
+  computeSiteSetbackPolygons,
+  extractUniqueParcelCorners,
+  resolveEditablePointSnap,
+  resolveProjectedPointSnap,
+  type EditablePointSnapResult,
+  type EditableSnapKind,
+  type ParcelCornerTarget,
+  type ProjectedSnapCandidateResult,
+} from '@ai-floor-planner/geometry-engine';
+export {
   FURNITURE_STYLE_CATALOG,
   DOOR_STYLE_CATALOG,
   WINDOW_STYLE_CATALOG,
@@ -74,6 +85,12 @@ export interface UpdateNodeMessage {
   type: 'UPDATE_NODE';
   nodeId: string;
   patch: Record<string, any>;
+  deferAutosave?: boolean;
+}
+
+export interface SelectNodeMessage {
+  type: 'SELECT_NODE';
+  nodeId: string | null;
 }
 
 export interface DeleteNodeMessage {
@@ -199,6 +216,7 @@ export type HostToStudioMessage =
   | SetWalkthroughModeMessage
   | SetMeasureModeMessage
   | UpdateNodeMessage
+  | SelectNodeMessage
   | DeleteNodeMessage
   | SetPausedMessage
   | SetLightingPresetMessage
@@ -396,6 +414,7 @@ const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostToStudioMessage['typ
   'SET_WALKTHROUGH_MODE',
   'SET_MEASURE_MODE',
   'UPDATE_NODE',
+  'SELECT_NODE',
   'DELETE_NODE',
   'SET_PAUSED',
   'SET_LIGHTING_PRESET',

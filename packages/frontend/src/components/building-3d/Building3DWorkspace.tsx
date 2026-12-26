@@ -54,7 +54,7 @@ import {
   type ExteriorWallTextureStyle,
   type IndianBuildingStyleId,
 } from '@ai-floor-planner/core';
-import { computeReraAreaStatement } from '@ai-floor-planner/planning-engine';
+import { computeReraAreaStatement, withAreaAssessment } from '@ai-floor-planner/planning-engine';
 import { ReraAreaStatementCard } from '../argon/ReraAreaStatementCard';
 import {
   buildExteriorBuildingGroup,
@@ -72,7 +72,17 @@ import {
 
 export interface Building3DWorkspaceProps {
   readonly building: Building;
-  readonly onBuildingUpdate?: (updated: Building) => void;
+  readonly expectedBaseRevision?: number;
+  readonly onBuildingUpdate?: (
+    updated: Building,
+    meta?: { revision?: number; canonicalHash?: string },
+  ) => void;
+  readonly onRevisionConflict?: (conflict: {
+    expectedBaseRevision?: number;
+    currentRevision?: number;
+    currentHash?: string;
+    currentBuilding?: Building;
+  }) => void;
 }
 
 type CameraPresetId = 'hero' | 'top' | 'front' | 'rear' | 'left' | 'right' | 'street';
@@ -188,7 +198,9 @@ function formatMetersAndFeet(meters: number): string {
 
 export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   building,
+  expectedBaseRevision,
   onBuildingUpdate,
+  onRevisionConflict,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -292,7 +304,7 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
   }, [building.id, building.metadata?.exteriorFacadeConfig]);
 
   const reraStatement = useMemo(
-    () => building.metadata?.reraAreaStatement ?? computeReraAreaStatement(building),
+    () => withAreaAssessment(building).metadata?.reraAreaStatement ?? computeReraAreaStatement(building),
     [building],
   );
 
@@ -1406,10 +1418,14 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                     ? 'bg-amber-500 text-slate-950 border-amber-400'
                     : 'bg-slate-900/85 text-slate-100 border-slate-700/80 hover:bg-slate-800'
                 }`}
-                title="Optimize Tower Height (1-40 Floors) & Building Archetype"
+                title={
+                  bounds.frameTopElevationM
+                    ? `Exterior shell (incl. 0.25m plinth) ${bounds.heightM}m · Structural frame grid EL +${bounds.frameTopElevationM.toFixed(2)}m (incl. terrace storey height)`
+                    : 'Optimize Tower Height (1-40 Floors) & Building Archetype'
+                }
               >
                 <Layers className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                <span>{bounds.floorCount}F · {bounds.heightM}m</span>
+                <span data-testid="building-height-datum">{bounds.floorCount}F · Ext {bounds.heightM}m{bounds.frameTopElevationM ? ` · Frame +${bounds.frameTopElevationM.toFixed(2)}m` : ''}</span>
               </button>
 
               <div
@@ -1712,13 +1728,18 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
                 <FloorOptimizerControl
                   projectId={building.projectId || building.id || 'proj-demo'}
                   building={building}
+                  expectedBaseRevision={expectedBaseRevision ?? building.version}
                   currentFloorCount={building.floors.filter((f) => f.level >= 1).length || building.floors.length}
                   archetypeId={building.metadata?.archetypeId}
                   staircaseStyleId={building.metadata?.staircaseStyleId}
                   columnType={building.metadata?.structuralPreferences?.columnType}
                   compact
+                  onRevisionConflict={onRevisionConflict}
                   onOptimized={(res) => {
-                    onBuildingUpdate?.(res.updatedBuilding);
+                    onBuildingUpdate?.(res.updatedBuilding, {
+                      revision: res.revision,
+                      canonicalHash: res.canonicalHash,
+                    });
                     setSaveToast(res.summary);
                   }}
                 />
@@ -2448,13 +2469,18 @@ export const Building3DWorkspace: React.FC<Building3DWorkspaceProps> = ({
           <FloorOptimizerControl
             projectId={building.projectId || building.id || 'proj-demo'}
             building={building}
+            expectedBaseRevision={expectedBaseRevision ?? building.version}
             currentFloorCount={building.floors.filter((f) => f.level >= 1).length || building.floors.length}
             archetypeId={building.metadata?.archetypeId}
             staircaseStyleId={building.metadata?.staircaseStyleId}
             columnType={building.metadata?.structuralPreferences?.columnType}
             compact
+            onRevisionConflict={onRevisionConflict}
             onOptimized={(res) => {
-              onBuildingUpdate?.(res.updatedBuilding);
+              onBuildingUpdate?.(res.updatedBuilding, {
+                revision: res.revision,
+                canonicalHash: res.canonicalHash,
+              });
               setSaveToast(res.summary);
             }}
           />

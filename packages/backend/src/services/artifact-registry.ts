@@ -19,6 +19,7 @@ import { PDFDocument } from 'pdf-lib';
 import { CadExportService, type CadExportValidation } from './cad-export-service.js';
 import { PdfExportService } from './pdf-export-service.js';
 import { canonicalRevisionHash, geometryReport, reportPdf } from './geometry-report.js';
+import { evaluateVerticalContinuityGate } from './vertical-continuity-check.js';
 import { verifyCadArtifact, verifyPdfArtifact, verifyReportArtifact } from './artifact-verifier.js';
 import { ExportError, selectExportFloors, resolveExportScope } from './export-selection.js';
 import { StructuralAnalysisEngine } from './structural-analysis-engine.js';
@@ -74,6 +75,7 @@ export class ArtifactRegistry {
     }
       const scope = resolveExportScope(options);
       const revisionHash = canonicalRevisionHash(building);
+      const engineeringGate = evaluateVerticalContinuityGate(building);
       let data: Uint8Array, mimeType: string, validation: unknown;
       if (format === 'dwg' || format === 'dxf') {
         const result = new CadExportService().exportCad(building, format, options);
@@ -185,13 +187,36 @@ export class ArtifactRegistry {
           errors: [],
           checks: {
             ...verification.checks,
+            engineeringStatus: engineeringGate.overallStatus,
             ...(format === 'dwg' || format === 'dxf'
               ? (validation as CadExportValidation).sourceChecks
               : {}),
           },
         },
         downloadUrl: `/api/v1/export/download/${encodeURIComponent(fileName)}`,
-        metadata: { validation, options, floorIds: floors.map((f) => f.id), units: 'mm', ...(format === 'pdf' && options.drawingKind === 'STRUCTURAL' ? { evidenceScope: 'CANONICAL_GEOMETRY_ONLY' } : {}) },
+        metadata: {
+          validation,
+          options,
+          floorIds: floors.map((f) => f.id),
+          units: 'mm',
+          projectId: building.projectId,
+          revision: building.version,
+          revisionHash: engineeringGate.revisionHash,
+          engineeringStatus: engineeringGate.overallStatus,
+          constructionReady: engineeringGate.constructionReady,
+          engineeringGate: {
+            overallStatus: engineeringGate.overallStatus,
+            continuityStatus: engineeringGate.continuityStatus,
+            verified: engineeringGate.verified,
+            exportReady: engineeringGate.exportReady,
+            constructionReady: engineeringGate.constructionReady,
+            obstructedCount: engineeringGate.obstructedCount,
+            missingOpeningCount: engineeringGate.missingOpeningCount,
+            unavailableCount: engineeringGate.unavailableCount,
+            failingCrossings: engineeringGate.failingCrossings,
+          },
+          ...(format === 'pdf' && options.drawingKind === 'STRUCTURAL' ? { evidenceScope: 'CANONICAL_GEOMETRY_ONLY' } : {}),
+        },
       };
       const manifest: IndependentExportManifest = {
         buildingId: building.id,

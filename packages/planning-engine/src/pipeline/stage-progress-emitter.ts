@@ -1,3 +1,5 @@
+import { normalizeAreaConfig } from '@ai-floor-planner/core';
+import { withAreaAssessment } from '../area-assessment';
 import { evaluateUDCPRCompliance } from '../validator/udcpr-engine';
 /**
  * Pipeline Stage Progress Emitter & Observable Coordinator (§1A).
@@ -208,7 +210,7 @@ export async function executeAuditedPlanningPipeline(
     const isRequest = 'plotWidthMm' in input;
     let building: Building;
     if (isRequest) {
-      const config = input;
+      const config = normalizeAreaConfig(input);
       const dimensions = [config.plotWidthMm, config.plotDepthMm, config.roadWidthMm];
       if (dimensions.some(value => !Number.isFinite(value) || value <= 0)
         || !Number.isInteger(config.numTypicalFloors) || config.numTypicalFloors < 1 || config.numTypicalFloors > 40
@@ -220,6 +222,14 @@ export async function executeAuditedPlanningPipeline(
       }
       const solved = solveMultiSheetApartmentProject(config, next);
       building = solved.building;
+      // Preserve structured solver infeasibility findings (e.g. tight/warped stair enclosures)
+      // when re-running the final GeometryValidator audit.
+      const solverStairErrors = (solved.validationReport?.errors ?? []).filter(
+        e => e.code === 'STAIR_ENCLOSURE_INFEASIBLE',
+      );
+      if (solverStairErrors.length) {
+        (building.metadata as unknown as Record<string, unknown>).solverInfeasibilityErrors = solverStairErrors;
+      }
       // Drawing-only column schedule sheets must not become physical storeys.
       building = { ...building, floors: building.floors.filter(floor => !floor.name.includes('COLUMN_SCHEDULE')) };
     } else {
@@ -235,8 +245,14 @@ export async function executeAuditedPlanningPipeline(
       validateApartmentClosure({ ...building, floors: [floor] }).issues.filter(issue => issue.severity === 'error')
         .map(issue => ({ code: issue.code, severity: 'CRITICAL' as const, elementIds: [floor.id], floorId: floor.id,
           locationMm: floor.boundary.points[0] ?? { x: 0, y: 0 }, description: issue.message, autoCorrected: false })));
-    const validationReport = { ...audit.report, isValid: audit.report.isValid && !closureErrors.length,
-      errors: [...audit.report.errors, ...closureErrors] };
+    const metaRecord = building.metadata as unknown as Record<string, unknown>;
+    const solverInfeasibilityErrors = (
+      Array.isArray(metaRecord.solverInfeasibilityErrors)
+        ? (metaRecord.solverInfeasibilityErrors as typeof audit.report.errors)
+        : []
+    );
+    const validationReport = { ...audit.report, isValid: audit.report.isValid && !closureErrors.length && !solverInfeasibilityErrors.length,
+      errors: [...audit.report.errors, ...closureErrors, ...solverInfeasibilityErrors] };
     emitter.completeStage(stage, validationReport.errors, validationReport);
     const prior = building.metadata.generationReport;
     if (prior) {
@@ -248,6 +264,7 @@ export async function executeAuditedPlanningPipeline(
     const udcprReport = evaluateUDCPRCompliance(building);
     emitter.completeStage(stage, [], validationReport, udcprReport);
     stage = 'COMPLETE'; emitter.startStage(stage); emitter.completeStage(stage);
+    if (!isRequest || !building.metadata.areaAssessment) building = withAreaAssessment(building);
     return { building, validationReport, regulatoryStatus: udcprReport.status, udcprReport };
   } catch (error) {
     emitter.failStage(stage, error instanceof Error ? error : new Error(String(error)));

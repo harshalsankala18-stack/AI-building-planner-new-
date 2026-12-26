@@ -87,6 +87,7 @@ export interface GenerateConceptsInput {
   readonly envelope: Box2D;
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly unitTypes: readonly ApartmentBhkType[];
+  readonly targetWeights?: readonly number[];
   readonly aiPrompt?: string;
   readonly manifest?: DynamicApartmentManifest;
   readonly rawRooms?: readonly ExtractedRoom[];
@@ -162,6 +163,7 @@ export function generateDesignConcepts(input: GenerateConceptsInput): GenerateCo
 
   const intent = interpretArchitecturalIntent({
     prompt: input.aiPrompt,
+    targetWeights: input.targetWeights,
     flatsPerFloor: input.flatsPerFloor,
     unitTypes: input.unitTypes,
     buildingShape: input.buildingShape,

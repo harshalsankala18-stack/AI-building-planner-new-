@@ -1,3 +1,4 @@
+import { pointInRing } from './mep-physics.js';
 import type { Structural3DConcreteElement, StructuralEvaluationResult } from '@ai-floor-planner/structural-engine';
 import type {
   BimAutoRerouteResult,
@@ -46,7 +47,7 @@ function isVerticalSegment(seg: MepSegment3D): boolean {
 }
 
 /** Exact Liang-Barsky segment vs inflated AABB intersection returning midpoint + overlap. */
-function segmentIntersectsBox(
+export function segmentIntersectsBox(
   a: BimPoint3D,
   b: BimPoint3D,
   box: Box3,
@@ -189,6 +190,27 @@ function closestSegmentPoints(
   };
 }
 
+/** Use the same closest points and service envelopes as the clash matrix.
+ * Feeds in other flats and risers can cross ELV routes in a shared plenum. */
+export function measureHvElvSeparationMm(segments: readonly MepSegment3D[]): number {
+  const power = segments.filter(s => s.discipline === 'ELECTRICAL' && s.kind !== 'ELEC_ELV_CONDUIT' && s.kind !== 'CORE_SLEEVE');
+  let minimum = Infinity;
+  for (const elv of segments) {
+    if (elv.kind !== 'ELEC_ELV_CONDUIT') continue;
+    const [ax, , az] = segHalfExtents(elv);
+    for (const hv of power) {
+      if (elv.storyIndex !== hv.storyIndex) continue;
+      const [bx, , bz] = segHalfExtents(hv);
+      const { c1, c2 } = closestSegmentPoints(elv.startMm, elv.endMm, hv.startMm, hv.endMm);
+      const lateral = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]) - ax - bx;
+      const vertical = Math.abs(c1[2] - c2[2]) - az - bz;
+      minimum = Math.min(minimum, Math.max(lateral, vertical));
+    }
+  }
+  // No measurable pair cannot demonstrate separation.
+  return Number.isFinite(minimum) ? Math.max(0, Math.round(minimum)) : 0;
+}
+
 function classifyMepPair(a: MepSegment3D, b: MepSegment3D): { pairKind: BimClashPairKind; requiredClearMm: number } {
   const isHvElv =
     (a.kind === 'ELEC_ELV_CONDUIT' && b.discipline === 'ELECTRICAL' && b.kind !== 'ELEC_ELV_CONDUIT') ||
@@ -196,10 +218,10 @@ function classifyMepPair(a: MepSegment3D, b: MepSegment3D): { pairKind: BimClash
   if (isHvElv) {
     return { pairKind: 'HV_VS_ELV', requiredClearMm: 150 };
   }
-  const pair = [a.discipline, b.discipline].sort().join('_');
-  if (pair === 'ELECTRICAL_PLUMBING') return { pairKind: 'ELEC_VS_PLUMBING', requiredClearMm: 50 };
-  if (pair === 'FIRE_HVAC') return { pairKind: 'HVAC_VS_FIRE', requiredClearMm: 25 };
-  if (a.isGravityDrainage || b.isGravityDrainage) return { pairKind: 'PIPE_VS_PIPE', requiredClearMm: 25 };
+  if ((a.discipline === 'ELECTRICAL' && b.discipline === 'PLUMBING') ||
+      (b.discipline === 'ELECTRICAL' && a.discipline === 'PLUMBING')) return { pairKind: 'ELEC_VS_PLUMBING', requiredClearMm: 50 };
+  if ((a.discipline === 'FIRE' && b.discipline === 'HVAC') ||
+      (b.discipline === 'FIRE' && a.discipline === 'HVAC')) return { pairKind: 'HVAC_VS_FIRE', requiredClearMm: 25 };
   return { pairKind: 'PIPE_VS_PIPE', requiredClearMm: 25 };
 }
 
@@ -289,6 +311,44 @@ function sameAssemblyConnected(a: MepSegment3D, b: MepSegment3D): boolean {
  * - Phase 3 (MAINTENANCE): 150 / 300 / 600-900mm LOD 350 maintenance envelope clashes
  * - Honest suppression ONLY for verified APPROVED BWIC sleeves (host beam + source segment) and same-assembly touches.
  */
+/** Screen the vertical service envelope against explicit concrete, including
+ * split panels and internal rings. A riser must not create its own void.
+ * Edge contact counts conservatively. Check every panel at the actual Z,
+ * including the slab below a pipe that begins below its nominal storey. */
+export function verticalRiserContacts(segments: readonly MepSegment3D[], structure: StructuralEvaluationResult) {
+  const panels = structure.structural3dModel.concreteElements.filter(el => el.memberType === 'SLAB');
+  const contacts: { segmentId: string; slabId: string; discipline: MepSegment3D['discipline'] }[] = [];
+  for (const s of segments) {
+    if (!isVerticalSegment(s) || s.kind === 'CORE_SLEEVE') continue;
+    const [x, y, z] = s.startMm;
+    const radius = Math.max(s.widthMm, s.heightMm, s.diameterMm ?? 0) / 2;
+    const box = {
+      minX: Math.min(x, s.endMm[0]) - radius, maxX: Math.max(x, s.endMm[0]) + radius,
+      minY: Math.min(y, s.endMm[1]) - radius, maxY: Math.max(y, s.endMm[1]) + radius,
+      minZ: 0, maxZ: 0,
+    };
+    for (const el of panels) {
+      if (Math.max(z, s.endMm[2]) <= el.minMm[2] || Math.min(z, s.endMm[2]) >= el.maxMm[2] ||
+          box.minX > el.maxMm[0] || box.maxX < el.minMm[0] ||
+          box.minY > el.maxMm[1] || box.maxY < el.minMm[1]) continue;
+      const intersects = !el.footprintMm?.length || el.footprintMm.some(component => {
+        let inside = false;
+        for (const ring of component) {
+          if (ring.length < 3) return true;
+          for (const [i, [ax, ay]] of ring.entries()) {
+            const [bx, by] = ring[(i + 1) % ring.length]!;
+            if (segmentIntersectsBox([ax, ay, 0], [bx, by, 0], box, 0, 0).hit) return true;
+          }
+          if (pointInRing(x, y, ring.map(([px, py]) => ({ x: px, y: py })))) inside = !inside;
+        }
+        return inside;
+      });
+      if (intersects) contacts.push({ segmentId: s.id, slabId: el.id, discipline: s.discipline });
+    }
+  }
+  return contacts;
+}
+
 export function detectBimClashes(
   segments: readonly MepSegment3D[],
   structural: StructuralEvaluationResult,
@@ -406,22 +466,25 @@ export function detectBimClashes(
   // Phase 2: INTERIOR_FIT_OUT — Inter-Discipline & HV/ELV Clashes (including horizontal vs vertical cross-discipline risers)
   for (let i = 0; i < activeSegments.length; i++) {
     const a = activeSegments[i]!;
-    const aVert = isVerticalSegment(a);
     const [ax, , az] = segHalfExtents(a);
     const labelA = a.humanLabel || `${a.tag} (${a.discipline})`;
 
     for (let j = i + 1; j < activeSegments.length; j++) {
       const b = activeSegments[j]!;
-      const bVert = isVerticalSegment(b);
       if (a.storyIndex !== b.storyIndex) continue;
-      if (aVert && bVert && a.discipline === b.discipline) continue;
-      if (sameAssemblyConnected(a, b)) continue;
-
       const { pairKind, requiredClearMm } = classifyMepPair(a, b);
+      // Adjacent HV and ELV endpoints do not form a connected assembly.
+      if (pairKind !== 'HV_VS_ELV' && sameAssemblyConnected(a, b)) continue;
       // Same discipline checks apply only for HV Band II vs ELV Band I
       if (a.discipline === b.discipline && pairKind !== 'HV_VS_ELV') continue;
 
       const [bx, , bz] = segHalfExtents(b);
+      // Disjoint expanded projections cannot violate the required separation.
+      const pad = ax + bx + requiredClearMm;
+      if (Math.max(a.startMm[0], a.endMm[0]) + pad < Math.min(b.startMm[0], b.endMm[0]) ||
+          Math.max(b.startMm[0], b.endMm[0]) + pad < Math.min(a.startMm[0], a.endMm[0]) ||
+          Math.max(a.startMm[1], a.endMm[1]) + pad < Math.min(b.startMm[1], b.endMm[1]) ||
+          Math.max(b.startMm[1], b.endMm[1]) + pad < Math.min(a.startMm[1], a.endMm[1])) continue;
       const { c1, c2, midpoint } = closestSegmentPoints(a.startMm, a.endMm, b.startMm, b.endMm);
       const xyDist = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]);
       const zDist = Math.abs(c1[2] - c2[2]);
@@ -517,7 +580,7 @@ export function detectBimClashes(
   return clashes;
 }
 
-/** Groups clashes by Run, Level+Grid, and Zone for fast coordination triage. */
+/** Groups clashes by Run, Level+Grid, Zone, and Physical Conflict (preserving underlying segment evidence). */
 export function groupBimClashes(clashes: readonly BimClashItem[]): BimClashGroups {
   const aggregate = (keyFn: (c: BimClashItem) => string): readonly BimClashGroupSummary[] => {
     const map = new Map<string, BimClashItem[]>();
@@ -534,14 +597,23 @@ export function groupBimClashes(clashes: readonly BimClashItem[]): BimClashGroup
         hard: items.filter(i => i.severity === 'HARD').length,
         clearance: items.filter(i => i.severity === 'CLEARANCE').length,
         clashIds: items.map(i => i.id),
+        segmentIds: Array.from(new Set(items.flatMap(i => [i.elementAId, i.elementBId]))),
+        sampleDescription: items[0]?.description,
+        maxPenetrationMm: Math.max(0, ...items.map(i => Math.max(i.overlapMm[0], i.overlapMm[1], i.overlapMm[2]))),
       }))
       .sort((a, b) => b.hard - a.hard || b.total - a.total || a.key.localeCompare(b.key));
   };
+
+  const baseRunKey = (id: string) => id.replace(/(_H\d+|_R\d+|_DROP_START|_DROP_END|_DOG_[SE]\d*)+$/g, '');
 
   return {
     byRun: aggregate(c => c.runKey),
     byLevelGrid: aggregate(c => c.levelGridKey),
     byZone: aggregate(c => c.zoneKey),
+    byPhysicalConflict: aggregate(c => {
+      const pair = [baseRunKey(c.elementAId), baseRunKey(c.elementBId)].sort();
+      return `${c.storyIndex}:${c.pairKind}:${pair[0]}::${pair[1]}`;
+    }),
   };
 }
 
@@ -573,14 +645,15 @@ function pushPointOutsideBoxXY(
  * - Relocates clashing horizontal MEP runs strictly below beam soffits (never flattens gravity drainage!)
  * - Shifts vertical risers clear of beams, columns & shear walls
  * - Marks/reroutes REROUTE_REQUIRED beam/shear-wall crossings while keeping verified APPROVED IS 456 sleeves
- * - Maintains >= 2400mm clear headroom & 0 hard clashes.
+ * - Reports residual hard clashes and clearance warnings for review.
  */
 export function autoRerouteClashes(
   initialSegments: readonly MepSegment3D[],
   structural: StructuralEvaluationResult,
   approvedSleeves: readonly BwicSleeveItem[] = [],
+  clearanceBoxes: readonly Lod350ClearanceBox[] = [],
 ): { segments: readonly MepSegment3D[]; summary: BimAutoRerouteResult } {
-  const initialClashes = detectBimClashes(initialSegments, structural, approvedSleeves);
+  const initialClashes = detectBimClashes(initialSegments, structural, approvedSleeves, clearanceBoxes);
   const hardBefore = initialClashes.filter(c => c.severity === 'HARD').length;
   const clearBefore = initialClashes.filter(c => c.severity === 'CLEARANCE').length;
 
@@ -674,10 +747,8 @@ export function autoRerouteClashes(
     const dxy = Math.max(100, Math.hypot(ex - sx, ey - sy));
     const slope = seg.slopeRatio ?? 1 / 60;
     const desiredDrop = Math.max(8, Math.round(dxy * slope));
-    const safeStart = Math.max(minSafeZ + 12, startZ);
-    const maxDrop = Math.max(8, safeStart - minSafeZ);
-    const drop = Math.min(desiredDrop, maxDrop);
-    return [safeStart, Math.round(safeStart - drop)];
+    const safeStart = Math.max(minSafeZ + desiredDrop, startZ);
+    return [safeStart, Math.round(safeStart - desiredDrop)];
   };
 
   // Phase B: Multi-Pass Coordinate All Clashing Horizontal Runs (preserving gravity drainage slopes!)
@@ -699,323 +770,559 @@ export function autoRerouteClashes(
   }
 
   const extraDoglegs: MepSegment3D[] = [];
-  for (let pass = 0; pass < 45; pass++) {
-    const curClashes = detectBimClashes(working, structural, workingSleeves);
-    const hardClashes = curClashes.filter(c => c.severity === 'HARD' || c.pairKind === 'HV_VS_ELV');
-    if (hardClashes.length === 0) break;
+  const stories = Array.from(new Set(working.map(s => s.storyIndex))).sort((a, b) => a - b);
 
-    let anyFixedThisPass = false;
-    const movedThisPass = new Set<number>();
+  for (const sIdx of stories) {
+    const storyConcrete = concrete.filter(el => el.storyIndex === sIdx || el.memberType === 'FOOTING');
+    const storyConcObj = {
+      ...structural,
+      structural3dModel: { ...structural.structural3dModel, concreteElements: storyConcrete },
+    } as StructuralEvaluationResult;
+    const storyBeams = beams.filter(b => b.storyIndex === sIdx);
+    const storyConc = storyConcrete.filter(
+      el => el.memberType === 'BEAM' || el.memberType === 'COLUMN' || el.memberType === 'SLAB' || el.memberType === 'SHEAR_WALL',
+    );
+    const storyConcBoxes = storyConc.map(el => ({ el, box: concreteToBox(el) }));
+    const accessZones = clearanceBoxes.filter(zone => zone.storyIndex === sIdx)
+      .map(zone => ({ zone, box: {
+        minX: zone.minMm[0], minY: zone.minMm[1], minZ: zone.minMm[2],
+        maxX: zone.maxMm[0], maxY: zone.maxMm[1], maxZ: zone.maxMm[2],
+      } }));
+    const storyIndices: number[] = [];
+    for (let i = 0; i < working.length; i++) {
+      if (working[i]!.storyIndex === sIdx) storyIndices.push(i);
+    }
 
-    for (const c of hardClashes) {
-      const idxA = working.findIndex(s => s.id === c.elementAId);
-      const idxB = working.findIndex(s => s.id === c.elementBId);
-      const candidateTargets = [idxA, idxB]
-        .filter(idx => idx >= 0 && !movedThisPass.has(idx))
-        .sort((i1, i2) => (working[i2]!.plenumTier ?? 5) - (working[i1]!.plenumTier ?? 5));
-      if (candidateTargets.length === 0) continue;
+    for (let pass = 0; pass < 8; pass++) {
+      const storyWorking = storyIndices.map(i => working[i]!);
+      const storySleeves = workingSleeves.filter(s => s.storyIndex === sIdx);
+      const curClashes = detectBimClashes(storyWorking, storyConcObj, storySleeves, clearanceBoxes);
+      const hardClashes = curClashes.filter(c => c.severity === 'HARD');
+      if (curClashes.length === 0) break;
 
-      let resolvedCurrent = false;
-      for (const targetIdx of candidateTargets) {
-        if (resolvedCurrent) break;
-        const seg = working[targetIdx]!;
-        if (isVerticalSegment(seg)) continue;
+      let anyFixedThisPass = false;
+      const movedThisPass = new Set<number>();
 
-        const st = elevs.get(seg.storyIndex) ?? {
-          baseMm: seg.storyIndex * 3000,
-          topMm: (seg.storyIndex + 1) * 3000,
-          slabThickMm: structural.slabThicknessMm || 150,
-        };
-        const [halfW, , halfH] = segHalfExtents(seg);
-        const isGravity = Boolean(seg.isGravityDrainage || (seg.slopeRatio && seg.endMm[2] < seg.startMm[2]));
-        const minSafeCenterZ = st.baseMm + 2400 + halfH;
-        const maxSafeCenterZ = st.topMm - st.slabThickMm - halfH - 22;
+      for (const c of hardClashes.length ? hardClashes : curClashes) {
+        const idxA = storyIndices.find(idx => working[idx]!.id === c.elementAId) ?? -1;
+        const idxB = storyIndices.find(idx => working[idx]!.id === c.elementBId) ?? -1;
+        const candidateTargets = [idxA, idxB]
+          .filter(idx => idx >= 0 && !movedThisPass.has(idx))
+          .sort((i1, i2) => (working[i2]!.plenumTier ?? 5) - (working[i1]!.plenumTier ?? 5));
+        if (candidateTargets.length === 0) continue;
 
-        const storyConc = concrete.filter(
-          el =>
-            el.storyIndex === seg.storyIndex &&
-            (el.memberType === 'BEAM' || el.memberType === 'COLUMN' || el.memberType === 'SLAB' || el.memberType === 'SHEAR_WALL'),
-        );
-        const storyConcBoxes = storyConc.map(el => ({ el, box: concreteToBox(el) }));
-        const peerSegs = working.filter(
-          (p, pIdx) =>
-            pIdx !== targetIdx &&
-            p.storyIndex === seg.storyIndex &&
-            (p.discipline !== seg.discipline || (p.kind === 'ELEC_ELV_CONDUIT') !== (seg.kind === 'ELEC_ELV_CONDUIT')),
-        );
-        const peerExtents = peerSegs.map(p => ({ p, ext: segHalfExtents(p) }));
+        let resolvedCurrent = false;
+        for (const targetIdx of candidateTargets) {
+          if (resolvedCurrent) break;
+          const seg = working[targetIdx]!;
+          if (isVerticalSegment(seg)) continue;
 
-        let sx = seg.startMm[0];
-        let sy = seg.startMm[1];
-        let ex = seg.endMm[0];
-        let ey = seg.endMm[1];
-        const initSz = Math.min(maxSafeCenterZ, Math.max(minSafeCenterZ, seg.startMm[2]));
-        let [sz, ez] = gravityEndZFor(seg, sx, sy, ex, ey, initSz, minSafeCenterZ);
+          const st = elevs.get(seg.storyIndex) ?? {
+            baseMm: seg.storyIndex * 3000,
+            topMm: (seg.storyIndex + 1) * 3000,
+            slabThickMm: structural.slabThicknessMm || 150,
+          };
+          const [halfW, , halfH] = segHalfExtents(seg);
+          const isGravity = Boolean(seg.isGravityDrainage || (seg.slopeRatio && seg.endMm[2] < seg.startMm[2]));
+          // A clearance-only adjustment must never consume a gravity fall.
+          if (isGravity && c.severity === 'CLEARANCE') continue;
+          const minSafeCenterZ = st.baseMm + 2400 + Math.ceil(halfH) + 2;
+          const maxSafeCenterZ = st.topMm - st.slabThickMm - Math.ceil(halfH) - 22;
 
-        // Nudge endpoints clear of columns and shear walls first
-        for (const conc of storyConc.filter(el => el.memberType === 'COLUMN' || el.memberType === 'SHEAR_WALL')) {
-          const box = concreteToBox(conc);
-          [sx, sy] = pushPointOutsideBoxXY(sx, sy, box, halfW + 65);
-          [ex, ey] = pushPointOutsideBoxXY(ex, ey, box, halfW + 65);
-        }
+          const peerExtents = storyIndices
+            .filter(pIdx => {
+              if (pIdx === targetIdx) return false;
+              const p = working[pIdx]!;
+              return p.discipline !== seg.discipline || (p.kind === 'ELEC_ELV_CONDUIT') !== (seg.kind === 'ELEC_ELV_CONDUIT');
+            })
+            .map(pIdx => {
+              const p = working[pIdx]!;
+              const [px, , pz] = segHalfExtents(p);
+              return {
+                p, px, pz, required: classifyMepPair(seg, p).requiredClearMm,
+                lowX: Math.min(p.startMm[0], p.endMm[0]) - px,
+                highX: Math.max(p.startMm[0], p.endMm[0]) + px,
+                lowY: Math.min(p.startMm[1], p.endMm[1]) - px,
+                highY: Math.max(p.startMm[1], p.endMm[1]) + px,
+                lowZ: Math.min(p.startMm[2], p.endMm[2]) - pz,
+                highZ: Math.max(p.startMm[2], p.endMm[2]) + pz,
+              };
+            });
 
-        const isClearCandidate = (
-          cx1: number,
-          cy1: number,
-          cx2: number,
-          cy2: number,
-          cz1: number,
-          cz2: number,
-          minPeerClearMm: number,
-          allowApprovedSleeveBeamId?: string,
-        ): boolean => {
-          const minX = Math.min(cx1, cx2) - halfW;
-          const maxX = Math.max(cx1, cx2) + halfW;
-          const minY = Math.min(cy1, cy2) - halfW;
-          const maxY = Math.max(cy1, cy2) + halfW;
-          for (const { el, box } of storyConcBoxes) {
-            if (el.memberType === 'BEAM' && (approvedSet.has(`${seg.id}::${el.id}`) || el.id === allowApprovedSleeveBeamId)) {
-              continue;
-            }
-            if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY) continue;
-            if (segmentIntersectsBox([cx1, cy1, cz1], [cx2, cy2, cz2], box, halfW, halfH).hit) return false;
+          let sx = seg.startMm[0];
+          let sy = seg.startMm[1];
+          let ex = seg.endMm[0];
+          let ey = seg.endMm[1];
+          const initSz = Math.min(maxSafeCenterZ, Math.max(minSafeCenterZ, seg.startMm[2]));
+          let [sz, ez] = gravityEndZFor(seg, sx, sy, ex, ey, initSz, minSafeCenterZ);
+
+          // Push endpoints clear if they sit directly inside a structural column or shear wall
+          const wasAlongX = Math.abs(sy - ey) <= 2;
+          const wasAlongY = Math.abs(sx - ex) <= 2;
+          const colWalls = storyConc.filter(el => el.memberType === 'COLUMN' || el.memberType === 'SHEAR_WALL');
+          const startInColWall = colWalls.some(el => segmentIntersectsBox([sx, sy, sz], [sx, sy, sz], concreteToBox(el), halfW, halfH).hit);
+          const endInColWall = colWalls.some(el => segmentIntersectsBox([ex, ey, ez], [ex, ey, ez], concreteToBox(el), halfW, halfH).hit);
+          for (const conc of colWalls) {
+            const box = concreteToBox(conc);
+            [sx, sy] = pushPointOutsideBoxXY(sx, sy, box, halfW + 65);
+            [ex, ey] = pushPointOutsideBoxXY(ex, ey, box, halfW + 65);
           }
-          for (const { p, ext } of peerExtents) {
-            const [px, , pz] = ext;
-            const pZMin = Math.min(p.startMm[2], p.endMm[2]) - pz;
-            const pZMax = Math.max(p.startMm[2], p.endMm[2]) + pz;
-            const cZMin = Math.min(cz1, cz2) - halfH;
-            const cZMax = Math.max(cz1, cz2) + halfH;
-            if (Math.max(pZMin - cZMax, cZMin - pZMax) > minPeerClearMm + 25) {
-              continue;
-            }
-            const { c1, c2 } = closestSegmentPoints([cx1, cy1, cz1], [cx2, cy2, cz2], p.startMm, p.endMm);
-            const xyc = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]) - (halfW + px);
-            const zc = Math.abs(c1[2] - c2[2]) - (halfH + pz);
-            if (Math.max(xyc, zc) < minPeerClearMm) return false;
+          // Preserve orthogonal alignment when pushing an axis-aligned segment's endpoint clear of a column
+          if (wasAlongX && Math.abs(sy - ey) > 2) {
+            if (Math.abs(sy - seg.startMm[1]) > Math.abs(ey - seg.endMm[1])) ey = sy;
+            else sy = ey;
+          } else if (wasAlongY && Math.abs(sx - ex) > 2) {
+            if (Math.abs(sx - seg.startMm[0]) > Math.abs(ex - seg.endMm[0])) ex = sx;
+            else sx = ex;
           }
-          return true;
-        };
+          const origSx = sx;
+          const origSy = sy;
+          const origEx = ex;
+          const origEy = ey;
 
-        const dx = ex - sx;
-        const dy = ey - sy;
-        const len = Math.max(1, Math.hypot(dx, dy));
-        const nx = -dy / len;
-        const ny = dx / len;
-        const shiftVectors: Array<[number, number]> = [
-          [0, 0],
-          [nx * 180, ny * 180],
-          [-nx * 180, -ny * 180],
-          [nx * 360, ny * 360],
-          [-nx * 360, -ny * 360],
-          [nx * 640, ny * 640],
-          [-nx * 640, -ny * 640],
-          [nx * 1000, ny * 1000],
-          [-nx * 1000, -ny * 1000],
-          [nx * 1450, ny * 1450],
-          [-nx * 1450, -ny * 1450],
-          [320, 0],
-          [-320, 0],
-          [0, 320],
-          [0, -320],
-          [680, 0],
-          [-680, 0],
-          [0, 680],
-          [0, -680],
-          [1100, 0],
-          [-1100, 0],
-          [0, 1100],
-          [0, -1100],
-          [1600, 0],
-          [-1600, 0],
-          [0, 1600],
-          [0, -1600],
-        ];
+          const isClearCandidate = (
+            cx1: number,
+            cy1: number,
+            cx2: number,
+            cy2: number,
+            cz1: number,
+            cz2: number,
+            strictClearances: boolean,
+            allowApprovedSleeveBeamId?: string,
+          ): boolean => {
+            if (Math.min(cz1, cz2) < minSafeCenterZ || Math.max(cz1, cz2) > maxSafeCenterZ) return false;
+            const minX = Math.min(cx1, cx2) - halfW;
+            const maxX = Math.max(cx1, cx2) + halfW;
+            const minY = Math.min(cy1, cy2) - halfW;
+            const maxY = Math.max(cy1, cy2) + halfW;
+            for (const { el, box } of storyConcBoxes) {
+              if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY) continue;
+              if (el.memberType === 'BEAM' && (el.id === allowApprovedSleeveBeamId ||
+                  (approvedSet.size && approvedSet.has(`${seg.id}::${el.id}`)))) continue;
+              if (segmentIntersectsBox([cx1, cy1, cz1], [cx2, cy2, cz2], box, halfW, halfH).hit) return false;
+            }
+            if (strictClearances) {
+              for (const { zone, box } of accessZones) {
+                if (zone.hostId === seg.id || zone.discipline === seg.discipline) continue;
+                if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY) continue;
+                if (segmentIntersectsBox([cx1, cy1, cz1], [cx2, cy2, cz2], box, halfW, halfH).hit) return false;
+              }
+            }
+            const minZ = Math.min(cz1, cz2) - halfH;
+            const maxZ = Math.max(cz1, cz2) + halfH;
+            for (const { p, px, pz, required, lowX, highX, lowY, highY, lowZ, highZ } of peerExtents) {
+              // Use each pair's clearance, including HV/ELV in other flats.
+              // A last resort hard-clash move remains subject to final checks.
+              const minPeerClearMm = strictClearances ? required : 6;
+              if (lowX - maxX >= minPeerClearMm || minX - highX >= minPeerClearMm ||
+                  lowY - maxY >= minPeerClearMm || minY - highY >= minPeerClearMm ||
+                  lowZ - maxZ >= minPeerClearMm || minZ - highZ >= minPeerClearMm) continue;
+              const { c1, c2 } = closestSegmentPoints([cx1, cy1, cz1], [cx2, cy2, cz2], p.startMm, p.endMm);
+              const xyc = Math.hypot(c1[0] - c2[0], c1[1] - c2[1]) - (halfW + px);
+              const zc = Math.abs(c1[2] - c2[2]) - (halfH + pz);
+              if (Math.max(xyc, zc) < minPeerClearMm) return false;
+            }
+            return true;
+          };
 
-        const zCands: number[] = [];
-        const zLo = Math.round(isGravity ? minSafeCenterZ + 12 : minSafeCenterZ);
-        const zHi = Math.round(maxSafeCenterZ);
-        for (let cz = zHi; cz >= zLo; cz -= 14) zCands.push(cz);
-        if (zCands[zCands.length - 1] !== zLo) zCands.push(zLo);
+          // Strictly axis-aligned orthogonal lateral shift vectors (no off-axis diagonals!)
+          const orthoShiftVectors: Array<[number, number]> = [
+            [0, 0],
+            [180, 0], [-180, 0], [0, 180], [0, -180],
+            [280, 0], [-280, 0], [0, 280], [0, -280],
+            [560, 0], [-560, 0], [0, 560], [0, -560],
+            [920, 0], [-920, 0], [0, 920], [0, -920],
+            [1400, 0], [-1400, 0], [0, 1400], [0, -1400],
+          ];
 
-        for (const bm of beams.filter(b => b.storyIndex === seg.storyIndex)) {
-          const dropZ = Math.round(bm.minMm[2] - halfH - 22);
-          if (dropZ >= zLo && dropZ <= zHi) zCands.unshift(dropZ);
-        }
+          const zSet = new Set<number>();
+          const zLo = Math.round(isGravity ? minSafeCenterZ + 12 : minSafeCenterZ);
+          const zHi = Math.round(maxSafeCenterZ);
+          const curMidZ = Math.round((seg.startMm[2] + seg.endMm[2]) * 0.5);
+          if (curMidZ >= zLo && curMidZ <= zHi) zSet.add(curMidZ);
+          for (const d of [-35, 35, -70, 70, -110, 110]) {
+            const zv = curMidZ + d;
+            if (zv >= zLo && zv <= zHi) zSet.add(zv);
+          }
+          for (const bm of storyBeams) {
+            const dropZ = Math.round(bm.minMm[2] - halfH - 22);
+            if (dropZ >= zLo && dropZ <= zHi) zSet.add(dropZ);
+          }
+          const zSpan = Math.max(1, zHi - zLo);
+          for (let step = 0; step <= 8; step++) {
+            zSet.add(Math.round(zHi - (zSpan * step) / 8));
+          }
+          // Prefer elevations close to the segment's natural plenum tier before jumping across tiers
+          const zCands = Array.from(zSet).sort((a, b) => Math.abs(a - curMidZ) - Math.abs(b - curMidZ));
 
-        let found = false;
-        const reqMin = c.pairKind === 'HV_VS_ELV' ? 160 : Math.max(25, c.requiredClearanceMm);
-        for (const peerReq of [reqMin, 6]) {
-          if (found) break;
-          for (const [ox, oy] of shiftVectors) {
+          const startAtStructuralOrBoundary =
+            startInColWall ||
+            origSx < bMinX - 20 || origSx > bMaxX + 20 || origSy < bMinY - 20 || origSy > bMaxY + 20;
+          const endAtStructuralOrBoundary =
+            endInColWall ||
+            origEx < bMinX - 20 || origEx > bMaxX + 20 || origEy < bMinY - 20 || origEy > bMaxY + 20;
+
+          let found = false;
+          let usedLatShift = false;
+          // Check the same sloped elbow geometry that will be emitted below.
+          const elbowFall = (run: number) => isGravity && run >= 15
+            ? Math.max(6, Math.ceil(run * (seg.slopeRatio ?? 1 / 60))) : 0;
+          for (const strict of c.severity === 'HARD' ? [true, false] : [true]) {
             if (found) break;
-            const [tx1, ty1] = ox === 0 && oy === 0 ? [sx, sy] : clampXY(sx + ox, sy + oy);
-            const [tx2, ty2] = ox === 0 && oy === 0 ? [ex, ey] : clampXY(ex + ox, ey + oy);
-            for (const candSz of zCands) {
-              const [adjSz, candEz] = gravityEndZFor(seg, tx1, ty1, tx2, ty2, candSz, minSafeCenterZ);
-              if (isClearCandidate(tx1, ty1, tx2, ty2, adjSz, candEz, peerReq)) {
-                sx = tx1;
-                sy = ty1;
-                ex = tx2;
-                ey = ty2;
-                sz = adjSz;
-                ez = candEz;
-                found = true;
-                break;
-              }
-            }
-          }
-        }
-
-        // Strategy 2 (IS 456 Neutral-Axis Sleeve Alignment for Deep Girders on 3000mm Typical Floors):
-        // When a deep girder blocks below-soffit clearance (<2400mm), align smaller pipe cleanly at mid-span neutral axis
-        // (>= 2.0D clear from supports, <= 0.28D diameter, >= 150mm adjacent spacing) if eligible.
-        if (!found && c.pairKind === 'MEP_VS_BEAM') {
-          const hitBeam = beams.find(b => b.id === c.elementBId);
-          if (hitBeam) {
-            const bmBox = concreteToBox(hitBeam);
-            const beamDepth = Math.max(300, hitBeam.maxMm[2] - hitBeam.minMm[2]);
-            const serviceSize = Math.max(seg.diameterMm || seg.widthMm, seg.heightMm);
-            const insulPad = seg.insulated ? 30 : 20;
-            const sleeveDia = Math.max(80, Math.round(serviceSize + insulPad));
-            const maxAllowedDia = Math.floor(beamDepth * 0.28);
-            const alongX = hitBeam.maxMm[0] - hitBeam.minMm[0] >= hitBeam.maxMm[1] - hitBeam.minMm[1];
-            const spanLo = alongX ? hitBeam.minMm[0] : hitBeam.minMm[1];
-            const spanHi = alongX ? hitBeam.maxMm[0] : hitBeam.maxMm[1];
-            const margin2d = beamDepth * 2.05;
-            if (sleeveDia <= maxAllowedDia && spanHi - spanLo >= 2 * margin2d + 200) {
-              const neutralZ = Math.round((hitBeam.minMm[2] + hitBeam.maxMm[2]) * 0.5);
-              if (neutralZ - halfH >= st.baseMm + 2400 && neutralZ + halfH <= st.topMm - st.slabThickMm) {
-                const beamMidAlong = Math.round((spanLo + spanHi) * 0.5);
-                const prevAlongs = beamApprovedAlongMap.get(hitBeam.id) ?? [];
-                const candAlongs = [beamMidAlong, Math.round(spanLo + margin2d + 80), Math.round(spanHi - margin2d - 80)];
-                for (const targetAlong of candAlongs) {
-                  if (found) break;
-                  if (targetAlong < spanLo + margin2d || targetAlong > spanHi - margin2d) continue;
-                  const gapOk = prevAlongs.every(p => Math.abs(targetAlong - p.alongMm) - (p.diaMm + sleeveDia) * 0.5 >= 150);
-                  if (!gapOk) continue;
-                  const crossAlong = alongX ? (sx + ex) * 0.5 : (sy + ey) * 0.5;
-                  const shiftDelta = targetAlong - crossAlong;
-                  const [tx1, ty1] = alongX ? [Math.round(sx + shiftDelta), sy] : [sx, Math.round(sy + shiftDelta)];
-                  const [tx2, ty2] = alongX ? [Math.round(ex + shiftDelta), ey] : [ex, Math.round(ey + shiftDelta)];
-                  const [adjSz, candEz] = gravityEndZFor(seg, tx1, ty1, tx2, ty2, neutralZ, minSafeCenterZ);
-                  const midCrossingZ = Math.round((adjSz + candEz) * 0.5);
-                  const hitChk = segmentIntersectsBox([tx1, ty1, adjSz], [tx2, ty2, candEz], bmBox, halfW, halfH);
-                  if (
-                    Math.abs(midCrossingZ - neutralZ) <= Math.round(beamDepth * 0.1) &&
-                    isClearCandidate(tx1, ty1, tx2, ty2, adjSz, candEz, 6, hitBeam.id) &&
-                    hitChk.hit
-                  ) {
-                    sx = tx1;
-                    sy = ty1;
-                    ex = tx2;
-                    ey = ty2;
-                    sz = adjSz;
-                    ez = candEz;
-                    approvedSet.add(`${seg.id}::${hitBeam.id}`);
-                    prevAlongs.push({ alongMm: targetAlong, diaMm: sleeveDia });
-                    beamApprovedAlongMap.set(hitBeam.id, prevAlongs);
-                    workingSleeves.push({
-                      sleeveId: `BWIC-RT-${workingSleeves.length + 1}`,
-                      globalId: seg.id,
-                      storyIndex: seg.storyIndex,
-                      storyName: seg.storyName,
-                      hostMemberId: hitBeam.id,
-                      hostMemberType: 'BEAM',
-                      sourceSegmentId: seg.id,
-                      discipline: seg.discipline,
-                      systemName: seg.systemName,
-                      installationMethod: 'CAST_IN_ONLY',
-                      diameterMm: sleeveDia,
-                      hostBeamDepthMm: beamDepth,
-                      maxAllowedDepthRatio: 0.28,
-                      actualDepthRatio: Math.round((sleeveDia / beamDepth) * 1000) / 1000,
-                      openingMm: `Ø${sleeveDia} mm Cast-In`,
-                      centerMm: hitChk.center,
-                      minMm: [hitChk.center[0] - 50, hitChk.center[1] - 50, hitChk.center[2] - 50],
-                      maxMm: [hitChk.center[0] + 50, hitChk.center[1] + 50, hitChk.center[2] + 50],
-                      neutralAxisOffsetMm: midCrossingZ - neutralZ,
-                      inCompressionFace: false,
-                      clearGapToAdjacentMm: 999,
-                      distanceFromSupportMm: Math.round(margin2d),
-                      minRequiredMm: Math.round(beamDepth * 2.0),
-                      status: 'APPROVED',
-                      note: 'Strategy 2 IS 456 neutral-axis sleeve aligned.',
-                    });
-                    found = true;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // Strategy 3 (Geometric Trim / Clear-Bay Relocation for Unpassable Shear Walls or Wide Ducts):
-        // Never blindly force an overlapping segment onto another beam or peer pipe; pull the free branch end clear.
-        if (!found) {
-          const hitEl = storyConc.find(el => el.id === c.elementBId);
-          if (hitEl) {
-            const hBox = concreteToBox(hitEl);
-            const tsCands = [0.22, 0.35, 0.48, 0.62, 0.78];
-            for (const f of tsCands) {
+            for (const [ox, oy] of orthoShiftVectors) {
               if (found) break;
-              const rx = Math.round(sx + (ex - sx) * f);
-              const ry = Math.round(sy + (ey - sy) * f);
+              const isHorizX = Math.abs(origEx - origSx) >= Math.abs(origEy - origSy);
+              // Only shift perpendicular to segment axis so connecting dogleg stubs remain orthogonal
+              if (ox !== 0 && isHorizX) continue;
+              if (oy !== 0 && !isHorizX) continue;
+              const [tx1, ty1] = ox === 0 && oy === 0 ? [sx, sy] : clampXY(sx + ox, sy + oy);
+              const [tx2, ty2] = ox === 0 && oy === 0 ? [ex, ey] : clampXY(ex + ox, ey + oy);
               for (const candSz of zCands) {
-                const [adjSz, candEz] = gravityEndZFor(seg, sx, sy, rx, ry, candSz, minSafeCenterZ);
-                if (
-                  Math.hypot(rx - sx, ry - sy) >= 280 &&
-                  !segmentIntersectsBox([sx, sy, adjSz], [rx, ry, candEz], hBox, halfW, halfH).hit &&
-                  isClearCandidate(sx, sy, rx, ry, adjSz, candEz, 6)
-                ) {
-                  ex = rx;
-                  ey = ry;
+                const [adjSz, candEz] = gravityEndZFor(seg, tx1, ty1, tx2, ty2, candSz, minSafeCenterZ);
+                if (isClearCandidate(tx1, ty1, tx2, ty2, adjSz, candEz, strict)) {
+                  if (ox !== 0 || oy !== 0) {
+                    const fallS = elbowFall(Math.hypot(tx1 - origSx, ty1 - origSy));
+                    const fallE = elbowFall(Math.hypot(origEx - tx2, origEy - ty2));
+                    const startJumperOk = startAtStructuralOrBoundary || isClearCandidate(origSx, origSy, tx1, ty1, adjSz + fallS, adjSz, strict);
+                    const endJumperOk = endAtStructuralOrBoundary || isClearCandidate(tx2, ty2, origEx, origEy, candEz, candEz - fallE, strict);
+                    if (!startJumperOk || !endJumperOk) continue;
+                    usedLatShift = !startAtStructuralOrBoundary || !endAtStructuralOrBoundary;
+                  }
+                  sx = tx1;
+                  sy = ty1;
+                  ex = tx2;
+                  ey = ty2;
                   sz = adjSz;
                   ez = candEz;
                   found = true;
                   break;
                 }
-                const [adjSz2, candEz2] = gravityEndZFor(seg, rx, ry, ex, ey, candSz, minSafeCenterZ);
-                if (
-                  Math.hypot(ex - rx, ey - ry) >= 280 &&
-                  !segmentIntersectsBox([rx, ry, adjSz2], [ex, ey, candEz2], hBox, halfW, halfH).hit &&
-                  isClearCandidate(rx, ry, ex, ey, adjSz2, candEz2, 6)
-                ) {
-                  sx = rx;
-                  sy = ry;
-                  sz = adjSz2;
-                  ez = candEz2;
-                  found = true;
-                  break;
+              }
+            }
+          }
+
+          // Strategy 2 (IS 456 Neutral-Axis Sleeve Alignment for Deep Girders):
+          if (!found && c.pairKind === 'MEP_VS_BEAM') {
+            const hitBeam = storyBeams.find(b => b.id === c.elementBId);
+            if (hitBeam) {
+              const bmBox = concreteToBox(hitBeam);
+              const beamDepth = Math.max(300, hitBeam.maxMm[2] - hitBeam.minMm[2]);
+              const serviceSize = Math.max(seg.diameterMm || seg.widthMm, seg.heightMm);
+              const insulPad = seg.insulated ? 30 : 20;
+              const sleeveDia = Math.max(80, Math.round(serviceSize + insulPad));
+              const maxAllowedDia = Math.floor(beamDepth * 0.28);
+              const alongX = hitBeam.maxMm[0] - hitBeam.minMm[0] >= hitBeam.maxMm[1] - hitBeam.minMm[1];
+              const spanLo = alongX ? hitBeam.minMm[0] : hitBeam.minMm[1];
+              const spanHi = alongX ? hitBeam.maxMm[0] : hitBeam.maxMm[1];
+              const margin2d = beamDepth * 2.05;
+              if (sleeveDia <= maxAllowedDia && spanHi - spanLo >= 2 * margin2d + 200) {
+                const neutralZ = Math.round((hitBeam.minMm[2] + hitBeam.maxMm[2]) * 0.5);
+                if (neutralZ - halfH >= st.baseMm + 2400 && neutralZ + halfH <= st.topMm - st.slabThickMm) {
+                  const beamMidAlong = Math.round((spanLo + spanHi) * 0.5);
+                  const prevAlongs = beamApprovedAlongMap.get(hitBeam.id) ?? [];
+                  const candAlongs = [beamMidAlong, Math.round(spanLo + margin2d + 80), Math.round(spanHi - margin2d - 80)];
+                  for (const targetAlong of candAlongs) {
+                    if (found) break;
+                    if (targetAlong < spanLo + margin2d || targetAlong > spanHi - margin2d) continue;
+                    const gapOk = prevAlongs.every(p => Math.abs(targetAlong - p.alongMm) - (p.diaMm + sleeveDia) * 0.5 >= 150);
+                    if (!gapOk) continue;
+                    const crossAlong = alongX ? (sx + ex) * 0.5 : (sy + ey) * 0.5;
+                    const shiftDelta = targetAlong - crossAlong;
+                    const [tx1, ty1] = alongX ? [Math.round(sx + shiftDelta), sy] : [sx, Math.round(sy + shiftDelta)];
+                    const [tx2, ty2] = alongX ? [Math.round(ex + shiftDelta), ey] : [ex, Math.round(ey + shiftDelta)];
+                    const [adjSz, candEz] = gravityEndZFor(seg, tx1, ty1, tx2, ty2, neutralZ, minSafeCenterZ);
+                    const midCrossingZ = Math.round((adjSz + candEz) * 0.5);
+                    const hitChk = segmentIntersectsBox([tx1, ty1, adjSz], [tx2, ty2, candEz], bmBox, halfW, halfH);
+                    if (
+                      Math.abs(midCrossingZ - neutralZ) <= Math.round(beamDepth * 0.1) &&
+                      isClearCandidate(tx1, ty1, tx2, ty2, adjSz, candEz, false, hitBeam.id) &&
+                      hitChk.hit
+                    ) {
+                      const perpOffset = alongX
+                        ? Math.hypot(ty1 - origSy, ty2 - origEy)
+                        : Math.hypot(tx1 - origSx, tx2 - origEx);
+                      if (perpOffset > 5) {
+                        usedLatShift = true;
+                      }
+                      sx = tx1;
+                      sy = ty1;
+                      ex = tx2;
+                      ey = ty2;
+                      sz = adjSz;
+                      ez = candEz;
+                      approvedSet.add(`${seg.id}::${hitBeam.id}`);
+                      prevAlongs.push({ alongMm: targetAlong, diaMm: sleeveDia });
+                      beamApprovedAlongMap.set(hitBeam.id, prevAlongs);
+                      workingSleeves.push({
+                        sleeveId: `BWIC-RT-${workingSleeves.length + 1}`,
+                        globalId: seg.id,
+                        storyIndex: seg.storyIndex,
+                        storyName: seg.storyName,
+                        hostMemberId: hitBeam.id,
+                        hostMemberType: 'BEAM',
+                        sourceSegmentId: seg.id,
+                        discipline: seg.discipline,
+                        systemName: seg.systemName,
+                        installationMethod: 'CAST_IN_ONLY',
+                        diameterMm: sleeveDia,
+                        hostBeamDepthMm: beamDepth,
+                        maxAllowedDepthRatio: 0.28,
+                        actualDepthRatio: Math.round((sleeveDia / beamDepth) * 1000) / 1000,
+                        openingMm: `Ø${sleeveDia} mm Cast-In`,
+                        centerMm: hitChk.center,
+                        minMm: [hitChk.center[0] - 50, hitChk.center[1] - 50, hitChk.center[2] - 50],
+                        maxMm: [hitChk.center[0] + 50, hitChk.center[1] + 50, hitChk.center[2] + 50],
+                        neutralAxisOffsetMm: midCrossingZ - neutralZ,
+                        inCompressionFace: false,
+                        clearGapToAdjacentMm: 999,
+                        distanceFromSupportMm: Math.round(margin2d),
+                        minRequiredMm: Math.round(beamDepth * 2.0),
+                        status: 'APPROVED',
+                        note: 'Strategy 2 IS 456 neutral-axis sleeve aligned.',
+                      });
+                      found = true;
+                    }
+                  }
                 }
               }
             }
           }
-        }
 
-        if (found) {
-          modifiedIds.add(seg.id);
-          movedThisPass.add(targetIdx);
-          anyFixedThisPass = true;
-          resolvedCurrent = true;
-          working[targetIdx] = {
-            ...seg,
-            startMm: [Math.round(sx), Math.round(sy), Math.round(sz)],
-            endMm: [Math.round(ex), Math.round(ey), Math.round(ez)],
-            rerouted: true,
-            rerouteReason: `Rerouted below soffit around ${c.pairKind} (${c.code})`,
-            clearanceToSlabMm: Math.round(Math.min(sz, ez) - halfH - st.baseMm),
-          };
-          reroutedLog.push(`${seg.humanLabel || seg.tag} coordinated to Z=${sz}..${ez}mm (clear headroom ${Math.round(Math.min(sz, ez) - halfH - st.baseMm)}mm).`);
+          if (found) {
+            modifiedIds.add(seg.id);
+            movedThisPass.add(targetIdx);
+            anyFixedThisPass = true;
+            resolvedCurrent = true;
+            const pushDogleg = (dog: MepSegment3D) => {
+              working.push(dog);
+              storyIndices.push(working.length - 1);
+            };
+            if (usedLatShift) {
+              const needDogS = !startAtStructuralOrBoundary && Math.hypot(sx - origSx, sy - origSy) >= 15;
+              const needDogE = !endAtStructuralOrBoundary && Math.hypot(origEx - ex, origEy - ey) >= 15;
+              if (isGravity) {
+                const dogDropS = elbowFall(Math.hypot(sx - origSx, sy - origSy));
+                const dogDropE = elbowFall(Math.hypot(origEx - ex, origEy - ey));
+                if (needDogS && dogDropS >= 6) {
+                  pushDogleg({
+                    ...seg,
+                    id: `${seg.id}_DOG_S`,
+                    tag: `${seg.tag}-D1`,
+                    startMm: [Math.round(origSx), Math.round(origSy), Math.round(sz + dogDropS)],
+                    endMm: [Math.round(sx), Math.round(sy), Math.round(sz)],
+                    isGravityDrainage: true,
+                    slopeRatio: seg.slopeRatio ?? 1 / 60,
+                    rerouted: true,
+                    rerouteReason: 'Sloped orthogonal gravity elbow preserving continuous fall',
+                  });
+                }
+                if (needDogE && dogDropE >= 6) {
+                  pushDogleg({
+                    ...seg,
+                    id: `${seg.id}_DOG_E`,
+                    tag: `${seg.tag}-D2`,
+                    startMm: [Math.round(ex), Math.round(ey), Math.round(ez)],
+                    endMm: [Math.round(origEx), Math.round(origEy), Math.round(ez - dogDropE)],
+                    isGravityDrainage: true,
+                    slopeRatio: seg.slopeRatio ?? 1 / 60,
+                    rerouted: true,
+                    rerouteReason: 'Sloped orthogonal gravity elbow preserving continuous fall',
+                  });
+                }
+              } else {
+                if (needDogS) {
+                  pushDogleg({
+                    ...seg,
+                    id: `${seg.id}_DOG_S`,
+                    tag: `${seg.tag}-D1`,
+                    startMm: [Math.round(origSx), Math.round(origSy), Math.round(sz)],
+                    endMm: [Math.round(sx), Math.round(sy), Math.round(sz)],
+                    isGravityDrainage: false,
+                    slopeRatio: undefined,
+                    rerouted: true,
+                    rerouteReason: 'Orthogonal elbow jumper preserving continuous route',
+                  });
+                }
+                if (needDogE) {
+                  pushDogleg({
+                    ...seg,
+                    id: `${seg.id}_DOG_E`,
+                    tag: `${seg.tag}-D2`,
+                    startMm: [Math.round(ex), Math.round(ey), Math.round(ez)],
+                    endMm: [Math.round(origEx), Math.round(origEy), Math.round(ez)],
+                    isGravityDrainage: false,
+                    slopeRatio: undefined,
+                    rerouted: true,
+                    rerouteReason: 'Orthogonal elbow jumper preserving continuous route',
+                  });
+                }
+              }
+            }
+            working[targetIdx] = {
+              ...seg,
+              startMm: [Math.round(sx), Math.round(sy), Math.round(sz)],
+              endMm: [Math.round(ex), Math.round(ey), Math.round(ez)],
+              rerouted: true,
+              rerouteReason: `Rerouted below soffit around ${c.pairKind} (${c.code})`,
+              clearanceToSlabMm: Math.round(Math.min(sz, ez) - halfH - st.baseMm),
+            };
+            reroutedLog.push(`${seg.humanLabel || seg.tag} coordinated to Z=${sz}..${ez}mm (clear headroom ${Math.round(Math.min(sz, ez) - halfH - st.baseMm)}mm).`);
+          }
         }
       }
-    }
 
-    if (!anyFixedThisPass) break;
+      if (!anyFixedThisPass) break;
+    }
   }
 
   // Insert clean vertical 90-deg riser drop/rise stubs where non-gravity horizontal run dropped vertically
   const addedStubs: MepSegment3D[] = [];
+  // Where two originally connected runs moved vertically, bridge the actual
+  // two elevations once. Restoring both to the old elevation can introduce a
+  // doubled-back stub through the very obstruction we routed around.
+  const nodeKey = (seg: MepSegment3D, point: BimPoint3D) =>
+    JSON.stringify([seg.kind, seg.systemName, seg.unitId, point]);
+  const inputs = new Map<string, MepSegment3D | null>();
+  const outputs = new Map<string, MepSegment3D | null>();
+  for (const seg of initialSegments) {
+    const input = nodeKey(seg, seg.startMm);
+    const output = nodeKey(seg, seg.endMm);
+    inputs.set(input, inputs.has(input) ? null : seg);
+    outputs.set(output, outputs.has(output) ? null : seg);
+  }
+  // A clearance offset can move one side of a previously shared elbow.
+  // Only rejoin unbranched segments. Never bridge a gap with a logical port.
+  const index = new Map(working.map((seg, i) => [seg.id, i]));
+  // The outer end of a lateral bend owns the original joint. Placing
+  // a drop on its inner end would create a tee with a dangling branch.
+  const terminalId = (id: string, side: 'S' | 'E') => {
+    const bend = id + '_DOG_' + side;
+    return index.has(bend) ? bend : id;
+  };
+  const sleeved = new Set(workingSleeves.filter(s => s.status === 'APPROVED').map(s => s.sourceSegmentId));
+  const edits = new Map<number, MepSegment3D>();
+  const pairs: [number, number][] = [];
+  const endpoints = new Map<string, number>();
+  for (const segment of initialSegments) {
+    for (const p of [segment.startMm, segment.endMm]) {
+      endpoints.set(p.join(','), (endpoints.get(p.join(',')) ?? 0) + 1);
+    }
+  }
+  const at = (id: string) => {
+    const i = index.get(id);
+    return i === undefined ? undefined : edits.get(i) ?? working[i];
+  };
+  const update = (seg: MepSegment3D, startMm: BimPoint3D, endMm: BimPoint3D) => {
+    if (sleeved.has(seg.id) || isVerticalSegment(seg) || !index.has(seg.id)) return;
+    const st = elevs.get(seg.storyIndex);
+    if (!st) return;
+    const halfH = segHalfExtents(seg)[2];
+    const clearance = Math.min(startMm[2], endMm[2]) - halfH - st.baseMm;
+    if (clearance < 2400 || Math.max(startMm[2], endMm[2]) + halfH > st.topMm - st.slabThickMm) return;
+    edits.set(index.get(seg.id)!, { ...seg, startMm, endMm, rerouted: true,
+      clearanceToSlabMm: Math.round(clearance), rerouteReason: 'Rejoin the original elbow after a clearance offset' });
+  };
+  for (const [key, src] of outputs) {
+    const dst = inputs.get(key);
+    if (!src || !dst || src.storyIndex !== dst.storyIndex || src === dst) continue;
+    const a = at(terminalId(src.id, 'E')), b = at(terminalId(dst.id, 'S'));
+    if (!a || !b || isVerticalSegment(a) || isVerticalSegment(b) ||
+        a.widthMm !== b.widthMm || a.heightMm !== b.heightMm || a.diameterMm !== b.diameterMm) continue;
+    const [x, y, z] = a.endMm;
+    const [u, v, w] = b.startMm;
+    const gap = Math.hypot(x - u, y - v);
+    if (a.isGravityDrainage || b.isGravityDrainage || a.kind === 'SWR_BRANCH' || a.kind === 'HVAC_CONDENSATE') {
+      if (gap || z === w || !a.slopeRatio || !b.slopeRatio) continue;
+      // Move only the end with enough excess fall. Do not flatten a drain.
+      const fall = (s: MepSegment3D) => Math.max(1, Math.ceil((s.slopeRatio ?? 0) *
+        Math.hypot(s.startMm[0] - s.endMm[0], s.startMm[1] - s.endMm[1])));
+      if (z > w) update(b, a.endMm, b.endMm);
+      else if (a.startMm[2] - w >= fall(a)) update(a, a.startMm, b.startMm);
+      else if (z - b.endMm[2] >= fall(b)) update(b, a.endMm, b.endMm);
+      else if (a.id === src.id && a.kind === 'SWR_BRANCH' &&
+          terminalId(src.id, 'S') === src.id && endpoints.get(src.startMm.join(',')) === 1 &&
+          w - z <= a.heightMm && a.startMm[2] - z >= fall(a)) {
+        // Free branch inlet only. Translate both ends together to keep
+        // the full fall. A connected upstream run cannot move with it.
+        update(a, [a.startMm[0], a.startMm[1], a.startMm[2] + w - z], b.startMm);
+      }
+      continue;
+    }
+    if (!gap && z !== w && b.id === dst.id && terminalId(dst.id, 'E') === dst.id &&
+        endpoints.get(dst.endMm.join(',')) === 1 && dst.startMm[2] === z && dst.endMm[2] === z &&
+        b.endMm[2] === w && b.endMm[0] === dst.endMm[0] && b.endMm[1] === dst.endMm[1]) {
+      // Try the original level of a terminal run before adding two risers.
+      update(b, a.endMm, dst.endMm);
+    }
+    if (!gap || gap > Math.max(a.widthMm, a.diameterMm ?? 0)) continue;
+    // Follow the original straight axis, without reversing or adding a diagonal.
+    const along = (p: BimPoint3D, q: BimPoint3D, tx: number, ty: number) =>
+      (p[0] === q[0] && tx === p[0] && (ty - p[1]) * (q[1] - p[1]) > 0) ||
+      (p[1] === q[1] && ty === p[1] && (tx - p[0]) * (q[0] - p[0]) > 0);
+    if (along(a.startMm, a.endMm, u, v)) update(a, a.startMm, [u, v, z]);
+    else if (along(b.endMm, b.startMm, x, y)) update(b, [x, y, w], b.endMm);
+    else if (b.id !== dst.id && z === w && !sleeved.has(dst.id)) {
+      // A trimmed corner can displace a whole return leg. Slide that
+      // leg and trim its parent together, or keep both unchanged.
+      const parent = at(dst.id);
+      const tx = b.endMm[0] + x - u, ty = b.endMm[1] + y - v;
+      if (!parent || b.endMm.some((p, j) => parent.startMm[j] !== p) ||
+          !along(parent.endMm, parent.startMm, tx, ty)) continue;
+      const joint: BimPoint3D = [tx, ty, b.endMm[2]];
+      const i = index.get(b.id)!, j = index.get(dst.id)!;
+      if (edits.has(i) || edits.has(j)) continue;
+      update(b, a.endMm, joint);
+      update(parent, joint, parent.endMm);
+      if (edits.has(i) && edits.has(j)) pairs.push([i, j]);
+      else { edits.delete(i); edits.delete(j); }
+    }
+  }
+  // Recheck after any rollback. A restored segment can obstruct another edit.
+  while (edits.size) {
+    const trial = working.map((seg, i) => edits.get(i) ?? seg);
+    const conflicts = detectBimClashes(trial, structural, workingSleeves, clearanceBoxes);
+    const blocked = new Set(conflicts.flatMap(c => [c.elementAId, c.elementBId]));
+    const proposed = edits.size;
+    for (const [i, seg] of edits) if (blocked.has(seg.id)) edits.delete(i);
+    for (const [i, j] of pairs) {
+      if (!edits.has(i) || !edits.has(j)) { edits.delete(i); edits.delete(j); }
+    }
+    if (proposed !== edits.size) continue;
+    for (const [i, seg] of edits) {
+      working[i] = seg;
+      modifiedIds.add(seg.id);
+    }
+    break;
+  }
+  const moved = new Map(working.map(seg => [seg.id, seg]));
+  const joinAtEnd = new Map<string, number>();
+  const joinedStarts = new Set<string>();
+  for (const [key, src] of outputs) {
+    const dst = inputs.get(key);
+    if (!src || !dst || src === dst || src.storyIndex !== dst.storyIndex ||
+        src.isGravityDrainage || dst.isGravityDrainage || src.kind === 'SWR_BRANCH' || src.kind === 'HVAC_CONDENSATE') continue;
+    const from = moved.get(terminalId(src.id, 'E'));
+    const to = moved.get(terminalId(dst.id, 'S'));
+    if (!from || !to || isVerticalSegment(from) || isVerticalSegment(to) ||
+        from.widthMm !== to.widthMm || from.heightMm !== to.heightMm || from.diameterMm !== to.diameterMm ||
+        from.endMm[0] !== to.startMm[0] || from.endMm[1] !== to.startMm[1]) continue;
+    joinAtEnd.set(from.id, to.startMm[2]);
+    joinedStarts.add(to.id);
+  }
+  for (const seg of initialSegments) {
+    const start = terminalId(seg.id, 'S');
+    const end = terminalId(seg.id, 'E');
+    const orig = originalEndpoints.get(seg.id);
+    if (!orig) continue;
+    if (start !== seg.id) {
+      joinedStarts.add(seg.id);
+      originalEndpoints.set(start, { sz: orig.sz, ez: moved.get(start)!.endMm[2] });
+    }
+    if (end !== seg.id) {
+      joinAtEnd.set(seg.id, moved.get(end)!.startMm[2]);
+      originalEndpoints.set(end, { sz: moved.get(end)!.startMm[2], ez: orig.ez });
+    }
+  }
   for (const seg of working) {
     if (isVerticalSegment(seg)) continue;
     if (seg.isGravityDrainage || seg.kind === 'SWR_BRANCH' || seg.kind === 'HVAC_CONDENSATE') continue;
@@ -1039,7 +1346,7 @@ export function autoRerouteClashes(
         const zc = Math.abs(c1[2] - c2[2]) - (halfH + pz);
         return xyc < 20 && zc < 20;
       });
-    if (Math.abs(seg.startMm[2] - orig.sz) >= 25) {
+    if (!joinedStarts.has(seg.id) && Math.abs(seg.startMm[2] - orig.sz) >= 25) {
       const a: BimPoint3D = [seg.startMm[0], seg.startMm[1], orig.sz];
       const b: BimPoint3D = [seg.startMm[0], seg.startMm[1], seg.startMm[2]];
       if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit) && stubClearOfPeers(a, b)) {
@@ -1048,6 +1355,7 @@ export function autoRerouteClashes(
           tag: `${seg.tag}-R1`,
           humanLabel: `${seg.storyName} · Riser Stub ${seg.tag}`,
           discipline: seg.discipline,
+          unitId: seg.unitId,
           kind: seg.kind,
           ifcClass: seg.ifcClass,
           systemName: seg.systemName,
@@ -1063,15 +1371,17 @@ export function autoRerouteClashes(
         });
       }
     }
-    if (Math.abs(seg.endMm[2] - orig.ez) >= 25) {
+    const targetZ = joinAtEnd.get(seg.id) ?? orig.ez;
+    if (Math.abs(seg.endMm[2] - targetZ) >= (joinAtEnd.has(seg.id) ? 1 : 25)) {
       const a: BimPoint3D = [seg.endMm[0], seg.endMm[1], seg.endMm[2]];
-      const b: BimPoint3D = [seg.endMm[0], seg.endMm[1], orig.ez];
+      const b: BimPoint3D = [seg.endMm[0], seg.endMm[1], targetZ];
       if (!storyConc.some(el => segmentIntersectsBox(a, b, concreteToBox(el), halfW, halfH).hit) && stubClearOfPeers(a, b)) {
         addedStubs.push({
           id: `${seg.id}_DROP_END`,
           tag: `${seg.tag}-R2`,
           humanLabel: `${seg.storyName} · Riser Stub ${seg.tag}`,
           discipline: seg.discipline,
+          unitId: seg.unitId,
           kind: seg.kind,
           ifcClass: seg.ifcClass,
           systemName: seg.systemName,
@@ -1089,8 +1399,44 @@ export function autoRerouteClashes(
     }
   }
 
-  const finalSegments: MepSegment3D[] = [...working, ...extraDoglegs, ...addedStubs];
-  const afterClashes = detectBimClashes(finalSegments, structural, workingSleeves);
+  let finalSegments: MepSegment3D[] = [...working, ...extraDoglegs, ...addedStubs];
+  // If a return bend retraces its incoming pipe, terminate the incoming
+  // run at the actual new corner. Move any drop to that same corner.
+  // Only remove an offset created here, never a source segment.
+  const sourceIds = new Set(initialSegments.map(s => s.id));
+  const samePoint = (p: BimPoint3D, q: BimPoint3D) => p.every((v, j) => v === q[j]);
+  for (const [key, src] of outputs) {
+    const dst = inputs.get(key);
+    if (!src || !dst || src === dst || src.storyIndex !== dst.storyIndex ||
+        src.isGravityDrainage || dst.isGravityDrainage || src.kind === 'SWR_BRANCH' ||
+        src.kind === 'HVAC_CONDENSATE' || sleeved.has(src.id) || terminalId(src.id, 'E') !== src.id) continue;
+    const dog = moved.get(terminalId(dst.id, 'S'));
+    const parent = moved.get(dst.id), incoming = moved.get(src.id);
+    if (!dog || !parent || !incoming || sourceIds.has(dog.id) || sleeved.has(dog.id) ||
+        !samePoint(dog.endMm, parent.startMm) || dog.startMm[2] !== dog.endMm[2] ||
+        incoming.startMm[2] !== incoming.endMm[2] || incoming.widthMm !== dog.widthMm ||
+        incoming.heightMm !== dog.heightMm || incoming.diameterMm !== dog.diameterMm) continue;
+    const [x, y] = dog.endMm;
+    const [ax, ay] = incoming.startMm, [bx, by, z] = incoming.endMm;
+    if (!((ax === bx && x === ax && (y - ay) * (y - by) < 0) ||
+          (ay === by && y === ay && (x - ax) * (x - bx) < 0))) continue;
+    const drop = addedStubs.find(s => s.id === src.id + '_DROP_END');
+    if (!samePoint(incoming.endMm, drop?.startMm ?? dog.startMm) ||
+        (drop && !samePoint(drop.endMm, dog.startMm))) continue;
+    const joint: BimPoint3D = [x, y, z];
+    const trial = finalSegments.filter(s => s.id !== dog.id).map(s => {
+      if (s.id === incoming.id) return { ...s, endMm: joint, rerouted: true, rerouteReason: 'Trim return to new bend' };
+      if (s.id === drop?.id) return { ...s, startMm: joint, endMm: dog.endMm };
+      return s;
+    });
+    const changed = new Set([src.id, drop?.id]);
+    const conflicts = detectBimClashes(trial.filter(s => s.storyIndex === src.storyIndex),
+      structural, workingSleeves, clearanceBoxes);
+    if (conflicts.some(c => changed.has(c.elementAId) || changed.has(c.elementBId))) continue;
+    finalSegments = trial;
+    modifiedIds.add(src.id);
+  }
+  const afterClashes = detectBimClashes(finalSegments, structural, workingSleeves, clearanceBoxes);
   const hardAfter = afterClashes.filter(c => c.severity === 'HARD').length;
   const clearAfter = afterClashes.filter(c => c.severity === 'CLEARANCE').length;
   const minClearHeadroomMm = computeMinClearHeadroomMm(finalSegments, structural);

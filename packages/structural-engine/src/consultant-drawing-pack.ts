@@ -108,6 +108,9 @@ export interface ConsultantDrawingPack {
     readonly rows: readonly CenterlineFootingRow[];
   };
   readonly plinthAndFloorBeamSheet: {
+    readonly declaredFloorIndex: number;
+    readonly declaredStoryName: string;
+    readonly declaredElevationMm: number;
     readonly totalBeams: number;
     readonly secondaryPlinthCount: number;
     readonly ptBeamCount: number;
@@ -249,6 +252,10 @@ export function buildConsultantDrawingPack(input: {
   });
 
   const minConc = derived.levels.length >= 10 || derived.seismicZone === 'V' ? 'M30' : 'M25';
+  const declaredFloorIndex = Math.min(1, Math.max(0, derived.levels.length - 1));
+  const declaredLevel = derived.levels.find(l => l.storyIndex === declaredFloorIndex) ?? derived.levels[0];
+  const declaredStoryName = declaredLevel?.storyName ?? `Level ${declaredFloorIndex + 1}`;
+  const declaredElevationMm = declaredLevel?.levelElevationMm ?? 0;
 
   return {
     schemaVersion: '1.0',
@@ -268,6 +275,9 @@ export function buildConsultantDrawingPack(input: {
       rows: centerlineRows,
     },
     plinthAndFloorBeamSheet: {
+      declaredFloorIndex,
+      declaredStoryName,
+      declaredElevationMm,
       totalBeams: beams.length,
       secondaryPlinthCount: beams.filter(b => b.beamRole === 'SECONDARY_PARTITION_PLINTH').length,
       ptBeamCount: beamRows.filter(r => Boolean(r.ptTendonSpec)).length,

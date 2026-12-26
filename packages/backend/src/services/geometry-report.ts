@@ -1,23 +1,50 @@
 import { createHash } from 'node:crypto';
-import { canonicalRevisionJson, type Building } from '@ai-floor-planner/core';
+import { canonicalGeometryHash, canonicalRevisionJson, type Building } from '@ai-floor-planner/core';
 import { measureApartmentAreaLedger } from '@ai-floor-planner/geometry-engine';
 import { GeometryValidator } from '@ai-floor-planner/planning-engine';
 import { selectExportFloors } from './export-selection.js';
+import { evaluateVerticalContinuityGate, evaluateVerticalOpeningContinuity } from './vertical-continuity-check.js';
 
 export function canonicalRevisionHash(building: Building): string {
   return createHash('sha256').update(canonicalRevisionJson(building)).digest('hex');
 }
 export function geometryReport(building: Building) {
   const floors = selectExportFloors(building, { exportScope: 'all_floors' });
-  const audit = new GeometryValidator({ autoCorrect: false }).audit(building, false).report;
+  const baseAudit = new GeometryValidator({ autoCorrect: false }).audit(building, false).report;
+  const verticalContinuityAudit = evaluateVerticalOpeningContinuity(building);
+  const { errors: continuityErrors, ...verticalContinuity } = verticalContinuityAudit;
+  const combinedErrors = Object.freeze([...baseAudit.errors, ...continuityErrors]);
+  const hasCriticalFailure =
+    !baseAudit.isValid ||
+    combinedErrors.some((e) => e.severity === 'CRITICAL' && !e.autoCorrected);
+  const hasUnavailableOpeningData = verticalContinuity.unavailableCount > 0;
+  const isValid = !hasCriticalFailure && !hasUnavailableOpeningData;
+  const status = hasCriticalFailure
+    ? 'INTERNAL ENGINEERING GATE FAILED'
+    : hasUnavailableOpeningData
+      ? 'INTERNAL ENGINEERING GATE NOT VERIFIED'
+      : 'INTERNAL ENGINEERING GATE PASSED';
+  const audit = {
+    isValid,
+    planarDeltaMm2: baseAudit.planarDeltaMm2,
+    errors: combinedErrors,
+  };
+  const engineeringGate = evaluateVerticalContinuityGate(building, {
+    planarValid: baseAudit.isValid,
+    planarDeltaMm2: baseAudit.planarDeltaMm2,
+    planarErrorCount: combinedErrors.filter((e) => !e.autoCorrected).length,
+  });
   return {
     schemaVersion: 1,
+    projectId: building.projectId,
     buildingId: building.id,
     revision: building.version,
     revisionHash: canonicalRevisionHash(building),
+    canonicalGeometryHash: canonicalGeometryHash(building),
     units: 'mm',
     areaUnits: 'mm2',
-    status: audit.isValid ? 'INTERNAL ENGINEERING GATE PASSED' : 'INTERNAL ENGINEERING GATE FAILED',
+    status,
+    engineeringGate,
     disclaimer:
       'Automated checks provide engineering design assistance and require verification by a licensed Architect/Engineer before municipal submission.',
     floors: floors.map((floor) => ({
@@ -56,8 +83,9 @@ export function geometryReport(building: Building) {
         widthMm: o.width,
       })),
       staircases: { canonical: floor.canonicalStaircases ?? [], instances: floor.stairs },
-      errors: audit.errors.filter((e) => JSON.stringify(e).includes(floor.id)),
+      errors: audit.errors.filter((e) => e.floorId ? e.floorId === floor.id : JSON.stringify(e).includes(floor.id)),
     })),
+    verticalContinuity,
     audit,
   };
 }
@@ -90,6 +118,12 @@ export function reportPdf(report: ReturnType<typeof geometryReport>): Uint8Array
       `STAIRCASES: ${f.staircases.canonical.length} canonical; ${f.staircases.instances.length} instances`,
       ...f.staircases.canonical.map((s) => JSON.stringify(s)),
     ]),
+    'VERTICAL CONTINUITY (slabs, stairs, shafts)',
+    `Status: ${report.verticalContinuity.status} | Verified: ${report.verticalContinuity.verified} | Crossings: ${report.verticalContinuity.checkedCrossingCount}`,
+    ...report.verticalContinuity.crossings.map(
+      (c) =>
+        `${c.status} | ${c.kind} | ${c.id} | L${c.lowerLevel}->L${c.upperLevel} (slab ${c.slabFloorId}) | ${c.reason}`,
+    ),
     'AUDIT FINDINGS',
     ...report.audit.errors.map((e) => `${e.code}: ${e.description}`),
   ].flatMap((line) => {

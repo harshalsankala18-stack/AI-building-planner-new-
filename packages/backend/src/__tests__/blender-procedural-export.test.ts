@@ -83,7 +83,11 @@ it("projects five canonical levels, continuous columns, beams, stairs, opening f
     const i = scene.floors.findIndex((f) => f.id === m.floorId),
       zs = m.geometry.vertices.map((v) => v[2]!);
     expect(Math.min(...zs)).toBe(scene.floors[i]!.elevationMm);
-    expect(Math.max(...zs)).toBe(scene.floors[i + 1]!.elevationMm);
+    const expectedTopZ =
+      i + 1 < scene.floors.length
+        ? scene.floors[i + 1]!.elevationMm
+        : scene.floors[i]!.elevationMm + (building.floors[i]!.floorHeight ?? 3000);
+    expect(Math.max(...zs)).toBe(expectedTopZ);
   }
   const script = generateBlenderScript(scene, 'C:/temporary/quote" directory');
   expect(script).toContain("import bpy");

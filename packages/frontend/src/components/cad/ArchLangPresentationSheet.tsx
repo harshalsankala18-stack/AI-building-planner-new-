@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { Building } from '@ai-floor-planner/core';
+import { evaluateVerticalContinuityGate } from '@ai-floor-planner/geometry-engine';
 import type { ArchLangRoomInfo, RoomLockImpactAnalysis } from '@ai-floor-planner/interop';
 import {
   fetchArchLangPreview,
@@ -58,7 +59,8 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
   const [impactData, setImpactData] = useState<RoomLockImpactAnalysis | null>(null);
 
   const [showDiagnosticsPopover, setShowDiagnosticsPopover] = useState(false);
-  const [showLockPanel, setShowLockPanel] = useState(true);
+  const [showLockPanel, setShowLockPanel] = useState(() =>
+    typeof window === 'undefined' || !window.matchMedia?.('(max-width: 960px)').matches);
 
   // Phase 4: AI Edit state
   const [aiPrompt, setAiPrompt] = useState('');
@@ -99,6 +101,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
           controller.signal
         );
 
+        if (controller.signal.aborted) return;
         setPreviewData(preview);
 
         // Fetch room lock impact
@@ -133,7 +136,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
   };
 
   const handleZoom = (factor: number) => {
-    setScale((prev) => Math.min(Math.max(prev * factor, 0.4), 4));
+    setScale((prev) => Math.min(Math.max(prev * factor, 0.4), 16));
   };
 
   const handleResetView = () => {
@@ -178,6 +181,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
             building,
             floorId,
             currentDsl: previewData?.dslSource,
+            previewOnly: true,
             prompt: aiPrompt.trim(),
             lockedRoomIds: localLockedIds,
           }),
@@ -269,22 +273,36 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
     return Math.round((locked / total) * 100);
   }, [roomsList]);
 
+  const engineeringGate = useMemo(
+    () => evaluateVerticalContinuityGate(building),
+    [building],
+  );
+
   const allDiagnostics: DisplayDiagnostic[] = useMemo(() => {
-    if (!previewData?.validation) return [];
+    const continuityDiagnostics: DisplayDiagnostic[] = engineeringGate.failingCrossings.map((c) => ({
+      message: `${c.id} (${c.status}, L${c.lowerLevel}->L${c.upperLevel}, slab ${c.slabFloorId}): req ${c.requiredAreaMm2 ?? 'N/A'} mm², prov ${c.providedAreaMm2 ?? 'N/A'} mm² — ${c.reason}`,
+      severity: c.status === 'UNAVAILABLE_OPENING_DATA' ? ('warning' as const) : ('error' as const),
+      code: c.status,
+    }));
+    if (!previewData?.validation) return continuityDiagnostics;
     return [
+      ...continuityDiagnostics,
       ...(previewData.validation.errors || []).map((e) => ({ ...e, severity: 'error' as const })),
       ...(previewData.validation.warnings || []).map((w) => ({ ...w, severity: 'warning' as const })),
       ...(previewData.warnings || []).map((msg) => ({ message: msg, severity: 'info' as const })),
     ];
-  }, [previewData]);
+  }, [previewData, engineeringGate]);
 
-  const isGeometryValid = previewData?.validation?.valid !== false && (previewData?.validation?.errors?.length ?? 0) === 0;
+  const isGeometryValid =
+    engineeringGate.overallStatus === 'PASSED' &&
+    previewData?.validation?.valid !== false &&
+    (previewData?.validation?.errors?.length ?? 0) === 0;
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-slate-950 text-slate-100">
       {/* ArchLang Presentation Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 backdrop-blur">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 backdrop-blur">
+        <div className="flex shrink-0 items-center gap-2">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
             <Sparkles className="h-4 w-4 text-emerald-400" />
             ArchLang 2D Presentation Engine
@@ -444,7 +462,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
 
             {!loading && !error && previewData?.svg && (
               <div
-                className="flex h-full w-full items-center justify-center p-8 transition-transform duration-75 select-none"
+                className="flex h-full w-full items-center justify-center p-2 transition-transform duration-75 select-none [&>svg]:w-full [&>svg]:h-full"
                 style={{
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
                   transformOrigin: 'center center',
@@ -459,7 +477,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
               <span>·</span>
               <span>Zoom: <strong>{Math.round(scale * 100)}%</strong></span>
               <span>·</span>
-              <span>Scale: <strong>1:100 Metric</strong></span>
+              <span>Sheet scale: <strong>{previewData?.dslSource?.match(/^\s*scale\s+(1:\d+)\s*$/m)?.[1] ?? 'Fit to drawing'}</strong></span>
             </div>
           </div>
 
@@ -509,7 +527,7 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
               {isAiModified && (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="rounded bg-emerald-950/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
-                    AI Modified {aiResult ? `(Attempt ${aiResult.attempts})` : ''}
+                    AI Preview {aiResult ? `(Attempt ${aiResult.attempts})` : ''}
                   </span>
                   <button
                     type="button"
@@ -553,8 +571,21 @@ export const ArchLangPresentationSheet: React.FC<ArchLangPresentationSheetProps>
                 <Lock className="h-4 w-4 text-purple-400" />
                 Room Padlocks
               </h3>
-              <span className="rounded bg-purple-950/80 px-2 py-0.5 text-[10px] font-semibold text-purple-300 border border-purple-500/30">
-                Phase 4 Ready
+              <span
+                data-testid="archlang-gate-status-pill"
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold border ${
+                  engineeringGate.overallStatus === 'FAILED'
+                    ? 'bg-red-950/90 text-red-200 border-red-500/50'
+                    : engineeringGate.overallStatus === 'UNVERIFIED'
+                      ? 'bg-amber-950/90 text-amber-200 border-amber-500/50'
+                      : 'bg-purple-950/80 text-purple-300 border-purple-500/30'
+                }`}
+              >
+                {engineeringGate.overallStatus === 'FAILED'
+                  ? 'Gate Failed · Diagnostic'
+                  : engineeringGate.overallStatus === 'UNVERIFIED'
+                    ? 'Gate Unverified'
+                    : 'Gate Passed · Room Locks'}
               </span>
             </div>
 

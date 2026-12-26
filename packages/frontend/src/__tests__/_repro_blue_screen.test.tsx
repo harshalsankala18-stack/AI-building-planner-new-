@@ -86,7 +86,9 @@ describe('Repro post-generation render across all workspaces', () => {
       root.render(<ArgonStudioShell />);
     });
     expect(host.innerHTML).toContain('ARGON');
-    expect(host.innerHTML).toContain('Stage 01');
+    // The default shell opens the studio. Exercise the new-project entry separately.
+    await act(async () => root.render(<ArgonStudioShell key="setup" initialWorkspace="setup" />));
+    expect(host.querySelector('.argon-setup')?.textContent).toContain('Stage 01');
   });
 
   it('generates wizard requests and mounts every post-generation workspace without throwing', async () => {
@@ -126,7 +128,10 @@ describe('Repro post-generation render across all workspaces', () => {
         if (firstResidential) capturedEditor!.switchFloor(firstResidential.id);
       });
 
-      expect(host.innerHTML).toContain('2D CAD Studio');
+      const cad = host.querySelector('[aria-label="Architectural CAD workspace"]');
+      expect(cad?.querySelector('.floor-plan')).toBeTruthy();
+      expect(cad?.querySelectorAll('[aria-label="Model floors"] button')).toHaveLength(jsonRoundtripBuilding.floors.length);
+      expect(cad?.querySelectorAll('[aria-label="Engineering discipline overlay switcher"] button')).toHaveLength(6);
 
       const disciplineButtons = Array.from(host.querySelectorAll('[aria-label="Engineering discipline overlay switcher"] button'));
       for (const btn of disciplineButtons) {

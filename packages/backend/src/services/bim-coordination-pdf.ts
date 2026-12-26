@@ -35,11 +35,12 @@ function drawChrome(
   pageNum: number,
   totalPages: number,
   buildingName: string,
+  diagnosticBanner?: string,
 ) {
   const { width, height } = page.getSize();
   // Top obsidian banner
   page.drawRectangle({ x: 0, y: height - 54, width, height: 54, color: rgb(0.09, 0.11, 0.14) });
-  page.drawRectangle({ x: 0, y: height - 56, width, height: 2, color: rgb(0.71, 0.33, 0.04) });
+  page.drawRectangle({ x: 0, y: height - 56, width, height: 2, color: diagnosticBanner ? rgb(0.86, 0.18, 0.22) : rgb(0.71, 0.33, 0.04) });
   page.drawText('OPENBIM IFC4 & 3D MEP COORDINATION REPORT', {
     x: 42,
     y: height - 24,
@@ -47,6 +48,16 @@ function drawChrome(
     font: bold,
     color: rgb(0.96, 0.68, 0.32),
   });
+  if (diagnosticBanner) {
+    page.drawRectangle({ x: 274, y: height - 27, width: 214, height: 13, color: rgb(0.82, 0.16, 0.20) });
+    page.drawText(cleanAscii(diagnosticBanner, 42), {
+      x: 279,
+      y: height - 23,
+      size: 6.8,
+      font: bold,
+      color: rgb(1, 1, 1),
+    });
+  }
   page.drawText(cleanAscii(`${title}  -  ${buildingName}`, 95), {
     x: 42,
     y: height - 42,
@@ -156,17 +167,24 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const totalPages = 7;
 
-  // ── PAGE 1: Executive BIM Coordination Summary & 5-Pillar IDS Audit ──────────
-  const p1 = doc.addPage([595.28, 841.89]);
-  drawChrome(p1, font, bold, 'Executive OpenBIM Summary & IDS Audit', 1, totalPages, model.buildingName);
-
-  // KPI Cards Row
   const hardCount = model.clashes.filter(c => c.severity === 'HARD').length;
   const clearCount = model.clashes.filter(c => c.severity === 'CLEARANCE').length;
+  const coordReady =
+    model.idsAudit.coordinationReady ??
+    (hardCount === 0 && model.idsAudit.grade !== 'CRITICAL' && model.idsAudit.grade !== 'NEEDS_COORDINATION');
+  const diagnosticTag = coordReady ? undefined : `DIAGNOSTIC ONLY - ${hardCount} HARD CLASHES`;
+
+  // ── PAGE 1: Executive BIM Coordination Summary & 5-Pillar IDS Audit ──────────
+  const p1 = doc.addPage([595.28, 841.89]);
+  drawChrome(p1, font, bold, 'Executive OpenBIM Summary & IDS Audit', 1, totalPages, model.buildingName, diagnosticTag);
+
+  // KPI Cards Row
   const scoreColor = badgeRgb(model.idsAudit.badgeColor);
 
   const cards = [
-    { label: 'BIM AUDIT SCORE', val: `${model.idsAudit.bimScore} / 100`, sub: model.idsAudit.grade.replace('_', ' '), accent: scoreColor },
+    coordReady
+      ? { label: 'BIM AUDIT SCORE', val: `${model.idsAudit.bimScore} / 100`, sub: model.idsAudit.grade.replace(/_/g, ' '), accent: scoreColor }
+      : { label: 'COORDINATION', val: 'FAILED', sub: `Metadata ${model.idsAudit.bimScore}/100 · ${model.idsAudit.grade.replace(/_/g, ' ')}`, accent: badgeRgb('rose') },
     { label: 'HARD CLASHES', val: `${hardCount}`, sub: `${clearCount} clearance warnings`, accent: hardCount === 0 ? badgeRgb('emerald') : badgeRgb('rose') },
     { label: 'MIN HEADROOM', val: `${model.minHeadroomMm} mm`, sub: model.minHeadroomMm >= 2400 ? 'NBC >= 2400mm PASS' : 'Below 2400mm limit', accent: model.minHeadroomMm >= 2400 ? badgeRgb('emerald') : badgeRgb('amber') },
     { label: '5D PROJECT COST', val: fmtCurrency(model.boq5d.totalProjectCost, model.boq5d.currency), sub: `${model.boq5d.subtotals.length} Trades Quantified`, accent: rgb(0.11, 0.24, 0.45) },
@@ -278,7 +296,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 2: 3D Clash Resolution Matrix & Reroute Proof ──────────────────────
   const p2 = doc.addPage([595.28, 841.89]);
-  drawChrome(p2, font, bold, '3D Clash Coordination & Headroom Verification', 2, totalPages, model.buildingName);
+  drawChrome(p2, font, bold, '3D Clash Coordination & Headroom Verification', 2, totalPages, model.buildingName, diagnosticTag);
 
   drawSectionHeading(p2, bold, 42, 748, '4. Clash Auto-Reroute Solver Verification');
   const rr = model.rerouteSummary;
@@ -379,7 +397,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 3: Multi-Discipline MEP Engineering Schedules ──────────────────────
   const p3 = doc.addPage([595.28, 841.89]);
-  drawChrome(p3, font, bold, 'MEP Engineering Calculations & Plant Sizing', 3, totalPages, model.buildingName);
+  drawChrome(p3, font, bold, 'MEP Engineering Calculations & Plant Sizing', 3, totalPages, model.buildingName, diagnosticTag);
 
   const plm = model.mep.schedules.plumbing;
   const elc = model.mep.schedules.electrical;
@@ -477,7 +495,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 4: Unified 6-Discipline 5D Cost BOQ ─────────────────────────────────
   const p4 = doc.addPage([595.28, 841.89]);
-  drawChrome(p4, font, bold, '6-Discipline 5D Quantity & Cost BOQ', 4, totalPages, model.buildingName);
+  drawChrome(p4, font, bold, '6-Discipline 5D Quantity & Cost BOQ', 4, totalPages, model.buildingName, diagnosticTag);
 
   drawSectionHeading(p4, bold, 42, 748, `12. Multi-Discipline 5D Cost Summary (${model.boq5d.currency})`);
   let y4 = 716;
@@ -564,7 +582,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 5: Complete MEP Plant, Unit DB & HVAC Cooling Register ─────────────
   const p5 = doc.addPage([595.28, 841.89]);
-  drawChrome(p5, font, bold, 'MEP Equipment & Unit Distribution Schedules', 5, totalPages, model.buildingName);
+  drawChrome(p5, font, bold, 'MEP Equipment & Unit Distribution Schedules', 5, totalPages, model.buildingName, diagnosticTag);
 
   drawSectionHeading(p5, bold, 42, 748, '14. Major MEP Plant & Switchgear Equipment Register');
   let y5 = 720;
@@ -649,7 +667,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 6: 3D Vertical Riser Stack Vector Schematic & OpenBIM Elements ─────
   const p6 = doc.addPage([595.28, 841.89]);
-  drawChrome(p6, font, bold, 'Vertical Shaft Riser Schematic & Element Register', 6, totalPages, model.buildingName);
+  drawChrome(p6, font, bold, 'Vertical Shaft Riser Schematic & Element Register', 6, totalPages, model.buildingName, diagnosticTag);
 
   drawSectionHeading(p6, bold, 42, 748, '16. Multi-Story Shaft Riser & Headroom Elevation Schematic');
   // Draw vector elevation grid of stories and vertical MEP risers
@@ -725,7 +743,7 @@ export async function renderBimCoordinationPdf(model: BimFederatedModel): Promis
 
   // ── PAGE 7: HVAC Zone Breakdown & Coordinated 3D MEP Segment Register ───────
   const p7 = doc.addPage([595.28, 841.89]);
-  drawChrome(p7, font, bold, 'HVAC Room Schedule & Coordinated MEP Run Register', 7, totalPages, model.buildingName);
+  drawChrome(p7, font, bold, 'HVAC Room Schedule & Coordinated MEP Run Register', 7, totalPages, model.buildingName, diagnosticTag);
 
   drawSectionHeading(p7, bold, 42, 748, '18. Room-By-Room HVAC Cooling & Fresh Air Schedule');
   let y7 = 720;

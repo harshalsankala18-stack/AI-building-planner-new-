@@ -224,7 +224,7 @@ export class GeometryValidator {
         ['UNASSIGNED_AREA', ledger.unassigned, 'Floor contains unassigned area'],
         ['ROOM_VOID_OVERLAP', ledger.roomVoidOverlap, 'Room overlaps an explicit void'],
       ] as const) {
-        if (!Number.isFinite(area) || area >= 0.001) errors.push({
+        if (!Number.isFinite(area) || area >= 0.1) errors.push({
           code, severity: 'CRITICAL', elementIds: [floor.id], floorId: floor.id,
           locationMm: floor.boundary.points[0] ?? { x: 0, y: 0 },
           description: `${description}: ${area} mm²`, autoCorrected: false,

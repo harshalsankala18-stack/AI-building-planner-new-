@@ -229,13 +229,25 @@ describe('STAGE 6A: Design Tokens, Atomic System, State Store & Intake Stages', 
       studioStoreActions.updateWizard({
         floorsCount: 4,
         hasStiltParking: true,
+        areaMode: 'specified_unit_areas',
+        coordinateStilt: true,
       });
 
       const html = renderToStaticMarkup(<Stage2FloorsAndParking />);
       expect(html).toContain('Typical Residential Upper Floors');
-      expect(html).toContain('15.8 m'); // (4 + 1) * 3.15 = 15.75 -> 15.8m
+      expect(html).toContain('15.750 m'); // Four residential rises plus the stilt
+      expect(html).toContain('3.15 m floor to floor');
+      expect(html).not.toContain('3.15 m clear');
       expect(html).toContain('Ground Stilt Parking Floor (Recommended)');
       expect(html).toContain('Ground Floor Residential Units');
+
+      studioStoreActions.updateWizard({
+        areaMode: 'auto_built_up',
+        coordinateStilt: false,
+      });
+      const autoHtml = renderToStaticMarkup(<Stage2FloorsAndParking />);
+      expect(autoHtml).toContain('3.15 m estimate');
+      expect(autoHtml).not.toContain('3.15 m floor to floor');
     });
 
     it('renders Stage 3 with Double/Triple/Quad strategy and BHK mix matrix', () => {

@@ -1,16 +1,20 @@
 import React from 'react';
 import {
   RotateCcw,
+  RotateCw,
   Sparkles,
   Edit3,
   FileUp,
   Save,
   CheckCircle2,
+  AlertTriangle,
   Loader2,
   Split,
   PanelRight,
   Lock,
 } from 'lucide-react';
+import type { EngineeringGateAssessment } from '@ai-floor-planner/geometry-engine';
+import type { RestoredGenerationContext } from '../../services/generation-brief-persistence';
 import { type StudioTabId } from './StudioTopBar';
 
 export interface StudioContextBarProps {
@@ -25,9 +29,13 @@ export interface StudioContextBarProps {
   onOpenAiFloorPlan?: () => void;
   onOpenEditPlan?: () => void;
   onRegeneratePlan?: () => void;
+  onRegenerateRevision?: () => void;
+  onRerunSameSeed?: () => void;
+  onOpenParentVariant?: () => void;
   generationSeed?: number;
   isGenerating?: boolean;
   canRegenerate?: boolean;
+  generationContext?: RestoredGenerationContext;
   showInspector?: boolean;
   onToggleInspector?: () => void;
   onOpenReraStatement?: () => void;
@@ -40,6 +48,7 @@ export interface StudioContextBarProps {
   showDimensions?: boolean;
   onToggleDimensions?: () => void;
   validationIssuesCount?: number;
+  engineeringGate?: EngineeringGateAssessment;
   showRoomPadlocks?: boolean;
   onToggleRoomPadlocks?: () => void;
 
@@ -68,6 +77,14 @@ export interface StudioContextBarProps {
   onToggleAutoSolveStructure?: () => void;
   onUndoParametric?: () => void;
   canUndoParametric?: boolean;
+
+  // Unified Revision Save / Undo / Redo props
+  onSaveProject?: () => void;
+  isSavingProject?: boolean;
+  onUndo?: () => void;
+  canUndo?: boolean;
+  onRedo?: () => void;
+  canRedo?: boolean;
 }
 
 const DISCIPLINES = [
@@ -91,9 +108,13 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   onOpenAiFloorPlan,
   onOpenEditPlan,
   onRegeneratePlan,
+  onRegenerateRevision,
+  onRerunSameSeed,
+  onOpenParentVariant,
   generationSeed = 1,
   isGenerating = false,
   canRegenerate = true,
+  generationContext,
   showInspector = true,
   onToggleInspector,
   onOpenReraStatement,
@@ -106,6 +127,7 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   showDimensions = true,
   onToggleDimensions,
   validationIssuesCount: _validationIssuesCount = 0,
+  engineeringGate,
   showRoomPadlocks = false,
   onToggleRoomPadlocks,
 
@@ -134,6 +156,14 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
   onToggleAutoSolveStructure,
   onUndoParametric,
   canUndoParametric = true,
+
+  // Unified Revision Save / Undo / Redo
+  onSaveProject,
+  isSavingProject = false,
+  onUndo,
+  canUndo = false,
+  onRedo,
+  canRedo = false,
 }) => {
   if (activeTab === 'export' || activeTab === 'structural' || activeTab === 'bim-mep') {
     const label =
@@ -147,7 +177,7 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
         ? '· CAD/BIM Packages, ArchLang Drawings & Structural Reports'
         : activeTab === 'bim-mep'
           ? '· OpenBIM IFC4 Federated Model, 3D MEP Coordination & 5D BOQ'
-          : '· Reviewed 3D frame model';
+          : '· 3D frame model';
     return (
       <div
         data-testid="studio-contextbar-export"
@@ -242,18 +272,87 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
               </button>
             )}
 
-            {/* Regen Seed */}
+            {/* Regen Seed (New Branch Variant) */}
             {onRegeneratePlan && (
               <button
                 type="button"
                 data-testid="context-regen-seed-btn"
                 disabled={isGenerating || !canRegenerate}
                 onClick={onRegeneratePlan}
+                title="Create a new branched variant project with next seed"
                 className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-[#B45309] hover:bg-amber-100 text-xs font-semibold disabled:opacity-50 transition"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>{isGenerating ? 'Regenerating...' : `Regen Seed #${generationSeed}`}</span>
               </button>
+            )}
+
+            {/* Regen -> New Rev (In-place next revision) */}
+            {onRegenerateRevision && (
+              <button
+                type="button"
+                data-testid="context-regen-revision-btn"
+                disabled={isGenerating || !canRegenerate}
+                onClick={onRegenerateRevision}
+                title="Generate next seed into a new revision on the same project"
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#181D23] text-xs font-semibold disabled:opacity-50 transition"
+              >
+                <span>Regen -&gt; New Rev</span>
+              </button>
+            )}
+
+            {/* Re-run Same Seed reproducibly */}
+            {onRerunSameSeed && (
+              <button
+                type="button"
+                data-testid="context-rerun-same-seed-btn"
+                disabled={isGenerating || !canRegenerate}
+                onClick={onRerunSameSeed}
+                title={`Deterministically re-run Seed #${generationSeed}`}
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#5C6672] hover:text-[#181D23] text-xs font-medium disabled:opacity-50 transition"
+              >
+                <span>{`Same Seed #${generationSeed}`}</span>
+              </button>
+            )}
+
+            {/* Variant Lineage & Diff */}
+            {generationContext?.lineage?.parentProjectId && (
+              <button
+                type="button"
+                data-testid="context-variant-lineage-badge"
+                onClick={onOpenParentVariant}
+                disabled={!onOpenParentVariant}
+                title={`Parent ${generationContext.lineage.parentProjectId} (rev #${generationContext.lineage.parentRevision}, seed #${generationContext.lineage.parentSeed})`}
+                className="flex items-center gap-1 px-2 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 text-[11px] font-medium transition"
+              >
+                <span>{`From ${generationContext.lineage.parentProjectId}`}</span>
+                {generationContext.diff?.summary && (
+                  <span className="text-indigo-600">{`· ${generationContext.diff.summary}`}</span>
+                )}
+              </button>
+            )}
+
+            {/* Requested vs Effective Shape Disclosure */}
+            {generationContext?.requestedShape &&
+              generationContext?.effectiveShape &&
+              generationContext.requestedShape !== generationContext.effectiveShape && (
+                <span
+                  data-testid="context-shape-fallback-badge"
+                  className="px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-800 text-[11px] font-medium"
+                >
+                  {`Requested ${generationContext.requestedShape} -> ${generationContext.effectiveShape}`}
+                </span>
+              )}
+
+            {/* Legacy Pre-Brief Reconstruction Indicator */}
+            {generationContext?.legacyReconstructed && (
+              <span
+                data-testid="context-legacy-brief-badge"
+                title="Reconstructed brief from pre-provenance saved geometry"
+                className="px-2 py-1 rounded border border-slate-200 bg-slate-100 text-slate-700 text-[11px] font-medium"
+              >
+                Legacy brief reconstructed
+              </span>
             )}
 
             {/* Inspector Toggle */}
@@ -329,14 +428,47 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
             )}
 
             {/* Diagnostics Pill */}
-            <div
-              data-testid="diagnostics-pill"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-50 text-emerald-700 text-xs font-semibold"
-              title="Geometry & Code Validations"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Valid (0 errors)</span>
-            </div>
+            {(() => {
+              const gateStatus = engineeringGate?.overallStatus;
+              const failingCount = engineeringGate?.failingCrossings?.length ?? 0;
+              const totalIssues = Math.max(_validationIssuesCount, failingCount);
+              const failed = gateStatus === 'FAILED' || (gateStatus === undefined && totalIssues > 0);
+              const unverified = gateStatus === 'UNVERIFIED';
+              return (
+                <div
+                  data-testid="diagnostics-pill"
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold ${
+                    failed
+                      ? 'border-red-500/40 bg-red-50 text-red-700'
+                      : unverified
+                        ? 'border-amber-500/40 bg-amber-50 text-amber-800'
+                        : 'border-emerald-500/30 bg-emerald-50 text-emerald-700'
+                  }`}
+                  title={
+                    failed && engineeringGate?.failingCrossings?.[0]
+                      ? `${engineeringGate.failingCrossings[0].id}: ${engineeringGate.failingCrossings[0].reason}`
+                      : 'Geometry & Vertical Continuity Validations'
+                  }
+                >
+                  {failed ? (
+                    <>
+                      <AlertTriangle className="h-3.5 w-3.5 text-red-600" />
+                      <span>Gate Failed ({totalIssues} issue{totalIssues === 1 ? '' : 's'})</span>
+                    </>
+                  ) : unverified ? (
+                    <>
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Unverified ({engineeringGate?.unavailableCount ?? 0} unverified)</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>Valid ({totalIssues} errors)</span>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {onOpenReraStatement && (
               <button
@@ -542,6 +674,51 @@ export const StudioContextBar: React.FC<StudioContextBarProps> = ({
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[#5C6672]" />
                 <span>Undo</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 6. Unified Revision History & Durable Save */}
+        {(onUndo || onRedo || onSaveProject) && (
+          <div className="flex items-center gap-1.5 pl-2 border-l border-[#E2DDD5]">
+            {onUndo && (
+              <button
+                type="button"
+                data-testid="studio-undo-btn"
+                onClick={onUndo}
+                disabled={!canUndo}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#181D23] disabled:opacity-40 transition cursor-pointer"
+                title="Undo (Ctrl+Z)"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-[#5C6672]" />
+                <span className="hidden 2xl:inline">Undo</span>
+              </button>
+            )}
+            {onRedo && (
+              <button
+                type="button"
+                data-testid="studio-redo-btn"
+                onClick={onRedo}
+                disabled={!canRedo}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#E2DDD5] bg-[#F7F5F0] hover:bg-[#FFFFFF] text-[#181D23] disabled:opacity-40 transition cursor-pointer"
+                title="Redo (Ctrl+Shift+Z)"
+              >
+                <RotateCw className="h-3.5 w-3.5 text-[#5C6672]" />
+                <span className="hidden 2xl:inline">Redo</span>
+              </button>
+            )}
+            {onSaveProject && (
+              <button
+                type="button"
+                data-testid="studio-save-btn"
+                onClick={onSaveProject}
+                disabled={isSavingProject}
+                className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-[#B45309] hover:bg-[#92400E] text-white disabled:opacity-50 transition cursor-pointer shadow-2xs"
+                title="Commit Revision to Server (Ctrl+S)"
+              >
+                {isSavingProject ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                <span>{isSavingProject ? 'Saving...' : 'Save Revision'}</span>
               </button>
             )}
           </div>

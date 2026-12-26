@@ -109,6 +109,13 @@ export function extendLivingTerrace(
       const joined = clip.union([ring(deck.boundary)], strip);
       if (joined.length !== 1 || joined[0]!.length !== 1) continue;
       const terrace = polygon(joined[0]![0]!);
+      // Never inflate an existing balcony beyond a credible residential sit-out
+      // (fixes seed2-auto-t_shape 7170x9690 = 748 sq ft balcony / 174% loading).
+      if (
+        polygonArea(terrace) >
+        Math.max(polygonArea(deck.boundary), polygonArea(rest) * 0.65, 22e6)
+      )
+        continue;
       if (
         neighbours.some(
           ({ room, width: w }) =>

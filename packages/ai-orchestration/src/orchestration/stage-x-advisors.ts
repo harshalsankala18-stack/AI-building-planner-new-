@@ -338,6 +338,8 @@ export async function runAiExteriorDesigner(
 }
 
 export interface AiPhotorealRenderRequest {
+  readonly imageModel?: string;
+  readonly timeoutMs?: number;
   readonly imageBase64: string;
   readonly mimeType?: string;
   readonly viewType: 'interior' | 'walkthrough' | 'exterior';
@@ -380,6 +382,8 @@ export async function runAiPhotorealRender(
   ].join(' ');
 
   const out = await provider.generateImage({
+    imageModel: input.imageModel,
+    timeoutMs: input.timeoutMs,
     prompt,
     images: [{ mimeType, data: cleanB64 }],
   });

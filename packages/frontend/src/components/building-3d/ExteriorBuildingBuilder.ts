@@ -35,6 +35,7 @@ export interface ExteriorBuildingBounds {
   readonly widthM: number;
   readonly depthM: number;
   readonly heightM: number;
+  readonly frameTopElevationM?: number;
   readonly radiusM: number;
   readonly floorCount: number;
   readonly floorLevels: readonly { readonly id: string; readonly label: string; readonly baseYM: number; readonly topYM: number }[];
@@ -1243,7 +1244,7 @@ export function buildExteriorBuildingGroup(
           meshBuckets.set(key, bucket);
         }
         child.updateMatrix();
-        let g = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
+        const g = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
         // Normalize vertex attributes across Box/Extrude/Cylinder geometries before merge
         for (const attr of Object.keys(g.attributes)) {
           if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr);
@@ -1352,6 +1353,12 @@ export function buildExteriorBuildingGroup(
   });
   const totalDrawCalls = buildingMeshCalls + (builtSite.metrics.drawCalls ?? 0);
 
+  const structuralFrameHeightM =
+    Math.round(
+      orderedFloors.reduce((acc, f) => acc + (f.floorHeight && f.floorHeight > 500 ? f.floorHeight : 3000) / 1000, 0) *
+        100,
+    ) / 100;
+
   return {
     group: root,
     sectionCapGroup,
@@ -1359,6 +1366,7 @@ export function buildExteriorBuildingGroup(
       widthM: Math.round(footprintWidthM * 10) / 10,
       depthM: Math.round(footprintDepthM * 10) / 10,
       heightM: totalHeightM,
+      frameTopElevationM: structuralFrameHeightM,
       radiusM: Math.round(radiusM * 10) / 10,
       floorCount: orderedFloors.length + basementFloors.length,
       floorLevels,

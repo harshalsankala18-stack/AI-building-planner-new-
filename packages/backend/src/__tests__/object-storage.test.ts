@@ -154,6 +154,13 @@ describe('ObjectStorageAdapter', () => {
   });
 
   describe('createObjectStorageFromEnv', () => {
+    it('requires an explicit AWS region and bucket for private S3', () => {
+      const env = { STORAGE_PROVIDER: 's3', AWS_REGION: 'ap-southeast-2', S3_BUCKET: 'example' };
+      expect(createObjectStorageFromEnv(env).providerName).toBe('s3');
+      expect(() => createObjectStorageFromEnv({ ...env, AWS_REGION: '' })).toThrow(/AWS_REGION/);
+      expect(() => createObjectStorageFromEnv({ ...env, S3_BUCKET: '' })).toThrow(/S3_BUCKET/);
+    });
+
     it('creates LocalDiskStorageAdapter by default', () => {
       const adapter = createObjectStorageFromEnv({});
       expect(adapter.providerName).toBe('local');

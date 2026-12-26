@@ -6,6 +6,7 @@ import {
   UpdateRoomPropertiesCommand,
   UpdateDoorPropertiesCommand,
   UpdateWindowPropertiesCommand,
+  UpdateWallGeometryCommand,
   RoomType,
   DoorType,
   SwingDirection,
@@ -62,6 +63,12 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
     ? activeFloor.walls.find(wall => wall.id === selection.entityId) : null;
   const selectedStair = !isMulti && selection?.entityType === 'stair'
     ? activeFloor.stairs.find(stair => stair.id === selection.entityId) : null;
+  const [wallDx, setWallDx] = useState('0');
+  const [wallDy, setWallDy] = useState('0');
+  useEffect(() => {
+    setWallDx('0');
+    setWallDy('0');
+  }, [selectedWall?.id]);
   const commitRoomGeometry = (width: number, height: number): boolean => {
     if (!selectedRoom) return false;
     const control = editor.getGenerationControl?.() ?? editor.generationControl;
@@ -169,10 +176,22 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
           const angleDeg = Math.round((Math.atan2(selectedWall.endPoint.y - selectedWall.startPoint.y, selectedWall.endPoint.x - selectedWall.startPoint.x) * 180 / Math.PI + 360) % 180);
           const hostedDoors = activeFloor.doors.filter(d => d.wallId === selectedWall.id);
           const hostedWindows = activeFloor.windows.filter(w => w.wallId === selectedWall.id);
+          const control = editor.getGenerationControl?.() ?? editor.generationControl;
+          const isWallLocked = (selectedWall.roomIds ?? []).some(id => control.lockedEntityIds.includes(id))
+            || control.lockedFloorIds.includes(activeFloor.id);
+          const dxNum = Number(wallDx);
+          const dyNum = Number(wallDy);
+          const canApplyMove = !isWallLocked && Number.isFinite(dxNum) && Number.isFinite(dyNum) && (dxNum !== 0 || dyNum !== 0);
 
           return (
             <div className="inspector-section">
               <span className="inspector-section-title">Wall Geometry & Assembly</span>
+
+              {isWallLocked && (
+                <div className="inspector-warning-badge" data-testid="wall-lock-warning">
+                  Locked room or floor — unlock before modifying this wall
+                </div>
+              )}
 
               {/* Wall Thickness Selector */}
               <div className="form-group">
@@ -180,18 +199,22 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
                 <div className="drafted-wall-thickness-toggle">
                   <button
                     type="button"
+                    disabled={isWallLocked}
                     className={`drafted-thickness-option ${selectedWall.thickness === 115 || selectedWall.type === WallType.Partition ? 'active' : ''}`}
                     onClick={() => {
-                      // Toggle partition
+                      if (isWallLocked) return;
+                      executeCommand(new UpdateWallGeometryCommand(selectedWall.id, { thickness: 115, type: WallType.Partition }));
                     }}
                   >
                     115 mm (4.5″ Partition)
                   </button>
                   <button
                     type="button"
+                    disabled={isWallLocked}
                     className={`drafted-thickness-option ${selectedWall.thickness === 230 || selectedWall.type === WallType.External ? 'active' : ''}`}
                     onClick={() => {
-                      // Toggle exterior
+                      if (isWallLocked) return;
+                      executeCommand(new UpdateWallGeometryCommand(selectedWall.id, { thickness: 230, type: WallType.External }));
                     }}
                   >
                     230 mm (9″ Structural)
@@ -199,7 +222,62 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
                 </div>
               </div>
 
+              {/* Wall Offset / Move Controls */}
+              <div className="form-group" style={{ marginTop: 10 }}>
+                <label className="form-label">Move Wall Offset (mm)</label>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="number"
+                    step="50"
+                    aria-label="Wall DX mm"
+                    data-testid="wall-dx-input"
+                    disabled={isWallLocked}
+                    value={wallDx}
+                    onChange={e => setWallDx(e.target.value)}
+                    style={{ width: '40%' }}
+                  />
+                  <input
+                    type="number"
+                    step="50"
+                    aria-label="Wall DY mm"
+                    data-testid="wall-dy-input"
+                    disabled={isWallLocked}
+                    value={wallDy}
+                    onChange={e => setWallDy(e.target.value)}
+                    style={{ width: '40%' }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="wall-move-apply-btn"
+                    disabled={!canApplyMove}
+                    onClick={() => {
+                      if (!canApplyMove) return;
+                      executeCommand(new UpdateWallGeometryCommand(selectedWall.id, {
+                        startPoint: {
+                          x: Math.round(selectedWall.startPoint.x + dxNum),
+                          y: Math.round(selectedWall.startPoint.y + dyNum),
+                        },
+                        endPoint: {
+                          x: Math.round(selectedWall.endPoint.x + dxNum),
+                          y: Math.round(selectedWall.endPoint.y + dyNum),
+                        },
+                      }));
+                      setWallDx('0');
+                      setWallDy('0');
+                    }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+
               <dl className="property-definition-list" style={{ marginTop: 12 }}>
+                <div>
+                  <dt>Coordinates</dt>
+                  <dd data-testid="wall-coords-readout">
+                    {selectedWall.id}: ({Math.round(selectedWall.startPoint.x)}, {Math.round(selectedWall.startPoint.y)}) → ({Math.round(selectedWall.endPoint.x)}, {Math.round(selectedWall.endPoint.y)}) mm
+                  </dd>
+                </div>
                 <div>
                   <dt>Length</dt>
                   <dd>{(wallLength / 1000).toFixed(2)} m ({mmToFeet(wallLength).toFixed(1)}′)</dd>
@@ -217,7 +295,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({ editor, em
                   <dd>{hostedDoors.length} Door(s) · {hostedWindows.length} Window(s)</dd>
                 </div>
               </dl>
-              <p className="inspector-truth-note">Walls are derived from canonical room boundaries. Reshaping room corners automatically articulates wall angles in 2D and 3D.</p>
+              <p className="inspector-truth-note">Walls edit via reversible canonical commands that keep hosted openings attached in 2D and 3D.</p>
             </div>
           );
         })()}

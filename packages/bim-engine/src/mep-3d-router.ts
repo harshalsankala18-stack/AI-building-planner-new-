@@ -1,6 +1,7 @@
 import type { Building, Floor, Point, Room } from '@ai-floor-planner/core';
 import type { DerivedBuildingFrame } from '@ai-floor-planner/structural-engine';
 import { deriveProjectNamespaceUuid, uuidv5ToIfcGlobalId } from './global-id.js';
+import { measureHvElvSeparationMm, segmentIntersectsBox } from './clash-engine.js';
 import {
   clampInsideBuildingFootprint,
   computeGravityHydraulics,
@@ -10,6 +11,7 @@ import {
   routeGravityDrainageLattice,
   type Aabb2D,
   type BeamSoffitZone2D,
+  type WeightedPathOptions,
 } from './mep-physics.js';
 import {
   CODE_REGIME_SPECS,
@@ -25,6 +27,7 @@ import {
   type IndianCodeRegime,
   type Lod350ClearanceBox,
   type MepEquipmentNode3D,
+  type MepRoutingIntegrity,
   type MepSegment3D,
   type MepSystem3DModel,
   type PlumbingSchedule,
@@ -73,6 +76,17 @@ function isWetRoom(room: Room): boolean {
 function isHabitableConditionedRoom(room: Room): boolean {
   const t = String(room.type).toUpperCase();
   const n = (room.name ?? '').toUpperCase();
+  if (
+    t.includes('BALCONY') ||
+    t.includes('TERRACE') ||
+    t.includes('UTILITY') ||
+    n.includes('BALCONY') ||
+    n.includes('TERRACE') ||
+    n.includes('VERANDAH') ||
+    n.includes('SITOUT')
+  ) {
+    return false;
+  }
   return (
     t.includes('LIVING') ||
     t.includes('BEDROOM') ||
@@ -257,8 +271,13 @@ function columnObstaclesForStory(storyIndex: number, derived: DerivedBuildingFra
   const obs: Aabb2D[] = [];
   for (const c of derived.columns) {
     if (c.floorIndex !== storyIndex) continue;
-    const hw = Math.max(125, c.widthMm / 2);
-    const hd = Math.max(125, c.depthMm / 2);
+    const rad = ((c.orientationDeg ?? 0) * Math.PI) / 180;
+    const ca = Math.abs(Math.cos(rad));
+    const sa = Math.abs(Math.sin(rad));
+    const rotW = c.widthMm * ca + c.depthMm * sa;
+    const rotD = c.widthMm * sa + c.depthMm * ca;
+    const hw = Math.max(125, rotW / 2);
+    const hd = Math.max(125, rotD / 2);
     obs.push({
       minX: c.xMm - hw,
       maxX: c.xMm + hw,
@@ -325,6 +344,46 @@ export function buildMepSystem3D(
   const maxY = derived.boundsMm.maxY;
   const plotBounds2D: Aabb2D = { minX: minX + 200, maxX: maxX - 200, minY: minY + 200, maxY: maxY - 200 };
 
+  const deriveAlignAxes = (): WeightedPathOptions['alignAxes'] => {
+    const pts = firstFloor?.boundary?.points ?? [];
+    if (pts.length < 3) return { basisU: [1, 0], basisV: [0, 1] };
+    let bestLen = 0;
+    let bestDx = 1;
+    let bestDy = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len > bestLen) {
+        bestLen = len;
+        bestDx = dx / len;
+        bestDy = dy / len;
+      }
+    }
+    const angDeg = Math.abs((Math.atan2(bestDy, bestDx) * 180) / Math.PI) % 90;
+    if (angDeg <= 1.5 || Math.abs(angDeg - 90) <= 1.5) return { basisU: [1, 0], basisV: [0, 1] };
+    return { basisU: [bestDx, bestDy], basisV: [-bestDy, bestDx] };
+  };
+  const alignAxes = deriveAlignAxes();
+
+  const corridorZonesForStory = (fl: Floor): readonly Aabb2D[] =>
+    fl.rooms
+      .filter(r => isCorridorOrLobby(r))
+      .map(r => {
+        const pts = r.boundary?.points;
+        if (pts && pts.length >= 3) {
+          return {
+            minX: Math.min(...pts.map(p => p.x)),
+            maxX: Math.max(...pts.map(p => p.x)),
+            minY: Math.min(...pts.map(p => p.y)),
+            maxY: Math.max(...pts.map(p => p.y)),
+          };
+        }
+        return { minX: r.x, maxX: r.x + r.width, minY: r.y, maxY: r.y + r.height };
+      });
+
   const plumbingRows: PlumbingUnitScheduleRow[] = [];
   const electricalRows: ElectricalUnitScheduleRow[] = [];
   const hvacRows: HvacRoomScheduleRow[] = [];
@@ -349,6 +408,7 @@ export function buildMepSystem3D(
     f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'ROOF' && f.floorUse !== 'BASEMENT' && f.level >= 0,
   );
   const activeUnitFloors = residentialFloors.length > 0 ? residentialFloors : floors;
+  const usedSleeveAlongByBeam = new Map<string, Array<{ along: number; dia: number }>>();
 
   const pushStratifiedSegment = (
     baseId: string,
@@ -369,6 +429,7 @@ export function buildMepSystem3D(
     beamZones: readonly BeamSoffitZone2D[],
     obstacles: readonly Aabb2D[],
     extra: Partial<MepSegment3D> = {},
+    corridors: readonly Aabb2D[] = [],
   ) => {
     const lvl = levels[fi] ?? levels[0];
     const topElev = lvl?.levelElevationMm ?? (fi + 1) * 3200;
@@ -384,30 +445,141 @@ export function buildMepSystem3D(
       obstacles,
       plotBounds2D,
       Math.max(widthMm, diameterMm) / 2 + 35,
-      true,
+      { corridors, alignAxes },
     );
 
+    const isElecConduit = kind === 'ELEC_LIGHTING_CONDUIT' || kind === 'ELEC_ELV_CONDUIT';
+    const isElecTray = kind === 'ELEC_FEEDER_CONDUIT';
+    const turnCount = Math.max(0, xyPath.length - 2);
+    const baseRadiusMm = isElecTray ? 300 : isElecConduit ? 100 : undefined;
+    const effectiveBendRadiusMm = extra.bendRadiusMm ?? baseRadiusMm;
+    const storyBeams = derived.beams.filter(b => b.floorIndex === fi);
+    const serviceSize = Math.max(diameterMm || widthMm, heightMm);
+    const insulPad = extra.insulated ? 30 : 20;
+    const sleeveDia = Math.max(80, Math.round(serviceSize + insulPad));
+
+    // Tier-preserving minimum top clearance below dropped beam soffits so lower trades stay separated vertically
+    const tierTopClear =
+      plenumTier === 3
+        ? 22
+        : plenumTier === 4
+          ? 138
+          : plenumTier === 5
+            ? kind === 'HVAC_REFRIGERANT'
+              ? 24
+              : 36
+            : 270;
+
+    // Compute uniform soffit-safe Z across all non-sleeve hops so horizontal runs don't waterfall mid-room through lower trades
+    const hopData: Array<{
+      a: readonly [number, number];
+      b: readonly [number, number];
+      soffit: number;
+      sleeveZ: number | null;
+    }> = [];
+    let commonRunZ = targetZ;
     for (let pi = 0; pi < xyPath.length - 1; pi++) {
       const a = xyPath[pi]!;
       const b = xyPath[pi + 1]!;
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 20) continue;
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 15) continue;
       const soffit = localLowestBeamSoffit(a, b, Math.max(widthMm, diameterMm) / 2 + 25, beamZones, defaultSoffitZ);
-      const maxAllowedZ = Math.max(minSafeZ, soffit - heightMm / 2 - 22);
-      const hopZ = Math.round(Math.max(minSafeZ, Math.min(targetZ, maxAllowedZ)));
-      const hopId = xyPath.length <= 2 ? baseId : `${baseId}_H${pi + 1}`;
-
-      let bendAngleDeg: 0 | 45 | 90 = 0;
-      if (pi > 0) {
-        const prev = xyPath[pi - 1]!;
-        const dot =
-          ((a[0] - prev[0]) * (b[0] - a[0]) + (a[1] - prev[1]) * (b[1] - a[1])) /
-          Math.max(1, Math.hypot(a[0] - prev[0], a[1] - prev[1]) * Math.hypot(b[0] - a[0], b[1] - a[1]));
-        bendAngleDeg = dot > 0.3 ? 45 : 90;
+      let sleeveZ: number | null = null;
+      const hopAlongX = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]);
+      const pad = Math.max(widthMm, diameterMm) / 2 + 25;
+      const hitBeams = beamZones.filter(bz =>
+        Math.max(a[0], b[0]) >= bz.minX - pad &&
+        Math.min(a[0], b[0]) <= bz.maxX + pad &&
+        Math.max(a[1], b[1]) >= bz.minY - pad &&
+        Math.min(a[1], b[1]) <= bz.maxY + pad,
+      );
+      const hasParallelBeam = hitBeams.some(bz => {
+        const bm = storyBeams.find(sb => sb.id === bz.beamId);
+        if (!bm) return false;
+        const beamAlongX = Math.abs(bm.endMm[0] - bm.startMm[0]) >= Math.abs(bm.endMm[1] - bm.startMm[1]);
+        return beamAlongX === hopAlongX;
+      });
+      if (
+        (soffit - heightMm / 2 - tierTopClear < minSafeZ + 12 ||
+          (soffit < topElev - 590 && soffit - heightMm / 2 - tierTopClear < targetZ - 35)) &&
+        soffit - heightMm / 2 - 22 < targetZ - 35 &&
+        discipline !== 'HVAC' &&
+        (plenumTier ?? 6) <= 5 &&
+        !hasParallelBeam &&
+        hitBeams.length === 1
+      ) {
+        const bz = hitBeams[0]!;
+        const bm = storyBeams.find(sb => sb.id === bz.beamId);
+        if (bm) {
+          const beamDepth = Math.max(300, bm.depthMm);
+          const alongX = Math.abs(bm.endMm[0] - bm.startMm[0]) >= Math.abs(bm.endMm[1] - bm.startMm[1]);
+          const spanLo = alongX ? Math.min(bm.startMm[0], bm.endMm[0]) : Math.min(bm.startMm[1], bm.endMm[1]);
+          const spanHi = alongX ? Math.max(bm.startMm[0], bm.endMm[0]) : Math.max(bm.startMm[1], bm.endMm[1]);
+          const crossAlong = alongX ? (a[0] + b[0]) * 0.5 : (a[1] + b[1]) * 0.5;
+          const distSupport = Math.min(Math.abs(crossAlong - spanLo), Math.abs(spanHi - crossAlong));
+          const beamMinZ = topElev - beamDepth;
+          const neutralZ = Math.round((beamMinZ + topElev) * 0.5);
+          const halfS = sleeveDia * 0.5;
+          const minFlange = beamDepth * 0.25;
+          const sleeveBeamKey = `${fi}:${bm.id}`;
+          const prevSpots = usedSleeveAlongByBeam.get(sleeveBeamKey) ?? [];
+          const spacingOk = prevSpots.every(p => Math.abs(crossAlong - p.along) - (p.dia + sleeveDia) * 0.5 >= 180);
+          if (
+            spacingOk &&
+            sleeveDia <= Math.floor(beamDepth * 0.28) &&
+            distSupport >= beamDepth * 2.15 &&
+            neutralZ - heightMm / 2 >= baseElev + 2400 &&
+            neutralZ + heightMm / 2 <= topElev - slabThick &&
+            topElev - (neutralZ + halfS) >= minFlange &&
+            neutralZ - halfS - beamMinZ >= minFlange
+          ) {
+            sleeveZ = neutralZ;
+            prevSpots.push({ along: crossAlong, dia: sleeveDia });
+            usedSleeveAlongByBeam.set(sleeveBeamKey, prevSpots);
+          }
+        }
       }
+      if (sleeveZ === null) {
+        const capped = Math.round(Math.max(minSafeZ, Math.min(targetZ, soffit - heightMm / 2 - tierTopClear)));
+        if (capped < commonRunZ) commonRunZ = capped;
+      }
+      hopData.push({ a, b, soffit, sleeveZ });
+    }
+    commonRunZ = Math.round(Math.max(minSafeZ, commonRunZ));
+
+    let prevHopZ: number | null = null;
+    for (let pi = 0; pi < hopData.length; pi++) {
+      const { a, b, sleeveZ } = hopData[pi]!;
+      const hopZ = sleeveZ ?? commonRunZ;
+
+      if (prevHopZ !== null && Math.abs(hopZ - prevHopZ) >= 20) {
+        segments.push({
+          id: `${baseId}_R${pi}`,
+          tag: `${tag}.R${pi}`,
+          humanLabel: `${floor.name} · Riser Transition ${tag}`,
+          discipline,
+          kind,
+          ifcClass,
+          systemName,
+          storyIndex: fi,
+          storyName: floor.name,
+          startMm: [Math.round(a[0]), Math.round(a[1]), prevHopZ],
+          endMm: [Math.round(a[0]), Math.round(a[1]), hopZ],
+          widthMm,
+          heightMm,
+          diameterMm,
+          plenumTier,
+          clearanceToSlabMm: Math.round(Math.min(prevHopZ, hopZ) - heightMm / 2 - baseElev),
+          ...extra,
+        });
+      }
+      prevHopZ = hopZ;
+
+      const hopId = hopData.length <= 1 ? baseId : `${baseId}_H${pi + 1}`;
+      const bendAngleDeg: 0 | 45 | 90 = pi > 0 ? 90 : 0;
 
       segments.push({
         id: hopId,
-        tag: xyPath.length <= 2 ? tag : `${tag}.${pi + 1}`,
+        tag: hopData.length <= 1 ? tag : `${tag}.${pi + 1}`,
         humanLabel: formatHumanMepLabel({
           storyIndex: fi,
           storyName: floor.name,
@@ -429,6 +601,16 @@ export function buildMepSystem3D(
         diameterMm,
         plenumTier,
         bendAngleDeg,
+        ...(effectiveBendRadiusMm !== undefined ? { bendRadiusMm: effectiveBendRadiusMm } : {}),
+        ...(pi > 0 && (isElecConduit || isElecTray)
+          ? {
+              fittingType: turnCount > 4 ? ('PULL_BOX_OFFSET' as const) : ('LONG_RADIUS_BEND' as const),
+              pullingAccessRequired: turnCount > 4,
+              quarterBendCount: turnCount,
+            }
+          : pi > 0
+            ? { fittingType: 'STANDARD_90_ELBOW' as const }
+            : {}),
         clearanceToSlabMm: Math.round(hopZ - heightMm / 2 - baseElev),
         ...extra,
       });
@@ -454,6 +636,34 @@ export function buildMepSystem3D(
 
     const beamZones = beamZonesForStory(fi, topElev, derived);
     const obstacles = columnObstaclesForStory(fi, derived);
+    const storyCorridors = corridorZonesForStory(floor);
+    const coreRiserObstacles: Aabb2D[] = [
+      { minX: cwsX - 110, maxX: cwsX + 110, minY: cwsY - 110, maxY: cwsY + 110 },
+      { minX: swrX - 130, maxX: swrX + 130, minY: swrY - 130, maxY: swrY + 130 },
+      { minX: elecRiserX - 180, maxX: elecRiserX + 180, minY: elecRiserY - 180, maxY: elecRiserY + 180 },
+      { minX: fireRiserX - 150, maxX: fireRiserX + 150, minY: fireRiserY - 150, maxY: fireRiserY + 150 },
+      { minX: stormX - 140, maxX: stormX + 140, minY: stormY - 140, maxY: stormY + 140 },
+    ];
+    const nonRiserObstacles: Aabb2D[] = [...obstacles, ...coreRiserObstacles];
+    const plumbRiserObstacles: readonly Aabb2D[] = [
+      ...obstacles,
+      { minX: elecRiserX - 200, maxX: elecRiserX + 200, minY: elecRiserY - 200, maxY: elecRiserY + 200 },
+      { minX: fireRiserX - 160, maxX: fireRiserX + 160, minY: fireRiserY - 160, maxY: fireRiserY + 160 },
+      { minX: stormX - 140, maxX: stormX + 140, minY: stormY - 140, maxY: stormY + 140 },
+    ];
+    const avoidAllCoreRisers = (pt: readonly [number, number], margin = 320, padR = 180): readonly [number, number] => {
+      let res = pt;
+      for (const rBox of coreRiserObstacles) {
+        if (res[0] >= rBox.minX - padR && res[0] <= rBox.maxX + padR && res[1] >= rBox.minY - padR && res[1] <= rBox.maxY + padR) {
+          const sx = res[0] >= (rBox.minX + rBox.maxX) * 0.5 ? rBox.maxX + padR + 50 : rBox.minX - padR - 50;
+          const sy = res[1] >= (rBox.minY + rBox.maxY) * 0.5 ? rBox.maxY + padR + 50 : rBox.minY - padR - 50;
+          const cX = clampInsideBuildingFootprint(sx, res[1], margin, derived, floor);
+          const cY = clampInsideBuildingFootprint(res[0], sy, margin, derived, floor);
+          res = Math.hypot(cX[0] - res[0], cX[1] - res[1]) <= Math.hypot(cY[0] - res[0], cY[1] - res[1]) ? cX : cY;
+        }
+      }
+      return res;
+    };
 
     // 6-Tier Strict Vertical Plenum Band (between slab soffit and 2400mm clear ceiling line)
     const ceilingMinZ = baseElev + 2400;
@@ -464,12 +674,29 @@ export function buildMepSystem3D(
     // Assign non-overlapping vertical center Z coordinates (strict 6-tier priority inside slab-to-2400mm plenum)
     // On 3200mm+ floors (plenum >= 650mm), provide generous edge-to-edge clearance (>= 28mm) between every tier
     const tightPlenum = plenumAvailMm < 520;
+    const beam500SoffitZ = topElev - 500;
     const tier3HvacZ = Math.round(Math.max(ceilingMinZ + 48, slabSoffitZ - Math.min(185, plenumAvailMm * (tightPlenum ? 0.28 : 0.25))));
-    const tier4FireZ = Math.round(Math.max(ceilingMinZ + 36, Math.min(tier3HvacZ - (tightPlenum ? 102 : 112), slabSoffitZ - Math.min(290, plenumAvailMm * 0.44))));
-    const tier5PressurizedZ = Math.round(Math.max(ceilingMinZ + 26, Math.min(tier4FireZ - 74, slabSoffitZ - Math.min(370, plenumAvailMm * 0.57))));
-    const tier5VrfZ = Math.round(Math.max(ceilingMinZ + 24, tier5PressurizedZ - (tightPlenum ? 58 : 70)));
-    const tier6HvTrayZ = Math.round(Math.max(ceilingMinZ + 28, Math.min(tier5VrfZ - (tightPlenum ? 58 : 78), slabSoffitZ - Math.min(460, plenumAvailMm * 0.78))));
-    const tier6ElvZ = Math.round(Math.max(ceilingMinZ + 18, Math.min(tier6HvTrayZ - (tightPlenum ? 60 : 72), slabSoffitZ - Math.min(540, plenumAvailMm * 0.90))));
+    const tier4FireZ = Math.round(
+      Math.max(
+        ceilingMinZ + 170,
+        Math.min(tier3HvacZ - (tightPlenum ? 102 : 112), slabSoffitZ - Math.min(290, plenumAvailMm * 0.44)),
+      ),
+    );
+    const tier6HvTrayZ = Math.round(
+      Math.max(ceilingMinZ + 29, Math.min(ceilingMinZ + 32, slabSoffitZ - Math.min(540, plenumAvailMm * 0.90))),
+    );
+    const tier6ElvZ = Math.round(
+      Math.max(ceilingMinZ + 19, tier6HvTrayZ - 10),
+    );
+    const tier5VrfZ = Math.round(Math.max(ceilingMinZ + 104, tier6HvTrayZ + 75));
+    const tier5PressurizedZ = Math.round(
+      Math.max(
+        tier5VrfZ + 66,
+        tightPlenum
+          ? Math.min(tier4FireZ - 74, slabSoffitZ - Math.min(370, plenumAvailMm * 0.57))
+          : Math.min(tier4FireZ - 64, beam500SoffitZ - 78),
+      ),
+    );
 
     // 1. Segregated 120-min Fire-Rated Vertical Shaft Risers
     segments.push({
@@ -622,6 +849,44 @@ export function buildMepSystem3D(
       unitRooms.set(uid, list);
     }
 
+    const unitWetStackCoords = new Map<
+      string,
+      { hasLocalStack: boolean; cwsX: number; cwsY: number; swrX: number; swrY: number }
+    >();
+    {
+      let preIdx = 0;
+      for (const [uid, rooms] of unitRooms.entries()) {
+        preIdx += 1;
+        const wetRoomsPre = rooms.filter(isWetRoom);
+        let uCwsX = cwsX;
+        let uCwsY = cwsY;
+        let uSwrX = swrX;
+        let uSwrY = swrY;
+        let hasLocalStack = false;
+        if (wetRoomsPre.length > 0 && preIdx > 1) {
+          const firstWet = roomCenter(wetRoomsPre[0]!);
+          if (Math.hypot(firstWet[0] - swrX, firstWet[1] - swrY) > 4800) {
+            const candStack = clampInsideBuildingFootprint(firstWet[0] + 550, firstWet[1] - 420, 320, derived, floor);
+            const blockedByConc = obstacles.some(
+              o => candStack[0] >= o.minX - 180 && candStack[0] <= o.maxX + 180 && candStack[1] >= o.minY - 180 && candStack[1] <= o.maxY + 180,
+            );
+            if (!blockedByConc) {
+              hasLocalStack = true;
+              uCwsX = candStack[0] - 110;
+              uCwsY = candStack[1];
+              uSwrX = candStack[0] + 110;
+              uSwrY = candStack[1];
+              const cwsBox = { minX: uCwsX - 125, maxX: uCwsX + 125, minY: uCwsY - 125, maxY: uCwsY + 125 };
+              const swrBox = { minX: uSwrX - 145, maxX: uSwrX + 145, minY: uSwrY - 145, maxY: uSwrY + 145 };
+              coreRiserObstacles.push(cwsBox, swrBox);
+              nonRiserObstacles.push(cwsBox, swrBox);
+            }
+          }
+        }
+        unitWetStackCoords.set(uid, { hasLocalStack, cwsX: uCwsX, cwsY: uCwsY, swrX: uSwrX, swrY: uSwrY });
+      }
+    }
+
     let unitIdx = 0;
     for (const [uid, rooms] of unitRooms.entries()) {
       unitIdx += 1;
@@ -663,22 +928,14 @@ export function buildMepSystem3D(
 
       // Per-unit local wet shaft stack when unit's wet rooms sit > 5000mm away from primary PHE core
       // (prevents 14m cross-wing L/H/U-shape gravity lines from crossing structural shear walls & transfer girders)
-      let unitCwsX = cwsX;
-      let unitCwsY = cwsY;
-      let unitSwrX = swrX;
-      let unitSwrY = swrY;
-      if (wetRooms.length > 0 && unitIdx > 1) {
-        const firstWet = roomCenter(wetRooms[0]!);
-        if (Math.hypot(firstWet[0] - swrX, firstWet[1] - swrY) > 4800) {
-          const candStack = clampInsideBuildingFootprint(firstWet[0] + 550, firstWet[1] - 420, 320, derived, floor);
-          const blockedByConc = obstacles.some(
-            o => candStack[0] >= o.minX - 180 && candStack[0] <= o.maxX + 180 && candStack[1] >= o.minY - 180 && candStack[1] <= o.maxY + 180,
-          );
-          if (!blockedByConc) {
-            unitCwsX = candStack[0] - 110;
-            unitCwsY = candStack[1];
-            unitSwrX = candStack[0] + 110;
-            unitSwrY = candStack[1];
+      const stackInfo = unitWetStackCoords.get(uid);
+      const unitCwsX = stackInfo?.cwsX ?? cwsX;
+      const unitCwsY = stackInfo?.cwsY ?? cwsY;
+      const unitSwrX = stackInfo?.swrX ?? swrX;
+      const unitSwrY = stackInfo?.swrY ?? swrY;
+      if (stackInfo?.hasLocalStack) {
+        {
+          {
             segments.push({
               id: `MEP_SWR_USTACK_${fKey}_${uKey}`,
               tag: `SWR-U${unitIdx}-${fKey}`,
@@ -700,6 +957,27 @@ export function buildMepSystem3D(
               unitId: uid,
               flowLabel: `Unit ${uid} Soil Stack 110mm`,
             });
+            segments.push({
+              id: `MEP_CWS_USTACK_${fKey}_${uKey}`,
+              tag: `CWS-U${unitIdx}-${fKey}`,
+              humanLabel: formatHumanMepLabel({ storyIndex: fi, storyName: floor.name, kind: 'CWS_RISER', diameterMm: 32, widthMm: 32, heightMm: 32 }),
+              discipline: 'PLUMBING',
+              kind: 'CWS_RISER',
+              ifcClass: 'IfcPipeSegment',
+              systemName: 'Cold Water Supply',
+              storyIndex: fi,
+              storyName: floor.name,
+              startMm: [unitCwsX, unitCwsY, baseElev],
+              endMm: [unitCwsX, unitCwsY, topElev + (fi === floors.length - 1 ? 350 : 0)],
+              widthMm: 32,
+              heightMm: 32,
+              diameterMm: 32,
+              plenumTier: 5,
+              shaftId: 'PHE_WET_SHAFT',
+              shaftFireRatingMin: 120,
+              unitId: uid,
+              flowLabel: `Unit ${uid} CWS Sub-Riser 32mm`,
+            });
           }
         }
       }
@@ -711,19 +989,36 @@ export function buildMepSystem3D(
         const [rx, ry] = clampInsideBuildingFootprint(rawRx, rawRy, 220, derived, floor);
 
         // Gravity drainage lattice FIRST: strict downward slope Δz < 0, Manning velocity 0.6-0.9 m/s
+        const avoidNonPlumbingRisers = (pt: readonly [number, number]): readonly [number, number] => {
+          let res = pt;
+          for (const rBox of plumbRiserObstacles) {
+            if (res[0] >= rBox.minX - 120 && res[0] <= rBox.maxX + 120 && res[1] >= rBox.minY - 120 && res[1] <= rBox.maxY + 120) {
+              const sx = res[0] >= (rBox.minX + rBox.maxX) * 0.5 ? rBox.maxX + 160 : rBox.minX - 160;
+              const sy = res[1] >= (rBox.minY + rBox.maxY) * 0.5 ? rBox.maxY + 160 : rBox.minY - 160;
+              const cX = clampInsideBuildingFootprint(sx, res[1], 220, derived, floor);
+              const cY = clampInsideBuildingFootprint(res[0], sy, 220, derived, floor);
+              res = Math.hypot(cX[0] - res[0], cX[1] - res[1]) <= Math.hypot(cY[0] - res[0], cY[1] - res[1]) ? cX : cY;
+            }
+          }
+          return res;
+        };
+        const swrStart = avoidNonPlumbingRisers([rx + 90, ry + 90]);
+        const cwsEnd = avoidNonPlumbingRisers([rx - 80, ry - 80]);
         const gDia = /TOILET|WC|BATH/i.test(`${wRoom.type} ${wRoom.name}`) ? 100 : 75;
         const gHyd = computeGravityHydraulics(gDia, gDia >= 100 ? 1 / 60 : 1 / 50);
         const gravityHops = routeGravityDrainageLattice({
-          startXY: [rx + 90, ry + 90],
+          startXY: swrStart,
           shaftXY: [unitSwrX, unitSwrY],
           baseElevMm: baseElev,
           beamSoffits: beamZones,
-          obstacles,
+          obstacles: plumbRiserObstacles,
           bounds: plotBounds2D,
           diameterMm: gDia,
           defaultSoffitZ: slabSoffitZ,
           slopeRatio: gHyd.slopeRatio,
           minHeadroomMm: 2400,
+          corridors: storyCorridors,
+          alignAxes,
         });
 
         for (let hi = 0; hi < gravityHops.length; hi++) {
@@ -756,9 +1051,11 @@ export function buildMepSystem3D(
             isGravityDrainage: true,
             manningVelocityMs: gHyd.velocityMs,
             bendAngleDeg: hop.bendAngleDeg,
+            fittingType: hi > 0 ? '45_DEG_SWEPT_ELBOW' : hi === gravityHops.length - 1 ? '45_DEG_WYE' : undefined,
+            cleanoutAccess: hi === 0 || hi === gravityHops.length - 1,
             unitId: uid,
             roomId: wRoom.id,
-            flowLabel: `Gravity ${gHyd.slopeLabel} (v=${gHyd.velocityMs} m/s)`,
+            flowLabel: `Gravity ${gHyd.slopeLabel} (v=${gHyd.velocityMs} m/s · 45° Swept)`,
             clearanceToSlabMm: Math.round(Math.min(hop.startMm[2], hop.endMm[2]) - gDia / 2 - baseElev),
           });
         }
@@ -774,25 +1071,38 @@ export function buildMepSystem3D(
           'IfcPipeSegment',
           'Cold Water Supply',
           [unitCwsX, unitCwsY],
-          [rx - 80, ry - 80],
+          cwsEnd,
           tier5PressurizedZ,
           32,
           32,
           32,
           5,
           beamZones,
-          obstacles,
+          plumbRiserObstacles,
           {
             insulated: true,
             unitId: uid,
             roomId: wRoom.id,
             flowLabel: `${round2(peakLpm / Math.max(1, wetRooms.length))} LPM`,
           },
+          storyCorridors,
         );
 
-        // Toilet / Kitchen Exhaust Duct (short bay run toward exterior facade, strictly clear of interior girders)
+        // Toilet / Kitchen Exhaust Duct (short bay run toward exterior facade, strictly clear of interior girders and core risers)
         totalExhaustCfm += 75;
-        const exhEnd = clampInsideBuildingFootprint(rx - 140, ry - 720, 220, derived, floor);
+        let exhStart: readonly [number, number] = [rx - 140, ry - 90];
+        let exhEnd = clampInsideBuildingFootprint(rx - 140, ry - 720, 220, derived, floor);
+        for (const rBox of coreRiserObstacles) {
+          const padR = 160;
+          if (exhEnd[0] >= rBox.minX - padR && exhEnd[0] <= rBox.maxX + padR && exhEnd[1] >= rBox.minY - padR && exhEnd[1] <= rBox.maxY + padR) {
+            const shiftedX = exhEnd[0] >= (rBox.minX + rBox.maxX) * 0.5 ? rBox.maxX + padR + 40 : rBox.minX - padR - 40;
+            exhEnd = clampInsideBuildingFootprint(shiftedX, exhEnd[1], 220, derived, floor);
+          }
+          if (exhStart[0] >= rBox.minX - padR && exhStart[0] <= rBox.maxX + padR && exhStart[1] >= rBox.minY - padR && exhStart[1] <= rBox.maxY + padR) {
+            const shiftedX = exhStart[0] >= (rBox.minX + rBox.maxX) * 0.5 ? rBox.maxX + padR + 40 : rBox.minX - padR - 40;
+            exhStart = clampInsideBuildingFootprint(shiftedX, exhStart[1], 220, derived, floor);
+          }
+        }
         pushStratifiedSegment(
           `MEP_EXHAUST_${fKey}_${wKey}`,
           `EXH-${fi + 1}-${wi + 1}`,
@@ -802,7 +1112,7 @@ export function buildMepSystem3D(
           'HVAC_EXHAUST_DUCT',
           'IfcDuctSegment',
           'Toilet / Kitchen Exhaust',
-          [rx - 140, ry - 90],
+          exhStart,
           exhEnd,
           tier3HvacZ,
           150,
@@ -810,12 +1120,13 @@ export function buildMepSystem3D(
           120,
           3,
           beamZones,
-          obstacles,
+          nonRiserObstacles,
           {
             unitId: uid,
             roomId: wRoom.id,
             flowLabel: '75 CFM Exhaust',
           },
+          storyCorridors,
         );
       }
 
@@ -891,80 +1202,99 @@ export function buildMepSystem3D(
           unitId: uid,
           flowLabel: `${connectedKw} kW 4C Cable Tray`,
         },
+        storyCorridors,
       );
 
-      // Segregated ELV / Data Conduit: strictly parallel normal-offset lane (>= 320mm clear) so ELV never crosses HV
-      const fdx = dbX - elecRiserX;
-      const fdy = dbY - elecRiserY;
-      const flen = Math.max(1, Math.hypot(fdx, fdy));
-      const fnx = -fdy / flen;
-      const fny = fdx / flen;
+      // Segregated ELV / Data Conduit: orthogonal (U+V) parallel lane (>= 240mm Band I segregation, axis-aligned, CPWD bend >= 75mm)
+      const [uX, uY] = alignAxes?.basisU ?? [1, 0];
+      const [vX, vY] = alignAxes?.basisV ?? [0, 1];
       const hvHops = segments.filter(s => s.storyIndex === fi && (s.id === feederPrefix || s.id.startsWith(`${feederPrefix}_H`)));
-      const offsetElv = (sign: number) => [
-        clampInsideBuildingFootprint(elecRiserX + sign * fnx * 420, elecRiserY + sign * fny * 420, 220, derived, floor),
-        clampInsideBuildingFootprint(dbX + sign * fnx * 420, dbY + sign * fny * 420, 220, derived, floor),
-      ] as const;
-      const [candPosStart, candPosEnd] = offsetElv(1);
-      const [candNegStart, candNegEnd] = offsetElv(-1);
-      const posMinDist = Math.min(
-        Math.hypot(candPosStart[0] - elecRiserX, candPosStart[1] - elecRiserY),
-        Math.hypot(candPosEnd[0] - dbX, candPosEnd[1] - dbY),
-      );
-      const negMinDist = Math.min(
-        Math.hypot(candNegStart[0] - elecRiserX, candNegStart[1] - elecRiserY),
-        Math.hypot(candNegEnd[0] - dbX, candNegEnd[1] - dbY),
-      );
-      const chosenSign = posMinDist >= negMinDist ? 1 : -1;
-      const [elvStart, elvEnd] = chosenSign > 0 ? [candPosStart, candPosEnd] : [candNegStart, candNegEnd];
+      const hvExclBoxes: Aabb2D[] = hvHops.map(hh => ({
+        minX: Math.min(hh.startMm[0], hh.endMm[0]) - 285,
+        maxX: Math.max(hh.startMm[0], hh.endMm[0]) + 285,
+        minY: Math.min(hh.startMm[1], hh.endMm[1]) - 285,
+        maxY: Math.max(hh.startMm[1], hh.endMm[1]) + 285,
+      }));
+      const overlapsBoxes = (x: number, y: number, list: readonly Aabb2D[], pad: number) =>
+        list.some(o => x >= o.minX - pad && x <= o.maxX + pad && y >= o.minY - pad && y <= o.maxY + pad);
+
+      const cornerOffsets = [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
+      let bestElvPair: readonly [readonly [number, number], readonly [number, number]] | null = null;
+      let bestElvScore = -Infinity;
+      for (const distOff of [320, 460]) {
+        for (const [su, sv] of cornerOffsets) {
+          const dxO = (su * uX + sv * vX) * distOff;
+          const dyO = (su * uY + sv * vY) * distOff;
+          const candS = clampInsideBuildingFootprint(elecRiserX + dxO, elecRiserY + dyO, 220, derived, floor);
+          const candE = clampInsideBuildingFootprint(dbX + dxO, dbY + dyO, 220, derived, floor);
+          const cDist = Math.min(
+            Math.min(Math.abs(candS[0] - elecRiserX), Math.abs(candS[1] - elecRiserY)),
+            Math.min(Math.abs(candE[0] - dbX), Math.abs(candE[1] - dbY)),
+          );
+          let sc = cDist;
+          if (overlapsBoxes(candS[0], candS[1], obstacles, 95)) sc -= 50_000;
+          if (overlapsBoxes(candE[0], candE[1], obstacles, 95)) sc -= 50_000;
+          if (overlapsBoxes(candS[0], candS[1], hvExclBoxes, 20)) sc -= 5_000;
+          if (overlapsBoxes(candE[0], candE[1], hvExclBoxes, 20)) sc -= 5_000;
+          if (sc > bestElvScore) {
+            bestElvScore = sc;
+            bestElvPair = [candS, candE];
+          }
+        }
+      }
+      const [rawElvStart, rawElvEnd] = bestElvPair ?? [
+        clampInsideBuildingFootprint(elecRiserX + uX * 320 + vX * 320, elecRiserY + uY * 320 + vY * 320, 220, derived, floor),
+        clampInsideBuildingFootprint(dbX + uX * 320 + vX * 320, dbY + uY * 320 + vY * 320, 220, derived, floor),
+      ];
+
+      const pushClearObstacles = (pt: readonly [number, number]): readonly [number, number] => {
+        let cur: readonly [number, number] = pt;
+        for (let pass = 0; pass < 4; pass++) {
+          let moved = false;
+          for (const [list, padO] of [[obstacles, 95], [hvExclBoxes, 25]] as const) {
+            for (const o of list) {
+              if (cur[0] >= o.minX - padO && cur[0] <= o.maxX + padO && cur[1] >= o.minY - padO && cur[1] <= o.maxY + padO) {
+                const cands = [
+                  clampInsideBuildingFootprint(o.maxX + padO + 35, cur[1], 220, derived, floor),
+                  clampInsideBuildingFootprint(o.minX - padO - 35, cur[1], 220, derived, floor),
+                  clampInsideBuildingFootprint(cur[0], o.maxY + padO + 35, 220, derived, floor),
+                  clampInsideBuildingFootprint(cur[0], o.minY - padO - 35, 220, derived, floor),
+                ].sort((a, b) => {
+                  const aClear = !overlapsBoxes(a[0], a[1], obstacles, 75) ? 0 : 1;
+                  const bClear = !overlapsBoxes(b[0], b[1], obstacles, 75) ? 0 : 1;
+                  if (aClear !== bClear) return aClear - bClear;
+                  return Math.hypot(a[0] - cur[0], a[1] - cur[1]) - Math.hypot(b[0] - cur[0], b[1] - cur[1]);
+                });
+                const best = cands[0]!;
+                if (best[0] !== cur[0] || best[1] !== cur[1]) {
+                  cur = best;
+                  moved = true;
+                }
+              }
+            }
+          }
+          if (!moved) break;
+        }
+        return cur;
+      };
+      const elvStart = pushClearObstacles(rawElvStart);
+      const elvEnd = pushClearObstacles(rawElvEnd);
 
       if (hvHops.length >= 1) {
-        const pushClearObs = (pt: readonly [number, number]): readonly [number, number] => {
-          let [px, py] = pt;
-          for (const o of obstacles) {
-            const pad = 45;
-            if (px >= o.minX - pad && px <= o.maxX + pad && py >= o.minY - pad && py <= o.maxY + pad) {
-              const dL = Math.abs(px - (o.minX - pad));
-              const dR = Math.abs(o.maxX + pad - px);
-              const dB = Math.abs(py - (o.minY - pad));
-              const dT = Math.abs(o.maxY + pad - py);
-              const m = Math.min(dL, dR, dB, dT);
-              if (m === dL) px = o.minX - pad - 15;
-              else if (m === dR) px = o.maxX + pad + 15;
-              else if (m === dB) py = o.minY - pad - 15;
-              else py = o.maxY + pad + 15;
-            }
-          }
-          return clampInsideBuildingFootprint(px, py, 200, derived, floor);
-        };
-        const segHitsObs = (a: readonly [number, number], b: readonly [number, number]) => {
-          const steps = 6;
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const px = a[0] + (b[0] - a[0]) * t;
-            const py = a[1] + (b[1] - a[1]) * t;
-            if (obstacles.some(o => px >= o.minX - 25 && px <= o.maxX + 25 && py >= o.minY - 25 && py <= o.maxY + 25)) {
-              return true;
-            }
-          }
-          return false;
-        };
-        const shiftPt = (p: readonly [number, number]): readonly [number, number] =>
-          pushClearObs([p[0] + chosenSign * fnx * 420, p[1] + chosenSign * fny * 420]);
-
-        const rawElvPoints: Array<readonly [number, number]> = [pushClearObs(elvStart)];
-        for (let hi = 0; hi < hvHops.length; hi++) {
-          const hh = hvHops[hi]!;
-          rawElvPoints.push(hi === hvHops.length - 1 ? pushClearObs(elvEnd) : shiftPt([hh.endMm[0], hh.endMm[1]]));
-        }
-        const anyObsHit = rawElvPoints.some((pt, idx) => idx > 0 && segHitsObs(rawElvPoints[idx - 1]!, pt));
-        const finalElvPts = anyObsHit
-          ? computeWeightedAStarXYPath(rawElvPoints[0]!, rawElvPoints[rawElvPoints.length - 1]!, obstacles, plotBounds2D, 35, true)
-          : rawElvPoints;
+        const finalElvPts = computeWeightedAStarXYPath(
+          elvStart,
+          elvEnd,
+          [...obstacles, ...hvExclBoxes],
+          plotBounds2D,
+          35,
+          { corridors: storyCorridors, alignAxes },
+        );
+        const elvTurns = Math.max(0, finalElvPts.length - 2);
 
         for (let hi = 0; hi < finalElvPts.length - 1; hi++) {
           const [esx, esy] = finalElvPts[hi]!;
           const [eex, eey] = finalElvPts[hi + 1]!;
-          if (Math.hypot(eex - esx, eey - esy) < 20) continue;
+          if (Math.hypot(eex - esx, eey - esy) < 15) continue;
           const soffit = localLowestBeamSoffit([esx, esy], [eex, eey], 45, beamZones, slabSoffitZ);
           const hopZ = Math.round(Math.max(ceilingMinZ + 20, Math.min(tier6ElvZ, soffit - 37)));
           segments.push({
@@ -991,10 +1321,13 @@ export function buildMepSystem3D(
             diameterMm: 32,
             plenumTier: 6,
             bandClassification: 'ELV_BAND_I',
-            bendAngleDeg: hi > 0 ? 45 : 0,
-            bendRadiusMm: 320,
+            bendAngleDeg: hi > 0 ? 90 : 0,
+            bendRadiusMm: 100,
+            fittingType: elvTurns > 4 ? 'PULL_BOX_OFFSET' : 'LONG_RADIUS_BEND',
+            pullingAccessRequired: elvTurns > 4,
+            quarterBendCount: elvTurns,
             unitId: uid,
-            flowLabel: 'Cat6A / Fiber ELV (Band I Segregated)',
+            flowLabel: 'Cat6A / Fiber ELV (Band I Segregated · >=75mm Bend)',
             clearanceToSlabMm: Math.round(hopZ - 15 - baseElev),
           });
         }
@@ -1003,7 +1336,21 @@ export function buildMepSystem3D(
       // Habitable room cooling + condensate + lighting (omitted strictly on BASEMENT / STILT / ROOF)
       const habRooms = rooms.filter(isHabitableConditionedRoom);
       const conditioned = isNonConditionedFloor ? [] : habRooms;
-      const oduPt = clampInsideBuildingFootprint(ax, maxY - 380, 420, derived, floor);
+      // Place each unit's VRF ODU on its nearest exterior perimeter wall (prevents cross-wing refrigerant trunking)
+      const dTop = Math.abs(plotBounds2D.maxY - 380 - ay);
+      const dBot = Math.abs(ay - (plotBounds2D.minY + 380));
+      const dLeft = Math.abs(ax - (plotBounds2D.minX + 380));
+      const dRight = Math.abs(plotBounds2D.maxX - 380 - ax);
+      const dBest = Math.min(dTop, dBot, dLeft, dRight);
+      const rawOdu: readonly [number, number] =
+        dBest === dBot
+          ? [ax, plotBounds2D.minY + 380]
+          : dBest === dTop
+            ? [ax, plotBounds2D.maxY - 380]
+            : dBest === dLeft
+              ? [plotBounds2D.minX + 380, ay]
+              : [plotBounds2D.maxX - 380, ay];
+      const oduPt = avoidAllCoreRisers(clampInsideBuildingFootprint(rawOdu[0], rawOdu[1], 420, derived, floor), 420, 260);
       const [oduX, oduY] = oduPt;
 
       if (conditioned.length > 0) {
@@ -1046,6 +1393,8 @@ export function buildMepSystem3D(
         });
       }
 
+      // Pass A: emit all IDUs + VRF refrigerant lines for the unit first so Lighting conduits avoid all VRF routes
+      const roomLightJobs: Array<{ hRoom: Room; rKey: string; lightPt: readonly [number, number] }> = [];
       for (let hi = 0; hi < conditioned.length; hi++) {
         const hRoom = conditioned[hi]!;
         const rKey = hRoom.id.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -1071,10 +1420,33 @@ export function buildMepSystem3D(
           outdoorCfm: Math.max(25, Math.round(areaM2 * 2.5)),
         });
 
-        const iduPt = clampInsideBuildingFootprint(hx + 280, hy + 220, 420, derived, floor);
+        let iduPt = avoidAllCoreRisers(clampInsideBuildingFootprint(hx + 280, hy + 220, 420, derived, floor), 420, 260);
+        // Keep the complete filter access box away from gravity runs. These
+        // pipes cannot simply be dropped when coordinating the other trades.
+        const accessMinZ = Math.max(baseElev + 2100, slabSoffitZ - 420);
+        const drains = segments.filter(s => s.storyIndex === fi && s.isGravityDrainage);
+        const hitsDrain = ([x, y]: readonly [number, number]) => drains.some(s =>
+          segmentIntersectsBox(s.startMm, s.endMm, {
+            minX: x - 420, maxX: x + 420, minY: y - 450, maxY: y + 450, minZ: accessMinZ, maxZ: slabSoffitZ,
+          }, Math.max(15, s.widthMm / 2), Math.max(15, s.heightMm / 2)).hit);
+        const corners = hRoom.boundary?.points ?? [];
+        if (hitsDrain(iduPt) && !hRoom.rotation && corners.length === 4 &&
+            corners.every(p => (p.x === hRoom.x || p.x === hRoom.x + hRoom.width) &&
+              (p.y === hRoom.y || p.y === hRoom.y + hRoom.height))) {
+          const options = [600, 900, 1200].flatMap(d => [[0, d], [0, -d], [d, 0], [-d, 0]] as const);
+          for (const [dx, dy] of options) {
+            const [x, y] = avoidAllCoreRisers(clampInsideBuildingFootprint(
+              iduPt[0] + dx, iduPt[1] + dy, 450, derived, floor), 450, 450);
+            if (x - 420 < hRoom.x || y - 450 < hRoom.y ||
+                x + 420 > hRoom.x + hRoom.width || y + 450 > hRoom.y + hRoom.height ||
+                hitsDrain([x, y])) continue;
+            iduPt = [x, y];
+            break;
+          }
+        }
         const lightPt = clampInsideBuildingFootprint(hx - 280, hy - 220, 300, derived, floor);
+        roomLightJobs.push({ hRoom, rKey, lightPt });
         const [iduCx, iduCy] = iduPt;
-        const [lightX, lightY] = lightPt;
         const iduId = `EQ_IDU_${fKey}_${rKey}`;
 
         equipment.push({
@@ -1104,7 +1476,7 @@ export function buildMepSystem3D(
           storyIndex: fi,
           storyName: floor.name,
           requiredClearanceMm: 600,
-          minMm: [iduCx - 420, iduCy - 450, Math.max(baseElev + 2100, slabSoffitZ - 420)],
+          minMm: [iduCx - 420, iduCy - 450, accessMinZ],
           maxMm: [iduCx + 420, iduCy + 450, slabSoffitZ],
         });
 
@@ -1125,14 +1497,40 @@ export function buildMepSystem3D(
           45,
           5,
           beamZones,
-          obstacles,
+          nonRiserObstacles,
           {
             insulated: true,
             unitId: uid,
             roomId: hRoom.id,
             flowLabel: `${roomTr} TR Insulated Line`,
           },
+          storyCorridors,
         );
+      }
+
+      // Pass B: route Lighting conduits avoiding all VRF lines already placed on floor
+      const storyVrfExclBoxes: Aabb2D[] = segments
+        .filter(s => s.storyIndex === fi && s.kind === 'HVAC_REFRIGERANT')
+        .map(s => ({
+          minX: Math.min(s.startMm[0], s.endMm[0]) - 85,
+          maxX: Math.max(s.startMm[0], s.endMm[0]) + 85,
+          minY: Math.min(s.startMm[1], s.endMm[1]) - 85,
+          maxY: Math.max(s.startMm[1], s.endMm[1]) + 85,
+        }));
+      const ltObs = [...nonRiserObstacles, ...storyVrfExclBoxes];
+      for (let hi = 0; hi < roomLightJobs.length; hi++) {
+        const { hRoom, rKey, lightPt } = roomLightJobs[hi]!;
+        const safeLightPt = (() => {
+          let [lx, ly] = lightPt;
+          for (const vb of storyVrfExclBoxes) {
+            if (lx >= vb.minX - 20 && lx <= vb.maxX + 20 && ly >= vb.minY - 20 && ly <= vb.maxY + 20) {
+              const cx = clampInsideBuildingFootprint(lx >= (vb.minX + vb.maxX) * 0.5 ? vb.maxX + 60 : vb.minX - 60, ly, 220, derived, floor);
+              lx = cx[0];
+              ly = cx[1];
+            }
+          }
+          return [lx, ly] as const;
+        })();
 
         pushStratifiedSegment(
           `MEP_ELEC_LT_${fKey}_${rKey}`,
@@ -1144,39 +1542,77 @@ export function buildMepSystem3D(
           'IfcCableCarrierSegment',
           'Lighting & Small Power',
           [dbX, dbY],
-          [lightX, lightY],
+          safeLightPt,
           tier6HvTrayZ,
           50,
           25,
           25,
           6,
           beamZones,
-          obstacles,
+          ltObs,
           {
             bandClassification: 'HV_BAND_II',
-            bendRadiusMm: 300,
+            bendRadiusMm: 100,
             unitId: uid,
             roomId: hRoom.id,
-            flowLabel: '2.5 sqmm FRLS Conduit',
+            flowLabel: '2.5 sqmm FRLS Conduit (>=75mm CPWD Bend)',
           },
+          storyCorridors,
         );
       }
     }
 
-    // Corridor Fresh Air Duct (Tier 3) + 300mm Fire Damper Access Clearance at shaft exit
+    // Corridor Fresh Air Duct (Tier 3) + 300mm Fire Damper Access Clearance clear of risers & shear walls
+    const avoidConcAndRisers = (pt: readonly [number, number], margin = 320): readonly [number, number] => {
+      let res = avoidAllCoreRisers(pt, margin);
+      for (const o of nonRiserObstacles) {
+        const padO = 140;
+        if (res[0] >= o.minX - padO && res[0] <= o.maxX + padO && res[1] >= o.minY - padO && res[1] <= o.maxY + padO) {
+          const sx = res[0] >= (o.minX + o.maxX) * 0.5 ? o.maxX + padO + 50 : o.minX - padO - 50;
+          const sy = res[1] >= (o.minY + o.maxY) * 0.5 ? o.maxY + padO + 50 : o.minY - padO - 50;
+          const cX = clampInsideBuildingFootprint(sx, res[1], margin, derived, floor);
+          const cY = clampInsideBuildingFootprint(res[0], sy, margin, derived, floor);
+          res = Math.hypot(cX[0] - res[0], cX[1] - res[1]) <= Math.hypot(cY[0] - res[0], cY[1] - res[1]) ? cX : cY;
+        }
+      }
+      return res;
+    };
     const lobbyRooms = floor.rooms.filter(isCorridorOrLobby);
     const corridorRawX = lobbyRooms[0] ? roomCenter(lobbyRooms[0])[0] : (minX + maxX) / 2;
     const corridorRawY = lobbyRooms[0] ? roomCenter(lobbyRooms[0])[1] : (minY + maxY) / 2;
-    const [corridorTargetX, corridorTargetY] = clampInsideBuildingFootprint(corridorRawX + 350, corridorRawY + 350, 320, derived, floor);
+    const [corridorTargetX, corridorTargetY] = avoidConcAndRisers(
+      clampInsideBuildingFootprint(corridorRawX + 350, corridorRawY + 350, 320, derived, floor),
+      320,
+    );
     const dampDirX = corridorTargetX >= fireRiserX ? 1 : -1;
     const dampDirY = corridorTargetY >= fireRiserY ? 1 : -1;
-    const ductStart = clampInsideBuildingFootprint(
-      fireRiserX + dampDirX * 520,
-      fireRiserY + dampDirY * 520,
+    let ductStart = avoidConcAndRisers(
+      clampInsideBuildingFootprint(
+        fireRiserX + dampDirX * 520,
+        fireRiserY + dampDirY * 520,
+        360,
+        derived,
+        floor,
+      ),
       360,
-      derived,
-      floor,
     );
+
+    // The damper moves with the real duct inlet, never independently of it.
+    const damperBlocked = ([x, y]: readonly [number, number]) => segments.some(s =>
+      s.storyIndex === fi && s.isGravityDrainage && segmentIntersectsBox(s.startMm, s.endMm,
+        { minX: x - 250, maxX: x + 250, minY: y - 250, maxY: y + 250,
+          minZ: tier3HvacZ - 200, maxZ: tier3HvacZ + 200 },
+        Math.max(15, s.widthMm / 2), Math.max(15, s.heightMm / 2)).hit);
+    if (damperBlocked(ductStart)) {
+      const offsets = [[dampDirX, dampDirY], [-dampDirX, dampDirY], [dampDirX, -dampDirY], [-dampDirX, -dampDirY]] as const;
+      search: for (const step of [520, 900, 1200, 1500]) {
+        for (const [dx, dy] of offsets) {
+          const option = avoidConcAndRisers(clampInsideBuildingFootprint(
+            fireRiserX + dx * step, fireRiserY + dy * step, 360, derived, floor), 360);
+          if (!damperBlocked(option)) { ductStart = option; break search; }
+        }
+      }
+    }
 
     pushStratifiedSegment(
       `MEP_HVAC_DUCT_${fKey}`,
@@ -1195,11 +1631,12 @@ export function buildMepSystem3D(
       160,
       3,
       beamZones,
-      obstacles,
+      nonRiserObstacles,
       {
         insulated: true,
         flowLabel: '450 CFM Treated Fresh Air',
       },
+      storyCorridors,
     );
 
     clearanceBoxes.push({
@@ -1216,10 +1653,22 @@ export function buildMepSystem3D(
       maxMm: [ductStart[0] + 250, ductStart[1] + 250, tier3HvacZ + 200],
     });
 
-    // Fire Sprinkler Main + Branch (Tier 4)
-    const spkMainEnd = clampInsideBuildingFootprint(maxX - 750, (minY + maxY) / 2, 320, derived, floor);
-    const spkBrStart = clampInsideBuildingFootprint(minX + 950, (minY + maxY) / 2 + 520, 320, derived, floor);
-    const spkBrEnd = clampInsideBuildingFootprint(maxX - 950, (minY + maxY) / 2 + 520, 320, derived, floor);
+    // Fire Sprinkler Main + Branch (Tier 4, clear of PHE & Elec core risers)
+    const avoidRisers = (pt: readonly [number, number]): readonly [number, number] => {
+      let res = pt;
+      for (const rBox of coreRiserObstacles) {
+        if (Math.abs(rBox.minX + 130 - fireRiserX) < 30 && Math.abs(rBox.minY + 130 - fireRiserY) < 30) continue;
+        const padR = 160;
+        if (res[0] >= rBox.minX - padR && res[0] <= rBox.maxX + padR && res[1] >= rBox.minY - padR && res[1] <= rBox.maxY + padR) {
+          const sy = res[1] >= (rBox.minY + rBox.maxY) * 0.5 ? rBox.maxY + padR + 40 : rBox.minY - padR - 40;
+          res = clampInsideBuildingFootprint(res[0], sy, 320, derived, floor);
+        }
+      }
+      return res;
+    };
+    const spkMainEnd = avoidRisers(clampInsideBuildingFootprint(maxX - 750, (minY + maxY) / 2, 320, derived, floor));
+    const spkBrStart = avoidRisers(clampInsideBuildingFootprint(minX + 950, (minY + maxY) / 2 + 520, 320, derived, floor));
+    const spkBrEnd = avoidRisers(clampInsideBuildingFootprint(maxX - 950, (minY + maxY) / 2 + 520, 320, derived, floor));
     sprinklerHeadCount += Math.max(4, Math.ceil((derived.boundsMm.maxX - derived.boundsMm.minX) / 3600) * 2);
 
     pushStratifiedSegment(
@@ -1239,10 +1688,11 @@ export function buildMepSystem3D(
       65,
       4,
       beamZones,
-      obstacles,
+      nonRiserObstacles.filter(r => !(r.minX <= fireRiserX && r.maxX >= fireRiserX && r.minY <= fireRiserY && r.maxY >= fireRiserY)),
       {
         flowLabel: '65mm Sprinkler Header',
       },
+      storyCorridors,
     );
 
     pushStratifiedSegment(
@@ -1262,10 +1712,11 @@ export function buildMepSystem3D(
       32,
       4,
       beamZones,
-      obstacles,
+      nonRiserObstacles,
       {
         flowLabel: '68C Glass Bulb Sprinklers',
       },
+      storyCorridors,
     );
 
     // Concealed Ceiling Void Sprinklers auto-enabled when plenum depth > 800mm (IS/NBC fire safety rule)
@@ -1288,10 +1739,11 @@ export function buildMepSystem3D(
         32,
         4,
         beamZones,
-        obstacles,
+        nonRiserObstacles.filter(r => !(r.minX <= fireRiserX && r.maxX >= fireRiserX && r.minY <= fireRiserY && r.maxY >= fireRiserY)),
         {
           flowLabel: 'Void Sprinkler (Plenum > 800mm)',
         },
+        storyCorridors,
       );
     }
   }
@@ -1338,7 +1790,10 @@ export function buildMepSystem3D(
   const risingMainBusbarRatingA = apparentPowerKva >= 180 ? 400 : apparentPowerKva >= 100 ? 250 : 160;
 
   const trayRadii = segments
-    .filter(s => s.discipline === 'ELECTRICAL' && typeof s.bendRadiusMm === 'number')
+    .filter(s => s.kind === 'ELEC_FEEDER_CONDUIT' && typeof s.bendRadiusMm === 'number')
+    .map(s => s.bendRadiusMm!);
+  const conduitRadii = segments
+    .filter(s => (s.kind === 'ELEC_LIGHTING_CONDUIT' || s.kind === 'ELEC_ELV_CONDUIT') && typeof s.bendRadiusMm === 'number')
     .map(s => s.bendRadiusMm!);
 
   const electrical: ElectricalSchedule = {
@@ -1350,8 +1805,10 @@ export function buildMepSystem3D(
     recommendedTransformerKva,
     recommendedDgSetKva,
     risingMainBusbarRatingA,
-    hvElvSeparationMm: 240,
+    hvElvSeparationMm: measureHvElvSeparationMm(segments),
     minTrayBendRadiusMm: trayRadii.length > 0 ? Math.min(...trayRadii) : 300,
+    minConduitBendRadiusMm: conduitRadii.length > 0 ? Math.min(...conduitRadii) : 100,
+    cpwdBendRuleRef: 'CPWD General Specifications for Electrical Works Part I (2023) §5.4.1(c)',
     rows: electricalRows,
   };
 
@@ -1400,7 +1857,23 @@ export function buildMepSystem3D(
   const fpPt = clampInsideBuildingFootprint(minX + 3400, minY + 1700, 750, derived, firstFloor);
   const topFloor = floors[floors.length - 1] ?? firstFloor;
   const ohtPt = clampInsideBuildingFootprint((cwsX + derived.centerOfMassMm[0]) * 0.5, (cwsY + derived.centerOfMassMm[1]) * 0.5, 1050, derived, topFloor);
-  const pressPt = clampInsideBuildingFootprint(fireRiserX + 750, fireRiserY, 550, derived, topFloor);
+  const fanRadius = 420 + 800;
+  let pressPt = clampInsideBuildingFootprint(fireRiserX + 750, fireRiserY, 550, derived, topFloor);
+  // On a conceptual plate, reserve the complete 800 mm service perimeter.
+  // A scheduled roof requires an explicit equipment location and access review.
+  if (topFloor?.floorUse !== 'ROOF') {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const [x, y] = clampInsideBuildingFootprint(fireRiserX + dx * (fanRadius + 150),
+        fireRiserY + dy * (fanRadius + 150), fanRadius, derived, topFloor);
+      if (Math.abs(x - ohtPt[0]) < fanRadius + 950 && Math.abs(y - ohtPt[1]) < fanRadius + 750) continue;
+      if (segments.some(s => s.storyIndex === floors.length - 1 && segmentIntersectsBox(
+        s.startMm, s.endMm, { minX: x - fanRadius, maxX: x + fanRadius,
+          minY: y - fanRadius, maxY: y + fanRadius, minZ: roofZ, maxZ: roofZ + 1150 },
+        Math.max(15, s.widthMm / 2), Math.max(15, s.heightMm / 2)).hit)) continue;
+      pressPt = [x, y];
+      break;
+    }
+  }
 
   equipment.push(
     {
@@ -1580,12 +2053,30 @@ export function buildMepSystem3D(
       storyIndex: Math.max(0, floors.length - 1),
       storyName: topFloor?.name ?? 'Terrace',
       requiredClearanceMm: 800,
-      minMm: [pressPt[0] - 850, pressPt[1] - 850, roofZ],
-      maxMm: [pressPt[0] + 850, pressPt[1] + 850, roofZ + 1150],
+      minMm: [pressPt[0] - fanRadius, pressPt[1] - fanRadius, roofZ],
+      maxMm: [pressPt[0] + fanRadius, pressPt[1] + fanRadius, roofZ + 1150],
     });
   }
 
-  // Real IfcDistributionSystem + IfcDistributionPort (SOURCE -> SINK) graph
+  return {
+    segments,
+    equipment,
+    clearanceBoxes,
+    ...distributionGraph(projectNs, segments, equipment),
+    schedules: { plumbing, electrical, hvac, fire },
+    coreShaftCenterMm: pheWetShaft,
+    electricalShaftCenterMm: elecDryShaft,
+    fireShaftCenterMm: fireShaft,
+  };
+}
+
+/** The IFC graph must describe the final routed segments, including any
+ * inserted elbows. A common schedule never proves physical connectivity. */
+export function distributionGraph(
+  projectNs: string,
+  segments: readonly MepSegment3D[],
+  equipment: readonly MepEquipmentNode3D[],
+): Pick<MepSystem3DModel, 'distributionSystems' | 'distributionPorts' | 'portConnections'> {
   const systemsMeta: Array<{
     id: string;
     name: string;
@@ -1655,27 +2146,16 @@ export function buildMepSystem3D(
       memberIds,
     });
 
-    const firstEq = sysEqs[0];
-    const sourcePortByOwner = new Map<string, string>();
-    if (firstEq) {
-      const pId = `PORT_SRC_${firstEq.id}`;
-      sourcePortByOwner.set(firstEq.id, pId);
-      distributionPorts.push({
-        id: pId,
-        globalId: uuidv5ToIfcGlobalId(projectNs, `PORT:${pId}`),
-        ownerElementId: firstEq.id,
-        flowDirection: 'SOURCE',
-        systemType: sys.predefinedType,
-        positionMm: [
-          Math.round((firstEq.minMm[0] + firstEq.maxMm[0]) / 2),
-          Math.round((firstEq.minMm[1] + firstEq.maxMm[1]) / 2),
-          Math.round((firstEq.minMm[2] + firstEq.maxMm[2]) / 2),
-        ],
-      });
-    }
-
-    for (let si = 0; si < sysSegs.length; si++) {
-      const seg = sysSegs[si]!;
+    // Only assert a connection at an unambiguous coincident outlet and
+    // inlet. Branch fittings and equipment ports need explicit geometry.
+    const sources = new Map<string, string | null>();
+    const sinks = new Map<string, string | null>();
+    for (const seg of sysSegs) {
+      const key = (point: MepSegment3D['startMm']) => JSON.stringify([seg.kind, seg.systemName, seg.unitId, point]);
+      const start = key(seg.startMm);
+      const end = key(seg.endMm);
+      sources.set(end, sources.has(end) ? null : seg.id);
+      sinks.set(start, sinks.has(start) ? null : seg.id);
       const srcPortId = `PORT_OUT_${seg.id}`;
       const snkPortId = `PORT_IN_${seg.id}`;
       distributionPorts.push(
@@ -1696,45 +2176,70 @@ export function buildMepSystem3D(
           positionMm: seg.startMm,
         },
       );
-      if (si === 0 && firstEq) {
-        const eqPort = sourcePortByOwner.get(firstEq.id)!;
-        const cId = `CONN_${firstEq.id}_${seg.id}`;
-        portConnections.push({
-          id: cId,
-          globalId: uuidv5ToIfcGlobalId(projectNs, `CONN:${cId}`),
-          sourcePortId: eqPort,
-          sinkPortId: snkPortId,
-          systemId: sys.id,
-        });
-      } else if (si > 0) {
-        const prevSeg = sysSegs[si - 1]!;
-        const cId = `CONN_${prevSeg.id}_${seg.id}`;
-        portConnections.push({
-          id: cId,
-          globalId: uuidv5ToIfcGlobalId(projectNs, `CONN:${cId}`),
-          sourcePortId: `PORT_OUT_${prevSeg.id}`,
-          sinkPortId: snkPortId,
-          systemId: sys.id,
-        });
-      }
+    }
+    for (const [point, source] of sources) {
+      const sink = sinks.get(point);
+      if (!source || !sink || source === sink) continue;
+      const cId = `CONN_${source}_${sink}`;
+      portConnections.push({
+        id: cId,
+        globalId: uuidv5ToIfcGlobalId(projectNs, `CONN:${cId}`),
+        sourcePortId: `PORT_OUT_${source}`,
+        sinkPortId: `PORT_IN_${sink}`,
+        systemId: sys.id,
+      });
     }
   }
 
-  return {
-    segments,
-    equipment,
-    clearanceBoxes,
-    distributionSystems,
-    distributionPorts,
-    portConnections,
-    schedules: {
-      plumbing,
-      electrical,
-      hvac,
-      fire,
-    },
-    coreShaftCenterMm: pheWetShaft,
-    electricalShaftCenterMm: elecDryShaft,
-    fireShaftCenterMm: fireShaft,
-  };
+  return { distributionSystems, distributionPorts, portConnections };
+}
+
+/** Retain each pre-existing directed connection, possibly through new bends.
+ * This is a regression check; it cannot certify a complete service network. */
+export function auditRoutingIntegrity(
+  initial: Pick<MepSystem3DModel, 'segments' | 'distributionPorts' | 'portConnections'>,
+  routed: Pick<MepSystem3DModel, 'segments' | 'distributionPorts' | 'portConnections'>,
+): MepRoutingIntegrity {
+  const owners = (model: typeof initial) => new Map(model.distributionPorts.map(p => [p.id, p.ownerElementId]));
+  const previous = owners(initial);
+  const current = owners(routed);
+  const next = new Map<string, string>();
+  for (const link of routed.portConnections) {
+    const from = current.get(link.sourcePortId);
+    const to = current.get(link.sinkPortId);
+    if (from && to) next.set(from, to);
+  }
+  const original = new Map(initial.segments.map(s => [s.id, s]));
+  const lostConnectionIds: string[] = [];
+  const affected = new Set<MepSegment3D['discipline']>();
+  for (const link of initial.portConnections) {
+    const from = previous.get(link.sourcePortId);
+    const to = previous.get(link.sinkPortId);
+    let at = from;
+    const visited = new Set<string>();
+    while (at && at !== to && !visited.has(at)) {
+      visited.add(at);
+      at = next.get(at);
+    }
+    if (to && at === to) continue;
+    lostConnectionIds.push(link.id);
+    const source = from && original.get(from);
+    if (source) affected.add(source.discipline);
+  }
+
+  const gravitySlopeDeficitIds: string[] = [];
+  for (const seg of routed.segments) {
+    if (!seg.isGravityDrainage && seg.kind !== 'SWR_BRANCH' && seg.kind !== 'HVAC_CONDENSATE') continue;
+    const run = Math.hypot(seg.endMm[0] - seg.startMm[0], seg.endMm[1] - seg.startMm[1]);
+    if (!run) continue;
+    const target = original.get(seg.id)?.slopeRatio ?? seg.slopeRatio;
+    const drop = seg.startMm[2] - seg.endMm[2];
+    // Match the router's integer-mm fall and four-decimal slope representation.
+    if (target && target > 0 && drop > 0 &&
+        (drop >= Math.round(target * run) || Math.round(drop / run * 10000) / 10000 >= target)) continue;
+    gravitySlopeDeficitIds.push(seg.id);
+    affected.add(seg.discipline);
+  }
+  return { originalConnectionCount: initial.portConnections.length, lostConnectionIds,
+    gravitySlopeDeficitIds, affectedDisciplines: [...affected] };
 }

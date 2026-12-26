@@ -31,10 +31,10 @@ export function solveSerpentineFloor(
 ) {
   const { outline } = indianFloorPlate("s_shape_serpentine", box),
     perimeter = ring(outline);
-  const width = box.w,
-    height = box.h,
-    cx = box.x + width / 2,
-    cy = box.y + height / 2;
+  const width = Math.round(box.w),
+    height = Math.round(box.h),
+    cx = Math.round(box.x + width / 2),
+    cy = Math.round(box.y + height / 2);
   const coreWidth = 6500,
     gallery = 1400,
     left = cx - coreWidth / 2,
@@ -78,29 +78,32 @@ export function solveSerpentineFloor(
   });
   const spine = (y: number, h: number) =>
     cut(rectangle(centralLeft, y, centralRight - centralLeft, h))[0]!;
+  const stairH = height >= 12000 ? Math.min(5600, Math.max(2500, height - 4800)) : 2500;
+  const stairY = cy - Math.round(stairH / 2);
+  const liftY = stairY + stairH;
   const stair = add(
     "stair",
     RoomType.Staircase,
     "Fire Stair",
-    spine(cy - 1250, 2500),
+    spine(stairY, stairH),
   );
   const lift = add(
     "lift",
     RoomType.Lift,
     "Passenger Lift",
-    spine(cy + 1250, 1800),
+    spine(liftY, 1800),
   );
   const lower = add(
     "cross-gallery",
     RoomType.Corridor,
     "Entrance Lobby",
-    spine(box.y, cy - 1250 - box.y),
+    spine(box.y, stairY - box.y),
   );
   const upper = add(
     "upper-gallery",
     RoomType.Corridor,
     "Lift Lobby",
-    spine(cy + 3050, box.y + height - cy - 3050),
+    spine(liftY + 1800, box.y + height - (liftY + 1800)),
   );
   for (const crossing of [lower, upper]) {
     Object.assign(crossing, {
@@ -123,20 +126,21 @@ export function solveSerpentineFloor(
     const upperYs = strip.points
       .filter((p) => p.y > box.y + 0.51 * height)
       .map((p) => p.y);
-    const bottom = Math.max(...lowerYs),
-      top = Math.min(...upperYs);
-    const span = (top - bottom) / 2,
-      depth = hi - lo;
+    const bottom = Math.ceil(Math.max(...lowerYs)),
+      top = Math.floor(Math.min(...upperYs));
+    const span = Math.floor((top - bottom) / 2),
+      depth = Math.floor(hi - lo);
     if (span < 6000 || span > halfHeight || depth < 9500)
       throw new RangeError("Serpentine housing bays do not fit the program.");
     for (let side = 0; side < 2; side++) {
       const index = wing * 2 + side,
-        near = side === 0 ? bottom : top;
+        near = side === 0 ? bottom : top - 0;
       const map = (u: number, v: number) => ({
         x: wing === 0 ? lo + u : hi - u,
         y: near + (side === 0 ? v : -v),
       });
-      const bay = frameApartment(floor, config, index, depth, span, map, true);
+      // Allocate the odd millimetre to the upper bay, never a gap at the seam.
+      const bay = frameApartment(floor, config, index, depth, side === 0 ? span : top - bottom - span, map, true);
       rooms.push(...bay.rooms);
       units.push(bay.unit);
       for (const d of bay.doors)
@@ -152,13 +156,20 @@ export function solveSerpentineFloor(
         h = side === 0 ? bottom - box.y : box.y + height - top;
       // Keep habitable rooms square. Extend each exterior deck to the sampled
       // curve and leave planted, open-to-sky pockets beside the other rooms.
-      let allotment = [ring(bay.unit.boundary)];
+      // clip.union returns closed rings. An unchanged unit must use the
+      // same convention or dropping the duplicate end loses a real corner.
+      const footprint = ring(bay.unit.boundary);
+      footprint.push(footprint[0]!);
+      let allotment = [footprint];
+      const fullDeck = bay.unit.unitType === "3BHK" && bay.rooms.some(r => r.id.endsWith("__landing"));
       for (const room of bay.rooms) {
         const b = polygonBoundingBox(room.boundary);
         if (Math.abs((side === 0 ? b.y : b.y + b.height) - near) > 1) continue;
         for (const [i, p] of cut(rectangle(b.x, y, b.width, h)).entries()) {
           if (polygonArea(p) < 1) continue;
-          if (room.spaceUse === "OUTDOOR") {
+          // The shallow layout already includes the usable deck. Its
+          // curved fringe remains a planted void outside the apartment.
+          if (room.spaceUse === "OUTDOOR" && !fullDeck) {
             const extended = clip.union([ring(room.boundary)], [ring(p)]);
             if (extended.length === 1 && extended[0]!.length === 1) {
               const boundary = {

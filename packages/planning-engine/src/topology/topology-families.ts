@@ -75,10 +75,10 @@ export type TopologyFamilyId =
 
 /** Design bounds for circulation elements, in millimetres. */
 export const CORE_BOUNDS = {
-  stairWidthMin: 2600,
-  stairWidthMax: 3000,
-  stairRunCompact: 3200,
-  stairRunStandard: 4500,
+  stairWidthMin: 3350,
+  stairWidthMax: 3350,
+  stairRunCompact: 5400,
+  stairRunStandard: 5400,
   liftWidthMin: 1900,
   liftWidthMax: 2200,
   liftDepth: 2200,
@@ -563,7 +563,12 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
     }
 
     // Reserve at most one compact duct / OTS shaft (<= 2.2m wide, <= 5.9 m²)
-    const targetShaftH = Math.min(seg.h, seg.h >= 2400 && preferOtsRole ? 2400 : 2200);
+    // The assembler needs a 1200 mm shared edge to connect a split stair
+    // lobby to the corridor. Reserve it before assigning the duct, since
+    // widening a disconnected landing after door placement is too late.
+    const reserveLanding = !preferOtsRole && canUseLobby && seg.h >= 3100;
+    const targetShaftH = Math.min(seg.h - (reserveLanding ? 1200 : 0),
+      seg.h >= 2400 && preferOtsRole ? 2400 : 2200);
     const targetShaftW = Math.min(seg.w, 2200);
     if (targetShaftH >= 900 && canUseLobby && seg.h - targetShaftH >= 900) {
       const [shaftBand, lobbyBand] = splitY(seg, [targetShaftH, 0]) as [Box2D, Box2D];
@@ -672,9 +677,7 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
       ? splitX(firstStairSeg, [stairW, 0])
       : splitX(firstStairSeg, [stairSurplusW, 0]);
     stairBoxes.push(out(opts.liftsAtLowSide ? stairCol! : shaftCol!));
-    shaftBoxes.push(out(opts.liftsAtLowSide ? shaftCol! : stairCol!));
-    shaftRoles.push('SERVICE_SHAFT');
-    shaftTags.push([]);
+    pushBoundedCoreSegment(opts.liftsAtLowSide ? shaftCol! : stairCol!, false);
   } else {
     stairBoxes.push(out(firstStairSeg));
   }
@@ -733,9 +736,7 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
         ? splitX(liftSeg, [carW, 0])
         : splitX(liftSeg, [surplusShaftW, 0]);
       stackCars(carOnLowSide ? carCol! : shaftCol!);
-      shaftBoxes.push(out(carOnLowSide ? shaftCol! : carCol!));
-      shaftRoles.push('SERVICE_SHAFT');
-      shaftTags.push([]);
+      pushBoundedCoreSegment(carOnLowSide ? shaftCol! : carCol!, false);
     } else {
       stackCars(liftSeg);
     }
@@ -748,9 +749,7 @@ function dissectCoreBand(bandWorld: Box2D, opts: CoreBandOptions): CoreBandResul
         ? splitX(secondStairSeg, [stairW, 0])
         : splitX(secondStairSeg, [stairSurplusW, 0]);
       stairBoxes.push(out(opts.liftsAtLowSide ? stairCol! : shaftCol!));
-      shaftBoxes.push(out(opts.liftsAtLowSide ? shaftCol! : stairCol!));
-      shaftRoles.push('SERVICE_SHAFT');
-      shaftTags.push([]);
+      pushBoundedCoreSegment(opts.liftsAtLowSide ? shaftCol! : stairCol!, false);
     } else {
       stairBoxes.push(out(secondStairSeg));
     }
@@ -1074,11 +1073,12 @@ export function assignUnitTypesToBoxes(
 export function rebalanceFlatRowsByBhkWeight(
   partition: TopologyPartition,
   unitTypes: readonly string[],
+  targetWeights?: readonly number[],
 ): TopologyPartition {
   if (unitTypes.length !== partition.flatBoxes.length) return partition;
-  if (new Set(unitTypes).size <= 1) return partition;
+  if (!targetWeights && new Set(unitTypes).size <= 1) return partition;
   const assignedTypes = assignUnitTypesToBoxes(partition.flatBoxes, unitTypes);
-  const weightOf = (i: number): number => BHK_BAY_WEIGHTS[assignedTypes[i] ?? '2BHK'] ?? 1;
+  const weightOf = (i: number): number => targetWeights?.[i] ?? BHK_BAY_WEIGHTS[assignedTypes[i] ?? '2BHK'] ?? 1;
   const boxes = partition.flatBoxes.map(b => ({ ...b }));
   const touched = new Set<number>();
   let changed = false;
@@ -1400,10 +1400,11 @@ const centralCoreSpine: FamilyBuilder = ctx => {
   const unitTypes = program.mandatory.unitTypes;
   const westTypes = unitTypes.length === flatsPerFloor ? unitTypes.slice(0, westCount) : unitTypes;
   const eastTypes = unitTypes.length === flatsPerFloor ? unitTypes.slice(westCount) : unitTypes;
-  const isMixed = new Set(unitTypes).size > 1 && westCount > 0 && eastCount > 0;
+  const targets = program.mandatory.targetWeights;
+  const isMixed = (targets || new Set(unitTypes).size > 1) && westCount > 0 && eastCount > 0;
   const weightOf = (ts: readonly string[]) => ts.reduce((s, t) => s + (BHK_BAY_WEIGHTS[t] ?? 1), 0);
-  const westWeight = weightOf(westTypes);
-  const eastWeight = weightOf(eastTypes);
+  const westWeight = targets?.slice(0,westCount).reduce((a,b) => a+b,0) ?? weightOf(westTypes);
+  const eastWeight = targets?.slice(westCount).reduce((a,b) => a+b,0) ?? weightOf(eastTypes);
   const minWingSpan = availW >= 2 * FLAT_BOUNDS.balconySpanMm ? FLAT_BOUNDS.balconySpanMm : FLAT_BOUNDS.minSpanMm;
   const balancedLeftW = isMixed && westWeight + eastWeight > 0
     ? snap10(clamp(availW * (westWeight / (westWeight + eastWeight)), minWingSpan, availW - minWingSpan))
@@ -1544,10 +1545,11 @@ const dualWing: FamilyBuilder = ctx => {
   const unitTypes = program.mandatory.unitTypes;
   const northTypes = unitTypes.length === flatsPerFloor ? unitTypes.slice(0, northCount) : unitTypes;
   const southTypes = unitTypes.length === flatsPerFloor ? unitTypes.slice(northCount) : unitTypes;
-  const isMixed = new Set(unitTypes).size > 1 && northCount > 0 && southCount > 0;
+  const targets = program.mandatory.targetWeights;
+  const isMixed = (targets || new Set(unitTypes).size > 1) && northCount > 0 && southCount > 0;
   const weightOf = (ts: readonly string[]) => ts.reduce((s, t) => s + (BHK_BAY_WEIGHTS[t] ?? 1), 0);
-  const northWeight = weightOf(northTypes);
-  const southWeight = weightOf(southTypes);
+  const northWeight = targets?.slice(0,northCount).reduce((a,b) => a+b,0) ?? weightOf(northTypes);
+  const southWeight = targets?.slice(northCount).reduce((a,b) => a+b,0) ?? weightOf(southTypes);
   const minWingSpan = availH >= 2 * FLAT_BOUNDS.balconySpanMm ? FLAT_BOUNDS.balconySpanMm : FLAT_BOUNDS.minSpanMm;
   const northH = isMixed && northWeight + southWeight > 0
     ? snap10(clamp(availH * (northWeight / (northWeight + southWeight)), minWingSpan, availH - minWingSpan))
@@ -2822,10 +2824,17 @@ const rotationalPlate: FamilyBuilder = ({ envelope:env, flatsPerFloor, program }
   ].map(b=>mirror ? {...b,x:env.x+x1-b.x-b.w} : b);
   const stepped = program.steppedButterflyWings ? butterflyWingPlate(env,core,mirror) : undefined;
   const notches = stepped?.recesses ?? [];
-  const edges:AccessEdge[]=['SOUTH',mirror?'EAST':'WEST','NORTH',mirror?'WEST':'EAST'];
+  const rawEdges:AccessEdge[]=['SOUTH',mirror?'EAST':'WEST','NORTH',mirror?'WEST':'EAST'];
+  const rawFlats = stepped?.flats ?? flatBoxes;
+  // On stepped butterfly wings the N/S blades are substantially larger than the
+  // E/W blades; assign the 2BHK slots (0,1) to the compact blades and the 3BHK
+  // slots (2,3) to the large blades so no 3BHK is crushed into a 6m-wide wing.
+  const order = stepped ? [1, 3, 2, 0] : [0, 1, 2, 3];
+  const orderedFlats = order.map(i => rawFlats[i]!);
+  const edges:AccessEdge[] = order.map(i => rawEdges[i]!);
   const partition:TopologyPartition = {
     variantId:mirror?'radial-counterclockwise':'radial-clockwise', familyId:'CENTRAL_CORE_SPINE', massingShape:'COMPACT_DOUBLE_LOADED',
-    envelope:env,builtOutline:env,flatBoxes:stepped?.flats ?? flatBoxes,accessEdgeForFlat:edges,
+    envelope:env,builtOutline:env,flatBoxes:orderedFlats,accessEdgeForFlat:edges,
     corridorBoxes:[...band.corridorBoxes,{x:left,y:top,w:right-left,h:gallery},{x:left,y:y+innerH,w:right-left,h:gallery},
       {x:left,y,w:gallery,h:innerH},{x:x+innerW,y,w:gallery,h:innerH}],
     lobbyBoxes:band.lobbyBoxes,liftBoxes:band.liftBoxes,stairBoxes:band.stairBoxes,coreBoxes:[core],
@@ -3342,7 +3351,7 @@ export function generateTopologyCandidates(ctx: TopologyContext): TopologyGenera
       // its BHK weight (2BHK : 3BHK : 4BHK = 1.0 : 1.35 : 1.70). The rebalanced
       // dissection is only kept when it passes every partition defect check.
       const unweighted = withTightBuiltOutline(partition);
-      const weightedPartition = partition.flatRegions ? partition : rebalanceFlatRowsByBhkWeight(partition, ctx.program.mandatory.unitTypes);
+      const weightedPartition = partition.flatRegions ? partition : rebalanceFlatRowsByBhkWeight(partition, ctx.program.mandatory.unitTypes, ctx.program.mandatory.targetWeights);
       const weighted = weightedPartition !== partition ? withTightBuiltOutline(weightedPartition) : undefined;
       const tightened = weighted && partitionDefects(weighted, ctx.program).length === 0 ? weighted : unweighted;
       const defects = partitionDefects(tightened, ctx.program);

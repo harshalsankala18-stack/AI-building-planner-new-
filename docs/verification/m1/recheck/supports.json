@@ -1,0 +1,530 @@
+[
+  {
+    "shape": "butterfly_pinwheel",
+    "source": 37,
+    "supportsByLevel": [
+      15,
+      15,
+      15,
+      15,
+      15,
+      0
+    ],
+    "connected": false,
+    "levels": [
+      [
+        13,
+        2
+      ],
+      [
+        13,
+        2
+      ],
+      [
+        13,
+        2
+      ],
+      [
+        13,
+        2
+      ],
+      [
+        13,
+        2
+      ],
+      []
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [13,2]); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "cruciform_plus",
+    "source": 45,
+    "supportsByLevel": [
+      25,
+      25,
+      25,
+      25,
+      25,
+      6
+    ],
+    "connected": false,
+    "levels": [
+      [
+        23,
+        1,
+        1
+      ],
+      [
+        23,
+        1,
+        1
+      ],
+      [
+        23,
+        1,
+        1
+      ],
+      [
+        23,
+        1,
+        1
+      ],
+      [
+        23,
+        1,
+        1
+      ],
+      [
+        5,
+        1
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [23,1,1]; isolated columns: C6, C21); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "curved_arc",
+    "source": 40,
+    "supportsByLevel": [
+      21,
+      21,
+      21,
+      21,
+      21,
+      0
+    ],
+    "connected": false,
+    "levels": [
+      [
+        7,
+        5,
+        3,
+        2,
+        2,
+        2
+      ],
+      [
+        7,
+        5,
+        3,
+        2,
+        2,
+        2
+      ],
+      [
+        7,
+        5,
+        3,
+        2,
+        2,
+        2
+      ],
+      [
+        7,
+        5,
+        3,
+        2,
+        2,
+        2
+      ],
+      [
+        7,
+        5,
+        3,
+        2,
+        2,
+        2
+      ],
+      []
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [7,5,3,2,2,2]); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "c_shape_courtyard",
+    "source": 36,
+    "supportsByLevel": [
+      17,
+      17,
+      17,
+      17,
+      17,
+      3
+    ],
+    "connected": false,
+    "levels": [
+      [
+        14,
+        2,
+        1
+      ],
+      [
+        14,
+        2,
+        1
+      ],
+      [
+        14,
+        2,
+        1
+      ],
+      [
+        14,
+        2,
+        1
+      ],
+      [
+        14,
+        2,
+        1
+      ],
+      [
+        2,
+        1
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [14,2,1]; isolated columns: C7); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "h_shape",
+    "source": 33,
+    "supportsByLevel": [
+      13,
+      13,
+      13,
+      13,
+      13,
+      0
+    ],
+    "connected": false,
+    "levels": [
+      [
+        11,
+        1,
+        1
+      ],
+      [
+        11,
+        1,
+        1
+      ],
+      [
+        11,
+        1,
+        1
+      ],
+      [
+        11,
+        1,
+        1
+      ],
+      [
+        11,
+        1,
+        1
+      ],
+      []
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [11,1,1]; isolated columns: C6, C12); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "l_shape",
+    "source": 35,
+    "supportsByLevel": [
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      1
+    ],
+    "error": "Occupied floor plate has fewer than three continuous column supports."
+  },
+  {
+    "shape": "o_shape_donut",
+    "source": 48,
+    "supportsByLevel": [
+      27,
+      27,
+      27,
+      27,
+      27,
+      4
+    ],
+    "connected": false,
+    "levels": [
+      [
+        17,
+        4,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        4,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        4,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        4,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        4,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        2,
+        1,
+        1
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [17,4,2,1,1,1,1]; isolated columns: C9, C10, C12, C16); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "rectangular",
+    "source": 41,
+    "supportsByLevel": [
+      27,
+      27,
+      27,
+      27,
+      27,
+      4
+    ],
+    "connected": false,
+    "levels": [
+      [
+        8,
+        7,
+        6,
+        2,
+        2,
+        1,
+        1
+      ],
+      [
+        8,
+        7,
+        6,
+        2,
+        2,
+        1,
+        1
+      ],
+      [
+        8,
+        7,
+        6,
+        2,
+        2,
+        1,
+        1
+      ],
+      [
+        8,
+        7,
+        6,
+        2,
+        2,
+        1,
+        1
+      ],
+      [
+        8,
+        7,
+        6,
+        2,
+        2,
+        1,
+        1
+      ],
+      [
+        3,
+        1
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [8,7,6,2,2,1,1]; isolated columns: C22, C27); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "s_shape_serpentine",
+    "source": 24,
+    "supportsByLevel": [
+      9,
+      9,
+      9,
+      9,
+      9,
+      0
+    ],
+    "connected": false,
+    "levels": [
+      [
+        7,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      []
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [7,2]); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "triangle_wedge",
+    "source": 71,
+    "supportsByLevel": [
+      18,
+      18,
+      18,
+      18,
+      18,
+      2
+    ],
+    "error": "Occupied floor plate has fewer than three continuous column supports."
+  },
+  {
+    "shape": "t_shape",
+    "source": 37,
+    "supportsByLevel": [
+      24,
+      24,
+      24,
+      24,
+      24,
+      8
+    ],
+    "connected": false,
+    "levels": [
+      [
+        22,
+        1,
+        1
+      ],
+      [
+        22,
+        1,
+        1
+      ],
+      [
+        22,
+        1,
+        1
+      ],
+      [
+        22,
+        1,
+        1
+      ],
+      [
+        22,
+        1,
+        1
+      ],
+      [
+        7,
+        1
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4, 5] (e.g. STILT_PARKING_PLAN: components [22,1,1]; isolated columns: C10, C17); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "u_shape",
+    "source": 35,
+    "supportsByLevel": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      4
+    ],
+    "connected": false,
+    "levels": [
+      [
+        17,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        1,
+        1,
+        1
+      ],
+      [
+        17,
+        1,
+        1,
+        1
+      ],
+      [
+        4
+      ]
+    ],
+    "reason": "Disconnected structural frame on floor(s) [0, 1, 2, 3, 4] (e.g. STILT_PARKING_PLAN: components [17,1,1,1]; isolated columns: C6, C13, C14); unresolved lateral/gravity load path without continuous framing or modeled wall/slab transfer elements."
+  },
+  {
+    "shape": "y_shape_triwing",
+    "source": 55,
+    "supportsByLevel": [
+      19,
+      19,
+      19,
+      19,
+      19,
+      2
+    ],
+    "error": "Occupied floor plate has fewer than three continuous column supports."
+  }
+]

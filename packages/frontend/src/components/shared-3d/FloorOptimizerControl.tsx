@@ -6,13 +6,22 @@ import { authService } from '../../services/auth-service';
 export interface FloorOptimizerControlProps {
   readonly projectId: string;
   readonly building?: Building;
+  readonly expectedBaseRevision?: number;
   readonly currentFloorCount: number;
   readonly archetypeId?: BuildingArchetypeId;
   readonly staircaseStyleId?: StaircaseStyleId;
   readonly columnType?: ColumnSectionType;
   readonly compact?: boolean;
+  readonly onRevisionConflict?: (conflict: {
+    expectedBaseRevision?: number;
+    currentRevision?: number;
+    currentHash?: string;
+    currentBuilding?: Building;
+  }) => void;
   readonly onOptimized?: (result: {
     updatedBuilding: Building;
+    revision?: number;
+    canonicalHash?: string;
     summary: string;
     changes: readonly string[];
     insertedRefugeFloors: readonly number[];
@@ -31,11 +40,13 @@ const PRESETS: ReadonlyArray<{ readonly label: string; readonly floors: number }
 export const FloorOptimizerControl: React.FC<FloorOptimizerControlProps> = ({
   projectId,
   building,
+  expectedBaseRevision,
   currentFloorCount,
   archetypeId,
   staircaseStyleId,
   columnType,
   compact = false,
+  onRevisionConflict,
   onOptimized,
 }) => {
   const [targetFloors, setTargetFloors] = useState<number>(Math.max(1, Math.min(40, currentFloorCount || 4)));
@@ -63,16 +74,23 @@ export const FloorOptimizerControl: React.FC<FloorOptimizerControlProps> = ({
             archetypeId: archetypeId ?? building.metadata?.archetypeId,
             staircaseStyleId: staircaseStyleId ?? building.metadata?.staircaseStyleId,
             columnType: columnType ?? building.metadata?.structuralPreferences?.columnType,
+            expectedBaseRevision: expectedBaseRevision ?? building.version,
             building,
           }),
         },
       );
       const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        onRevisionConflict?.(data);
+        throw new Error(data?.error?.message || `Revision conflict (${res.status})`);
+      }
       if (!res.ok) throw new Error(data?.error?.message || `Floor optimizer failed (${res.status})`);
       setSummary(data.summary || `Optimized for ${clamped} floors`);
       if (data.updatedBuilding && onOptimized) {
         onOptimized({
           updatedBuilding: data.updatedBuilding,
+          revision: data.projectRevision ?? data.updatedBuilding.version,
+          canonicalHash: data.canonicalHash,
           summary: data.summary || `Optimized for ${clamped} floors`,
           changes: data.changes ?? [],
           insertedRefugeFloors: data.insertedRefugeFloors ?? [],

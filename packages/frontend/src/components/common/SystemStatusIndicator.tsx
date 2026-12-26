@@ -27,7 +27,7 @@ export const SystemStatusIndicator: React.FC = () => {
   const isCloudStorage = capabilities?.storageProvider === 'cloudflare-r2';
   const isCloudDb = capabilities?.databaseProvider === 'supabase-postgres';
   const isRedisQueue = capabilities?.queueMode === 'bullmq-redis';
-  const windowsCadStatus = capabilities?.capabilities.windowsCadRunner ?? 'unavailable';
+  const windowsCadStatus = capabilities?.capabilities?.windowsCadRunner ?? 'unavailable';
 
   const isFullyDistributed = isCloudStorage && isCloudDb && isRedisQueue;
   const statusColor = error

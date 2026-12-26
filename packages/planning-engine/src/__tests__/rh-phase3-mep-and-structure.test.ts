@@ -70,6 +70,7 @@ describe('RH Planner Phase 3: MEP Engineering, Stilt Safety & Mixed-BHK Precisio
       expect(Math.min(stack.widthMm, stack.depthMm)).toBeGreaterThanOrEqual(PLUMB_SHAFT_MIN.widthMm);
       expect(Math.max(stack.widthMm, stack.depthMm)).toBeGreaterThanOrEqual(PLUMB_SHAFT_MIN.depthMm);
       expect(stack.terminatesAtStiltCollector).toBe(true);
+      expect(stack.unresolvedShaft).not.toBe(true);
     }
 
     const typFloor = building.floors.find(
@@ -240,7 +241,7 @@ describe('RH Planner Phase 3: MEP Engineering, Stilt Safety & Mixed-BHK Precisio
 
     expect(result.schedule.overallDeltaMm2).toBe(0);
     const score = evaluateArchitecturalComplianceScore(building);
-    expect(score.score).toBeGreaterThanOrEqual(85);
+    expect(score.score, `Violations: ${JSON.stringify(score.violations)}`).toBeGreaterThanOrEqual(85);
     expect(score.redConflictCount).toBe(0);
   });
 });

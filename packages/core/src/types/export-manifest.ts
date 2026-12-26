@@ -66,9 +66,32 @@ export interface IndependentExportManifest {
   readonly revision?: number;
   readonly revisionHash?: string;
 }
+export type BlenderPreviewStatus = 'READY' | 'SKIPPED_UNFURNISHED' | 'FAILED';
+
+export interface BlenderPreviewDescriptor {
+  readonly previewId: string;
+  readonly floorId: string;
+  readonly floorName: string;
+  readonly floorLevel: number;
+  readonly elevationMm: number;
+  readonly scope: 'floor_furnished';
+  readonly status: BlenderPreviewStatus;
+  readonly reason?: string;
+  readonly fileName?: string;
+  readonly mimeType?: 'image/png';
+  readonly sizeBytes?: number;
+  readonly sha256?: string;
+  readonly buildingId: string;
+  readonly revision: number;
+  readonly revisionHash: string;
+  readonly furnitureCount: number;
+  readonly downloadUrl?: string;
+}
+
 export type BlenderFileDescriptor=ExportFileDescriptor&{readonly fileType:'BLEND'|'GLTF'};
 export interface BlenderExportManifest extends IndependentExportManifest {
   readonly files:BlenderFileDescriptor[];readonly jobId:string;readonly units:'mm';readonly glbUnits:'m';
   readonly warnings:readonly string[];readonly disclaimer:string;readonly execution:Record<string,unknown>;
+  readonly previews?: readonly BlenderPreviewDescriptor[];
 }
 

@@ -43,6 +43,9 @@ export interface StructuralRatingScorecard {
   readonly vetoGates: readonly StructuralVetoGate[];
   readonly vetoFailureCount: number;
   readonly vetoPassed: boolean;
+  readonly connectivityPassed?: boolean;
+  readonly readinessStatus?: 'CONSTRUCTION_READY' | 'FAILED' | 'UNVERIFIED';
+  readonly blockingFailures?: readonly string[];
   readonly doorClashCount: number;
   readonly minGridSpacingMm: number;
   readonly summary: string;
@@ -402,8 +405,11 @@ export function scoreStructuralDesign(
     {
       id: 'drift_wind_seismic',
       label: 'Cracked Seismic Drift (<= 0.0040h) & Tall Wind Drift (<= H/500)',
-      passed: evaluation.maxDriftRatio <= 0.0040 && (!isTall || windDrift <= 0.0020),
-      measuredValue: `EQ ${evaluation.maxDriftRatio.toFixed(5)} / WL ${windDrift.toFixed(5)}`,
+      passed: !evaluation.unverifiedDriftLevels?.length &&
+        evaluation.maxDriftRatio <= 0.0040 && (!isTall || windDrift <= 0.0020),
+      measuredValue: evaluation.unverifiedDriftLevels?.length
+        ? `Unverified levels: ${evaluation.unverifiedDriftLevels.join(', ')}`
+        : `EQ ${evaluation.maxDriftRatio.toFixed(5)} / WL ${windDrift.toFixed(5)}`,
       threshold: '<= 0.00400 / <= 0.00200',
       clause: 'IS 1893 Cl. 7.11.1 / IS 16700 Table 5',
     },
@@ -434,7 +440,8 @@ export function scoreStructuralDesign(
   ];
 
   const vetoFailureCount = vetoGates.filter(v => !v.passed).length;
-  const vetoPassed = vetoFailureCount === 0;
+  const connectivityPassed = evaluation.connectivityAudit?.connected ?? true;
+  const vetoPassed = vetoFailureCount === 0 && connectivityPassed;
   const totalScore = Math.max(0, Math.min(100, Math.round(p1Score + p2Score + p3Score + p4Score + p5Score + p6Score)));
   const grade: StructuralRatingGrade = !vetoPassed
     ? 'F'
@@ -523,6 +530,33 @@ export function scoreStructuralDesign(
     },
   ];
 
+  const failedVetoLabels = vetoGates
+    .filter(v => !v.passed)
+    .map(v => `${v.label} (${v.measuredValue} vs ${v.threshold})`);
+  const connectivityAudit = evaluation.connectivityAudit;
+  const hasEmptyUnverifiedLevel = Boolean(
+    connectivityAudit?.floors.some(f => f.framingStatus === 'UNVERIFIED_EMPTY_LEVEL'),
+  );
+  const connectivityFailureMsg = !connectivityPassed
+    ? (connectivityAudit?.unresolvedLoadPath
+      ?? `Framing disconnected across floor(s) ${connectivityAudit?.affectedFloors.join(', ') ?? '?'}`)
+    : undefined;
+  const blockingFailures = [
+    ...failedVetoLabels,
+    ...(connectivityFailureMsg ? [connectivityFailureMsg] : []),
+  ];
+  const readinessStatus: StructuralRatingScorecard['readinessStatus'] = vetoPassed
+    ? 'CONSTRUCTION_READY'
+    : hasEmptyUnverifiedLevel && vetoFailureCount === 0
+      ? 'UNVERIFIED'
+      : 'FAILED';
+  const totalCheckCount = vetoGates.length + 1;
+  const failedCheckCount = vetoFailureCount + (connectivityPassed ? 0 : 1);
+  const summaryPrefix =
+    readinessStatus === 'CONSTRUCTION_READY'
+      ? `Structural Grade ${grade} (${totalScore}/100, ${failedCheckCount}/${totalCheckCount} checks failed)`
+      : `${readinessStatus} · Grade ${grade} (Score ${totalScore}/100, ${vetoFailureCount}/8 member vetos + ${connectivityPassed ? 'connectivity PASS' : 'CONNECTIVITY VETO FAILED'})`;
+
   return {
     totalScore,
     grade,
@@ -530,8 +564,11 @@ export function scoreStructuralDesign(
     vetoGates,
     vetoFailureCount,
     vetoPassed,
+    connectivityPassed,
+    readinessStatus,
+    blockingFailures,
     doorClashCount,
     minGridSpacingMm,
-    summary: `Structural Grade ${grade} (${totalScore}/100, ${vetoFailureCount}/8 vetos failed) — Max D/C ${evaluation.maxDcRatio.toFixed(3)}, EQ Drift ${evaluation.maxDriftRatio.toFixed(5)}, Steel ${intensity.toFixed(1)} kg/m³`,
+    summary: `${summaryPrefix} — Max D/C ${evaluation.maxDcRatio.toFixed(3)}, EQ Drift ${evaluation.maxDriftRatio.toFixed(5)}, Steel ${intensity.toFixed(1)} kg/m³${connectivityFailureMsg ? ` · ${connectivityFailureMsg}` : ''}`,
   };
 }

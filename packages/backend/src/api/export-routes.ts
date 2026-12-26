@@ -1,9 +1,11 @@
+import { withAreaAssessment } from '@ai-floor-planner/planning-engine';
+import { verifiedExportAreas } from '../services/verified-export-areas.js';
 /**
  * Export Routes Module (Phase 1D).
  * Provides HTTP request handlers for AutoCAD DWG, DXF, and 1:100 ISO A3 Vector PDF exports.
  */
 
-import type { Building } from '@ai-floor-planner/core';
+import { hasDeferredApartmentFrame, type Building } from '@ai-floor-planner/core';
 import {
   exportBuildingToGlb,
   generateBlenderScript,
@@ -21,6 +23,7 @@ import {
   type PdfExportOptions,
   type PdfExportResult,
 } from '../services/pdf-export-service.js';
+import { assessStatutorySetbacks } from '../services/statutory-setback-service.js';
 
 export interface CadExportRequestBody {
   readonly building: Building;
@@ -63,14 +66,16 @@ export async function handleExportRoute(
   readBody: (request: IncomingMessage) => Promise<string>,
   sendJson: (response: ServerResponse, status: number, body: unknown) => void,
   cors: Record<string, string>,
+  deps?: { blenderService?: BlenderExportService },
 ): Promise<boolean> {
+  const activeBlenderService = deps?.blenderService ?? blenderService;
   if (await handleETABSExportRoute(request, response, url, readBody)) return true;
   const match = url.pathname.match(/^\/api(?:\/v1)?\/export\/(.*)$/);
   if (!match) return false;
   try {
     const blenderDownload=match[1]!.match(/^blender\/download\/([^/]+)\/([^/]+)$/);
     if(request.method==='GET'&&blenderDownload) {
-      const artifact=blenderService.read(decodeURIComponent(blenderDownload[1]!),decodeURIComponent(blenderDownload[2]!));
+      const artifact=activeBlenderService.read(decodeURIComponent(blenderDownload[1]!),decodeURIComponent(blenderDownload[2]!));
       response.writeHead(200,{'Content-Type':artifact.descriptor.mimeType,'Content-Length':String(artifact.data.length),'Content-Disposition':`attachment; filename="${artifact.descriptor.fileName}"`,...cors});
       response.end(artifact.data);return true;
     }
@@ -113,6 +118,22 @@ export async function handleExportRoute(
     }
     if (!body?.building)
       throw new ExportError('INVALID_REQUEST', 'building object is required', 400);
+    if (match[1] === 'statutory-setbacks') {
+      sendJson(response, 200, assessStatutorySetbacks(body.building));
+      return true;
+    }
+    const checked = withAreaAssessment(body.building);
+    if (checked.metadata.areaAssessment?.status === 'BLOCKED') {
+      sendJson(response, 422, { error: { code: 'AREA_REQUIREMENTS_UNMET', message: 'Resolve the area report before exporting this draft.' } });
+      return true;
+    }
+    const exact = verifiedExportAreas(body.building, checked.metadata.areaAssessment);
+    if (!exact) body.building = checked;
+    if (hasDeferredApartmentFrame(body.building) &&
+        (body.options?.drawingKind === 'STRUCTURAL' || match[1] === 'residential-package' ||
+          (match[1] === 'artifacts' ? body.format : match[1])?.startsWith('structural-'))) {
+      throw new ExportError('STRUCTURAL_DESIGN_DEFERRED', 'Select and verify a frame on this revision before exporting structural drawings or quantities.');
+    }
     if (match[1] === 'glb') {
       const glbBytes = exportBuildingToGlb(body.building);
       const safeName = (body.building.name || body.building.id || 'model').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -143,7 +164,7 @@ export async function handleExportRoute(
     }
     if (match[1] === 'blender') {
       try {
-        sendJson(response, 200, await blenderService.exportBuilding(body.building));
+        sendJson(response, 200, await activeBlenderService.exportBuilding(body.building));
         return true;
       } catch (err) {
         if (err instanceof ExportError && err.code === 'BLENDER_BINARY_NOT_FOUND') {
@@ -176,11 +197,36 @@ export async function handleExportRoute(
       response.end(Buffer.from(pdfResult.data));
       return true;
     }
-    if(match[1]==='blender-package') {
-      const options=body.options as {expectedRevision?:number}|undefined;
-      if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='expectedRevision')))
-        throw new ExportError('INVALID_OPTIONS','Blender accepts only expectedRevision',400);
-      sendJson(response,200,await blenderService.exportBuilding(body.building,options??{}));return true;
+    if (match[1] === 'blender-package') {
+      const rawOptions = body.options as
+        | { expectedRevision?: unknown; renderPreviews?: unknown }
+        | undefined;
+      if (
+        rawOptions !== undefined &&
+        (!rawOptions ||
+          typeof rawOptions !== 'object' ||
+          Array.isArray(rawOptions) ||
+          Object.keys(rawOptions).some(
+            (k) => k !== 'expectedRevision' && k !== 'renderPreviews',
+          ) ||
+          (rawOptions.renderPreviews !== undefined &&
+            typeof rawOptions.renderPreviews !== 'boolean'))
+      ) {
+        throw new ExportError(
+          'INVALID_OPTIONS',
+          'Blender accepts only expectedRevision and renderPreviews',
+          400,
+        );
+      }
+      const options = rawOptions as
+        | { expectedRevision?: number; renderPreviews?: boolean }
+        | undefined;
+      sendJson(
+        response,
+        200,
+        await activeBlenderService.exportBuilding(body.building, options ?? {}),
+      );
+      return true;
     }
     if(match[1]==='residential-package') {
       if(body.options!==undefined&&(!body.options||typeof body.options!=='object'||Array.isArray(body.options)))throw new ExportError('INVALID_OPTIONS','Package options must be an object',400);
@@ -228,7 +274,16 @@ export async function handleExportRoute(
       'X-CAD-Pages': String(artifact.descriptor.verification?.checks.pageCount ?? 0),
       'X-CAD-Disk-Path': artifact.destination,
       'X-CAD-Download-URL': artifact.descriptor.downloadUrl!,
-      'X-Artifact-Descriptor': JSON.stringify(body.options?.cadStandard?{...artifact.descriptor,metadata:undefined,verification:{isValid:artifact.descriptor.verification?.isValid,errors:artifact.descriptor.verification?.errors}}:artifact.descriptor),
+      'X-Artifact-Descriptor': JSON.stringify({
+        ...artifact.descriptor,
+        metadata: undefined,
+        verification: artifact.descriptor.verification
+          ? {
+              isValid: artifact.descriptor.verification.isValid,
+              errors: artifact.descriptor.verification.errors?.slice(0, 8) ?? [],
+            }
+          : undefined,
+      }),
       ...cors,
     });
     response.end(Buffer.from(artifact.data));

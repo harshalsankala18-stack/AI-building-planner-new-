@@ -235,10 +235,10 @@ function buildFacadeHeightAlbedoRoughnessCanvases(style: ExteriorWallTextureStyl
   normal: HTMLCanvasElement;
 } {
   const key = `pbr:${style}`;
-  let height = FACADE_TEX_CACHE.get(`${key}:h`);
-  let albedo = FACADE_TEX_CACHE.get(`${key}:a`);
-  let roughness = FACADE_TEX_CACHE.get(`${key}:r`);
-  let normal = FACADE_TEX_CACHE.get(`${key}:n`);
+  const height = FACADE_TEX_CACHE.get(`${key}:h`);
+  const albedo = FACADE_TEX_CACHE.get(`${key}:a`);
+  const roughness = FACADE_TEX_CACHE.get(`${key}:r`);
+  const normal = FACADE_TEX_CACHE.get(`${key}:n`);
   if (height && albedo && roughness && normal) {
     return { height, albedo, roughness, normal };
   }

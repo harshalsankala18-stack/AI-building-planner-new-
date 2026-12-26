@@ -38,6 +38,9 @@ describe('authenticated floor CAD storage', () => {
         Authorization: 'Bearer ' + createDemoSession().token,
         'Content-Type': 'application/json',
       };
+      const stale = await fetch(url + '?expectedVersion=999', { headers });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ error: { code: 'STALE_REVISION' } });
       const get = (suffix = '') =>
         fetch(url + suffix, { headers }).then((r) => r.json());
       const put = (dxfText: string, baseRevision: string) =>
@@ -67,6 +70,7 @@ describe('authenticated floor CAD storage', () => {
       await put(edited, first.revision);
       await repository.saveProjectSnapshot(projectId, {
         building: { ...building, version: building.version + 1 },
+        expectedBaseRevision: 1,
       });
       expect((await get()).source).toBe('generated-from-2d');
       expect((await put(edited, first.revision)).status).toBe(409);

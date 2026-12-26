@@ -125,6 +125,18 @@ describe('Universal 6-Shape End-to-End Matrix: Geometry + Level-PCC Stepped + Sc
 
       expect(conv.rating.totalScore).toBeGreaterThan(85);
       expect(conv.evaluation.maxDriftRatio).toBeLessThanOrEqual(0.004);
+      const roof = conv.derived.levels.at(-1)!;
+      if (roof.isUnframedLevel && !roof.isBareRoofDatum && roof.nodeIds.length === 0 && roof.floorUse === 'ROOF') {
+        expect(conv.evaluation.overallStatus).toBe('FAIL');
+        expect(conv.rating.readinessStatus).not.toBe('CONSTRUCTION_READY');
+        expect(conv.rating.vetoGates.find(g => g.id === 'drift_wind_seismic')?.passed).toBe(false);
+        expect(conv.audit.converged).toBe(false);
+        expect(conv.evaluation.irregularity.warnings.some(w => w.includes('no analysis nodes'))).toBe(true);
+        if (!roof.seismicWeightKn && !roof.lateralForceKn) {
+          expect(conv.evaluation.stories.map(s => s.storyIndex)).toEqual(
+            conv.derived.levels.slice(0,-1).map(l => l.storyIndex));
+        }
+      }
       expect(conv.evaluation.ductileAudit.strongColumnWeakBeamPassPct).toBe(100);
 
       const p2 = buildPart2Outputs(building, conv.derived, conv.analysis, conv.evaluation, conv.rating, { sbcKnM2: tc.sbcKnM2 });

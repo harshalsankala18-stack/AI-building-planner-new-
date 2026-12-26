@@ -18,6 +18,7 @@ import {
   createBuilding,
   createFloor,
   UpdateRoomGeometryCommand,
+  UpdateWallGeometryCommand,
   AddRoomCommand,
   AddDoorCommand,
   UpdateDoorPropertiesCommand,
@@ -28,20 +29,26 @@ import {
   Direction,
   type Building,
   type Floor,
+  type Point,
   type AlignmentGuide,
   type ViewTransform,
   type EngineeringOverlay,
 } from '@ai-floor-planner/core';
 import {
+  SNAP_TOLERANCE_PX_2D,
+  extractUniqueParcelCorners,
+  resolveEditablePointSnap,
   snapToGrid,
   containsPolygon,
   polygonIntersectionArea,
   polygonArea,
   sqMmToSqFt,
+  type EditablePointSnapResult,
 } from '@ai-floor-planner/geometry-engine';
 import { fitFloorToViewport, rememberFloorCamera, restoreOrFitFloorCamera } from '../../services/floor-camera';
 import type { WorkspaceLayer } from '../workspace/BuildingNavigator';
 import { withMepEngineering, type MultiSheetApartmentResult } from '@ai-floor-planner/planning-engine';
+import { WashroomDuctPanel } from './WashroomDuctPanel';
 
 export interface ArchitecturalCanvasProps {
   editor?: EditorContextValue;
@@ -60,7 +67,7 @@ export interface ArchitecturalCanvasProps {
   conceptImageBase64?: string | null;
 }
 
-type DragMode = 'none' | 'pan' | 'move_room' | 'resize_room' | 'move_door' | 'move_window';
+type DragMode = 'none' | 'pan' | 'move_room' | 'resize_room' | 'move_door' | 'move_window' | 'move_wall_endpoint';
 
 export const SHEET_TABS = [
   { id: 0, sheetType: 'SITE_PLAN', title: 'Sheet 01: Overall Site Layout & Landscape Master Plan', label: '1. Site & Roadway Plan' },
@@ -180,6 +187,8 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
   // 6-Tab CAD Sheet Switcher state
   const [internalTab, setInternalTab] = useState<number>(2); // Default to Sheet 03: Typical Floor
   const currentTab = modelOnly ? 2 : externalSheetTab !== undefined ? externalSheetTab : internalTab;
+  const [showDucts, setShowDucts] = useState(false);
+  const viewId = React.useId();
 
   const handleTabClick = (tabId: number) => {
     if (onSelectSheetTab) {
@@ -233,6 +242,22 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
 
   const [activeGuides, setActiveGuides] = useState<AlignmentGuide[]>([]);
   const [_transientOpening, setTransientOpening] = useState<{ entityType: 'door' | 'window'; id: string; position: { x: number; y: number }; wallId: string; width: number } | null>(null);
+  const [transientWallDrag, setTransientWallDrag] = useState<{
+    wallId: string;
+    endpoint: 'start' | 'end';
+    origPoint: Point;
+    otherPoint: Point;
+    currentPoint: Point;
+    snap: EditablePointSnapResult;
+  } | null>(null);
+  const wallDragRef = useRef<{
+    wallId: string;
+    endpoint: 'start' | 'end';
+    origPoint: Point;
+    otherPoint: Point;
+    currentPoint: Point;
+    snap: EditablePointSnapResult;
+  } | null>(null);
 
   // Measure container viewport on mount and resize
   useEffect(() => {
@@ -314,7 +339,11 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
 
   // Ensure MEP/Electrical/Fire/Structural overlays exist even on pre-Stage-H persisted buildings
   const buildingForRender = useMemo(() => {
-    const anyStructuralMissing = editor.building.floors.some(
+    // Duct inspection must use only the saved geometry and MEP for this revision.
+    if (showDucts) return editor.building;
+    // The coordinated frame is authoritative, including an intentionally
+    // empty floor. Missing annotation grids must never replace its beams.
+    const anyStructuralMissing = !editor.building.metadata?.tags?.includes('PROVISIONAL_EXISTING_PROFILE') && editor.building.floors.some(
       (fl) => fl.columns.length > 0 && (!fl.beams || fl.beams.length === 0 || !fl.structuralGrid),
     );
     let b: Building = editor.building;
@@ -375,7 +404,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
               xAxes: xs.map((coord, i) => ({ id: `gx_${i + 1}`, label: String(i + 1), orientation: 'X' as const, coordinateMm: coord })),
               yAxes: ys.map((coord, i) => ({ id: `gy_${i + 1}`, label: String.fromCharCode(65 + (i % 26)), orientation: 'Y' as const, coordinateMm: coord })),
             },
-            beams,
+            beams: fl.beams?.length ? fl.beams : beams,
           };
         }),
       };
@@ -388,14 +417,16 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
         disciplines.PLUMBING ||
         disciplines.STRUCTURAL ||
         disciplines.FALSE_CEILING);
-    if (!anyDiscipline) return b;
+    // A preview generated on demand would disagree with the saved plumbing
+    // routes inspected in the washroom view and delivered to exports.
+    if (!anyDiscipline || disciplines?.PLUMBING) return b;
     const hasEnhancedMep =
       b.mepEngineering?.floors?.some((fl) =>
         fl.symbols.some((s) => s.kind === 'WC' || s.kind === 'SOCKET_6A'),
       ) ?? false;
     if (hasEnhancedMep) return b;
     return withMepEngineering(b);
-  }, [editor.building, disciplines]);
+  }, [editor.building, disciplines, showDucts]);
 
   const floorForRender = useMemo(
     () => buildingForRender.floors.find((fl) => fl.id === editor.activeFloor.id) ?? editor.activeFloor,
@@ -404,6 +435,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
 
   // Render Base SVG from Authoritative Renderer using current transform
   const svgContent = useMemo(() => {
+    if (showDucts) return '';
     return renderFloor(
       floorForRender,
       buildingForRender,
@@ -429,7 +461,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
         disciplines,
       },
     );
-  }, [editor.activeFloor, buildingForRender, transform, viewportSize.width, viewportSize.height, layers, currentTab, showFurniture, entityLayers, disciplines]);
+  }, [editor.activeFloor, buildingForRender, transform, viewportSize.width, viewportSize.height, layers, currentTab, showFurniture, entityLayers, disciplines, showDucts]);
 
   // Screen to World Conversion using Authoritative transform
   const getScreenToWorld = useCallback((screenX: number, screenY: number) => {
@@ -446,6 +478,18 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
     }
     return null;
   }, [editor.selection, editor.activeFloor.rooms]);
+
+  const selectedWall = useMemo(() => {
+    if (editor.selection?.entityType === 'wall') {
+      return editor.activeFloor.walls.find(w => w.id === editor.selection?.entityId) ?? null;
+    }
+    return null;
+  }, [editor.selection, editor.activeFloor.walls]);
+
+  const parcelCorners = useMemo(
+    () => extractUniqueParcelCorners(editor.building.site?.plotBoundary),
+    [editor.building.site?.plotBoundary],
+  );
 
   const transientRoomValid = useMemo(() => {
     if (!transientRoom || !selectedRoom) return true;
@@ -655,6 +699,123 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
     });
   };
 
+  const handleWallEndpointDragStart = (
+    wallId: string,
+    endpoint: 'start' | 'end',
+    e: React.PointerEvent<SVGCircleElement>,
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const wall = editor.activeFloor.walls.find(w => w.id === wallId);
+    if (!wall) return;
+    const origPoint = endpoint === 'start' ? { ...wall.startPoint } : { ...wall.endPoint };
+    const otherPoint = endpoint === 'start' ? { ...wall.endPoint } : { ...wall.startPoint };
+    const initialState = {
+      wallId,
+      endpoint,
+      origPoint,
+      otherPoint,
+      currentPoint: origPoint,
+      snap: {
+        point: origPoint,
+        snapKind: 'none' as const,
+        targetCorner: null,
+        distanceMm: 0,
+      },
+    };
+    wallDragRef.current = initialState;
+    setDragMode('move_wall_endpoint');
+    setTransientWallDrag(initialState);
+
+    const onWindowMove = (moveEvt: PointerEvent) => {
+      const drag = wallDragRef.current;
+      if (!drag) return;
+      const rect = containerRef.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      const rawWorld = screenToWorld(
+        { x: moveEvt.clientX - rect.left, y: moveEvt.clientY - rect.top },
+        transformRef.current,
+      );
+      const snapToleranceMm = SNAP_TOLERANCE_PX_2D / Math.max(transformRef.current.scale, 1e-4);
+      const wallEps: Point[] = [];
+      for (const w of editor.activeFloor.walls) {
+        if (w.id === drag.wallId) continue;
+        wallEps.push(w.startPoint, w.endPoint);
+      }
+      const snap = resolveEditablePointSnap({
+        rawPointMm: rawWorld,
+        parcelCorners,
+        wallEndpoints: wallEps,
+        snapToleranceMm,
+        gridStepMm: 100,
+        snapEnabled,
+      });
+      const candidateLen = Math.hypot(
+        snap.point.x - drag.otherPoint.x,
+        snap.point.y - drag.otherPoint.y,
+      );
+      const nextPoint = candidateLen >= 100 ? snap.point : drag.currentPoint;
+      const nextState = {
+        ...drag,
+        currentPoint: nextPoint,
+        snap: candidateLen >= 100 ? snap : { ...snap, point: nextPoint, snapKind: 'none' as const, targetCorner: null },
+      };
+      wallDragRef.current = nextState;
+      setTransientWallDrag(nextState);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowCancel);
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+      wallDragRef.current = null;
+      setTransientWallDrag(null);
+      setDragMode('none');
+    };
+
+    const onWindowUp = () => {
+      const drag = wallDragRef.current;
+      cleanup();
+      if (!drag) return;
+      const movedDist = Math.hypot(
+        drag.currentPoint.x - drag.origPoint.x,
+        drag.currentPoint.y - drag.origPoint.y,
+      );
+      const nextLen = Math.hypot(
+        drag.currentPoint.x - drag.otherPoint.x,
+        drag.currentPoint.y - drag.otherPoint.y,
+      );
+      if (movedDist >= 1 && nextLen >= 100) {
+        editor.executeCommand(
+          new UpdateWallGeometryCommand(
+            drag.wallId,
+            drag.endpoint === 'start'
+              ? { startPoint: { x: Math.round(drag.currentPoint.x), y: Math.round(drag.currentPoint.y) } }
+              : { endPoint: { x: Math.round(drag.currentPoint.x), y: Math.round(drag.currentPoint.y) } },
+            `Move wall ${drag.endpoint} to (${Math.round(drag.currentPoint.x)}, ${Math.round(drag.currentPoint.y)}) mm`,
+          ),
+        );
+      }
+    };
+
+    const onWindowCancel = () => {
+      cleanup();
+    };
+
+    const onWindowKeyDown = (keyEvt: KeyboardEvent) => {
+      if (keyEvt.key === 'Escape') {
+        keyEvt.preventDefault();
+        keyEvt.stopPropagation();
+        cleanup();
+      }
+    };
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowCancel);
+    window.addEventListener('keydown', onWindowKeyDown, true);
+  };
+
   // Locked and selected room sets for canvas HUD
   const lockedRoomIds = useMemo(() => new Set(editor.generationControl.lockedEntityIds), [editor.generationControl.lockedEntityIds]);
   const selectedRoomIds = useMemo(() => new Set((editor.selections ?? []).filter(item => item.entityType === 'room').map(item => item.entityId)), [editor.selections]);
@@ -754,13 +915,40 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
         cursor: dragMode === 'pan' ? 'grabbing' : editor.activeTool === 'pan' ? 'grab' : 'crosshair',
         userSelect: 'none',
       }}
-      onWheel={handleWheel}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
+      onWheel={showDucts ? undefined : handleWheel}
+      onPointerDown={showDucts ? undefined : handlePointerDown}
+      onPointerMove={showDucts ? undefined : handlePointerMove}
+      onPointerUp={showDucts ? undefined : handlePointerUp}
     >
+      <div role="tablist" aria-label="2D views"
+        onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
+        className="absolute z-40 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-argon-border bg-white p-1 text-xs shadow-sm"
+        style={modelOnly || showDucts ? { left: 8, top: 8 } : { right: 8, top: 52 }}>
+        {['Floor plan', 'Washroom ducts'].map((label, index) => {
+          const active = showDucts === (index === 1);
+          return <button key={label} id={viewId + '-' + index} role="tab" type="button"
+            aria-selected={active} tabIndex={active ? 0 : -1}
+            onClick={() => setShowDucts(index === 1)}
+            onKeyDown={e => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              e.preventDefault();
+              setShowDucts(index === 0);
+              document.getElementById(viewId + '-' + (1 - index))?.focus();
+            }}
+            className={`whitespace-nowrap rounded px-2.5 py-1.5 font-semibold ${active
+              ? 'bg-argon-btn text-white' : 'text-argon-text hover:bg-argon-surface'}`}>
+            {label}
+          </button>;
+        })}
+      </div>
+      {!showDucts && disciplines?.PLUMBING && !editor.building.mepEngineering?.floors.some(f => f.floorId === editor.activeFloor.id) && (
+        <p role="status" className="pointer-events-none absolute left-2 z-30 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          style={{ top: modelOnly ? 56 : 100 }}>
+          No plumbing routes saved for this floor. Open Washroom ducts to inspect the spaces.
+        </p>
+      )}
       {/* Legacy sheet catalog is unavailable in the canonical-only workspace. */}
-      {!modelOnly && <div
+      {!modelOnly && !showDucts && <div
         style={{
           position: 'absolute',
           top: 0,
@@ -856,7 +1044,10 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
       </div>}
 
       {/* ─── 2. MAIN VIEWPORT (SVG OR TAB 6 STATUTORY AREA SCHEDULE) ─── */}
-      {currentTab === 5 ? (
+      {showDucts ? (
+        <WashroomDuctPanel building={editor.building} floor={editor.activeFloor}
+          onSwitchFloor={externalEditor?.switchFloor} />
+      ) : currentTab === 5 ? (
         /* Sheet 06: UDCPR / NBC Statutory Area Schedule & Parking Statement */
         <div
           style={{
@@ -1146,6 +1337,131 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
               </g>
             )}
 
+            {/* Parcel Corner Snap Targets (from canonical site.plotBoundary.points) */}
+            {parcelCorners.map(corner => {
+              const sPos = worldToScreen({ x: corner.x, y: corner.y }, transform);
+              const isSnapActive =
+                transientWallDrag?.snap.snapKind === 'parcel-corner' &&
+                transientWallDrag.snap.targetCorner?.index === corner.index;
+              return (
+                <g
+                  key={`parcel-corner-${corner.index}`}
+                  data-testid={`parcel-corner-target-${corner.index}`}
+                  data-parcel-corner-x={corner.x}
+                  data-parcel-corner-y={corner.y}
+                  data-concave={String(corner.isConcave)}
+                  data-snap-active={String(Boolean(isSnapActive))}
+                  pointerEvents="none"
+                >
+                  {isSnapActive && (
+                    <circle
+                      cx={sPos.x}
+                      cy={sPos.y}
+                      r={13}
+                      fill="rgba(16, 185, 129, 0.18)"
+                      stroke="#10B981"
+                      strokeWidth={2.5}
+                    />
+                  )}
+                  <polygon
+                    points={`${sPos.x},${sPos.y - 5} ${sPos.x + 5},${sPos.y} ${sPos.x},${sPos.y + 5} ${sPos.x - 5},${sPos.y}`}
+                    fill={isSnapActive ? '#10B981' : corner.isConcave ? '#F59E0B' : '#475569'}
+                    stroke="#FFFFFF"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Selected Wall Preview & Draggable Endpoint Handles */}
+            {selectedWall && (() => {
+              const isDraggingThis = transientWallDrag?.wallId === selectedWall.id;
+              const displayStart =
+                isDraggingThis && transientWallDrag.endpoint === 'start'
+                  ? transientWallDrag.currentPoint
+                  : selectedWall.startPoint;
+              const displayEnd =
+                isDraggingThis && transientWallDrag.endpoint === 'end'
+                  ? transientWallDrag.currentPoint
+                  : selectedWall.endPoint;
+              const sStart = worldToScreen(displayStart, transform);
+              const sEnd = worldToScreen(displayEnd, transform);
+              return (
+                <g data-testid="selected-wall-handles" data-wall-id={selectedWall.id}>
+                  <line
+                    x1={sStart.x}
+                    y1={sStart.y}
+                    x2={sEnd.x}
+                    y2={sEnd.y}
+                    stroke={isDraggingThis ? '#10B981' : '#0284C7'}
+                    strokeWidth={isDraggingThis ? 3 : 2}
+                    strokeDasharray={isDraggingThis ? '6,4' : undefined}
+                    pointerEvents="none"
+                  />
+                  <circle
+                    data-testid="wall-endpoint-handle-start"
+                    data-wall-id={selectedWall.id}
+                    data-endpoint="start"
+                    data-world-x={Math.round(displayStart.x)}
+                    data-world-y={Math.round(displayStart.y)}
+                    cx={sStart.x}
+                    cy={sStart.y}
+                    r={8}
+                    fill={isDraggingThis && transientWallDrag.endpoint === 'start' && transientWallDrag.snap.snapKind === 'parcel-corner' ? '#10B981' : '#0284C7'}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    style={{ pointerEvents: 'all', cursor: 'grab' }}
+                    onPointerDown={(e) => handleWallEndpointDragStart(selectedWall.id, 'start', e)}
+                  />
+                  <circle
+                    data-testid="wall-endpoint-handle-end"
+                    data-wall-id={selectedWall.id}
+                    data-endpoint="end"
+                    data-world-x={Math.round(displayEnd.x)}
+                    data-world-y={Math.round(displayEnd.y)}
+                    cx={sEnd.x}
+                    cy={sEnd.y}
+                    r={8}
+                    fill={isDraggingThis && transientWallDrag.endpoint === 'end' && transientWallDrag.snap.snapKind === 'parcel-corner' ? '#10B981' : '#0284C7'}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    style={{ pointerEvents: 'all', cursor: 'grab' }}
+                    onPointerDown={(e) => handleWallEndpointDragStart(selectedWall.id, 'end', e)}
+                  />
+                  {isDraggingThis && (
+                    <g pointerEvents="none" data-testid="parcel-snap-indicator">
+                      <rect
+                        x={(transientWallDrag.endpoint === 'start' ? sStart.x : sEnd.x) - 115}
+                        y={(transientWallDrag.endpoint === 'start' ? sStart.y : sEnd.y) - 36}
+                        width={230}
+                        height={22}
+                        rx={5}
+                        fill="#0F172A"
+                        fillOpacity={0.92}
+                        stroke={transientWallDrag.snap.snapKind === 'parcel-corner' ? '#10B981' : '#38BDF8'}
+                        strokeWidth={1.2}
+                      />
+                      <text
+                        x={transientWallDrag.endpoint === 'start' ? sStart.x : sEnd.x}
+                        y={(transientWallDrag.endpoint === 'start' ? sStart.y : sEnd.y) - 21}
+                        fill={transientWallDrag.snap.snapKind === 'parcel-corner' ? '#34D399' : '#E2E8F0'}
+                        fontSize={10.5}
+                        fontWeight={700}
+                        fontFamily="var(--studio-font-mono, monospace)"
+                        textAnchor="middle"
+                      >
+                        {transientWallDrag.snap.snapKind === 'parcel-corner' && transientWallDrag.snap.targetCorner
+                          ? `SNAP: Parcel #${transientWallDrag.snap.targetCorner.index} (${Math.round(transientWallDrag.currentPoint.x)}, ${Math.round(transientWallDrag.currentPoint.y)} mm)`
+                          : transientWallDrag.snap.snapKind === 'wall-endpoint'
+                            ? `SNAP: Wall End (${Math.round(transientWallDrag.currentPoint.x)}, ${Math.round(transientWallDrag.currentPoint.y)} mm)`
+                            : `${transientWallDrag.snap.snapKind.toUpperCase()}: (${Math.round(transientWallDrag.currentPoint.x)}, ${Math.round(transientWallDrag.currentPoint.y)} mm)`}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })()}
+
             {/* Door Flip HUD */}
             {selectedDoor && (() => {
               const hostWall = editor.activeFloor.walls.find(w => w.id === selectedDoor.wallId);
@@ -1174,7 +1490,7 @@ export const ArchitecturalCanvas: React.FC<ArchitecturalCanvasProps> = ({
       )}
 
       {/* Measured geometry is shown by the canonical workspace audit panel. */}
-      {!modelOnly && <div
+      {!modelOnly && !showDucts && <div
         style={{
           position: 'absolute',
           bottom: 0,

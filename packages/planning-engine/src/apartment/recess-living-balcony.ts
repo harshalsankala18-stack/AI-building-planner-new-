@@ -42,6 +42,9 @@ export function recessLivingBalconies(floor: Floor): Floor {
       const { length, station, at } = partitionFrame(wall);
       if (length < door.width + 180) continue;
       const width = Math.min(length - 80, door.width + 500);
+      // The recess can become the balcony's shortest span. Allow for the
+      // perimeter wall before trading usable deck width for a glazed return.
+      if (width < 1200 + 230) continue;
       const entryWidth = Math.min(door.width, width - 200);
       if (entryWidth < 900) continue;
       const lo = Math.max(

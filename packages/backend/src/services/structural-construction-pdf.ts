@@ -48,14 +48,34 @@ function drawBoxTitle(page: PDFPage, bold: PDFFont, x: number, y: number, w: num
   page.drawText(cleanAscii(title), { x: x + 8, y: y + h - 13, size: 7.9, font: bold, color: C_INK });
 }
 
+function resolveDiagnosticBanner(result: DbrReportResult): string | undefined {
+  const isFailure =
+    result.overallStatus === 'FAIL' ||
+    result.connectivityAudit?.connected === false ||
+    result.structuralRating?.vetoPassed === false ||
+    result.structuralRating?.grade === 'F' ||
+    result.structuralRating?.readinessStatus === 'FAILED' ||
+    result.structuralRating?.readinessStatus === 'UNVERIFIED';
+  if (!isFailure) return undefined;
+  const reason =
+    result.connectivityAudit?.unresolvedLoadPath ??
+    result.structuralRating?.blockingFailures?.[0] ??
+    'Engineering checks failed or frame unverified.';
+  return `DIAGNOSTIC ONLY - DO NOT ISSUE FOR CONSTRUCTION (${reason})`;
+}
+
 function drawSheetFrame(
   page: PDFPage,
   bold: PDFFont,
   body: PDFFont,
-  opts: { sheetNo: string; sheetTitle: string; projectName: string; revision: string; scaleNote: string; summaryChip: string },
+  opts: { sheetNo: string; sheetTitle: string; projectName: string; revision: string; scaleNote: string; summaryChip: string; diagnosticBanner?: string },
 ) {
   // Outer sheet border & inner drafting margin
-  page.drawRectangle({ x: MARGIN, y: MARGIN, width: A3_W - MARGIN * 2, height: A3_H - MARGIN * 2, borderColor: C_BORDER, borderWidth: 1.5 });
+  page.drawRectangle({ x: MARGIN, y: MARGIN, width: A3_W - MARGIN * 2, height: A3_H - MARGIN * 2, borderColor: opts.diagnosticBanner ? C_RED : C_BORDER, borderWidth: 1.5 });
+  if (opts.diagnosticBanner) {
+    page.drawRectangle({ x: MARGIN, y: A3_H - MARGIN + 2, width: A3_W - MARGIN * 2, height: 15, color: C_RED });
+    page.drawText(fitText(opts.diagnosticBanner, 155), { x: MARGIN + 8, y: A3_H - MARGIN + 6, size: 7.8, font: bold, color: rgb(1, 1, 1) });
+  }
   const tbH = 54;
   const tbY = MARGIN;
   const tbW = A3_W - MARGIN * 2;
@@ -67,13 +87,19 @@ function drawSheetFrame(
     page.drawLine({ start: { x: MARGIN + dx, y: tbY }, end: { x: MARGIN + dx, y: tbY + tbH }, color: C_BORDER, thickness: 0.9 });
   }
 
-  page.drawText('VANTO STRUCTURAL CONSULTING DRAWINGS', { x: MARGIN + 10, y: tbY + 37, size: 9.2, font: bold, color: C_AMBER });
-  page.drawText('Automated IS 456 / IS 13920 / IS 1893 Preliminary Engineering Pack', { x: MARGIN + 10, y: tbY + 23, size: 7.2, font: body, color: C_SUB });
-  page.drawText('REVIEW & CERTIFY BY LICENSED PE BEFORE CONSTRUCTION', { x: MARGIN + 10, y: tbY + 10, size: 6.8, font: bold, color: C_RED });
+  page.drawText('VANTO STRUCTURAL CONSULTING DRAWINGS', { x: MARGIN + 10, y: tbY + 37, size: 9.2, font: bold, color: opts.diagnosticBanner ? C_RED : C_AMBER });
+  page.drawText(
+    opts.diagnosticBanner ? 'DIAGNOSTIC OUTPUT - ENGINEERING GATE FAILED' : 'Automated IS 456 / IS 13920 / IS 1893 Preliminary Engineering Pack',
+    { x: MARGIN + 10, y: tbY + 23, size: 7.2, font: opts.diagnosticBanner ? bold : body, color: opts.diagnosticBanner ? C_RED : C_SUB },
+  );
+  page.drawText(
+    opts.diagnosticBanner ? 'NOT CERTIFIED - DO NOT ISSUE FOR CONSTRUCTION' : 'REVIEW & CERTIFY BY LICENSED PE BEFORE CONSTRUCTION',
+    { x: MARGIN + 10, y: tbY + 10, size: 6.8, font: bold, color: C_RED },
+  );
 
   page.drawText(fitText(`PROJECT: ${opts.projectName}`, 62), { x: MARGIN + 288, y: tbY + 37, size: 8.8, font: bold, color: C_INK });
-  page.drawText(fitText(opts.sheetTitle, 64), { x: MARGIN + 288, y: tbY + 23, size: 8.3, font: bold, color: C_BLUE });
-  page.drawText(fitText(opts.summaryChip, 70), { x: MARGIN + 288, y: tbY + 10, size: 7.4, font: body, color: C_SUB });
+  page.drawText(fitText(opts.sheetTitle, 64), { x: MARGIN + 288, y: tbY + 23, size: 8.3, font: bold, color: opts.diagnosticBanner ? C_RED : C_BLUE });
+  page.drawText(fitText(opts.diagnosticBanner ? `DIAGNOSTIC ONLY | ${opts.summaryChip}` : opts.summaryChip, 70), { x: MARGIN + 288, y: tbY + 10, size: 7.4, font: body, color: opts.diagnosticBanner ? C_RED : C_SUB });
 
   page.drawText(`SCALE: ${opts.scaleNote}`, { x: MARGIN + 700, y: tbY + 36, size: 8.0, font: bold, color: C_INK });
   page.drawText(fitText(`REV: ${opts.revision}`, 32), { x: MARGIN + 700, y: tbY + 22, size: 7.8, font: body, color: C_SUB });
@@ -143,6 +169,7 @@ function renderSheetS01(
     revision: result.revision,
     scaleNote: '1:100 PLAN / 1:25 DETAILS',
     summaryChip: `Zone ${seismicSummary.seismicZone} | Conc >= ${result.concreteGrade} (${seismicSummary.minConcreteGrade} min) | ${seismicSummary.ductileSteelGrade} | SBC ${centerlineAndFootingSheet.sbcKnM2} kN/m2`,
+    diagnosticBanner: resolveDiagnosticBanner(result),
   });
 
   const topY = A3_H - MARGIN - 8;
@@ -316,13 +343,24 @@ function renderSheetS02(
 ) {
   const { plinthAndFloorBeamSheet } = pack;
   const ptSum = plinthAndFloorBeamSheet.ptSummary;
+  const targetFloorIdx =
+    plinthAndFloorBeamSheet.declaredFloorIndex ??
+    Math.min(1, Math.max(0, (result.stories?.length ?? 1) - 1));
+  const targetStoryName =
+    plinthAndFloorBeamSheet.declaredStoryName ??
+    result.stories?.[targetFloorIdx]?.storyName ??
+    `Level ${targetFloorIdx + 1}`;
+  const targetElevMm = plinthAndFloorBeamSheet.declaredElevationMm ?? 0;
+  const beams = (result.beams ?? []).filter(b => b.floorIndex === targetFloorIdx);
+  const cols = (result.columns ?? []).filter(c => c.floorIndex === targetFloorIdx);
   drawSheetFrame(page, bold, body, {
     sheetNo: 'S-02',
-    sheetTitle: `PLINTH & FLOOR BEAM FRAMING PLAN, 4-ZONE SCHEDULE & ${ptSum?.enabled ? 'PT IS 1343 DRAPE' : 'TYPICAL PROFILES'}`,
+    sheetTitle: `${cleanAscii(targetStoryName).toUpperCase()} BEAM FRAMING PLAN, 4-ZONE SCHEDULE & ${ptSum?.enabled ? 'PT IS 1343 DRAPE' : 'TYPICAL PROFILES'}`,
     projectName,
     revision: result.revision,
     scaleNote: '1:100 PLAN / 1:20 SECTIONS',
-    summaryChip: `Beams: ${plinthAndFloorBeamSheet.totalBeams} | Secondary Plinth: ${plinthAndFloorBeamSheet.secondaryPlinthCount} | PT Beams: ${plinthAndFloorBeamSheet.ptBeamCount} | 1st Stirrup @ 50 mm`,
+    summaryChip: `Plan Level: ${cleanAscii(targetStoryName)} (L${targetFloorIdx + 1}, EL +${(targetElevMm / 1000).toFixed(2)}m) · ${cols.length} Cols / ${beams.length} Beams | Schedule (All Stories): ${plinthAndFloorBeamSheet.totalBeams} Beams`,
+    diagnosticBanner: resolveDiagnosticBanner(result),
   });
 
   const topY = A3_H - MARGIN - 8;
@@ -331,9 +369,15 @@ function renderSheetS02(
   const leftW = 490;
   const planY = botY + 210;
 
-  drawBoxTitle(page, bold, leftX, planY, leftW, topY - planY, '1. PLINTH & TYPICAL FLOOR BEAM FRAMING PLAN');
-  const beams = (result.beams ?? []).filter(b => b.floorIndex === Math.min(1, Math.max(0, (result.stories?.length ?? 1) - 1)));
-  const cols = (result.columns ?? []).filter(c => c.floorIndex === 0);
+  drawBoxTitle(
+    page,
+    bold,
+    leftX,
+    planY,
+    leftW,
+    topY - planY,
+    `1. BEAM & SUPPORTING COLUMN FRAMING PLAN - ${cleanAscii(targetStoryName).toUpperCase()} (L${targetFloorIdx + 1})`,
+  );
   const bxVals = [...beams.flatMap(b => [b.startMm[0], b.endMm[0]]), ...cols.map(c => c.xMm), 0];
   const byVals = [...beams.flatMap(b => [b.startMm[1], b.endMm[1]]), ...cols.map(c => c.yMm), 0];
   const minX = Math.min(...bxVals) - 1200;
@@ -412,7 +456,7 @@ function renderSheetS02(
   // RIGHT: 4-Zone Beam Schedule Table
   const rightX = leftX + leftW + 8;
   const rightW = A3_W - MARGIN - 8 - rightX;
-  drawBoxTitle(page, bold, rightX, botY, rightW, topY - botY, '3. PLINTH & FLOOR BEAM 4-ZONE REINFORCEMENT SCHEDULE');
+  drawBoxTitle(page, bold, rightX, botY, rightW, topY - botY, '3. ALL-STOREY PLINTH & FLOOR BEAM 4-ZONE REINFORCEMENT SCHEDULE');
   drawVectorTable(
     page,
     bold,
@@ -452,6 +496,7 @@ function renderSheetS03(
     revision: result.revision,
     scaleNote: '1:100 PLAN / 1:20 SECTIONS',
     summaryChip: `Panels: ${slabAndStaircaseSheet.totalPanels} | SP 34 45 deg Cranks (0.15L / 0.25L / 0.30L) | Annex D Lx/5 Corner Torsion Mesh | 20mm Cover`,
+    diagnosticBanner: resolveDiagnosticBanner(result),
   });
 
   const topY = A3_H - MARGIN - 8;
@@ -565,6 +610,7 @@ function renderSheetS04(
     revision: result.revision,
     scaleNote: '1:20 JOINTS / NTS BBS',
     summaryChip: `Ld Tension = 60d | Lap Comp = 46d | Cantilever >= 1.5Lc | IS 2502: 90 deg=2d, 45 deg=1d, 135 deg=3d`,
+    diagnosticBanner: resolveDiagnosticBanner(result),
   });
 
   const topY = A3_H - MARGIN - 8;
@@ -639,9 +685,19 @@ function renderSheetS04(
   }
   const zb = slabAndStaircaseSheet.staircaseZBeam;
   const fd = slabAndStaircaseSheet.foldedStaircase;
-  page.drawText(fitText(`Z-Beam Crossed Bars >=60d: ${zb.zBeamSectionMm} (${zb.stirrups})`, 46), { x: b4 + 10, y: midY + 46, size: 6.8, font: bold, color: C_RED });
-  page.drawText(fitText(`Folded Stair Waist=${fd.waistSlabMm}mm (${fd.closedLoopKinkStirrups})`, 46), { x: b4 + 10, y: midY + 30, size: 6.7, font: bold, color: C_GREEN });
-  page.drawText(fitText(`Radial Links @100 c/c Prevent Kink Cover Burst`, 46), { x: b4 + 10, y: midY + 14, size: 6.7, font: body, color: C_SUB });
+  const stairNotes = [
+    `Z-Beam ${zb.widthMm} x ${zb.waistDepthMm} mm | Knee anchorage ${zb.kneeLoopAnchorageMm} mm`,
+    `Knee links: ${zb.stirrupAtKneeSpec}`,
+    `Midspan links: ${zb.stirrupMidspanSpec}`,
+    `Folded stair waist: ${fd.waistThicknessMm} mm`,
+    fd.foldedStepStirrupSpec,
+  ];
+  stairNotes.forEach((note, i) => {
+    const font = i === 0 || i === 3 ? bold : body;
+    const text = cleanAscii(note);
+    const size = Math.min(6.8, (boxW - 20) / font.widthOfTextAtSize(text, 1));
+    page.drawText(text, { x: b4 + 10, y: midY + 58 - i * 11, size, font, color: i < 3 ? C_INK : C_SUB });
+  });
 
   // BOTTOM HALF: IS 2502 BBS Summary + General Execution Notes
   drawBoxTitle(page, bold, leftX, botY, 640, midY - botY - 8, '5. IS 2502 BAR BENDING SCHEDULE SUMMARY (60d TENSION / 46d COMP)');

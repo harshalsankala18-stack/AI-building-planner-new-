@@ -236,8 +236,29 @@ export function solveFloorStructuralColumns(floor: Floor, totalFloors = 5): Colu
         }
         if (placedSetback || true) continue;
       }
+      let finalX = x;
+      let finalY = y;
       if (isColumnClashingWithOpenings({ x, y }, colW, colD, floor, 150)) {
-        continue;
+        // Try bounded clear-pier snapping (±300, ±600 mm along the wall) before dropping a grid node.
+        const shifts: Point[] = [];
+        for (const d of [300, -300, 600, -600]) {
+          shifts.push({ x: x + d, y }, { x, y: y + d });
+        }
+        const snapped = shifts.find((cp) => {
+          const onSolidWall = walls.some((w) => {
+            const minX = Math.min(w.startPoint.x, w.endPoint.x) - 200;
+            const maxX = Math.max(w.startPoint.x, w.endPoint.x) + 200;
+            const minY = Math.min(w.startPoint.y, w.endPoint.y) - 200;
+            const maxY = Math.max(w.startPoint.y, w.endPoint.y) + 200;
+            return cp.x >= minX && cp.x <= maxX && cp.y >= minY && cp.y <= maxY;
+          });
+          if (!onSolidWall) return false;
+          if (placedLocations.some((p) => pointDist(p, cp) < 2000)) return false;
+          return !isColumnClashingWithOpenings(cp, colW, colD, floor, 150);
+        });
+        if (!snapped) continue;
+        finalX = snapped.x;
+        finalY = snapped.y;
       }
 
       const tag = `C${colIndex++}`;
@@ -245,7 +266,7 @@ export function solveFloorStructuralColumns(floor: Floor, totalFloors = 5): Colu
         id: `col_${floor.id}_${tag}`,
         floorId: floor.id,
         tag,
-        position: { x, y },
+        position: { x: finalX, y: finalY },
         width: colW,
         depth: colD,
         shape: ColumnShape.Rectangular,
@@ -254,26 +275,100 @@ export function solveFloorStructuralColumns(floor: Floor, totalFloors = 5): Colu
       };
 
       columns.push(col);
-      placedLocations.push({ x, y });
+      placedLocations.push({ x: finalX, y: finalY });
     }
   }
 
   return columns;
 }
 
-function segmentCrossesVoid(p1: Point, p2: Point, floor: Floor): boolean {
+function pointsInOrCrossPoly(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  halfW: number,
+  pts: readonly Point[],
+): boolean {
+  if (pts.length < 3) return false;
+  // Build beam footprint OBB corners and run separating-axis test (SAT)
+  // against the shaft/void polygon so angled ducts and edge-grazing beams
+  // are caught accurately instead of checking only the midpoint.
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return false;
+  const ux = dx / len;
+  const uy = dy / len;
+  const vx = -uy;
+  const vy = ux;
+  const beamPts: Point[] = [
+    { x: ax + vx * halfW, y: ay + vy * halfW },
+    { x: bx + vx * halfW, y: by + vy * halfW },
+    { x: bx - vx * halfW, y: by - vy * halfW },
+    { x: ax - vx * halfW, y: ay - vy * halfW },
+  ];
+  const axes: Array<{ x: number; y: number }> = [
+    { x: ux, y: uy },
+    { x: vx, y: vy },
+  ];
+  for (let i = 0; i < pts.length; i++) {
+    const p1 = pts[i]!;
+    const p2 = pts[(i + 1) % pts.length]!;
+    const ex = p2.x - p1.x;
+    const ey = p2.y - p1.y;
+    const el = Math.hypot(ex, ey);
+    if (el > 1e-6) axes.push({ x: -ey / el, y: ex / el });
+  }
+  const eps = 0.5;
+  for (const axis of axes) {
+    let bMin = Infinity;
+    let bMax = -Infinity;
+    for (const p of beamPts) {
+      const pr = p.x * axis.x + p.y * axis.y;
+      if (pr < bMin) bMin = pr;
+      if (pr > bMax) bMax = pr;
+    }
+    let sMin = Infinity;
+    let sMax = -Infinity;
+    for (const p of pts) {
+      const pr = p.x * axis.x + p.y * axis.y;
+      if (pr < sMin) sMin = pr;
+      if (pr > sMax) sMax = pr;
+    }
+    if (bMax <= sMin + eps || sMax <= bMin + eps) return false;
+  }
+  return true;
+}
+
+function segmentCrossesVoid(p1: Point, p2: Point, floor: Floor, widthMm = 230): boolean {
   const voids = (floor.rooms ?? []).filter(
     (r) =>
       r.type === RoomType.OTS ||
+      r.type === RoomType.ServiceShaft ||
+      r.architecturalRole === 'SERVICE_SHAFT' ||
       r.tags?.includes('shaft:ots') ||
       r.tags?.includes('recess:perimeter'),
   );
   if (voids.length === 0) return false;
   const mx = (p1.x + p2.x) / 2;
   const my = (p1.y + p2.y) / 2;
-  return voids.some(
-    (v) => mx > v.x + 150 && mx < v.x + v.width - 150 && my > v.y + 150 && my < v.y + v.height - 150,
-  );
+  const halfW = widthMm / 2;
+  return voids.some((v) => {
+    const isServiceShaft = v.type === RoomType.ServiceShaft || v.architecturalRole === 'SERVICE_SHAFT';
+    if (isServiceShaft && !v.unitId) {
+      const pts = v.boundary?.points?.length >= 3
+        ? v.boundary.points
+        : [
+            { x: v.x, y: v.y },
+            { x: v.x + v.width, y: v.y },
+            { x: v.x + v.width, y: v.y + v.height },
+            { x: v.x, y: v.y + v.height },
+          ];
+      return pointsInOrCrossPoly(p1.x, p1.y, p2.x, p2.y, halfW, pts);
+    }
+    return mx > v.x + 150 && mx < v.x + v.width - 150 && my > v.y + 150 && my < v.y + v.height - 150;
+  });
 }
 
 /**
@@ -317,7 +412,7 @@ export function synthesizeStructuralFrameForFloor(
   const addBeam = (beam: Omit<StructuralBeam, 'id' | 'spanMm'>) => {
     const spanMm = Math.round(pointDist(beam.startPoint, beam.endPoint));
     if (spanMm < 1350) return; // Zero short stub beams (< 1.35m) in moment frame
-    if (beam.type !== 'CANTILEVER' && segmentCrossesVoid(beam.startPoint, beam.endPoint, floor)) return;
+    if (beam.type !== 'CANTILEVER' && segmentCrossesVoid(beam.startPoint, beam.endPoint, floor, beam.widthMm)) return;
     const k1 = `${Math.round(beam.startPoint.x)},${Math.round(beam.startPoint.y)}-${Math.round(beam.endPoint.x)},${Math.round(beam.endPoint.y)}`;
     const k2 = `${Math.round(beam.endPoint.x)},${Math.round(beam.endPoint.y)}-${Math.round(beam.startPoint.x)},${Math.round(beam.startPoint.y)}`;
     if (seenKeys.has(k1) || seenKeys.has(k2)) return;

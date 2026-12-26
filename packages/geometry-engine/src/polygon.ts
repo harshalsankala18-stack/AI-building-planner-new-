@@ -128,9 +128,16 @@ export function isConvex(polygon: Polygon): boolean {
     const p1 = pts[i]!;
     const p2 = pts[(i + 1) % n]!;
     const p3 = pts[(i + 2) % n]!;
-    const cross = (p2.x - p1.x) * (p3.y - p2.y) - (p2.y - p1.y) * (p3.x - p2.x);
+    const e1x = p2.x - p1.x;
+    const e1y = p2.y - p1.y;
+    const e2x = p3.x - p2.x;
+    const e2y = p3.y - p2.y;
+    const cross = e1x * e2y - e1y * e2x;
+    const len1Sq = e1x * e1x + e1y * e1y;
+    const len2Sq = e2x * e2x + e2y * e2y;
+    const crossTol = Math.max(1e-10, Math.sqrt(len1Sq * len2Sq) * 1e-9);
 
-    if (Math.abs(cross) > 1e-10) {
+    if (Math.abs(cross) > crossTol) {
       if (sign === 0) {
         sign = cross > 0 ? 1 : -1;
       } else if ((cross > 0 ? 1 : -1) !== sign) {
@@ -256,16 +263,143 @@ export function containsPolygon(outer: Polygon, inner: Polygon): boolean {
 }
 
 /**
- * Compute intersection area of two convex polygons.
- * Uses Sutherland-Hodgman polygon clipping.
+ * Compute intersection area of two simple polygons (convex or concave).
+ * Uses AABB fast-rejection, exact Sutherland-Hodgman whenever either polygon
+ * is convex, and exact vertical slab-sweep integration for concave-vs-concave
+ * pairs (avoiding polygon-clipping sweep-line precision loops and rounding drift).
  */
 export function polygonIntersectionArea(a: Polygon, b: Polygon): number {
-  const clipped = sutherlandHodgmanClip(a.points.slice(), b.points.slice());
-  if (clipped.length < 3) return 0;
-  return polygonArea({ points: clipped });
+  const pa = a.points;
+  const pb = b.points;
+  if (pa.length < 3 || pb.length < 3) return 0;
+
+  let aMinX = Infinity, aMinY = Infinity, aMaxX = -Infinity, aMaxY = -Infinity;
+  for (const p of pa) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return 0;
+    if (p.x < aMinX) aMinX = p.x;
+    if (p.y < aMinY) aMinY = p.y;
+    if (p.x > aMaxX) aMaxX = p.x;
+    if (p.y > aMaxY) aMaxY = p.y;
+  }
+  let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity;
+  for (const p of pb) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return 0;
+    if (p.x < bMinX) bMinX = p.x;
+    if (p.y < bMinY) bMinY = p.y;
+    if (p.x > bMaxX) bMaxX = p.x;
+    if (p.y > bMaxY) bMaxY = p.y;
+  }
+  if (aMaxX <= bMinX || bMaxX <= aMinX || aMaxY <= bMinY || bMaxY <= aMinY) {
+    return 0;
+  }
+
+  const dedupe = (pts: readonly Point[]): Point[] => {
+    const out: Point[] = [];
+    for (const p of pts) {
+      const prev = out[out.length - 1];
+      if (!prev || prev.x !== p.x || prev.y !== p.y) {
+        out.push(p);
+      }
+    }
+    while (out.length > 1) {
+      const first = out[0]!;
+      const last = out[out.length - 1]!;
+      if (first.x === last.x && first.y === last.y) {
+        out.pop();
+      } else {
+        break;
+      }
+    }
+    return out;
+  };
+
+  const cleanA = dedupe(pa);
+  const cleanB = dedupe(pb);
+  if (cleanA.length < 3 || cleanB.length < 3) return 0;
+
+  const polyA: Polygon = { points: cleanA };
+  const polyB: Polygon = { points: cleanB };
+  const ensurePos = (pts: Point[], poly: Polygon): Point[] =>
+    polygonSignedArea(poly) < 0 ? pts.slice().reverse() : pts;
+
+  if (isConvex(polyB)) {
+    const clipped = sutherlandHodgmanClip(cleanA.slice(), ensurePos(cleanB, polyB));
+    return clipped.length < 3 ? 0 : polygonArea({ points: clipped });
+  }
+  if (isConvex(polyA)) {
+    const clipped = sutherlandHodgmanClip(cleanB.slice(), ensurePos(cleanA, polyA));
+    return clipped.length < 3 ? 0 : polygonArea({ points: clipped });
+  }
+
+  return slabIntersectionArea(cleanA, cleanB);
 }
 
-/** Sutherland-Hodgman polygon clipping algorithm. */
+/** Exact vertical slab-sweep intersection area for two simple polygons. */
+function slabIntersectionArea(polyA: readonly Point[], polyB: readonly Point[]): number {
+  const events = new Set<number>();
+  const edges: Array<{ lo: Point; hi: Point; owner: 0 | 1; slope: number }> = [];
+  const addPoly = (pts: readonly Point[], owner: 0 | 1) => {
+    for (let i = 0; i < pts.length; i++) {
+      const p1 = pts[i]!;
+      const p2 = pts[(i + 1) % pts.length]!;
+      events.add(p1.x);
+      if (p1.x === p2.x) continue;
+      const lo = p1.x < p2.x ? p1 : p2;
+      const hi = p1.x < p2.x ? p2 : p1;
+      edges.push({ lo, hi, owner, slope: (hi.y - lo.y) / (hi.x - lo.x) });
+    }
+  };
+  addPoly(polyA, 0);
+  addPoly(polyB, 1);
+  if (edges.length < 4) return 0;
+
+  const yAt = (e: { lo: Point; slope: number }, x: number) => e.lo.y + (x - e.lo.x) * e.slope;
+  for (let i = 0; i < edges.length; i++) {
+    const a = edges[i]!;
+    for (let j = i + 1; j < edges.length; j++) {
+      const b = edges[j]!;
+      if (a.owner === b.owner) continue;
+      const lo = a.lo.x > b.lo.x ? a.lo.x : b.lo.x;
+      const hi = a.hi.x < b.hi.x ? a.hi.x : b.hi.x;
+      if (lo >= hi || a.slope === b.slope) continue;
+      const off = (b.lo.y - yAt(a, b.lo.x)) / (a.slope - b.slope);
+      const x = b.lo.x + off;
+      if (Number.isFinite(x) && x > lo && x < hi) {
+        events.add(x);
+      }
+    }
+  }
+
+  const xs = [...events].sort((u, v) => u - v);
+  let total = 0;
+  for (let i = 1; i < xs.length; i++) {
+    const left = xs[i - 1]!;
+    const right = xs[i]!;
+    const mid = left + (right - left) / 2;
+    const crossings: Array<{ owner: 0 | 1; y: number }> = [];
+    for (const e of edges) {
+      if (e.lo.x <= left && e.hi.x > left) {
+        crossings.push({ owner: e.owner, y: yAt(e, mid) });
+      }
+    }
+    if (crossings.length < 4) continue;
+    crossings.sort((u, v) => u.y - v.y);
+    let inA = false;
+    let inB = false;
+    for (let j = 0; j + 1 < crossings.length; j++) {
+      const c = crossings[j]!;
+      if (c.owner === 0) inA = !inA;
+      else inB = !inB;
+      if (inA && inB) {
+        const h = crossings[j + 1]!.y - c.y;
+        if (h > 0) total += (right - left) * h;
+      }
+    }
+  }
+  return total;
+}
+
+/** Sutherland-Hodgman polygon clipping algorithm (convex clip polygons only). */
 export function sutherlandHodgmanClip(subject: Point[], clip: Point[]): Point[] {
   let output = subject;
 
@@ -308,7 +442,10 @@ function isInsideEdge(point: Point, edgeStart: Point, edgeEnd: Point): boolean {
 /** Line-line intersection (infinite lines). */
 function lineIntersection(p1: Point, p2: Point, p3: Point, p4: Point): Point | null {
   const denom = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
-  if (Math.abs(denom) < 1e-10) return null;
+  const lenASq = (p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y);
+  const lenBSq = (p3.x - p4.x) * (p3.x - p4.x) + (p3.y - p4.y) * (p3.y - p4.y);
+  const parallelTol = Math.max(1e-10, Math.sqrt(lenASq * lenBSq) * 1e-12);
+  if (Math.abs(denom) < parallelTol) return null;
 
   const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / denom;
   return {

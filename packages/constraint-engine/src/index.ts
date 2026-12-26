@@ -116,6 +116,13 @@ export {
   ColumnGrid,
 } from './constraints/soft/index';
 export { validateApartmentClosure } from './apartment-closure';
-export { scoreArchitecturalPlan } from './architectural-quality';
+export {
+  scoreArchitecturalPlan,
+  reconcileArchitecturalScorecard,
+  measureFloorVentilationMetrics,
+  windowOperableFraction,
+  type FloorVentilationMetrics,
+  type ScoreReconciliationResult,
+} from './architectural-quality';
 
 export * from './raw-planar-conservation';

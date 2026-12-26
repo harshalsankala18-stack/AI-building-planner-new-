@@ -47,6 +47,88 @@ const OPPOSITE_SIDE: Record<WallSide, WallSide> = {
   east: 'west',
 };
 
+function polyArea(pts: readonly { x: number; y: number }[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
+    s += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(s) / 2;
+}
+
+function isVoidOrShaftRoom(r: Room): boolean {
+  return (
+    r.type === RoomType.OTS ||
+    r.type === RoomType.ServiceShaft ||
+    r.spaceUse === 'VOID' ||
+    r.architecturalRole === 'OPEN_TO_SKY_VOID' ||
+    r.architecturalRole === 'SERVICE_SHAFT' ||
+    (r.openToSky === true &&
+      Boolean(r.tags?.includes('shaft:interflat') || r.tags?.includes('shaft:ots')))
+  );
+}
+
+function pointInPolyInclusive(px: number, py: number, pts: readonly { x: number; y: number }[]): boolean {
+  // On-edge tolerance of 1 mm so boundary-flush furniture passes safely.
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 0) {
+      const dist = Math.abs((px - a.x) * dy - (py - a.y) * dx) / len;
+      if (
+        dist <= 1 &&
+        px >= Math.min(a.x, b.x) - 1 && px <= Math.max(a.x, b.x) + 1 &&
+        py >= Math.min(a.y, b.y) - 1 && py <= Math.max(a.y, b.y) + 1
+      ) return true;
+    }
+  }
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i]!.x, yi = pts[i]!.y;
+    const xj = pts[j]!.x, yj = pts[j]!.y;
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function boxContainedInPoly(box: BoundingBox2D, pts: readonly { x: number; y: number }[]): boolean {
+  if (pts.length < 3) return true;
+  // Sample all 4 corners + edge midpoints + center + interior grid (catches concave notches).
+  for (let ix = 0; ix <= 4; ix++) {
+    const x = box.minX + ((box.maxX - box.minX) * ix) / 4;
+    for (let iy = 0; iy <= 4; iy++) {
+      const y = box.minY + ((box.maxY - box.minY) * iy) / 4;
+      if (!pointInPolyInclusive(x, y, pts)) return false;
+    }
+  }
+  return true;
+}
+
+function boxIntersectsObstacle(box: BoundingBox2D, obs: Room): boolean {
+  const pts = obs.boundary?.points;
+  if (!pts || pts.length < 3) return false;
+  const ob = getRoomBbox(obs);
+  if (box.maxX <= ob.minX + 1 || box.minX >= ob.maxX - 1 || box.maxY <= ob.minY + 1 || box.minY >= ob.maxY - 1) {
+    return false;
+  }
+  // If obstacle is strictly rectangular, bbox overlap suffices.
+  if (pts.length === 4 && Math.abs((ob.maxX - ob.minX) * (ob.maxY - ob.minY) - polyArea(pts)) <= 2) {
+    return true;
+  }
+  // Check interior sample points of box inside obs polygon.
+  for (let ix = 1; ix <= 3; ix++) {
+    const x = box.minX + ((box.maxX - box.minX) * ix) / 4;
+    for (let iy = 1; iy <= 3; iy++) {
+      const y = box.minY + ((box.maxY - box.minY) * iy) / 4;
+      if (pointInPolyInclusive(x, y, pts)) return true;
+    }
+  }
+  return false;
+}
+
 function getRoomBbox(room: Room): BoundingBox2D {
   if (room.boundary?.points && room.boundary.points.length >= 3) {
     let minX = Infinity;
@@ -178,21 +260,134 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
   const floorDoors = floor.doors ?? [];
   const floorHeightMm = floor.floorHeight ?? 3000;
   const isStiltOrParking = floor.floorUse === 'STILT_PARKING' || /STILT/i.test(floor.name);
-  const isTerrace = /TERRACE/i.test(floor.name) || floor.floorUse === 'ROOF' || floor.level >= 10;
+  const isTerrace =
+    floor.floorUse !== 'RESIDENTIAL' &&
+    (/TERRACE/i.test(floor.name) || floor.floorUse === 'ROOF');
 
   const synthesized: CanonicalFurnitureItem[] = [];
   const isCruciform = floorRooms.some(room => room.tags?.some(tag => tag.startsWith('ots-arm:')));
   const wallsById = isCruciform ? new Map(floor.walls.map(wall => [wall.id, wall])) : undefined;
 
   for (const room of floorRooms) {
-    if (room.type === RoomType.ServiceShaft || room.type === RoomType.Lift) {
+    if (
+      room.type === RoomType.ServiceShaft ||
+      room.type === RoomType.Lift ||
+      isVoidOrShaftRoom(room) ||
+      room.openToSky === true ||
+      room.tags?.includes('recess:perimeter')
+    ) {
       continue;
     }
 
-    const bbox = room.unitId && isIndianFloorPlate(floor.buildingShape)
-      ? inscribedFurnishingBox(room.boundary)
+    // For rotated rectilinear rooms (4-vertex rectangles and >= 6-vertex L/T
+    // shapes in triangle_wedge, y_shape_triwing, butterfly_pinwheel,
+    // s_shape_serpentine), furnish in the room's own local frame so axis-aligned
+    // wall snapping uses the full room span instead of a collapsed world-AABB
+    // inscribed rectangle, then transform items back.
+    if (room.unitId && isIndianFloorPlate(floor.buildingShape) && room.boundary?.points?.length >= 4) {
+      const pts = room.boundary.points;
+      let bestLen = 0;
+      let ux = 1;
+      let uy = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[(i + 1) % pts.length]!;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len > bestLen) {
+          bestLen = len;
+          ux = (b.x - a.x) / len;
+          uy = (b.y - a.y) / len;
+        }
+      }
+      const isRotated = bestLen > 300 && Math.abs(ux) > 0.02 && Math.abs(uy) > 0.02;
+      const vx = -uy;
+      const vy = ux;
+      const allOrtho = isRotated && pts.every((a, i) => {
+        const b = pts[(i + 1) % pts.length]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) return true;
+        return Math.min(Math.abs(dx * ux + dy * uy), Math.abs(dx * vx + dy * vy)) / len < 0.03;
+      });
+      if (allOrtho) {
+        const origin = pts[0]!;
+        const toLocal = (p: { x: number; y: number }) => {
+          const dx = p.x - origin.x;
+          const dy = p.y - origin.y;
+          return { x: dx * ux + dy * uy, y: dx * vx + dy * vy };
+        };
+        const toWorld = (lx: number, ly: number) => ({
+          x: origin.x + lx * ux + ly * vx,
+          y: origin.y + lx * uy + ly * vy,
+        });
+        const lPts = pts.map(toLocal);
+        const lMinX = Math.min(...lPts.map((p) => p.x));
+        const lMinY = Math.min(...lPts.map((p) => p.y));
+        const lMaxX = Math.max(...lPts.map((p) => p.x));
+        const lMaxY = Math.max(...lPts.map((p) => p.y));
+        const localRoom: Room = {
+          ...room,
+          x: lMinX,
+          y: lMinY,
+          width: lMaxX - lMinX,
+          height: lMaxY - lMinY,
+          boundary: { points: lPts },
+        };
+        const localFloor: Floor = {
+          ...floor,
+          buildingShape: 'rectangular',
+          rooms: [localRoom],
+          walls: floor.walls
+            .filter((w) => w.roomIds.includes(room.id))
+            .map((w) => ({ ...w, startPoint: toLocal(w.startPoint), endPoint: toLocal(w.endPoint) })),
+          doors: floorDoors
+            .filter((d) => d.connectsRooms.includes(room.id))
+            .map((d) => ({ ...d, position: toLocal(d.position) })),
+          windows: (floor.windows ?? [])
+            .filter((w) => w.roomId === room.id)
+            .map((w) => ({ ...w, position: toLocal(w.position) })),
+        };
+        const rotDegBase = (Math.atan2(uy, ux) * 180) / Math.PI;
+        const localItems = synthesizeFloorInteriors(localFloor);
+        for (const it of localItems) {
+          const wCenter = toWorld(it.xMm + it.widthMm / 2, it.yMm + it.depthMm / 2);
+          const localRot = ((it.rotationDeg ?? 0) % 360 + 360) % 360;
+          // In the local frame, 90/270° swapped widthMm/depthMm. Un-swap back
+          // when adding localRot onto rotDegBase so the 90° rotation is NOT
+          // double-applied in world coordinates (preserving both 2D footprint
+          // and 3D facing direction).
+          const swap = localRot === 90 || localRot === 270;
+          const outW = swap ? it.depthMm : it.widthMm;
+          const outD = swap ? it.widthMm : it.depthMm;
+          synthesized.push({
+            ...it,
+            xMm: Math.round(wCenter.x - outW / 2),
+            yMm: Math.round(wCenter.y - outD / 2),
+            widthMm: outW,
+            depthMm: outD,
+            rotationDeg: Math.round((localRot + rotDegBase + 360) % 360),
+          });
+        }
+        continue;
+      }
+    }
+
+    // A long strip along the bedroom doors can be larger than the usable
+    // seating bay. Seek room for seating and circulation in the wider arm.
+    const sharedHall = room.type === RoomType.Living && room.tags?.includes('window:shared-frontage');
+    const nonRectPoly = Boolean(
+      room.boundary?.points &&
+      room.boundary.points.length >= 3 &&
+      (room.boundary.points.length > 4 ||
+        Math.abs(room.width * room.height - polyArea(room.boundary.points)) > 2),
+    );
+    const useInscribed = Boolean(room.unitId && (isIndianFloorPlate(floor.buildingShape) || nonRectPoly));
+    const bbox = useInscribed
+      ? (sharedHall && inscribedFurnishingBox(room.boundary, 3600)) || inscribedFurnishingBox(room.boundary)
       : getRoomBbox(room);
     if (!bbox) continue;
+    const floorObstacles = floorRooms.filter((obs) => obs.id !== room.id && isVoidOrShaftRoom(obs));
     const roomW = bbox.maxX - bbox.minX;
     const roomD = bbox.maxY - bbox.minY;
     const roomAreaM2 = (roomW * roomD) / 1_000_000;
@@ -213,30 +408,34 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       continue;
     }
 
-    // Door swing exclusion zones: proportioned cleanly to actual door leaf & room size
+    // Door swing exclusion zones: reserve the actual door leaf clearance along
+    // the wall tangent and perpendicular inward sweep so utility washers and
+    // bathroom WCs/basins are not placed inside the active doorway arc.
+    const roomDoors = floorDoors.filter((d) => d.position && d.connectsRooms && d.connectsRooms.includes(room.id));
     const doorExclusions: BoundingBox2D[] = [];
-    for (const d of floorDoors) {
-      if (!d.position) continue;
-      const isConnected = d.connectsRooms && d.connectsRooms.includes(room.id);
-      if (isConnected) {
-        const doorW = d.width ?? 850;
-        const radius =
-          room.type === RoomType.Bathroom || minDim < 2200
-            ? Math.min(minDim * 0.42, Math.max(480, doorW * 0.72))
-            : Math.min(minDim * 0.38, Math.max(760, doorW * 0.88));
-        const wall = wallsById?.get(d.wallId);
-        const passage = wall && (d.type === DoorType.OpenPassage || d.type === DoorType.Sliding);
-        const runsHorizontal = wall && Math.abs(wall.startPoint.x - wall.endPoint.x)
-          > Math.abs(wall.startPoint.y - wall.endPoint.y);
-        const dx = passage ? (runsHorizontal ? (doorW + 100) / 2 : 420) : radius;
-        const dy = passage ? (runsHorizontal ? 420 : (doorW + 100) / 2) : radius;
-        doorExclusions.push({
-          minX: d.position.x - dx,
-          minY: d.position.y - dy,
-          maxX: d.position.x + dx,
-          maxY: d.position.y + dy,
-        });
-      }
+    for (const d of roomDoors) {
+      const doorW = d.width ?? 850;
+      const wall = wallsById?.get(d.wallId);
+      const passage = wall && (d.type === DoorType.OpenPassage || d.type === DoorType.Sliding);
+      const runsHorizontal = wall && Math.abs(wall.startPoint.x - wall.endPoint.x)
+        > Math.abs(wall.startPoint.y - wall.endPoint.y);
+      const isWetOrUtility = room.type === RoomType.Bathroom || room.type === RoomType.Utility;
+      const sweepPerp = isWetOrUtility
+        ? doorW
+        : Math.min(minDim * 0.38, Math.max(760, doorW * 0.88));
+      const halfTangent = isWetOrUtility ? doorW / 2 + 20 : (doorW + 100) / 2;
+      const dx = passage
+        ? (runsHorizontal ? (doorW + 100) / 2 : (isWetOrUtility ? 650 : 420))
+        : (wall ? (runsHorizontal ? halfTangent : sweepPerp) : sweepPerp);
+      const dy = passage
+        ? (runsHorizontal ? (isWetOrUtility ? 650 : 420) : (doorW + 100) / 2)
+        : (wall ? (runsHorizontal ? sweepPerp : halfTangent) : sweepPerp);
+      doorExclusions.push({
+        minX: d.position.x - dx,
+        minY: d.position.y - dy,
+        maxX: d.position.x + dx,
+        maxY: d.position.y + dy,
+      });
     }
 
     const roomPlacedBoxes: { kind: InteriorItemKind; box: BoundingBox2D }[] = [];
@@ -252,6 +451,13 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         return false;
       }
 
+      // Every physical fixture (floor OR ceiling) must stay inside its room's
+      // actual polygon and clear of open-to-sky voids and service shafts so
+      // recessed ceiling lights never float outside concave rooms or over OTS.
+      if (room.boundary?.points?.length >= 3) {
+        if (!boxContainedInPoly(itemBox, room.boundary.points)) return false;
+        if (floorObstacles.some((obs) => boxIntersectsObstacle(itemBox, obs))) return false;
+      }
       if (!isCeiling) {
         if (kind !== 'area_rug') {
           for (const dex of doorExclusions) {
@@ -279,12 +485,13 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       rotationDeg = 0,
       customElevationMm?: number,
       widthOverrideMm?: number,
+      depthOverrideMm?: number,
     ): BoundingBox2D | null => {
       const catalog = INTERIOR_CATALOG.find((c) => c.kind === kind);
       if (!catalog) return null;
 
       let w = widthOverrideMm ?? catalog.defaultWidthMm;
-      let d = catalog.defaultDepthMm;
+      let d = depthOverrideMm ?? catalog.defaultDepthMm;
       if (isCruciform && kind === 'dining_table_6') [w, d] = [2720, 1870];
       if (isCruciform && kind === 'dining_table_4') d = 1750;
       if (kind === 'shower_tray' && minDim < 1700) {
@@ -324,9 +531,35 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
           ? Math.max(2200, floorHeightMm - catalog.defaultHeightMm)
           : catalog.defaultElevationMm);
 
+      const elementTypeForKind = (): any => {
+        if (catalog.category === 'lighting' || catalog.mountType === 'ceiling') return 'floor_lamp';
+        switch (catalog.kind) {
+          case 'study_desk': return 'desk';
+          case 'bed_king':
+          case 'bed_queen':
+          case 'bed_single': return 'bed';
+          case 'wardrobe': return 'wardrobe';
+          case 'refrigerator': return 'fridge';
+          case 'kitchen_counter': return 'counter';
+          case 'wc_toilet': return 'toilet';
+          case 'wash_basin': return 'sink';
+          case 'shower_tray': return 'shower';
+          case 'sofa_3seater':
+          case 'sofa_2seater':
+          case 'sofa_l_sectional': return 'sofa';
+          case 'tv_console': return 'tv_console';
+          case 'coffee_table': return 'coffee_table';
+          case 'armchair':
+          case 'dining_chair':
+          case 'patio_chair': return 'chair';
+          case 'car_sedan': return 'car';
+          default: return 'table';
+        }
+      };
+
       const item = createFurnitureItem({
         id: `furn_${floor.id}_${room.id}_${kind}_${itemSeq++}`,
-        type: (catalog.category === 'lighting' ? 'desk' : 'table') as any,
+        type: elementTypeForKind(),
         roomId: room.id,
         floorId: floor.id,
         category: catalog.category,
@@ -357,25 +590,31 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       kind: InteriorItemKind,
       lateralRatio = 0.5,
       extraInwardOffsetMm = 0,
+      widthOverrideMm?: number,
+      depthOverrideMm?: number,
     ): BoundingBox2D | null => {
       const catalog = INTERIOR_CATALOG.find((c) => c.kind === kind);
       if (!catalog) return null;
       const rot = WALL_SIDE_ROTATION[side];
-      const halfDepth = catalog.defaultDepthMm / 2 + extraInwardOffsetMm;
-      const halfSpan = catalog.defaultWidthMm / 2;
+      const effWidth = widthOverrideMm ?? catalog.defaultWidthMm;
+      const effDepth = depthOverrideMm ?? catalog.defaultDepthMm;
+      const halfDepth = effDepth / 2 + extraInwardOffsetMm;
+      const halfSpan = effWidth / 2;
       const uW = usable.maxX - usable.minX;
       const uD = usable.maxY - usable.minY;
 
       if (side === 'north' || side === 'south') {
+        if (uW < effWidth - 1) return null;
         const rawX = usable.minX + uW * lateralRatio;
         const cx = Math.max(usable.minX + halfSpan, Math.min(usable.maxX - halfSpan, rawX));
         const cy = side === 'north' ? usable.minY + halfDepth : usable.maxY - halfDepth;
-        return placeItem(kind, cx, cy, rot);
+        return placeItem(kind, cx, cy, rot, undefined, widthOverrideMm, depthOverrideMm);
       }
+      if (uD < effWidth - 1) return null;
       const rawY = usable.minY + uD * lateralRatio;
       const cy = Math.max(usable.minY + halfSpan, Math.min(usable.maxY - halfSpan, rawY));
       const cx = side === 'west' ? usable.minX + halfDepth : usable.maxX - halfDepth;
-      return placeItem(kind, cx, cy, rot);
+      return placeItem(kind, cx, cy, rot, undefined, widthOverrideMm, depthOverrideMm);
     };
 
     const centerX = (usable.minX + usable.maxX) / 2;
@@ -395,21 +634,29 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       let sofaKind: InteriorItemKind =
         tier === 'spacious' ? 'sofa_l_sectional' : tier === 'compact' ? 'sofa_2seater' : 'sofa_3seater';
 
-      for (const candidateSide of rankedSides) {
-        const order: InteriorItemKind[] =
-          tier === 'spacious'
-            ? ['sofa_l_sectional', 'sofa_3seater', 'sofa_2seater']
-            : tier === 'standard'
-              ? ['sofa_3seater', 'sofa_2seater']
-              : ['sofa_2seater', 'sofa_3seater'];
-        for (const k of order) {
-          const placed = snapToWall(candidateSide, k, 0.5);
-          if (placed) {
-            placedSofaBox = placed;
-            sofaSide = candidateSide;
-            sofaKind = k;
-            break;
+      // Reserve the most solid wall for the TV instead of putting the
+      // console against the glazed return of the new seating bay.
+      const sofaSides = sharedHall ? [OPPOSITE_SIDE[sofaSide], ...rankedSides] : rankedSides;
+      const sofaOrder: InteriorItemKind[] =
+        tier === 'spacious'
+          ? ['sofa_l_sectional', 'sofa_3seater', 'sofa_2seater']
+          : tier === 'standard'
+            ? ['sofa_3seater', 'sofa_2seater']
+            : ['sofa_2seater', 'sofa_3seater'];
+      // Prefer the largest sofa that fits on ANY wall before downgrading size,
+      // and scan off-center wall ratios so door-pierced walls do not drop sofas.
+      for (const k of sofaOrder) {
+        for (const candidateSide of sofaSides) {
+          for (const ratio of [0.5, 0.3, 0.7, 0.18, 0.82, 0.1, 0.9]) {
+            const placed = snapToWall(candidateSide, k, ratio);
+            if (placed) {
+              placedSofaBox = placed;
+              sofaSide = candidateSide;
+              sofaKind = k;
+              break;
+            }
           }
+          if (placedSofaBox) break;
         }
         if (placedSofaBox) break;
       }
@@ -492,11 +739,24 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
             snapToWall(perpSide, 'armchair', 0.72, 80);
           }
         }
-        placeItem('indoor_plant', usable.maxX - 260, usable.minY + 260, 0) ??
+        void (placeItem('indoor_plant', usable.maxX - 260, usable.minY + 260, 0) ??
           placeItem('indoor_plant', usable.minX + 260, usable.minY + 260, 0) ??
           placeItem('indoor_plant', usable.minX + 260, usable.maxY - 260, 0) ??
-          placeItem('indoor_plant', usable.maxX - 260, usable.maxY - 260, 0);
-        snapToWall(sofaSide, 'side_table', 0.12) ?? snapToWall(sofaSide, 'side_table', 0.88);
+          placeItem('indoor_plant', usable.maxX - 260, usable.maxY - 260, 0));
+        const sideTable = snapToWall(sofaSide, 'side_table', 0.12) ?? snapToWall(sofaSide, 'side_table', 0.88);
+        if (!sideTable && sharedHall && placedSofaBox) {
+          const horizontal = sofaSide === 'north' || sofaSide === 'south';
+          const start = horizontal ? usable.minX : usable.minY;
+          const length = (horizontal ? usable.maxX : usable.maxY) - start;
+          const end = horizontal ? placedSofaBox.maxX : placedSofaBox.maxY;
+          const front = horizontal ? placedSofaBox.minX : placedSofaBox.minY;
+          const table = INTERIOR_CATALOG.find(c => c.kind === 'side_table');
+          if (table) {
+            const offset = table.defaultWidthMm / 2 + 100;
+            void (snapToWall(sofaSide, 'side_table', (end + offset - start) / length) ??
+              snapToWall(sofaSide, 'side_table', (front - offset - start) / length));
+          }
+        }
       }
 
       placeItem('ceiling_fan', centerX, centerY, 0, floorHeightMm - 320);
@@ -508,83 +768,122 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
 
     // ─── Master / Standard / Compact Bedrooms ─────────────────────────────────
     else if (room.type === RoomType.Bedroom) {
+      const isMasterBed = /master/i.test(room.name || '');
       const bedOrder: InteriorItemKind[] =
         tier === 'spacious'
           ? ['bed_king', 'bed_queen', 'bed_single']
-          : tier === 'standard'
+          : tier === 'standard' || isMasterBed
             ? ['bed_queen', 'bed_single']
             : ['bed_single', 'bed_queen'];
 
-      let bedSide: WallSide = rankedSides[0] ?? 'north';
-      let placedBed: BoundingBox2D | null = null;
-      let chosenBedKind: InteriorItemKind = bedOrder[0]!;
+      const tryPlaceBedAndWardrobe = (order: InteriorItemKind[]) => {
+        const markSynth = synthesized.length;
+        const markPlaced = roomPlacedBoxes.length;
+        let bedSide: WallSide = rankedSides[0] ?? 'north';
+        let placedBed: BoundingBox2D | null = null;
+        let chosenBedKind: InteriorItemKind = order[0]!;
 
-      for (const s of rankedSides) {
-        for (const bk of bedOrder) {
-          for (const ratio of [0.5, 0.32, 0.68]) {
-            const res = snapToWall(s, bk, ratio);
-            if (res) {
-              placedBed = res;
-              bedSide = s;
-              chosenBedKind = bk;
-              break;
+        // Always try the largest appropriate bed size across ALL walls before
+        // falling back to a smaller bed (prevents master bedrooms downgrading to
+        // single beds merely because rankedSides[0] has a window or door).
+        for (const bk of order) {
+          for (const s of rankedSides) {
+            for (const ratio of [0.5, 0.32, 0.68, 0.2, 0.8, 0.12, 0.88]) {
+              const res = snapToWall(s, bk, ratio);
+              if (res) {
+                placedBed = res;
+                bedSide = s;
+                chosenBedKind = bk;
+                break;
+              }
             }
+            if (placedBed) break;
           }
           if (placedBed) break;
         }
-        if (placedBed) break;
-      }
 
-      // Flank bed with side tables along the headboard wall
-      if (placedBed) {
-        const rot = WALL_SIDE_ROTATION[bedSide];
-        const bedsideGap = isCruciform ? 95 : 70;
-        if (bedSide === 'north' || bedSide === 'south') {
-          const stY = bedSide === 'north' ? usable.minY + 450 / 2 : usable.maxY - 450 / 2;
-          placeItem('side_table', placedBed.minX - 480 / 2 - bedsideGap, stY, rot);
-          if (tier !== 'compact') {
-            placeItem('side_table', placedBed.maxX + 480 / 2 + bedsideGap, stY, rot);
+        // Flank bed with side tables along the headboard wall
+        if (placedBed) {
+          const rot = WALL_SIDE_ROTATION[bedSide];
+          const bedsideGap = isCruciform ? 95 : 70;
+          if (bedSide === 'north' || bedSide === 'south') {
+            const stY = bedSide === 'north' ? usable.minY + 450 / 2 : usable.maxY - 450 / 2;
+            placeItem('side_table', placedBed.minX - 480 / 2 - bedsideGap, stY, rot);
+            if (tier !== 'compact') {
+              placeItem('side_table', placedBed.maxX + 480 / 2 + bedsideGap, stY, rot);
+            }
+          } else {
+            const stX = bedSide === 'west' ? usable.minX + 450 / 2 : usable.maxX - 450 / 2;
+            placeItem('side_table', stX, placedBed.minY - 480 / 2 - bedsideGap, rot);
+            if (tier !== 'compact') {
+              placeItem('side_table', stX, placedBed.maxY + 480 / 2 + bedsideGap, rot);
+            }
           }
+        }
+
+        // Wardrobe along secondary solid wall, then fallback to remaining walls
+        // and modular compact wardrobe widths (1200 -> 900 -> 750 -> 600 mm) so
+        // bedrooms never lose storage due to a tight wall segment or door opening.
+        const wardSides = rankedSides.filter((s) => s !== bedSide);
+        const wardSideAll = [...wardSides, bedSide];
+        let wardPlaced = false;
+        for (const wStep of [undefined, 1200, 900, 750, 600] as Array<number | undefined>) {
+          for (const ws of wardSideAll) {
+            for (const r of [0.5, 0.25, 0.75, 0.38, 0.62, 0.15, 0.85, 0.08, 0.92]) {
+              if (snapToWall(ws, 'wardrobe', r, 0, wStep)) {
+                wardPlaced = true;
+                break;
+              }
+            }
+            if (wardPlaced) break;
+          }
+          if (wardPlaced) break;
+        }
+        return { markSynth, markPlaced, chosenBedKind, wardPlaced, wardSides, wardSideAll };
+      };
+
+      let bedAttempt = tryPlaceBedAndWardrobe(bedOrder);
+      // In tight compact master bedrooms, never sacrifice the wardrobe solely to
+      // keep a queen bed: if bed_single + wardrobe both fit, prefer completeness.
+      if (!bedAttempt.wardPlaced && bedAttempt.chosenBedKind === 'bed_queen' && tier === 'compact' && isMasterBed) {
+        const savedSynth = synthesized.slice(bedAttempt.markSynth);
+        const savedPlaced = roomPlacedBoxes.slice(bedAttempt.markPlaced);
+        synthesized.length = bedAttempt.markSynth;
+        roomPlacedBoxes.length = bedAttempt.markPlaced;
+        const singleAttempt = tryPlaceBedAndWardrobe(['bed_single']);
+        if (singleAttempt.wardPlaced) {
+          bedAttempt = singleAttempt;
         } else {
-          const stX = bedSide === 'west' ? usable.minX + 450 / 2 : usable.maxX - 450 / 2;
-          placeItem('side_table', stX, placedBed.minY - 480 / 2 - bedsideGap, rot);
-          if (tier !== 'compact') {
-            placeItem('side_table', stX, placedBed.maxY + 480 / 2 + bedsideGap, rot);
-          }
+          synthesized.length = bedAttempt.markSynth;
+          roomPlacedBoxes.length = bedAttempt.markPlaced;
+          synthesized.push(...savedSynth);
+          roomPlacedBoxes.push(...savedPlaced);
         }
-        void chosenBedKind;
       }
-
-      // Wardrobe along secondary solid wall
-      const wardSides = rankedSides.filter((s) => s !== bedSide);
-      let wardPlaced = false;
-      for (const ws of wardSides) {
-        for (const r of [0.5, 0.25, 0.75]) {
-          if (snapToWall(ws, 'wardrobe', r)) {
-            wardPlaced = true;
-            break;
-          }
-        }
-        if (wardPlaced) break;
-      }
+      const { wardSides, wardSideAll } = bedAttempt;
 
       if (tier === 'spacious' || roomAreaM2 >= 10.5) {
-        const deskSides = wardSides;
         let deskPlaced = false;
-        for (const ds of deskSides) {
-          if (snapToWall(ds, 'study_desk', 0.25) || snapToWall(ds, 'study_desk', 0.75)) {
-            deskPlaced = true;
-            break;
+        for (const wStep of [undefined, 900] as Array<number | undefined>) {
+          for (const ds of wardSideAll) {
+            for (const r of [0.25, 0.75, 0.5, 0.15, 0.85]) {
+              if (snapToWall(ds, 'study_desk', r, 0, wStep)) {
+                deskPlaced = true;
+                break;
+              }
+            }
+            if (deskPlaced) break;
           }
+          if (deskPlaced) break;
         }
         if (!deskPlaced) {
-          snapToWall(wardSides[0] ?? 'east', 'armchair', 0.22, 60) ??
-            snapToWall(wardSides[1] ?? 'west', 'armchair', 0.78, 60);
+          void (snapToWall(wardSides[0] ?? 'east', 'armchair', 0.22, 60) ??
+            snapToWall(wardSides[1] ?? 'west', 'armchair', 0.78, 60));
         }
-        placeItem('indoor_plant', usable.maxX - 260, usable.maxY - 260, 0) ??
+        void (placeItem('indoor_plant', usable.maxX - 260, usable.maxY - 260, 0) ??
           placeItem('indoor_plant', usable.minX + 260, usable.maxY - 260, 0) ??
           placeItem('indoor_plant', usable.maxX - 260, usable.minY + 260, 0) ??
-          placeItem('indoor_plant', usable.minX + 260, usable.minY + 260, 0);
+          placeItem('indoor_plant', usable.minX + 260, usable.minY + 260, 0));
       }
 
       placeItem('ceiling_fan', centerX, centerY, 0, floorHeightMm - 320);
@@ -597,14 +896,14 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       const placed = placeItem(tableKind, centerX, centerY, rot) ?? placeItem('dining_table_4', centerX, centerY, rot);
       if (!placed && isCruciform) {
         const alternativeRotation = rot === 90 ? 0 : 90;
-        placeItem('dining_table_4', centerX, centerY, alternativeRotation)
+        void (placeItem('dining_table_4', centerX, centerY, alternativeRotation)
           ?? placeItem('dining_table_4', centerX - 350, centerY, rot)
-          ?? placeItem('dining_table_4', centerX + 350, centerY, rot);
+          ?? placeItem('dining_table_4', centerX + 350, centerY, rot));
       }
 
       if (tier !== 'compact') {
-        placeItem('indoor_plant', usable.maxX - 250, usable.maxY - 250, 0) ??
-          placeItem('indoor_plant', usable.minX + 250, usable.minY + 250, 0);
+        void (placeItem('indoor_plant', usable.maxX - 250, usable.maxY - 250, 0) ??
+          placeItem('indoor_plant', usable.minX + 250, usable.minY + 250, 0));
         for (const ds of rankedSides) {
           if (snapToWall(ds, 'side_table', 0.18) || snapToWall(ds, 'side_table', 0.82)) break;
         }
@@ -620,40 +919,79 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
     // ─── Kitchen ──────────────────────────────────────────────────────────────
     else if (room.type === RoomType.Kitchen) {
       let counterPlaced = false;
+      let counterSide: WallSide = rankedSides[0] ?? 'north';
       for (const ks of rankedSides) {
         if (snapToWall(ks, 'kitchen_counter', 0.5) || (isCruciform
           && (snapToWall(ks, 'kitchen_counter', 0.35) || snapToWall(ks, 'kitchen_counter', 0.65)))) {
           counterPlaced = true;
-          const opp = OPPOSITE_SIDE[ks];
-          if (!snapToWall(opp, 'refrigerator', 0.82)) {
-            const adj = rankedSides.find((s) => s !== ks);
-            if (adj) snapToWall(adj, 'refrigerator', 0.18);
-          }
+          counterSide = ks;
           break;
         }
       }
+      // Fallback for compact/irregular/door-pierced kitchens: try shifted ratios and
+      // realistic modular Indian straight-run counter lengths (2200 -> 1800 -> 1500 -> 1200 mm).
       if (!counterPlaced) {
-        snapToWall(rankedSides[0] ?? 'north', 'refrigerator', 0.5);
+        const widthSteps: Array<number | undefined> = [undefined, 1800, 1500, 1200, 900];
+        const ratioSteps = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92];
+        for (const wStep of widthSteps) {
+          for (const ks of rankedSides) {
+            for (const r of ratioSteps) {
+              if (snapToWall(ks, 'kitchen_counter', r, 0, wStep)) {
+                counterPlaced = true;
+                counterSide = ks;
+                break;
+              }
+            }
+            if (counterPlaced) break;
+          }
+          if (counterPlaced) break;
+        }
+      }
+      if (counterPlaced) {
+        const opp = OPPOSITE_SIDE[counterSide];
+        let fridgePlaced =
+          Boolean(snapToWall(opp, 'refrigerator', 0.82)) ||
+          Boolean(snapToWall(opp, 'refrigerator', 0.18)) ||
+          Boolean(snapToWall(opp, 'refrigerator', 0.5));
+        if (!fridgePlaced) {
+          for (const fs of rankedSides) {
+            for (const r of [0.18, 0.82, 0.5, 0.1, 0.9, 0.05, 0.95]) {
+              if (snapToWall(fs, 'refrigerator', r)) {
+                fridgePlaced = true;
+                break;
+              }
+            }
+            if (fridgePlaced) break;
+          }
+        }
+        if (!fridgePlaced) {
+          for (const fs of rankedSides) {
+            for (const r of [0.05, 0.95, 0.15, 0.85, 0.5]) {
+              if (snapToWall(fs, 'refrigerator', r, 0, 580)) {
+                fridgePlaced = true;
+                break;
+              }
+            }
+            if (fridgePlaced) break;
+          }
+        }
+      } else {
+        for (const fs of rankedSides) {
+          if (snapToWall(fs, 'refrigerator', 0.5) || snapToWall(fs, 'refrigerator', 0.18) || snapToWall(fs, 'refrigerator', 0.82)) {
+            break;
+          }
+        }
       }
       placeItem('ceiling_light_recessed', centerX, centerY, 0, floorHeightMm - 40);
     }
 
     // ─── Bathroom / Toilet ───────────────────────────────────────────────────
     else if (room.type === RoomType.Bathroom) {
-      let basinPlaced = false;
-      for (const s of rankedSides) {
-        for (const r of [0.22, 0.5, 0.78]) {
-          if (snapToWall(s, 'wash_basin', r)) {
-            basinPlaced = true;
-            break;
-          }
-        }
-        if (basinPlaced) break;
-      }
-
+      // Place the mandatory WC FIRST so a wash basin never squeezes it out in
+      // compact or irregular bathrooms.
       let wcPlaced = false;
       for (const s of rankedSides) {
-        for (const r of [0.78, 0.5, 0.22]) {
+        for (const r of [0.86, 0.78, 0.5, 0.22, 0.14, 0.92, 0.08, 0.35, 0.65]) {
           if (snapToWall(s, 'wc_toilet', r)) {
             wcPlaced = true;
             break;
@@ -661,13 +999,121 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
         }
         if (wcPlaced) break;
       }
+      if (!wcPlaced) {
+        for (const s of rankedSides) {
+          for (const r of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+            if (snapToWall(s, 'wc_toilet', r, 0, 380)) {
+              wcPlaced = true;
+              break;
+            }
+          }
+          if (wcPlaced) break;
+        }
+      }
+
+      let basinPlaced = false;
+      const basinSizes: Array<[number | undefined, number | undefined]> = [
+        [undefined, undefined],
+        [450, undefined],
+        [400, 340],
+        [360, 320],
+        [320, 280],
+      ];
+      const basinRatios = [
+        0.14, 0.22, 0.5, 0.78, 0.86, 0.08, 0.92, 0.35, 0.65,
+        0.04, 0.96, 0.28, 0.72, 0.42, 0.58, 0.18, 0.82,
+      ];
+      for (const [wStep, dStep] of basinSizes) {
+        for (const s of rankedSides) {
+          for (const r of basinRatios) {
+            if (snapToWall(s, 'wash_basin', r, 0, wStep, dStep)) {
+              basinPlaced = true;
+              break;
+            }
+          }
+          if (basinPlaced) break;
+        }
+        if (basinPlaced) break;
+      }
+
+      // L-shaped/stepped bathrooms (e.g. carved around a plumbing duct) can have
+      // an open bay outside the single inscribedFurnishingBox. Scan inside the
+      // actual room polygon along interior margins while honoring full door,
+      // shaft, and WC clearances.
+      if (!basinPlaced && room.boundary?.points?.length >= 4) {
+        const bPts = room.boundary.points;
+        const pMinX = Math.min(...bPts.map((p) => p.x));
+        const pMaxX = Math.max(...bPts.map((p) => p.x));
+        const pMinY = Math.min(...bPts.map((p) => p.y));
+        const pMaxY = Math.max(...bPts.map((p) => p.y));
+        const inset = 110;
+        const basinCatalog = INTERIOR_CATALOG.find((c) => c.kind === 'wash_basin');
+        if (basinCatalog) {
+          for (const [bw, bd] of [[450, 380], [400, 340], [360, 320], [320, 280]] as const) {
+            if (basinPlaced) break;
+            for (const [rot, fw, fd] of [[0, bw, bd], [90, bd, bw], [180, bw, bd], [270, bd, bw]] as const) {
+              if (basinPlaced) break;
+              for (let gy = pMinY + inset + fd / 2; gy <= pMaxY - inset - fd / 2; gy += 150) {
+                if (basinPlaced) break;
+                for (let gx = pMinX + inset + fw / 2; gx <= pMaxX - inset - fw / 2; gx += 150) {
+                  const box: BoundingBox2D = {
+                    minX: Math.round(gx - fw / 2),
+                    minY: Math.round(gy - fd / 2),
+                    maxX: Math.round(gx + fw / 2),
+                    maxY: Math.round(gy + fd / 2),
+                  };
+                  if (!boxContainedInPoly(box, bPts)) continue;
+                  if (floorObstacles.some((obs) => boxIntersectsObstacle(box, obs))) continue;
+                  if (doorExclusions.some((dex) => boxesOverlap(box, dex, 40))) continue;
+                  if (roomPlacedBoxes.some((pl) => pl.kind !== 'area_rug' && boxesOverlap(box, pl.box, 80))) continue;
+                  synthesized.push(
+                    createFurnitureItem({
+                      id: `furn_${floor.id}_${room.id}_wash_basin_${itemSeq++}`,
+                      type: 'sink',
+                      roomId: room.id,
+                      floorId: floor.id,
+                      category: basinCatalog.category,
+                      kind: 'wash_basin',
+                      label: basinCatalog.label,
+                      mountType: basinCatalog.mountType,
+                      xMm: box.minX,
+                      yMm: box.minY,
+                      widthMm: fw,
+                      depthMm: fd,
+                      heightMm: basinCatalog.defaultHeightMm,
+                      elevationMm: basinCatalog.defaultElevationMm,
+                      rotationDeg: rot,
+                    }),
+                  );
+                  roomPlacedBoxes.push({ kind: 'wash_basin', box });
+                  basinPlaced = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
 
       if (roomAreaM2 >= 2.0) {
         const shSide = OPPOSITE_SIDE[rankedSides[0] ?? 'north'];
-        snapToWall(shSide, 'shower_tray', 0.82) ??
-          snapToWall(shSide, 'shower_tray', 0.2) ??
-          snapToWall(rankedSides[1] ?? shSide, 'shower_tray', 0.5) ??
-          snapToWall(rankedSides[0] ?? 'north', 'shower_tray', 0.5);
+        let showerPlaced = Boolean(
+          snapToWall(shSide, 'shower_tray', 0.82) ??
+            snapToWall(shSide, 'shower_tray', 0.2) ??
+            snapToWall(rankedSides[1] ?? shSide, 'shower_tray', 0.5) ??
+            snapToWall(rankedSides[0] ?? 'north', 'shower_tray', 0.5),
+        );
+        if (!showerPlaced) {
+          for (const s of rankedSides) {
+            for (const r of [0.85, 0.15, 0.72, 0.28, 0.5]) {
+              if (snapToWall(s, 'shower_tray', r)) {
+                showerPlaced = true;
+                break;
+              }
+            }
+            if (showerPlaced) break;
+          }
+        }
       }
 
       placeItem('ceiling_light_recessed', centerX, centerY, 0, floorHeightMm - 40);
@@ -682,22 +1128,57 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
       const tx = tableBox ? (tableBox.minX + tableBox.maxX) / 2 : centerX;
       const ty = tableBox ? (tableBox.minY + tableBox.maxY) / 2 : centerY;
       if (roomW >= roomD) {
-        placeItem('patio_chair', tx - 620, ty, 90) ?? placeItem('patio_chair', usable.minX + 360, ty, 90);
-        placeItem('patio_chair', tx + 620, ty, 270) ?? placeItem('patio_chair', usable.maxX - 360, ty, 270);
+        void (placeItem('patio_chair', tx - 620, ty, 90) ?? placeItem('patio_chair', usable.minX + 360, ty, 90));
+        void (placeItem('patio_chair', tx + 620, ty, 270) ?? placeItem('patio_chair', usable.maxX - 360, ty, 270));
       } else {
-        placeItem('patio_chair', tx, ty - 620, 0) ?? placeItem('patio_chair', tx, usable.minY + 360, 0);
-        placeItem('patio_chair', tx, ty + 620, 180) ?? placeItem('patio_chair', tx, usable.maxY - 360, 180);
+        void (placeItem('patio_chair', tx, ty - 620, 0) ?? placeItem('patio_chair', tx, usable.minY + 360, 0));
+        void (placeItem('patio_chair', tx, ty + 620, 180) ?? placeItem('patio_chair', tx, usable.maxY - 360, 180));
       }
-      placeItem('indoor_plant', usable.minX + 260, usable.minY + 260, 0) ??
+      void (placeItem('indoor_plant', usable.minX + 260, usable.minY + 260, 0) ??
         placeItem('indoor_plant', usable.maxX - 260, usable.maxY - 260, 0) ??
-        placeItem('indoor_plant', usable.maxX - 260, usable.minY + 260, 0);
+        placeItem('indoor_plant', usable.maxX - 260, usable.minY + 260, 0));
       placeItem('ceiling_light_recessed', centerX, centerY, 0, floorHeightMm - 40);
     }
 
     // ─── Utility / Washyard ──────────────────────────────────────────────────
     else if (room.type === RoomType.Utility) {
-      for (const us of rankedSides) {
-        if (snapToWall(us, 'washing_machine', 0.3)) break;
+      // Place washing machine against a wall clear of the utility door (prefer
+      // ends farthest from the doorway so full entry + service clearance stays open).
+      const sideDistFromDoors = (side: WallSide): number => {
+        if (!roomDoors.length) return 0;
+        const sx = side === 'west' ? usable.minX : side === 'east' ? usable.maxX : centerX;
+        const sy = side === 'north' ? usable.minY : side === 'south' ? usable.maxY : centerY;
+        return Math.min(...roomDoors.map((d) => Math.hypot(sx - d.position.x, sy - d.position.y)));
+      };
+      const utilSides = [...rankedSides].sort((a, b) => sideDistFromDoors(b) - sideDistFromDoors(a));
+      let washerPlaced = false;
+      for (const us of utilSides) {
+        const isNS = us === 'north' || us === 'south';
+        const candidates = [0.15, 0.85, 0.22, 0.78, 0.5, 0.3, 0.05, 0.95].sort((r1, r2) => {
+          const p1 = isNS ? { x: usable.minX + (usable.maxX - usable.minX) * r1, y: us === 'north' ? usable.minY : usable.maxY } : { x: us === 'west' ? usable.minX : usable.maxX, y: usable.minY + (usable.maxY - usable.minY) * r1 };
+          const p2 = isNS ? { x: usable.minX + (usable.maxX - usable.minX) * r2, y: us === 'north' ? usable.minY : usable.maxY } : { x: us === 'west' ? usable.minX : usable.maxX, y: usable.minY + (usable.maxY - usable.minY) * r2 };
+          const d1 = roomDoors.length ? Math.min(...roomDoors.map((d) => Math.hypot(p1.x - d.position.x, p1.y - d.position.y))) : 0;
+          const d2 = roomDoors.length ? Math.min(...roomDoors.map((d) => Math.hypot(p2.x - d.position.x, p2.y - d.position.y))) : 0;
+          return d2 - d1;
+        });
+        for (const ratio of candidates) {
+          if (snapToWall(us, 'washing_machine', ratio)) {
+            washerPlaced = true;
+            break;
+          }
+        }
+        if (washerPlaced) break;
+      }
+      if (!washerPlaced) {
+        for (const us of utilSides) {
+          for (const ratio of [0.04, 0.96, 0.15, 0.85, 0.5]) {
+            if (snapToWall(us, 'washing_machine', ratio, 0, 560)) {
+              washerPlaced = true;
+              break;
+            }
+          }
+          if (washerPlaced) break;
+        }
       }
       placeItem('ceiling_light_recessed', centerX, centerY, 0, floorHeightMm - 40);
     }
@@ -748,7 +1229,17 @@ export function synthesizeFloorInteriors(floor: Floor): CanonicalFurnitureItem[]
     }
   }
 
-  return synthesized;
+  // For measured flats the planning engine already fitted a set to the
+  // actual walls and door approaches. Keep the ceiling pass, but don't
+  // furnish the floor again from a rectangular approximation of the room.
+  const fitted = new Set(floorRooms.filter(r => r.tags?.includes('apartment:compact-access') &&
+    floor.furniture?.some(item => item.roomId === r.id && (item.locked || item.id.startsWith(r.id+'__fit_'))))
+    .map(r => r.id));
+  if (!fitted.size) return synthesized;
+  return [
+    ...synthesized.filter(item => item.mountType === 'ceiling' || !fitted.has(item.roomId)),
+    ...(floor.furniture ?? []).filter(item => fitted.has(item.roomId) && item.mountType !== 'ceiling'),
+  ];
 }
 
 /**
@@ -777,5 +1268,8 @@ export function synthesizeBasicInteriors(building: Building): Building {
   return {
     ...building,
     floors: updatedFloors,
+    ...(updatedFloors.some(f => f.rooms.some(r => r.tags?.includes('apartment:compact-access'))) ? {
+      furniture: [...updatedFloors.flatMap(f => f.furniture), ...(building.furniture ?? []).filter(i => i.siteZoneId)],
+    } : {}),
   };
 }

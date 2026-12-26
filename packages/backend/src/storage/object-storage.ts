@@ -24,7 +24,7 @@ export interface PutObjectResult {
 }
 
 export interface ObjectStorageAdapter {
-  readonly providerName: 'local' | 'r2';
+  readonly providerName: 'local' | 'r2' | 's3';
   putObject(params: PutObjectParams): Promise<PutObjectResult>;
   getObject(key: string): Promise<Buffer | null>;
   getSignedDownloadUrl(key: string, expiresInSeconds?: number): Promise<string>;
@@ -123,45 +123,13 @@ export interface CloudflareR2StorageOptions {
   s3Client?: S3Client;
 }
 
-/**
- * Cloudflare R2 implementation of ObjectStorageAdapter.
- * Uses AWS S3 v3 SDK with presigned download URL support.
- */
-export class CloudflareR2StorageAdapter implements ObjectStorageAdapter {
-  readonly providerName = 'r2' as const;
-  private readonly client: S3Client;
-  private readonly bucket: string;
-  private readonly publicBaseUrl?: string;
-
-  constructor(options: CloudflareR2StorageOptions) {
-    if (!options.bucket) {
-      throw new StorageConfigurationError('R2_BUCKET environment variable is required.');
-    }
-    if (!options.s3Client) {
-      if (!options.endpoint) {
-        throw new StorageConfigurationError('R2_ENDPOINT environment variable is required.');
-      }
-      if (!options.accessKeyId) {
-        throw new StorageConfigurationError('R2_ACCESS_KEY_ID environment variable is required.');
-      }
-      if (!options.secretAccessKey) {
-        throw new StorageConfigurationError('R2_SECRET_ACCESS_KEY environment variable is required.');
-      }
-    }
-
-    this.bucket = options.bucket;
-    this.publicBaseUrl = options.publicBaseUrl;
-    this.client =
-      options.s3Client ??
-      new S3Client({
-        region: 'auto',
-        endpoint: options.endpoint,
-        credentials: {
-          accessKeyId: options.accessKeyId,
-          secretAccessKey: options.secretAccessKey,
-        },
-      });
-  }
+class S3ObjectStorageAdapter implements ObjectStorageAdapter {
+  constructor(
+    readonly providerName: 's3' | 'r2',
+    private readonly bucket: string,
+    private readonly client: S3Client,
+    private readonly publicBaseUrl?: string,
+  ) {}
 
   async putObject(params: PutObjectParams): Promise<PutObjectResult> {
     const buffer = Buffer.isBuffer(params.body)
@@ -203,9 +171,8 @@ export class CloudflareR2StorageAdapter implements ObjectStorageAdapter {
       );
 
       if (!response.Body) return null;
-      const stream = response.Body as any;
       const chunks: Buffer[] = [];
-      for await (const chunk of stream) {
+      for await (const chunk of response.Body as AsyncIterable<Uint8Array>) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
       return Buffer.concat(chunks);
@@ -259,11 +226,35 @@ export class CloudflareR2StorageAdapter implements ObjectStorageAdapter {
   }
 }
 
+export class CloudflareR2StorageAdapter extends S3ObjectStorageAdapter {
+  constructor(options: CloudflareR2StorageOptions) {
+    if (!options.bucket) throw new StorageConfigurationError('R2_BUCKET environment variable is required.');
+    if (!options.s3Client) {
+      if (!options.endpoint) throw new StorageConfigurationError('R2_ENDPOINT environment variable is required.');
+      if (!options.accessKeyId) throw new StorageConfigurationError('R2_ACCESS_KEY_ID environment variable is required.');
+      if (!options.secretAccessKey) throw new StorageConfigurationError('R2_SECRET_ACCESS_KEY environment variable is required.');
+    }
+    const client = options.s3Client ?? new S3Client({
+      region: 'auto',
+      endpoint: options.endpoint,
+      credentials: { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey },
+    });
+    super('r2', options.bucket, client, options.publicBaseUrl);
+  }
+}
+
 /**
  * Factory that instantiates the active ObjectStorageAdapter based on environment configuration.
  */
 export function createObjectStorageFromEnv(env: NodeJS.ProcessEnv = process.env): ObjectStorageAdapter {
   const provider = (env.STORAGE_PROVIDER ?? 'local').trim().toLowerCase();
+  if (provider === 's3') {
+    const bucket = env.S3_BUCKET?.trim();
+    const region = env.AWS_REGION?.trim();
+    if (!bucket) throw new StorageConfigurationError('S3_BUCKET environment variable is required.');
+    if (!region) throw new StorageConfigurationError('AWS_REGION environment variable is required.');
+    return new S3ObjectStorageAdapter('s3', bucket, new S3Client({ region, profile: env.AWS_PROFILE }));
+  }
   if (provider === 'r2') {
     return new CloudflareR2StorageAdapter({
       endpoint: (env.R2_ENDPOINT ?? '').trim(),

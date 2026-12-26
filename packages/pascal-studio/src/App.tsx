@@ -1,8 +1,7 @@
 import React, { Component, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
-import { getLevelElevations, loadPlugin, useScene } from '@pascal-app/core';
-import { builtinPlugin } from '@pascal-app/nodes';
-import { Editor, useEditor } from '@pascal-app/editor';
+import { getLevelElevations, loadPlugin, useScene, type AnyNode, type AnyNodeId } from '@pascal-app/core';
+import { builtinPlugin, Editor, useEditor } from './editor-runtime.js';
 import { Viewer, useViewer } from '@pascal-app/viewer';
 import { convertIfcToPascal } from '@pascal-app/ifc-converter';
 import {
@@ -24,6 +23,15 @@ import {
   resolveRoomWallMaterial,
   type InteriorThemeId,
 } from './materials/pbr-library';
+
+// Host messages carry strings. Check the loaded scene before using one as a Pascal ID.
+function hasSceneNode(nodes: Record<string, AnyNode>, id: string): id is AnyNodeId {
+  return nodes[id]?.id === id;
+}
+
+function isLevelId(id: string | null | undefined): id is `level_${string}` {
+  return !!id?.startsWith('level_');
+}
 
 /**
  * Fast deterministic hash of user-editable scene elements (items, walls, doors, windows, zones, customization).
@@ -172,7 +180,7 @@ export const App: React.FC = () => {
   const pendingSceneRef = useRef<any | null>(null);
   const fullSceneNodesRef = useRef<Record<string, any>>({});
   const activeLevelIdRef = useRef<string | null>(null);
-  const currentLevelModeRef = useRef<'solo' | 'stacked' | 'exploded'>('solo');
+  const currentLevelModeRef = useRef<'solo' | 'stacked' | 'exploded' | 'manual'>('solo');
   const visualWallModeRef = useRef<'cutaway' | 'up'>('cutaway');
   const onLoadResolverRef = useRef<((scene: any) => void) | null>(null);
   const isHydratingRef = useRef(false);
@@ -186,7 +194,7 @@ export const App: React.FC = () => {
     const stateNodes = useScene.getState().nodes;
     const snap: Record<string, any> = {};
     for (const nid of nodeIds) {
-      if (stateNodes[nid]) snap[nid] = structuredClone(stateNodes[nid]);
+      if (hasSceneNode(stateNodes, nid)) snap[nid] = structuredClone(stateNodes[nid]);
     }
     if (Object.keys(snap).length > 0) {
       undoStackRef.current.push(snap);
@@ -285,7 +293,15 @@ export const App: React.FC = () => {
           children: Array.from(mergedChildSet),
         };
       } else {
-        full[nid] = structuredClone(liveNode);
+        const cloned = structuredClone(liveNode);
+        if (
+          ((cloned as any).type === 'wall' || (cloned as any).type === 'column') &&
+          typeof (cloned as any).metadata?.fullHeightM === 'number' &&
+          (cloned as any).metadata?.heightEdited !== true
+        ) {
+          (cloned as any).height = (cloned as any).metadata.fullHeightM;
+        }
+        full[nid] = cloned;
       }
     }
   };
@@ -302,7 +318,7 @@ export const App: React.FC = () => {
   const buildActiveCulledNodes = (
     sourceNodes: Record<string, any>,
     preferredLevelId: string | null,
-    mode: 'solo' | 'stacked' | 'exploded',
+    mode: 'solo' | 'stacked' | 'exploded' | 'manual',
   ): { nodes: Record<string, any>; activeLevelId: string | null } => {
     const levels = Object.values(sourceNodes)
       .filter((n: any) => n && n.type === 'level')
@@ -501,7 +517,7 @@ export const App: React.FC = () => {
               } as any);
               useViewer.setState({ hideLevelsAboveSelection: false, showZones: false, showMeasurements: false } as any);
               useViewer.getState().setWallMode('up');
-              if (culled.activeLevelId) {
+              if (isLevelId(culled.activeLevelId)) {
                 useViewer.getState().setSelection({ levelId: culled.activeLevelId });
                 useViewer.getState().setLevelMode(currentLevelModeRef.current);
               }
@@ -533,7 +549,7 @@ export const App: React.FC = () => {
               // The editor restores its own view during hydration. Apply the latest host
               // selection after that restoration, including any clicks made during load.
               const viewer = useViewer.getState();
-              if (activeLevelIdRef.current) viewer.setSelection({ levelId: activeLevelIdRef.current });
+              if (isLevelId(activeLevelIdRef.current)) viewer.setSelection({ levelId: activeLevelIdRef.current });
               viewer.setLevelMode(currentLevelModeRef.current);
               publishSyncStatus(fullSceneNodesRef.current);
             };
@@ -560,7 +576,7 @@ export const App: React.FC = () => {
 
           case 'SELECT_LEVEL': {
             const levelId = message.levelId;
-            if (levelId) {
+            if (isLevelId(levelId)) {
               const nextMode = message.isolate !== false ? 'solo' : currentLevelModeRef.current;
               if (Object.keys(fullSceneNodesRef.current).length === 0) {
                 activeLevelIdRef.current = levelId;
@@ -665,7 +681,7 @@ export const App: React.FC = () => {
               visualWallModeRef.current = visualMode;
               const state = useScene.getState();
               const nextNodes: Record<string, any> = {};
-              const dirtyWallIds = new Set<string>(state.dirtyNodes ?? []);
+              const dirtyWallIds = new Set(state.dirtyNodes);
               for (const [id, raw] of Object.entries(state.nodes)) {
                 if (!raw || typeof raw !== 'object') continue;
                 const clone = { ...(raw as any) };
@@ -674,7 +690,7 @@ export const App: React.FC = () => {
                   clone.wallType !== 'railing' &&
                   !(clone.metadata?.isBalconyRailing || clone.metadata?.wallUse === 'PARAPET')
                 ) {
-                  dirtyWallIds.add(id);
+                  dirtyWallIds.add(raw.id);
                 }
                 nextNodes[id] = clone;
               }
@@ -857,24 +873,59 @@ export const App: React.FC = () => {
           }
 
           case 'UPDATE_NODE': {
-            const { nodeId, patch } = message;
+            const { nodeId, patch, deferAutosave } = message;
             const state = useScene.getState();
-            const node = state.nodes[nodeId];
-            if (node) {
+            let resolvedNodeId = nodeId;
+            if (!hasSceneNode(state.nodes, nodeId) && patch?.metadata?.canonicalId) {
+              const foundEntry = Object.entries(state.nodes).find(
+                ([, n]: [string, any]) => n?.metadata?.canonicalId === patch.metadata.canonicalId,
+              );
+              if (foundEntry) resolvedNodeId = foundEntry[0];
+            }
+            if (hasSceneNode(state.nodes, resolvedNodeId)) {
+              const node = state.nodes[resolvedNodeId]!;
               mutationEpochRef.current += 1;
               isHydratingRef.current = false;
-              userEditActiveRef.current = true;
-              const mergedMetadata = patch.metadata
-                ? { ...((node as any).metadata ?? {}), ...patch.metadata }
+              if (deferAutosave) {
+                if (mutationDebounceTimerRef.current) {
+                  clearTimeout(mutationDebounceTimerRef.current);
+                  mutationDebounceTimerRef.current = null;
+                }
+                userEditActiveRef.current = false;
+              } else {
+                userEditActiveRef.current = true;
+              }
+              const isHeightPatched = typeof patch.height === 'number' && (node.type === 'wall' || node.type === 'column');
+              const mergedMetadata = patch.metadata || isHeightPatched
+                ? {
+                    ...((node as any).metadata ?? {}),
+                    ...(patch.metadata ?? {}),
+                    ...(isHeightPatched ? { fullHeightM: patch.height, heightEdited: true } : {}),
+                  }
                 : (node as any).metadata;
               const nextNode = { ...node, ...patch, ...(mergedMetadata ? { metadata: mergedMetadata } : {}) } as any;
-              state.nodes[nodeId] = nextNode;
-              if (fullSceneNodesRef.current[nodeId]) {
-                fullSceneNodesRef.current[nodeId] = structuredClone(nextNode);
+              state.nodes[resolvedNodeId] = nextNode;
+              if (fullSceneNodesRef.current[resolvedNodeId]) {
+                fullSceneNodesRef.current[resolvedNodeId] = structuredClone(nextNode);
               }
-              state.dirtyNodes = new Set([...(state.dirtyNodes ?? []), nodeId]);
+              state.dirtyNodes = new Set([...(state.dirtyNodes ?? []), resolvedNodeId]);
               useScene.setState({ nodes: { ...state.nodes }, dirtyNodes: state.dirtyNodes });
               studioStageStore.bumpCustomizationVersion();
+              if (deferAutosave) {
+                sendToHost({ type: 'SCENE_DIRTY', dirty: true });
+              }
+            }
+            break;
+          }
+
+          case 'SELECT_NODE': {
+            const { nodeId } = message;
+            try {
+              useViewer.getState().setSelection({
+                selectedIds: nodeId ? [nodeId] : [],
+              });
+            } catch (e) {
+              console.warn('Could not set selection from host:', e);
             }
             break;
           }
@@ -882,6 +933,7 @@ export const App: React.FC = () => {
           case 'DELETE_NODE': {
             const { nodeId } = message;
             const state = useScene.getState();
+            if (!hasSceneNode(state.nodes, nodeId)) break;
             const node = state.nodes[nodeId];
             if (node) {
               mutationEpochRef.current += 1;
@@ -889,7 +941,7 @@ export const App: React.FC = () => {
               userEditActiveRef.current = true;
               const newNodes = { ...state.nodes };
               delete newNodes[nodeId];
-              if (node.parentId && newNodes[node.parentId]) {
+              if (node.parentId && hasSceneNode(newNodes, node.parentId)) {
                 const parent = newNodes[node.parentId] as any;
                 if (Array.isArray(parent.children)) {
                   parent.children = parent.children.filter((cid: string) => cid !== nodeId);
@@ -903,7 +955,21 @@ export const App: React.FC = () => {
           case 'REQUEST_SAVE': {
             const state = useScene.getState();
             mergeLiveEditsIntoFullScene(state.nodes);
-            const merged = fullSceneNodesRef.current;
+            const merged = structuredClone(fullSceneNodesRef.current);
+            const bNode = Object.values(merged).find((n: any) => n?.type === 'building' || n?.id?.startsWith('building_')) as any;
+            if (bNode) {
+              const stageSnapshot = studioStageStore.getState();
+              bNode.metadata = {
+                ...(bNode.metadata ?? {}),
+                sceneSettings: {
+                  ...((bNode.metadata?.sceneSettings as Record<string, unknown>) ?? {}),
+                  lightingPreset: stageSnapshot.lightingPreset,
+                  levelMode: currentLevelModeRef.current,
+                  wallMode: visualWallModeRef.current,
+                  showSiteContext: stageSnapshot.showSiteContext,
+                },
+              };
+            }
             const payload: PascalScenePayload = {
               nodes: merged,
               rootNodeIds: state.rootNodeIds,
@@ -1043,18 +1109,27 @@ export const App: React.FC = () => {
           case 'NUDGE_NODE': {
             const { nodeId, dxM, dzM } = message;
             const state = useScene.getState();
+            if (!hasSceneNode(state.nodes, nodeId)) break;
             const node = state.nodes[nodeId] as any;
-            if (node && Array.isArray(node.position)) {
+            if (node && (Array.isArray(node.position) || (Array.isArray(node.start) && Array.isArray(node.end)))) {
               pushUndoSnapshot([nodeId]);
               mutationEpochRef.current += 1;
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
-              const nextPos: [number, number, number] = [
-                Number(node.position[0] ?? 0) + Number(dxM || 0),
-                Number(node.position[1] ?? 0),
-                Number(node.position[2] ?? 0) + Number(dzM || 0),
-              ];
-              const updatedNode = { ...node, position: nextPos };
+              const updatedNode = Array.isArray(node.start) && Array.isArray(node.end)
+                ? {
+                    ...node,
+                    start: [Number(node.start[0] ?? 0) + Number(dxM || 0), Number(node.start[1] ?? 0) + Number(dzM || 0)],
+                    end: [Number(node.end[0] ?? 0) + Number(dxM || 0), Number(node.end[1] ?? 0) + Number(dzM || 0)],
+                  }
+                : {
+                    ...node,
+                    position: [
+                      Number(node.position[0] ?? 0) + Number(dxM || 0),
+                      Number(node.position[1] ?? 0),
+                      Number(node.position[2] ?? 0) + Number(dzM || 0),
+                    ] as [number, number, number],
+                  };
               const nextNodes = { ...state.nodes, [nodeId]: updatedNode };
               if (fullSceneNodesRef.current[nodeId]) {
                 fullSceneNodesRef.current[nodeId] = structuredClone(updatedNode);
@@ -1072,6 +1147,7 @@ export const App: React.FC = () => {
             const { nodeId, nodeType, patch } = message;
             const state = useScene.getState();
             const targetIds = [nodeId];
+            if (!hasSceneNode(state.nodes, nodeId)) break;
             const node = state.nodes[nodeId] as any;
             if (node) {
               pushUndoSnapshot(targetIds);
@@ -1229,8 +1305,9 @@ export const App: React.FC = () => {
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
               const nextNodes = { ...state.nodes };
-              const dirty = new Set<string>(state.dirtyNodes ?? []);
+              const dirty = new Set(state.dirtyNodes);
               for (const nid of matchedIds) {
+                if (!hasSceneNode(state.nodes, nid)) continue;
                 const n = nextNodes[nid] as any;
                 const nextMeta = { ...(n.metadata ?? {}), ...patch };
                 const updated = { ...n, ...bulkAssetPatch(n), metadata: nextMeta };
@@ -1298,8 +1375,10 @@ export const App: React.FC = () => {
                 mutationEpochRef.current += 1;
                 isHydratingRef.current = false;
                 userEditActiveRef.current = true;
-                const dirty = new Set<string>(state.dirtyNodes ?? []);
-                for (const tid of touchedIds) dirty.add(tid);
+                const dirty = new Set(state.dirtyNodes);
+                for (const tid of touchedIds) {
+                  if (hasSceneNode(nextNodes, tid)) dirty.add(tid);
+                }
                 useScene.setState({ nodes: nextNodes, dirtyNodes: dirty });
                 studioStageStore.bumpCustomizationVersion();
               }
@@ -1312,8 +1391,9 @@ export const App: React.FC = () => {
             if (snap) {
               const state = useScene.getState();
               const nextNodes = { ...state.nodes };
-              const dirty = new Set<string>(state.dirtyNodes ?? []);
+              const dirty = new Set(state.dirtyNodes);
               for (const [nid, origNode] of Object.entries(snap)) {
+                if (!hasSceneNode(snap, nid)) continue;
                 nextNodes[nid] = origNode;
                 if (fullSceneNodesRef.current[nid]) fullSceneNodesRef.current[nid] = structuredClone(origNode);
                 dirty.add(nid);
@@ -1329,23 +1409,24 @@ export const App: React.FC = () => {
           case 'DUPLICATE_NODE': {
             const { nodeId } = message;
             const state = useScene.getState();
-            const orig = state.nodes[nodeId] as any;
+            if (!hasSceneNode(state.nodes, nodeId)) break;
+            const orig = state.nodes[nodeId];
             if (orig && orig.type === 'item') {
               mutationEpochRef.current += 1;
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
-              const newId = `${nodeId}_copy_${Date.now().toString(36)}`;
+              const newId = `${orig.id}_copy_${Date.now().toString(36)}` as const;
               const clone = structuredClone(orig);
               clone.id = newId;
-              const pos = Array.isArray(clone.position) ? [...clone.position] : [0, 0, 0];
+              const pos: [number, number, number] = Array.isArray(clone.position) ? [...clone.position] : [0, 0, 0];
               pos[0] = Number(pos[0] || 0) + 0.65;
               clone.position = pos;
               clone.metadata = {
                 ...(clone.metadata ?? {}),
                 canonicalItemId: `${clone.metadata?.canonicalItemId || nodeId}_copy_${Date.now().toString(36)}`,
               };
-              const nextNodes = { ...state.nodes, [newId]: clone };
-              if (clone.parentId && nextNodes[clone.parentId]) {
+              const nextNodes: typeof state.nodes = { ...state.nodes, [newId]: clone };
+              if (clone.parentId && hasSceneNode(state.nodes, clone.parentId)) {
                 const parent = { ...(nextNodes[clone.parentId] as any) };
                 parent.children = [...(parent.children ?? []), newId];
                 nextNodes[clone.parentId] = parent;
@@ -1357,7 +1438,7 @@ export const App: React.FC = () => {
               sendToHost({
                 type: 'ENTITY_SELECTED',
                 pickKind: 'furniture',
-                canonicalId: clone.metadata?.canonicalItemId,
+                canonicalId: String(clone.metadata.canonicalItemId),
                 nodeId: newId,
                 label: String(clone.name || 'Duplicated Item'),
                 currentProps: clone,
@@ -1373,13 +1454,13 @@ export const App: React.FC = () => {
               useViewer.getState().selection?.levelId ??
               Object.values(state.nodes).find((n: any) => n?.type === 'level')?.id;
             const itemSpec = (message.item ?? {}) as Record<string, any>;
-            if (message.elementType === 'item' && activeLvl && state.nodes[activeLvl]) {
+            if (message.elementType === 'item' && isLevelId(activeLvl) && state.nodes[activeLvl]) {
               mutationEpochRef.current += 1;
               isHydratingRef.current = false;
               userEditActiveRef.current = true;
               const kind = String(itemSpec.kind || 'sofa_3seater');
               const styleId = String(itemSpec.styleId || '');
-              const newId = `item_${kind}_${Date.now().toString(36)}`;
+              const newId = `item_${kind}_${Date.now().toString(36)}` as const;
               const zone =
                 (message.roomId
                   ? Object.values(state.nodes).find(
@@ -1431,7 +1512,7 @@ export const App: React.FC = () => {
                   ...(itemSpec.furnitureFinish ? { furnitureFinish: itemSpec.furnitureFinish } : {}),
                 },
               };
-              const nextNodes = { ...state.nodes, [newId]: newItemNode as any };
+              const nextNodes: typeof state.nodes = { ...state.nodes, [newId]: newItemNode as any };
               const parentLvl = { ...(nextNodes[activeLvl] as any) };
               parentLvl.children = [...(parentLvl.children ?? []), newId];
               nextNodes[activeLvl] = parentLvl;
@@ -1474,6 +1555,33 @@ export const App: React.FC = () => {
     };
     window.addEventListener('stage-s-bridge-emit', onStageSEmit);
 
+    const onCommitNodesEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        nodeIds?: string[];
+        undoSnapshot?: Record<string, any>;
+        updatedNodes?: Record<string, any>;
+      }>).detail;
+      if (!detail) return;
+      if (detail.undoSnapshot && Object.keys(detail.undoSnapshot).length > 0) {
+        undoStackRef.current.push(detail.undoSnapshot);
+        if (undoStackRef.current.length > 25) undoStackRef.current.shift();
+      } else if (Array.isArray(detail.nodeIds) && detail.nodeIds.length > 0) {
+        pushUndoSnapshot(detail.nodeIds);
+      }
+      if (detail.updatedNodes) {
+        for (const [nid, updated] of Object.entries(detail.updatedNodes)) {
+          if (fullSceneNodesRef.current[nid]) {
+            fullSceneNodesRef.current[nid] = structuredClone(updated);
+          }
+        }
+      }
+      mutationEpochRef.current += 1;
+      isHydratingRef.current = false;
+      userEditActiveRef.current = true;
+      studioStageStore.bumpCustomizationVersion();
+    };
+    window.addEventListener('argon-pascal-commit-nodes', onCommitNodesEvent);
+
     // Track user active editing intent (pointer interaction or keydown on canvas)
     const onUserInteraction = () => {
       mutationEpochRef.current += 1;
@@ -1513,7 +1621,21 @@ export const App: React.FC = () => {
 
           const curState = useScene.getState();
           mergeLiveEditsIntoFullScene(curState.nodes);
-          const mergedNodes = fullSceneNodesRef.current;
+          const mergedNodes = structuredClone(fullSceneNodesRef.current);
+          const bNode = Object.values(mergedNodes).find((n: any) => n?.type === 'building' || n?.id?.startsWith('building_')) as any;
+          if (bNode) {
+            const stageSnapshot = studioStageStore.getState();
+            bNode.metadata = {
+              ...(bNode.metadata ?? {}),
+              sceneSettings: {
+                ...((bNode.metadata?.sceneSettings as Record<string, unknown>) ?? {}),
+                lightingPreset: stageSnapshot.lightingPreset,
+                levelMode: currentLevelModeRef.current,
+                wallMode: visualWallModeRef.current,
+                showSiteContext: stageSnapshot.showSiteContext,
+              },
+            };
+          }
           publishSyncStatus(mergedNodes);
           sendToHost({
             type: 'SCENE_MUTATED',
@@ -1541,7 +1663,8 @@ export const App: React.FC = () => {
         }
         prevSelectedId = currentId;
         if (currentId) {
-          const node = useScene.getState().nodes[currentId];
+          const nodes = useScene.getState().nodes;
+          const node = hasSceneNode(nodes, currentId) ? nodes[currentId] : undefined;
           if (node?.type === 'zone' && stageState.selectedPickKind && stageState.selectedPickKind !== 'room' && justPriorityPicked) {
             return;
           }
@@ -1552,7 +1675,9 @@ export const App: React.FC = () => {
                 ? 'window'
                 : node?.type === 'item'
                   ? 'furniture'
-                  : 'room';
+                  : node?.type === 'wall'
+                    ? 'wall'
+                    : 'room';
           studioStageStore.setSelectedEntity(currentId, pickKind);
           sendToHost({
             type: 'NODE_SELECTED',
@@ -1572,7 +1697,7 @@ export const App: React.FC = () => {
     // Sync Zone-tool active flag so floating zone pins show ONLY in Pascal's Zone-editing tool
     const syncZoneToolFlag = () => {
       try {
-        const ed = useEditor.getState() as any;
+        const ed = useEditor.getState();
         const isZoneTool = ed?.mode === 'build' && ed?.tool === 'zone';
         document.documentElement.dataset.zoneToolActive = isZoneTool ? 'true' : 'false';
       } catch {
@@ -1586,6 +1711,7 @@ export const App: React.FC = () => {
       mounted = false;
       window.removeEventListener('message', handleMessage);
       window.removeEventListener('stage-s-bridge-emit', onStageSEmit);
+      window.removeEventListener('argon-pascal-commit-nodes', onCommitNodesEvent);
       window.removeEventListener('pointerdown', onUserInteraction, { capture: true });
       window.removeEventListener('keydown', onUserInteraction, { capture: true });
       unsubscribeDirty();

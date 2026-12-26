@@ -3,6 +3,8 @@ export * from './analyze-frame.js';
 export * from './canonical-to-fea.js';
 export * from './member-diagram.js';
 export * from './building-to-frame.js';
+export * from './frame-connectivity.js';
+export * from './installed-cost.js';
 export * from './bbs-generator.js';
 export * from './deep-inspector.js';
 export * from './code-checks.js';

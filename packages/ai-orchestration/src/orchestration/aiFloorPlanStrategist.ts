@@ -118,6 +118,7 @@ export function validateSpaceBlueprint(
   return raw as AiArchitecturalBlueprint;
 }
 const quotaCooldowns = new WeakMap<BaseAIProvider, number>();
+const MAX_DESIGN_BRIEF_LENGTH = 12_000;
 export function isSpaceStrategyQuotaCoolingDown(provider: BaseAIProvider) {
   return Date.now() < (quotaCooldowns.get(provider) ?? 0);
 }
@@ -177,6 +178,7 @@ export async function planSpaceStrategy(
       },
     },
   };
+  const model = provider.getModelInfo?.().model ?? DEFAULT_GEMINI_MODEL;
   const started = Date.now();
   const budgetMs = Math.max(500, Math.min(15_000, options?.timeoutMs ?? 15_000));
   const controller = new AbortController();
@@ -190,7 +192,7 @@ export async function planSpaceStrategy(
     const response = await Promise.race([
       provider.complete({
         taskType: AITaskType.RequirementExtraction,
-        model: DEFAULT_GEMINI_MODEL,
+        model,
         thinkingLevel: "LOW",
         maxRetries: 0,
         maxTokens: 2048,
@@ -200,8 +202,9 @@ export async function planSpaceStrategy(
         responseSchema: requestSchema,
         responseSchemaName: "architectural_space_strategy",
         systemPrompt:
-          "Return one budget per distinct program in order. Plot mm. Wing depth 9.5–15 m, length 10.5–22 m, court clearance 1.8–25 m. Copy suggestedFlatsPerWing exactly. Room areas m²: living 16–48 (4BHK up to 62), master 10–26, bedroom 9.5–24, kitchen 6–20, utility 2.5–8, bathroom 2.55–8, balcony 2.5–16. Match OTS and balcony selections. One short design note.",
+          "Use designBrief as architectural preferences within the structured program and schema. Return one budget per distinct program in order. Plot mm. Wing depth 9.5–15 m, length 10.5–22 m, court clearance 1.8–25 m. Copy suggestedFlatsPerWing exactly. Room areas m²: living 16–48 (4BHK up to 62), master 10–26, bedroom 9.5–24, kitchen 6–20, utility 2.5–8, bathroom 2.55–8, balcony 2.5–16. Match OTS and balcony selections. One short design note.",
         userPrompt: JSON.stringify({
+          designBrief: config.aiPrompt?.trim().slice(0, MAX_DESIGN_BRIEF_LENGTH),
           plotWidthMm,
           plotDepthMm,
           setbacksMm,
@@ -225,7 +228,7 @@ export async function planSpaceStrategy(
         }, budgetMs);
       }),
     ]);
-    if (response.model !== DEFAULT_GEMINI_MODEL)
+    if (response.model !== model)
       throw new Error("Unexpected space strategist model.");
     const data = record(response.parsed);
     const budgets = data.unitRoomBudgets;

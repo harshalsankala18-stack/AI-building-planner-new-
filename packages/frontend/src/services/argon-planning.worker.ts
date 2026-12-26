@@ -1,42 +1,32 @@
-import { evaluatePlotShapeFeasibility } from '@ai-floor-planner/core';
+import { normalizeAreaConfig, evaluatePlotShapeFeasibility, requireAreaFeasibility } from '@ai-floor-planner/core';
 import type { MultiSheetApartmentConfig } from '@ai-floor-planner/core';
+import type { FitRequest, FitReply } from './floor-capacity';
+// Keep provider and CAD dependencies out of the offline module worker.
+import { synthesizeCanonicalBuilding } from '@ai-floor-planner/ai-orchestration/dist/apartment/canonical-synthesizer';
 import {
   executeAuditedPlanningPipeline,
-  auditWingPlan, scoreArchitecturalPlan, evaluateArchitecturalComplianceScore,
+  apartmentBudgetFailure, auditWingPlan, scoreArchitecturalPlan, evaluateArchitecturalComplianceScore,
   generateApartmentOutcome,
-  withMepEngineering,
-  PipelineProgressEmitter,
-  type PipelineStageId,
+  withMepEngineering, withAreaAssessment, isMeasuredFamily,
 } from '@ai-floor-planner/planning-engine';
 
-const LIVE_STAGES: PipelineStageId[] = [
-  'PLOT_BOUNDARY_SOLVE',
-  'UNIT_SPATIAL_SLICING',
-  'WALL_AND_OPENING_TOPOLOGY',
-  'COLUMN_AND_BEAM_GRID',
-  'GEOMETRY_ZERO_ERROR_AUDIT',
-  'UDCPR_CHECK',
-];
+// Allow the server's solve budget plus time for transfer and reading the full building.
+// The endpoint sends a single result. It does not report intermediate solver stages.
+const PROJECT_GENERATION_TIMEOUT_MS = 180_000;
 
 class PlanRejected extends Error {}
 
 async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
-  if (typeof fetch !== 'function') return null;
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  let timedOut = false;
-  const timeout = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, 45_000) : null;
-  const emitter = new PipelineProgressEmitter();
-  emitter.subscribe(progress => self.postMessage({ type: 'progress', progress }));
-  let stageIdx = 0;
-  emitter.startStage(LIVE_STAGES[0]!);
-  const stageTicker = setInterval(() => {
-    if (stageIdx < LIVE_STAGES.length - 1) {
-      emitter.completeStage(LIVE_STAGES[stageIdx]!);
-      stageIdx += 1;
-      emitter.startStage(LIVE_STAGES[stageIdx]!);
-    }
-  }, 550);
+  // An explicitly offline build can run locally. Never replace a failed API
+  // request with a different local plan, including when a proxy returns 404.
+  if (self.location.protocol === 'file:') return null;
+  if (typeof fetch !== 'function' || typeof AbortController !== 'function') {
+    throw new PlanRejected('This browser cannot send a project generation request.');
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PROJECT_GENERATION_TIMEOUT_MS);
   try {
+    self.postMessage({ type: 'request', timeoutMs: PROJECT_GENERATION_TIMEOUT_MS });
     const response = await fetch('/api/v1/projects/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -45,18 +35,28 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
         seed: config.generationSeed ?? 1,
         rejectedTopologyHashes: config.rejectedTopologyHashes ?? [],
       }),
-      ...(controller ? { signal: controller.signal } : {}),
+      signal: controller.signal,
     });
-    if (response.status === 422) {
-      const rejection = await response.json().catch(() => ({}));
-      throw new PlanRejected(rejection.error?.message ?? 'The requested plan cannot be generated.');
+    if (!response.ok) {
+      const rejection = await response.json().catch(() => null);
+      const message = typeof rejection?.error?.message === 'string' ? rejection.error.message.trim() : '';
+      if (response.status === 422) {
+        if (['AREA_REQUIREMENTS_UNMET', 'PLAN_QUALITY_ERROR'].includes(rejection?.error?.code) &&
+            rejection.diagnosticCandidate?.metadata?.areaAssessment) {
+          return {
+            diagnostic: rejection.diagnosticCandidate,
+            message: message || 'The requested plan cannot be generated.',
+            errorCode: rejection.error.code as string,
+            udcprReport: rejection.udcprReport,
+            validationReport: rejection.validationReport,
+            projectStatus: rejection.projectStatus,
+            requestConfig: config,
+          };
+        }
+        throw new PlanRejected(message || 'The requested plan cannot be generated.');
+      }
+      throw new PlanRejected(message ? `Generation failed (HTTP ${response.status}): ${message}` : `The generation service returned HTTP ${response.status}.`);
     }
-    if (!response.ok && response.status !== 404) {
-      const errBody = await response.json().catch(() => ({}));
-      const detail = (errBody as { error?: { message?: string } })?.error?.message;
-      throw new PlanRejected(detail ? `Generation failed (HTTP ${response.status}): ${detail}` : `The generation service returned HTTP ${response.status}.`);
-    }
-    if (!response.ok) return null;
     const payload = (await response.json()) as {
       building?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['building'];
       validationReport?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['validationReport'];
@@ -64,16 +64,14 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
       udcprReport?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>>['udcprReport'];
       warnings?: unknown;
     };
-    if (!payload || !payload.building || !Array.isArray(payload.building.floors)) {
+    controller.signal.throwIfAborted();
+    if (!payload?.building?.id || !payload.building.projectId || !payload.building.metadata ||
+        !Array.isArray(payload.building.floors) || !payload.building.floors.length) {
       throw new PlanRejected('Generation response did not include a valid building payload.');
     }
-    while (stageIdx < LIVE_STAGES.length) {
-      emitter.completeStage(LIVE_STAGES[stageIdx]!);
-      stageIdx += 1;
-      if (stageIdx < LIVE_STAGES.length) emitter.startStage(LIVE_STAGES[stageIdx]!);
+    if (config.projectId && payload.building.projectId !== config.projectId) {
+      throw new PlanRejected('The generation service returned a different project. No changes were applied.');
     }
-    emitter.startStage('COMPLETE');
-    emitter.completeStage('COMPLETE', payload.validationReport?.errors, payload.validationReport, payload.udcprReport);
     return {
       building: payload.building,
       validationReport: payload.validationReport,
@@ -84,47 +82,120 @@ async function tryBackendHybridGeneration(config: MultiSheetApartmentConfig) {
         : [],
     };
   } catch (error) {
+    if (controller.signal.aborted) {
+      throw new PlanRejected(`Project generation timed out after ${PROJECT_GENERATION_TIMEOUT_MS / 1000}s while waiting for the complete response. You can retry this request.`);
+    }
     if (error instanceof PlanRejected) throw error;
-    const isAbort = timedOut || (error instanceof Error && (error.name === 'AbortError' || /abort|canceled|cancelled/i.test(error.message)));
-    if (isAbort) {
-      emitter.failStage(
-        LIVE_STAGES[stageIdx] ?? 'PLOT_BOUNDARY_SOLVE',
-        new Error('POST /api/v1/projects/generate exceeded 45s timeout or was canceled.'),
-      );
-      throw new PlanRejected('Project generation request timed out or was canceled after 45s. Click Retry Generation to try again.');
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new PlanRejected('The project generation request was canceled.');
     }
-    if (typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new PlanRejected(`Network error calling generation service: ${detail}`);
-    }
-    return null;
+    if (error instanceof SyntaxError) throw new PlanRejected('The generation service returned invalid JSON.');
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new PlanRejected(`Network error calling generation service: ${detail}`);
   } finally {
-    clearInterval(stageTicker);
-    if (timeout) clearTimeout(timeout);
+    clearTimeout(timeout);
   }
 }
 
-self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig>) => {
+// This local what-if search does not save a project or send prompts to a
+// provider. A positive result requires a measured floor, never an estimate.
+async function checkCapacity(request: FitRequest): Promise<FitReply> {
+  let message = 'No exact layout passed the checks for these inputs.';
+  for (const input of request.fitCandidates) {
+    try {
+      const config = normalizeAreaConfig(input);
+      requireAreaFeasibility(config);
+      if (!evaluatePlotShapeFeasibility(config).feasible) continue;
+      const result = await executeAuditedPlanningPipeline(config, () => {});
+      const b = withAreaAssessment(result.building);
+      const report = b.metadata.areaAssessment;
+      const floor = report?.floors?.[0];
+      const budget = report?.floorBudgets?.[0];
+      if (!floor || !budget || !floor.verified || report?.outcome !== 'EXACT' ||
+          !report.floors?.every(f=>f.verified) || !result.validationReport.isValid ||
+          b.metadata.heightAudit?.errors.length || result.regulatoryStatus === 'VIOLATION' ||
+          apartmentBudgetFailure(report,b.metadata.generationBrief?.areaRequirements)) continue;
+      const residential = b.floors.filter(f=>f.floorUse==='RESIDENTIAL');
+      if (!residential.length || report.rows.length!==config.flatsPerFloor*residential.length ||
+          residential.some(f=>f.buildingShape!==config.buildingShape ||
+            f.apartmentUnits?.length!==config.flatsPerFloor ||
+            f.rooms.some(r=>r.unitId && r.ventilation?.meetsOpeningTargets===false))) continue;
+      const compliance=evaluateArchitecturalComplianceScore(b,{config});
+      if (compliance.redConflictCount ||
+          auditWingPlan(b,scoreArchitecturalPlan(b).totalScore,compliance.redConflictCount).blocking.length) continue;
+      const parking = report.parking;
+      if (budget.loadingPct == null || budget.carpetSqFt == null || budget.commonSqFt == null ||
+          budget.builtUpSqFt == null) continue;
+      return {fit:{count:config.flatsPerFloor,carpet:budget.carpetSqFt,common:budget.commonSqFt,
+        court:floor.voidMm2/92903.04,loading:budget.loadingPct,builtUp:budget.builtUpSqFt,
+        floorArea:(floor.grossMm2-floor.voidMm2)/92903.04,
+        parkingReview:!!parking && (parking.status==='SHORTFALL' || parking.connectedIds.length!==parking.markedIds.length)}};
+    } catch (error) {
+      if (error instanceof Error) message = error.message;
+    }
+  }
+  return {fit:null,message};
+}
+
+self.onmessage = async (event: MessageEvent<MultiSheetApartmentConfig | FitRequest>) => {
+  if ('fitCandidates' in event.data) {
+    self.postMessage(await checkCapacity(event.data));
+    return;
+  }
   try {
-    const preflight = evaluatePlotShapeFeasibility(event.data);
+    const config = normalizeAreaConfig(event.data);
+    requireAreaFeasibility(config);
+    const preflight = evaluatePlotShapeFeasibility(config);
     if (!preflight.feasible) throw new PlanRejected(preflight.reason);
-    const backendResult = await tryBackendHybridGeneration(event.data);
+    const backendResult = await tryBackendHybridGeneration(config);
     if (backendResult) {
+      if (backendResult.diagnostic) {
+        self.postMessage({ type: 'error', ...backendResult });
+        return;
+      }
       self.postMessage({ type: 'complete', result: backendResult });
       return;
     }
     const result = await executeAuditedPlanningPipeline(event.data, progress => self.postMessage({ type: 'progress', progress }));
-    const enrichedBuilding = result.building.mepEngineering
-      ? result.building
-      : withMepEngineering(result.building);
+    // Use the API's single synthesis pass for measured apartments. It adds
+    // interiors and services without replacing the measured openings or grid.
+    const enrichedBuilding = isMeasuredFamily(result.building.metadata.generationReport?.selectedFamily)
+      ? synthesizeCanonicalBuilding(result.building)
+      : withAreaAssessment(result.building.mepEngineering
+        ? result.building
+        : withMepEngineering(result.building));
+    if (enrichedBuilding.metadata.areaAssessment?.status === 'BLOCKED' && config.areaMode !== 'auto_built_up') {
+      self.postMessage({ type: 'error', diagnostic: enrichedBuilding, message: 'No verified exact fit was found.' });
+      return;
+    }
+    const report = enrichedBuilding.metadata.areaAssessment;
+    const budgetFailure = apartmentBudgetFailure(report,enrichedBuilding.metadata.generationBrief?.areaRequirements);
+    if (budgetFailure) {
+      self.postMessage({type:'error',diagnostic:enrichedBuilding,message:budgetFailure});
+      return;
+    }
     const quality=scoreArchitecturalPlan(enrichedBuilding);
     const compliance=evaluateArchitecturalComplianceScore(enrichedBuilding,{config:event.data});
     const audit=auditWingPlan(enrichedBuilding,quality.totalScore,compliance.redConflictCount);
     // Only unbuildable plans are rejected; proportion advisories travel as warnings.
     if(audit.blocking.length)throw new PlanRejected(audit.blocking.join(' '));
     const warnings=[...preflight.advisories,...audit.warnings];
+    if (report?.floorBudgets?.some(b=>b.status==='OVER_LIMIT')) warnings.push('The preferred loading limit was exceeded.');
+    if (report?.parking) warnings.push('Marked parking is provisional. Vehicle access and structural clearance need review.');
+    const heights = enrichedBuilding.metadata.heightAudit;
+    if (heights?.errors.length || result.regulatoryStatus === 'VIOLATION' ||
+        !result.validationReport.isValid || compliance.redConflictCount > 0) {
+      self.postMessage({ type: 'error', diagnostic: { ...enrichedBuilding, qualityScore: quality, metadata: { ...enrichedBuilding.metadata, qualityScore: quality } }, message: heights?.errors[0] ??
+        result.udcprReport.rulesChecked.find(r => r.status === 'VIOLATION')?.description ??
+        'The layout failed mandatory building checks. Review the reported conflicts.' });
+      return;
+    }
+    if (isMeasuredFamily(enrichedBuilding.metadata.generationReport?.selectedFamily)) {
+      if (result.regulatoryStatus === 'NOT_VERIFIED') warnings.push('Regulatory checks are incomplete. This apartment is a draft for professional review.');
+      if (heights) warnings.push(...heights.review);
+    }
     self.postMessage({ type: 'complete', result: { ...result, warnings, building: {...enrichedBuilding,qualityScore:quality,
-      metadata:{...enrichedBuilding.metadata,spaceStrategy:{aiGuided:false,repairPasses:0,audit,strategySummary:'Offline deterministic plan.'}}} } });
+      metadata:{...enrichedBuilding.metadata,qualityScore:quality,spaceStrategy:{aiGuided:false,repairPasses:0,audit,strategySummary:'Offline deterministic plan.'}}} } });
   } catch (error) {
     if (error instanceof PlanRejected) {
       self.postMessage({ type: 'error', message: error.message });

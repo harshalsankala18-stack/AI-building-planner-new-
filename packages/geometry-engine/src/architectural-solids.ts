@@ -118,7 +118,14 @@ export function canonicalStairSolids(
 export function mumtyCoverSolids(f: Floor): ArchitecturalSolid[] {
   if (f.floorUse !== "ROOF") return [];
   return f.rooms
-    .filter((r) => r.architecturalRole === "STAIR_MUMTY")
+    .filter((r) => {
+      if (r.openToSky === true) return false;
+      return (
+        r.architecturalRole === "STAIR_MUMTY" ||
+        r.architecturalRole === "ROOF_EQUIPMENT_ZONE" ||
+        r.architecturalRole === "SERVICE_SHAFT"
+      );
+    })
     .map((r) => ({
       sourceId: r.id,
       kind: "mumty-cover",
@@ -179,18 +186,42 @@ export function proposeArchitecturalStair(
       point(u, v + b),
     ],
   });
-  const flightWidth = Math.min(
+  const riserCount = 2 * Math.ceil(rise / (2 * targetRiser)),
+    count = riserCount / 2;
+  const endFlightWidth = Math.min(
     width / 2,
     Math.max(targetFlightWidth, Math.floor((width - 200) / 2)),
   );
-  const riserCount = 2 * Math.ceil(rise / (2 * targetRiser)),
-    count = riserCount / 2,
-    nominalLanding = Math.min(targetFlightWidth, flightWidth),
-    landing =
-      depth - 2 * nominalLanding >= (count - 1) * 200
-        ? nominalLanding
-        : Math.max(600, Math.floor(depth * 0.23)),
-    run = depth - 2 * landing;
+  const endNominalLanding = endFlightWidth;
+  const endLanding =
+    depth - 2 * endNominalLanding >= (count - 1) * 250
+      ? endNominalLanding
+      : depth - 2 * Math.min(targetFlightWidth, endFlightWidth) >= (count - 1) * 200
+        ? Math.min(targetFlightWidth, endFlightWidth)
+        : Math.max(600, Math.floor(depth * 0.23));
+  const endRun = depth - 2 * endLanding;
+  const endTread = count >= 2 ? endRun / (count - 1) : 0;
+
+  // When a lobby door sits on the LONG side of a rectangular stair shaft, the
+  // two flights should still run along the shaft's LONG axis (side-entry
+  // dog-leg) rather than crushing treads and landings across the short span.
+  const sideFlightWidth = Math.min(
+    depth / 2,
+    Math.max(targetFlightWidth, Math.floor((depth - 200) / 2)),
+  );
+  const sideLanding = sideFlightWidth;
+  const sideRun = width - 2 * sideLanding;
+  const sideTread = count >= 2 ? sideRun / (count - 1) : 0;
+  const useSideEntry =
+    width > depth * 1.15 &&
+    endTread < 250 &&
+    sideFlightWidth >= Math.min(targetFlightWidth, 1200) &&
+    sideTread >= 250 &&
+    sideRun > 0;
+
+  const flightWidth = useSideEntry ? sideFlightWidth : endFlightWidth;
+  const landing = useSideEntry ? sideLanding : endLanding;
+  const run = useSideEntry ? sideRun : endRun;
   if (!(run > 0 && count >= 2 && flightWidth > 0))
     throw new Error(`Stair flights and landings do not fit: ${room.id}`);
   const center = accessCenter ?? {
@@ -207,10 +238,18 @@ export function proposeArchitecturalStair(
     id,
     floorId: room.floorId,
     polygon: room.boundary,
-    flight1: poly(0, landing, flightWidth, run),
-    flight2: poly(width - flightWidth, landing, flightWidth, run),
-    midLanding: poly(0, depth - landing, width, landing),
-    floorLanding: poly(0, -inset, width, landing + inset),
+    flight1: useSideEntry
+      ? poly(landing, 0, run, flightWidth)
+      : poly(0, landing, flightWidth, run),
+    flight2: useSideEntry
+      ? poly(landing, depth - flightWidth, run, flightWidth)
+      : poly(width - flightWidth, landing, flightWidth, run),
+    midLanding: useSideEntry
+      ? poly(width - landing, 0, landing, depth)
+      : poly(0, depth - landing, width, landing),
+    floorLanding: useSideEntry
+      ? poly(0, -inset, landing, depth + inset)
+      : poly(0, -inset, width, landing + inset),
     riserCount,
     flightRiserCounts: [count, count],
     treadWidthMm: run / (count - 1),

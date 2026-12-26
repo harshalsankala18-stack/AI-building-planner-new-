@@ -1,8 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ETABSExportPanel } from './ETABSExportPanel';
 import { ReraAreaStatementCard } from './ReraAreaStatementCard';
-import type { ExportFileDescriptor } from '@ai-floor-planner/core';
+import { evaluateVerticalContinuityGate } from '@ai-floor-planner/geometry-engine';
+import type {
+  BlenderFileDescriptor,
+  BlenderPreviewDescriptor,
+  ExportFileDescriptor,
+} from '@ai-floor-planner/core';
 import type { EditorContextValue } from '../../stores/editor-store';
+import {
+  computeBuildingExportDelta,
+  runBlenderPackageExport,
+  useBlenderExportState,
+} from '../../services/blender-export-store';
 import {
   requestVerifiedExport,
   downloadVerifiedExport,
@@ -15,7 +25,15 @@ import { useSystemCapabilities } from '../../services/useSystemCapabilities';
 import { jobTrackerService } from '../common/JobTracker';
 import { authService } from '../../services/auth-service';
 
-export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = ({ editor }) => {
+export interface ExportCenterWorkspaceProps {
+  readonly editor: EditorContextValue;
+  readonly expectedProjectId?: string;
+}
+
+export const ExportCenterWorkspace: React.FC<ExportCenterWorkspaceProps> = ({
+  editor,
+  expectedProjectId,
+}) => {
   const { building } = editor;
   const [paperSize, setPaper] = useState<'A3' | 'A2' | 'A1'>('A3');
   const [scale, setScale] = useState('FIT_TO_PAGE');
@@ -28,9 +46,27 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
     title: string;
     text?: string;
   } | null>(null);
-  const [blenderStatus, setBlenderStatus] = useState<'IDLE' | 'GENERATING' | 'VERIFIED' | 'FAILED'>('IDLE');
-  const [blenderManifest, setBlenderManifest] = useState<{ jobId: string; files: any[] } | null>(null);
-  const [blenderError, setBlenderError] = useState<string>('');
+  const [includeBlenderPreviews, setIncludeBlenderPreviews] = useState(false);
+  const [inspectedBlenderPreview, setInspectedBlenderPreview] =
+    useState<BlenderPreviewDescriptor | null>(null);
+  const blenderState = useBlenderExportState(building.projectId);
+  const {
+    currentHash: currentBuildingHash,
+    hasUnsavedLocalEdits,
+    isStaleSinceExport,
+  } = computeBuildingExportDelta(
+    building,
+    blenderState.manifest,
+    editor.syncState,
+    editor.serverCanonicalHash,
+  );
+  const hasIdentityMismatch = Boolean(
+    expectedProjectId && building.projectId !== expectedProjectId,
+  );
+  const engineeringGate = useMemo(
+    () => evaluateVerticalContinuityGate(building),
+    [building],
+  );
   const { capabilities } = useSystemCapabilities();
   const windowsCadStatus = capabilities?.capabilities?.windowsCadRunner ?? 'unavailable';
 
@@ -70,9 +106,7 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
     setPreview(null);
     setBusy(null);
     setError('');
-    setBlenderStatus('IDLE');
-    setBlenderManifest(null);
-    setBlenderError('');
+    setInspectedBlenderPreview(null);
     return () => controller.current.abort();
   }, [building, paperSize, scale]);
   useEffect(
@@ -178,37 +212,32 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
     }
   };
 
-  const generateBlenderPackage = async () => {
-    setBlenderStatus('GENERATING');
-    setBlenderError('');
-    try {
-      const res = await fetch('/api/v1/export/blender-package', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ building, options: { expectedRevision: building.version } }),
-        signal: controller.current.signal,
-      });
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
-        throw new Error(errJson?.message || `Blender export failed HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      setBlenderManifest(data);
-      setBlenderStatus('VERIFIED');
-    } catch (e) {
-      setBlenderStatus('FAILED');
-      setBlenderError(e instanceof Error ? e.message : String(e));
-    }
+  const triggerBlenderPackage = async (renderPreviews: boolean) => {
+    if (hasIdentityMismatch) return;
+    await runBlenderPackageExport({
+      building,
+      expectedRevision: building.version,
+      renderPreviews,
+      syncState: editor.syncState,
+      serverCanonicalHash: editor.serverCanonicalHash,
+    });
   };
 
-  const downloadBlenderFile = (jobId: string, fileName: string) => {
-    const url = `/api/v1/export/blender/download/${encodeURIComponent(jobId)}/${encodeURIComponent(fileName)}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const resolveBlenderFloorInfo = (descriptor: BlenderFileDescriptor) => {
+    const metaFloorId = typeof descriptor.metadata?.floorId === 'string'
+      ? descriptor.metadata.floorId
+      : undefined;
+    const matchedFloor = metaFloorId
+      ? building.floors.find((f) => f.id === metaFloorId)
+      : undefined;
+    const floorLevel = typeof descriptor.metadata?.floorLevel === 'number'
+      ? descriptor.metadata.floorLevel
+      : matchedFloor?.level;
+    return {
+      floorId: metaFloorId,
+      floorName: matchedFloor?.name ?? descriptor.title,
+      floorLevel,
+    };
   };
 
   const exportArchlang = async (format: 'svg' | 'arch' | 'pdf' | 'dxf', action: 'download' | 'preview') => {
@@ -345,9 +374,56 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
         <ReraAreaStatementCard building={building} />
       </div>
       <ETABSExportPanel building={building} />
-      <p className="mt-2 text-slate-400">
-        {building.name} · revision {building.version}
+      <p className="mt-2 text-slate-400" data-testid="export-center-project-header">
+        {building.name} · revision {building.version} ·{' '}
+        <span className="font-mono text-xs text-slate-500">{building.projectId}</span>
       </p>
+      <div
+        data-testid="export-engineering-gate-banner"
+        className={`my-3 rounded-lg border p-3 text-xs ${
+          engineeringGate.overallStatus === 'FAILED'
+            ? 'border-rose-700 bg-rose-950/70 text-rose-100'
+            : engineeringGate.overallStatus === 'UNVERIFIED'
+              ? 'border-amber-700 bg-amber-950/70 text-amber-100'
+              : 'border-emerald-700 bg-emerald-950/60 text-emerald-100'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+          <span>
+            {engineeringGate.overallStatus === 'FAILED'
+              ? `ENGINEERING GATE FAILED · ${engineeringGate.continuityStatus} (${engineeringGate.obstructedCount} obstructed, ${engineeringGate.missingOpeningCount} missing)`
+              : engineeringGate.overallStatus === 'UNVERIFIED'
+                ? `ENGINEERING GATE UNVERIFIED · ${engineeringGate.continuityStatus}`
+                : 'ENGINEERING GATE PASSED · Vertical Slab Openings Clear'}
+          </span>
+          <span className="font-mono text-[11px]">
+            {engineeringGate.projectId} · Rev #{engineeringGate.revision} · {engineeringGate.revisionHash.slice(0, 12)}
+          </span>
+        </div>
+        {engineeringGate.overallStatus !== 'PASSED' && (
+          <p className="mt-1 text-[11px] text-slate-200">
+            Overall verified and construction-ready status are withheld until all required stair and shaft openings pass. Diagnostic CAD/PDF/report downloads remain available with failure status preserved.
+          </p>
+        )}
+        {engineeringGate.failingCrossings.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[11px] font-mono">
+            {engineeringGate.failingCrossings.map((c, idx) => (
+              <li key={`${c.id}-${c.slabFloorId}-${idx}`}>
+                {c.id} · {c.status} · L{c.lowerLevel}→L{c.upperLevel} (slab {c.slabFloorId}) · req {c.requiredAreaMm2?.toLocaleString() ?? 'N/A'} mm² / prov {c.providedAreaMm2?.toLocaleString() ?? 'N/A'} mm²
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {hasIdentityMismatch && (
+        <div
+          role="alert"
+          data-testid="export-identity-mismatch-alert"
+          className="my-3 rounded border border-rose-700 bg-rose-950/70 px-3 py-2 text-xs text-rose-200"
+        >
+          Requested project "{expectedProjectId}" does not match loaded building "{building.projectId}". Exports are blocked until project identity syncs.
+        </div>
+      )}
       <div className="my-4 flex flex-wrap gap-4">
         <label>
           Paper{' '}
@@ -432,7 +508,7 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
                     {busy === key
                       ? 'GENERATING / VERIFYING'
                       : artifact
-                        ? `VERIFIED · ${artifact.sizeBytes} bytes · SHA-256 ${artifact.sha256?.slice(0, 16)} · revision ${artifact.revision}`
+                        ? `${engineeringGate.overallStatus === 'PASSED' ? 'VERIFIED' : `DIAGNOSTIC CHECKSUM OK · GATE ${engineeringGate.overallStatus}`} · ${artifact.sizeBytes} bytes · SHA-256 ${artifact.sha256?.slice(0, 16)} · revision ${artifact.revision}`
                         : 'NOT_RUN'}
                   </p>
                 </div>
@@ -442,61 +518,321 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
         ))}
       </div>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
-        <article className="rounded border border-slate-700 bg-slate-900/60 p-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-slate-100">Blender 5.2 Native (.blend / .glb)</h3>
+        <article
+          data-testid="blender-export-card"
+          className="rounded border border-slate-700 bg-slate-900/60 p-4 md:col-span-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-semibold text-slate-100">Blender 5.2 Native (.blend / .glb)</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Procedural 3D scene and glTF/GLB assets generated with Blender 5.2 LTS.
+              </p>
+            </div>
             <span
+              data-testid="blender-status-badge"
               className={`rounded px-2 py-0.5 text-xs font-semibold ${
-                blenderStatus === 'VERIFIED'
+                blenderState.status === 'VERIFIED'
                   ? 'border border-emerald-700 bg-emerald-950 text-emerald-400'
-                  : blenderStatus === 'GENERATING'
+                  : blenderState.status === 'PARTIAL'
+                  ? 'border border-amber-600 bg-amber-950 text-amber-300'
+                  : blenderState.status === 'GENERATING'
                   ? 'border border-amber-700 bg-amber-950 text-amber-400'
-                  : blenderStatus === 'FAILED'
+                  : blenderState.status === 'FAILED'
                   ? 'border border-rose-700 bg-rose-950 text-rose-400'
                   : 'bg-slate-800 text-slate-400'
               }`}
             >
-              {blenderStatus}
+              {blenderState.status}
             </span>
           </div>
-          <p className="my-2 text-xs text-slate-400">
-            Procedural 3D scene generated via local Blender 5.2 LTS binary (C:\Program Files\Blender Foundation\Blender 5.2\blender.exe).
-          </p>
-          {blenderError && (
-            <p className="my-2 text-xs text-rose-400">{blenderError}</p>
+
+          <div
+            data-testid="blender-workspace-version-meta"
+            className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300"
+          >
+            <span>
+              <strong>Workspace Project:</strong> {building.name} (<code>{building.projectId}</code>)
+            </span>
+            <span>
+              <strong>Target Version:</strong> Revision {building.version}
+              {hasUnsavedLocalEdits ? ' · Unsaved local edits' : ' · Synced'}
+              {' · '}
+              <span className="font-mono text-slate-400">{currentBuildingHash.slice(0, 8)}</span>
+            </span>
+          </div>
+
+          {hasUnsavedLocalEdits && (
+            <p
+              data-testid="blender-unsaved-notice"
+              className="mt-2 rounded border border-sky-700/60 bg-sky-950/40 px-3 py-1.5 text-xs text-sky-200"
+            >
+              Working copy contains unsaved edits based on Revision {building.version}. Exporting now snapshots the current workspace geometry; use Save Revision in the top bar to commit a new server revision.
+            </p>
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
+
+          {blenderState.error && (
+            <div
+              role="alert"
+              data-testid="blender-error-alert"
+              className="my-2 rounded border border-rose-700 bg-rose-950/60 px-3 py-2 text-xs text-rose-300"
+            >
+              {blenderState.error}
+            </div>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
-              onClick={generateBlenderPackage}
-              disabled={blenderStatus === 'GENERATING'}
+              type="button"
+              data-testid="blender-generate-package-btn"
+              onClick={() => void triggerBlenderPackage(includeBlenderPreviews)}
+              disabled={blenderState.status === 'GENERATING' || hasIdentityMismatch}
               className="rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
             >
-              {blenderStatus === 'GENERATING' ? 'Generating 3D Package...' : 'Generate 3D Package'}
+              {blenderState.status === 'GENERATING' && blenderState.pendingMode === 'package'
+                ? 'Generating 3D Package...'
+                : blenderState.status === 'FAILED' && !blenderState.lastRequestedRenderPreviews
+                ? 'Retry 3D Package'
+                : 'Generate 3D Package'}
             </button>
-            {blenderManifest && (
-              <>
-                <button
-                  onClick={() => downloadBlenderFile(blenderManifest.jobId, 'building_full_assembly.blend')}
-                  className="rounded bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-600"
-                >
-                  Download .blend
-                </button>
-                <button
-                  onClick={() => downloadBlenderFile(blenderManifest.jobId, 'building_full_assembly.glb')}
-                  className="rounded bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600"
-                >
-                  Download .glb
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              data-testid="blender-generate-previews-btn"
+              onClick={() => void triggerBlenderPackage(true)}
+              disabled={blenderState.status === 'GENERATING' || hasIdentityMismatch}
+              className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
+            >
+              {blenderState.status === 'GENERATING' && blenderState.pendingMode === 'previews'
+                ? 'Rendering Furnished Previews...'
+                : blenderState.status === 'FAILED' && blenderState.lastRequestedRenderPreviews
+                ? 'Retry Furnished Previews'
+                : 'Generate Furnished Previews'}
+            </button>
+            <label className="ml-1 flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                data-testid="blender-include-previews-checkbox"
+                checked={includeBlenderPreviews}
+                onChange={(e) => setIncludeBlenderPreviews(e.target.checked)}
+                disabled={blenderState.status === 'GENERATING'}
+                className="rounded border-slate-700 bg-slate-800 text-sky-500"
+              />
+              <span>Include floor previews (PNG)</span>
+            </label>
           </div>
+
+          {blenderState.manifest && (
+            <div data-testid="blender-manifest-panel" className="mt-4 space-y-3 border-t border-slate-800 pt-3">
+              <div
+                data-testid="blender-manifest-provenance"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300"
+              >
+                <span>
+                  <strong>Exported Project:</strong>{' '}
+                  {blenderState.manifest.projectId ?? building.projectId}
+                </span>
+                <span>
+                  <strong>Exported Revision:</strong> Revision {blenderState.manifest.revision}
+                  {blenderState.manifest.revisionHash
+                    ? ` (${blenderState.manifest.revisionHash.slice(0, 8)})`
+                    : ''}
+                </span>
+                <span>
+                  <strong>Job ID:</strong>{' '}
+                  <code data-testid="blender-job-id">{blenderState.manifest.jobId}</code>
+                </span>
+                {typeof blenderState.manifest.execution?.blenderVersion === 'string' && (
+                  <span data-testid="blender-version-label">
+                    <strong>Blender:</strong> {blenderState.manifest.execution.blenderVersion}
+                  </span>
+                )}
+              </div>
+
+              {isStaleSinceExport && (
+                <div
+                  role="status"
+                  data-testid="blender-stale-banner"
+                  className="rounded border border-amber-700 bg-amber-950/60 px-3 py-2 text-xs text-amber-200"
+                >
+                  Stale export: links below are from Revision {blenderState.manifest.revision} ({blenderState.manifest.revisionHash?.slice(0, 8)}), but current workspace is Revision {building.version}{hasUnsavedLocalEdits ? ' (unsaved local edits)' : ''} ({currentBuildingHash.slice(0, 8)}). Regenerate to update outputs.
+                </div>
+              )}
+
+              <div>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Primary Building Assembly
+                </h4>
+                <div className="flex flex-wrap gap-2">
+                  {blenderState.manifest.files
+                    .filter((f) => f.scope === 'complete_project')
+                    .map((file) => (
+                      <a
+                        key={file.fileId}
+                        data-testid={
+                          file.fileType === 'BLEND'
+                            ? 'blender-download-blend-link'
+                            : 'blender-download-full-glb-link'
+                        }
+                        href={file.downloadUrl}
+                        download={file.fileName}
+                        className={`inline-flex items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold text-white ${
+                          file.fileType === 'BLEND'
+                            ? 'bg-amber-700 hover:bg-amber-600'
+                            : 'bg-indigo-700 hover:bg-indigo-600'
+                        }`}
+                      >
+                        <span>
+                          {file.fileType === 'BLEND'
+                            ? `Download Native .blend (${file.fileName})`
+                            : `Download Whole Building .glb (${file.fileName})`}
+                        </span>
+                        {typeof file.sizeBytes === 'number' && (
+                          <span className="text-[10px] opacity-85">
+                            {(file.sizeBytes / 1024).toFixed(0)} KB
+                          </span>
+                        )}
+                      </a>
+                    ))}
+                </div>
+              </div>
+
+              {blenderState.manifest.files.some((f) => f.scope === 'current_floor') && (
+                <div>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Per-Floor glTF Models (.glb)
+                  </h4>
+                  <ul className="grid gap-2 md:grid-cols-2" data-testid="blender-floor-glb-list">
+                    {blenderState.manifest.files
+                      .filter((f) => f.scope === 'current_floor')
+                      .map((file) => {
+                        const info = resolveBlenderFloorInfo(file);
+                        return (
+                          <li
+                            key={file.fileId}
+                            data-testid={`blender-floor-row-${file.fileId}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-100">
+                                {info.floorName}
+                                {info.floorLevel !== undefined ? ` (Level ${info.floorLevel})` : ''}
+                              </div>
+                              <div className="truncate font-mono text-[11px] text-slate-400">
+                                {file.fileName}
+                                {typeof file.sizeBytes === 'number'
+                                  ? ` · ${(file.sizeBytes / 1024).toFixed(0)} KB`
+                                  : ''}
+                              </div>
+                            </div>
+                            <a
+                              data-testid={`blender-download-floor-${file.fileName}`}
+                              href={file.downloadUrl}
+                              download={file.fileName}
+                              className="rounded bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-sky-300 border border-slate-700 hover:bg-slate-700"
+                            >
+                              Download {file.fileName}
+                            </a>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              )}
+
+              {Array.isArray(blenderState.manifest.previews) &&
+                blenderState.manifest.previews.length > 0 && (
+                  <div data-testid="blender-previews-section">
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Furnished Floor Previews (Revision {blenderState.manifest.revision})
+                    </h4>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {blenderState.manifest.previews.map((prev) => (
+                        <div
+                          key={prev.previewId}
+                          data-testid={`blender-preview-card-level-${prev.floorLevel}`}
+                          className="rounded border border-slate-800 bg-slate-950/70 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-100">
+                              {prev.floorName} (Level {prev.floorLevel}) · Revision {prev.revision}
+                            </span>
+                            <span
+                              data-testid={`blender-preview-status-level-${prev.floorLevel}`}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                prev.status === 'READY'
+                                  ? 'border border-emerald-700 bg-emerald-950 text-emerald-300'
+                                  : prev.status === 'SKIPPED_UNFURNISHED'
+                                  ? 'border border-slate-700 bg-slate-800 text-slate-300'
+                                  : 'border border-rose-700 bg-rose-950 text-rose-300'
+                              }`}
+                            >
+                              {prev.status}
+                            </span>
+                          </div>
+                          {prev.status === 'READY' && prev.downloadUrl && (
+                            <div className="mt-2 space-y-2">
+                              <img
+                                src={prev.downloadUrl}
+                                alt={`${prev.floorName} (Level ${prev.floorLevel}) Revision ${prev.revision} furnished preview`}
+                                className="h-44 w-full rounded border border-slate-800 bg-slate-900 object-contain"
+                              />
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  data-testid={`blender-inspect-preview-level-${prev.floorLevel}`}
+                                  onClick={() => setInspectedBlenderPreview(prev)}
+                                  className="rounded bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-100 border border-slate-700 hover:bg-slate-700"
+                                >
+                                  Inspect Full Size
+                                </button>
+                                <a
+                                  data-testid={`blender-download-preview-level-${prev.floorLevel}`}
+                                  href={prev.downloadUrl}
+                                  download={prev.fileName}
+                                  className="rounded bg-emerald-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Download {prev.fileName}
+                                </a>
+                              </div>
+                            </div>
+                          )}
+                          {prev.status === 'SKIPPED_UNFURNISHED' && (
+                            <p className="mt-2 text-slate-400">
+                              {prev.reason || 'Unfurnished floor — no furniture preview rendered.'}
+                            </p>
+                          )}
+                          {prev.status === 'FAILED' && (
+                            <p className="mt-2 text-rose-300" role="alert">
+                              {prev.reason || 'Preview render failed.'}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
+          )}
         </article>
 
         <article className="rounded border border-slate-700 bg-slate-900/60 p-4">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-slate-100">ETABS v23.3.2 Structural Analysis & CAD Set</h3>
-            <span className="rounded border border-emerald-700 bg-emerald-950 px-2 py-0.5 text-xs font-semibold text-emerald-400">
-              VERIFIED
+            <span
+              data-testid="etabs-card-gate-badge"
+              className={`rounded border px-2 py-0.5 text-xs font-semibold ${
+                engineeringGate.overallStatus === 'FAILED'
+                  ? 'border-rose-700 bg-rose-950 text-rose-300'
+                  : engineeringGate.overallStatus === 'UNVERIFIED'
+                    ? 'border-amber-700 bg-amber-950 text-amber-300'
+                    : 'border-amber-700 bg-amber-950/60 text-amber-200'
+              }`}
+            >
+              {engineeringGate.overallStatus === 'FAILED'
+                ? 'GATE FAILED · OBSTRUCTED'
+                : engineeringGate.overallStatus === 'UNVERIFIED'
+                  ? 'GATE UNVERIFIED'
+                  : 'OPENINGS CLEAR · DESIGN REVIEW REQ'}
             </span>
           </div>
           <p className="my-2 text-xs text-slate-400">
@@ -693,6 +1029,45 @@ export const ExportCenterWorkspace: React.FC<{ editor: EditorContextValue }> = (
               />
             )}
           </>
+        </div>
+      )}
+      {inspectedBlenderPreview && inspectedBlenderPreview.downloadUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="blender-preview-modal"
+          className="fixed inset-6 z-50 flex flex-col rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-100">
+              {inspectedBlenderPreview.floorName} (Level {inspectedBlenderPreview.floorLevel}) · Revision {inspectedBlenderPreview.revision} ·{' '}
+              {inspectedBlenderPreview.fileName}
+            </h3>
+            <div className="flex items-center gap-2">
+              <a
+                href={inspectedBlenderPreview.downloadUrl}
+                download={inspectedBlenderPreview.fileName}
+                className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600"
+              >
+                Download PNG
+              </a>
+              <button
+                type="button"
+                data-testid="blender-preview-modal-close"
+                onClick={() => setInspectedBlenderPreview(null)}
+                className="rounded bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-600"
+              >
+                Close full-size preview
+              </button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto rounded bg-slate-950 p-2 flex items-center justify-center">
+            <img
+              src={inspectedBlenderPreview.downloadUrl}
+              alt={`Full size furnished preview for ${inspectedBlenderPreview.floorName} Revision ${inspectedBlenderPreview.revision}`}
+              className="max-h-full max-w-full object-contain"
+            />
+          </div>
         </div>
       )}
     </section>

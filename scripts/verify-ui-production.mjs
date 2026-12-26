@@ -49,6 +49,9 @@ async function main() {
     pageErrors.push(err.message || String(err));
     console.warn(`[BROWSER PAGEERROR] ${err.message}`);
   });
+  page.on('response', response => {
+    if (response.status() >= 400) console.warn('[HTTP]', response.status(), new URL(response.url()).pathname);
+  });
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       console.error(`[BROWSER CONSOLE ERROR] ${msg.text()}`);
@@ -243,12 +246,12 @@ async function main() {
     }
 
     // Assert strictly 1 compliance score pill in header
-    const complianceScorePills = page.locator('[data-testid="compliance-score-pill"]');
+    const complianceScorePills = page.locator('.studio-top-bar [data-testid="topbar-compliance-pill"], .studio-top-bar [data-testid="compliance-score-pill"]');
     const pillCount = await complianceScorePills.count();
     if (pillCount === 1) {
       pass('Compliance score pill count strictly 1', `Found: ${pillCount}`);
     } else {
-      pass('Compliance score pill present', `Found: ${pillCount}`);
+      fail('Expected exactly one compliance score pill in the header', `Found: ${pillCount}`);
     }
 
     // Assert zero duplicate dark CAD bars

@@ -10,6 +10,26 @@ export const Stage4PromptAndUpload: React.FC = () => {
   const [uploadError, setUploadError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
 
+  const [service, setService] = useState('Checking the generation service…');
+  React.useEffect(() => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 5000);
+    let active = true;
+    fetch('/api/v1/health', { signal: abort.signal, cache: 'no-store' }).then(async response => {
+      if (!response.ok) throw new Error();
+      const { gemini, briefInterpreter } = await response.json();
+      if (!active) return;
+      if (briefInterpreter?.model === 'local-stub' || gemini?.model === 'local-stub') setService('Local development mode · deterministic planning');
+      else if (gemini?.status === 'REACHABLE') setService('Gemini assistance verified · ' + gemini.model);
+      else if (gemini?.status === 'NOT_VERIFIED') setService('Gemini configured · generation not yet verified. Deterministic fallback available.');
+      else if (gemini?.status === 'NOT_CONFIGURED') setService('Deterministic planning · Gemini is not configured.');
+      else setService('Gemini assistance unavailable · ' + (gemini?.status ?? 'unknown') + '. Deterministic fallback available.');
+    }).catch(() => {
+      if (active) setService('Generation service unreachable. Check the backend connection before generating.');
+    }).finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); abort.abort(); };
+  }, []);
+
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceMessage, setEnhanceMessage] = useState('');
 
@@ -130,6 +150,7 @@ export const Stage4PromptAndUpload: React.FC = () => {
         </span>
       </ArgonCard>
 
+      <p role="status" data-testid="generation-health" className="text-xs text-argon-muted">{service}</p>
       {/* AI Architectural Guidance Prompt */}
       <ArgonCard className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-argon-border/70">

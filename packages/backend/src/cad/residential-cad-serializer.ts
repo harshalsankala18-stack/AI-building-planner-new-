@@ -1,6 +1,7 @@
 import { isPhysicalBoundary, architecturalSpaceRole } from '@ai-floor-planner/core';
 import * as acad from "@node-projects/acad-ts";
 import { createHash } from "node:crypto";
+import { verifiedExportAreas } from "../services/verified-export-areas.js";
 import {
   canonicalRevisionJson,
   MEP_CAD_LAYER_COLORS,
@@ -14,6 +15,7 @@ import {
 } from "@ai-floor-planner/core";
 import {
   canonicalStairSolids,
+  deriveUnifiedStructuralFrame,
   polygonArea,
   polygonCentroid,
   polygonBoundingBox,
@@ -62,9 +64,11 @@ export function residentialImperial(mm: number): string {
   const inches = Math.round(mm / 25.4);
   return `${Math.floor(inches / 12)}'-${inches % 12}"`;
 }
-const signature = (f: Floor) =>
+const section = (c: Floor['columns'][number]) =>
+  [c.position.x,c.position.y,c.width,c.depth,c.orientationDeg??0,c.shape].join(':');
+const signature = (f: Pick<Floor,'columns'>) =>
   f.columns
-    .map((c) => `${c.position.x}:${c.position.y}:${c.width}:${c.depth}`)
+    .map(section)
     .sort()
     .join("|");
 export function assertResidentialCadSource(building: Building) {
@@ -79,9 +83,24 @@ export function assertResidentialCadSource(building: Building) {
       "MISSING_STRUCTURAL_MEMBERS",
       "Canonical columns are required; exports do not invent supports",
     );
+  const levels = [...building.floors].sort((a,b)=>a.level-b.level);
   for (const f of building.floors) {
+    let continuous=signature(f)===signature(ref);
+    if (!continuous && f.floorUse==='ROOF' && levels.at(-1)===f && !f.isUnframedLevel &&
+        f.columns.length>=3 && f.beams?.length) {
+      // Only a terminal, framed roof may step back. Require exactly the
+      // supports derived for its enclosure, including their lower sections.
+      const below=levels.at(-2)!;
+      const lower=new Set(below.columns.map(section));
+      const roof=deriveUnifiedStructuralFrame(building).byFloorId.get(f.id);
+      continuous=!!roof && signature(f)===signature(roof) &&
+        f.columns.every(c=>lower.has(section(c))) &&
+        f.beams.every(b=>f.columns.some(c=>c.id===b.startColumnId &&
+          c.position.x===b.startPoint.x && c.position.y===b.startPoint.y) &&
+          f.columns.some(c=>c.id===b.endColumnId && c.position.x===b.endPoint.x && c.position.y===b.endPoint.y));
+    }
     if (
-      signature(f) !== signature(ref) ||
+      !continuous ||
       new Set(f.columns.map((c) => `${c.position.x}:${c.position.y}`)).size !==
         f.columns.length
     )
@@ -140,6 +159,12 @@ export class ResidentialCadSerializer {
       exportScope: options.combined ? "all_floors" : "current_floor",
     });
     assertResidentialCadSource(building);
+    // Use the same door thresholds, partition ownership and exact allocation
+    // as the plan. Reject stale evidence even on a single-floor export.
+    const measuredCarpet = new Map<string, number>();
+    for (const row of verifiedExportAreas(building)?.rows ?? []) {
+      measuredCarpet.set(row.floorId, (measuredCarpet.get(row.floorId) ?? 0) + row.measuredMm2.targetCarpetSqFt!);
+    }
     const doc = new acad.CadDocument(acad.ACadVersion.AC1032),
       style = new acad.TextStyle("ARGON_RESIDENTIAL");
     doc.textStyles!.add(style);
@@ -215,6 +240,13 @@ export class ResidentialCadSerializer {
         add(new acad.Solid(p[0], p[1], p[3], p[2]), name);
       }
     };
+    const textBox = (value: string, p: Point, height: number): TextBox => ({
+      x: p.x,
+      y: p.y,
+      width: value.length * height * 0.7,
+      height: height * 1.2,
+      text: value,
+    });
     const text = (
       value: string,
       p: Point,
@@ -222,13 +254,7 @@ export class ResidentialCadSerializer {
       name = "A-ANNO-TEXT",
       block?: acad.BlockRecord,
     ) => {
-      const box = {
-        x: p.x,
-        y: p.y,
-        width: value.length * height * 0.7,
-        height: height * 1.2,
-        text: value,
-      };
+      const box = textBox(value, p, height);
       if (
         !Number.isFinite(height) ||
         height <= 0 ||
@@ -315,7 +341,7 @@ export class ResidentialCadSerializer {
         top = -bounds.y,
         bottom = top - bounds.height;
       const ledger = measureApartmentAreaLedger(floor),
-        carpet = measureUnitCarpetAreas(floor, ledger).reduce(
+        carpet = measuredCarpet.get(floor.id) ?? measureUnitCarpetAreas(floor, ledger).reduce(
           (s, u) => s + u.areaMm2,
           0,
         );
@@ -795,14 +821,7 @@ export class ResidentialCadSerializer {
             ] as const) {
               const w = c.width * factor,
                 h = c.depth * factor;
-              const outline = {
-                points: [
-                  { x: c.position.x - w / 2, y: c.position.y - h / 2 },
-                  { x: c.position.x + w / 2, y: c.position.y - h / 2 },
-                  { x: c.position.x + w / 2, y: c.position.y + h / 2 },
-                  { x: c.position.x - w / 2, y: c.position.y + h / 2 },
-                ],
-              };
+              const outline = columnFootprint({ ...c, width: w, depth: h });
               if (
                 columns.some(
                   (o) =>
@@ -844,14 +863,15 @@ export class ResidentialCadSerializer {
           if (value - lastVal < minGap) tier = (tier + 1) % 4;
           else tier = 0;
           lastVal = value;
-          text(
-            residentialImperial(value - base),
-            horizontal
-              ? { x: p.x, y: p.y - 350 - tier * 240 }
-              : { x: p.x - 1000 - tier * 800, y: p.y },
-            100,
-            "A-ANNO-DIMS",
-          );
+          // An aisle label can extend into the grid margin. Keep the true
+          // station and try the other three tiers before rejecting the sheet.
+          const label = residentialImperial(value - base);
+          const position = (row: number) => horizontal
+            ? { x: p.x, y: p.y - 350 - row * 240 }
+            : { x: p.x - 1000 - row * 800, y: p.y };
+          const available = [0, 1, 2, 3].map(offset => position((tier + offset) % 4))
+            .find(point => !boxes.some(b => textBoxesOverlap(b, textBox(label, point, 100))));
+          text(label, available ?? position(tier), 100, "A-ANNO-DIMS");
           if (i > 0) {
             const prev = values[i - 1]!;
             const q = horizontal

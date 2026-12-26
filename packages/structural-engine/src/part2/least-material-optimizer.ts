@@ -2,6 +2,13 @@ import type { Building } from '@ai-floor-planner/core';
 import { buildingToFrame, type BuildingToFrameOptions, type ConcreteGrade, type DerivedBuildingFrame, type SteelGrade } from '../building-to-frame.js';
 import { analyzeFrame, type AnalyzedFrameResult, type SolverBackend } from '../analyze-frame.js';
 import { evaluateStructuralDesign, type StructuralEvaluationResult } from '../code-checks.js';
+import {
+  computeInstalledCostBreakdown,
+  DEFAULT_MATERIAL_RATES_INR,
+  resolveInstalledCostSchedule,
+  type MissingCostInput,
+  type RateProvenanceEntry,
+} from '../installed-cost.js';
 import { scoreStructuralDesign, type StructuralRatingScorecard } from '../structural-scorer.js';
 
 /**
@@ -44,8 +51,13 @@ export interface LeastMaterialOptions {
 export interface MaterialTotals {
   readonly concreteM3: number;
   readonly steelMt: number;
+  readonly shutteringM2: number;
+  readonly materialCostInr: number;
+  readonly labourCostInr: number;
+  readonly installedCostInr: number;
   readonly costInr: number;
   readonly carbonTCo2e: number;
+  readonly missingInputs?: readonly MissingCostInput[];
 }
 
 export interface LeastMaterialCandidate {
@@ -77,9 +89,21 @@ export interface LeastMaterialResult {
     readonly shearWallThicknessMm: number;
     readonly slabThicknessMm: number;
   };
-  readonly deltas: { readonly concretePct: number; readonly steelPct: number; readonly costPct: number; readonly carbonPct: number };
+  readonly deltas: {
+    readonly concretePct: number;
+    readonly steelPct: number;
+    readonly costPct: number;
+    readonly materialCostPct: number;
+    readonly labourCostPct: number;
+    readonly installedCostPct: number;
+    readonly carbonPct: number;
+  };
   readonly feasible: boolean;
   readonly comparisonPill: string;
+  readonly rateLocality: string;
+  readonly rateEffectiveDate: string;
+  readonly rateProvenance: readonly RateProvenanceEntry[];
+  readonly missingCostInputs: readonly MissingCostInput[];
   readonly candidates: readonly LeastMaterialCandidate[];
   readonly options: BuildingToFrameOptions;
   readonly derived: DerivedBuildingFrame;
@@ -96,14 +120,51 @@ export const CONCRETE_RATE_INR: Record<ConcreteGrade, number> = {
 export const STEEL_RATE_INR: Record<SteelGrade, number> = { Fe415: 66000, Fe500: 68000, Fe550: 71500 };
 const FCK: Record<ConcreteGrade, number> = { M20: 20, M25: 25, M30: 30, M35: 35, M40: 40, M45: 45, M50: 50, M55: 55, M60: 60 };
 
-export function materialTotals(evaluation: StructuralEvaluationResult, grade: ConcreteGrade, steel: SteelGrade): MaterialTotals {
-  const c = evaluation.concreteM3, s = evaluation.steelMt;
+export function materialTotals(
+  evaluation: StructuralEvaluationResult,
+  grade: ConcreteGrade,
+  steel: SteelGrade,
+  rateOptions?: BuildingToFrameOptions,
+): MaterialTotals {
+  const c = evaluation.concreteM3;
+  const s = evaluation.steelMt;
+  const sh = evaluation.costAndCarbon?.totalShutteringM2 ?? 0;
+  const schedule = resolveInstalledCostSchedule({
+    concreteRatePerM3: CONCRETE_RATE_INR[grade],
+    steelRatePerMt: STEEL_RATE_INR[steel],
+    ...(rateOptions && Object.prototype.hasOwnProperty.call(rateOptions, 'shutteringRatePerM2')
+      ? { shutteringRatePerM2: rateOptions.shutteringRatePerM2 }
+      : { shutteringRatePerM2: evaluation.costAndCarbon?.shutteringRatePerM2 ?? DEFAULT_MATERIAL_RATES_INR.shutteringRatePerM2 }),
+    ...(rateOptions && Object.prototype.hasOwnProperty.call(rateOptions, 'concretePlacementLabourPerM3')
+      ? { concretePlacementLabourPerM3: rateOptions.concretePlacementLabourPerM3 }
+      : {}),
+    ...(rateOptions && Object.prototype.hasOwnProperty.call(rateOptions, 'rebarFixingLabourPerMt')
+      ? { rebarFixingLabourPerMt: rateOptions.rebarFixingLabourPerMt }
+      : {}),
+    ...(rateOptions && Object.prototype.hasOwnProperty.call(rateOptions, 'shutteringLabourPerM2')
+      ? { shutteringLabourPerM2: rateOptions.shutteringLabourPerM2 }
+      : {}),
+    ...(rateOptions?.rateLocality ? { rateLocality: rateOptions.rateLocality } : {}),
+    ...(rateOptions?.rateEffectiveDate ? { rateEffectiveDate: rateOptions.rateEffectiveDate } : {}),
+    ...(rateOptions?.strictNoCostFallback ? { strictNoFallback: true } : {}),
+  });
+  const breakdown = computeInstalledCostBreakdown({
+    concreteM3: c,
+    steelMt: s,
+    shutteringM2: sh,
+    schedule,
+  });
   const carbon = (c * (260 + (FCK[grade] - 20) * 5.2)) / 1000 + s * 1.85;
   return {
     concreteM3: Math.round(c * 10) / 10,
     steelMt: Math.round(s * 100) / 100,
-    costInr: Math.round(c * CONCRETE_RATE_INR[grade] + s * STEEL_RATE_INR[steel]),
+    shutteringM2: breakdown.quantities.shutteringM2,
+    materialCostInr: breakdown.materialCostInr,
+    labourCostInr: breakdown.labourCostInr,
+    installedCostInr: breakdown.installedCostInr,
+    costInr: breakdown.installedCostInr,
     carbonTCo2e: Math.round(carbon * 10) / 10,
+    ...(schedule.missingInputs.length > 0 ? { missingInputs: schedule.missingInputs } : {}),
   };
 }
 
@@ -161,6 +222,7 @@ function isFeasible(ctx: OptimizerContext & { rating: StructuralRatingScorecard 
   const isTall = e.tallBuildingAudit?.isTallBuilding ?? e.totalHeightM > 50;
   return (
     !extraDriftFail &&
+    (e.connectivityAudit?.connected ?? true) &&
     mx <= maxDc &&
     e.maxDriftRatio <= 0.004 &&
     (!isTall || (e.windGlobalDriftRatio ?? 0) <= 0.0020) &&
@@ -333,7 +395,7 @@ export async function optimizeLeastMaterialStructure(building: Building, options
   const baseSteel = (base.steelGrade ?? 'Fe500').replace(/D$/i, '') as SteelGrade;
   const baselineCtx = await run(building, { ...base, concreteRatePerM3: CONCRETE_RATE_INR[baseGrade], steelRatePerMt: STEEL_RATE_INR[baseSteel] }, iterBackend);
   const baseline = {
-    totals: materialTotals(baselineCtx.evaluation, baseGrade, baseSteel),
+    totals: materialTotals(baselineCtx.evaluation, baseGrade, baseSteel, base),
     score: baselineCtx.rating.totalScore,
     maxMemberDc: baselineCtx.evaluation.maxDcRatio,
     maxDriftRatio: baselineCtx.evaluation.maxDriftRatio,
@@ -379,7 +441,7 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     const chosen = lastFeasible ?? { ctx, st };
     const chosenExtra = chosen.ctx === ctx ? extra : options.extraCheck?.(chosen.ctx);
     const failCount = failingMemberCount(chosen.ctx.evaluation) + (chosenExtra?.failingIds.length ?? 0) + (chosenExtra?.failingWallIds?.length ?? 0) + (chosenExtra?.driftFail ? 1 : 0);
-    const totals = materialTotals(chosen.ctx.evaluation, grade, steel);
+    const totals = materialTotals(chosen.ctx.evaluation, grade, steel, base);
     const sum = summarize(chosen.ctx, minDc);
     candidates.push({ concreteGrade: grade, steelGrade: steel, feasible: Boolean(lastFeasible), iterations: used, score: chosen.ctx.rating.totalScore, maxMemberDc: sum.maxMemberDc, maxDriftRatio: chosen.ctx.evaluation.maxDriftRatio, totals });
     const cand: Best = { ...chosen, grade, steel, totals, feasible: Boolean(lastFeasible), failCount };
@@ -423,14 +485,17 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     }
   }
   const finalOptions = stateOptions(base, winner.grade, winner.steel, winner.st);
-  const totals = materialTotals(final.evaluation, winner.grade, winner.steel);
+  const totals = materialTotals(final.evaluation, winner.grade, winner.steel, base);
   const sum = summarize(final, minDc);
   const finalExtra = options.extraCheck?.(final);
   const feasible = isFeasible(final, maxDc, (finalExtra?.failingIds.length ?? 0) + (finalExtra?.failingWallIds?.length ?? 0), minimumScore);
   const deltas = {
     concretePct: pct(totals.concreteM3, baseline.totals.concreteM3),
     steelPct: pct(totals.steelMt, baseline.totals.steelMt),
-    costPct: pct(totals.costInr, baseline.totals.costInr),
+    costPct: pct(totals.installedCostInr, baseline.totals.installedCostInr),
+    materialCostPct: pct(totals.materialCostInr, baseline.totals.materialCostInr),
+    labourCostPct: pct(totals.labourCostInr, baseline.totals.labourCostInr),
+    installedCostPct: pct(totals.installedCostInr, baseline.totals.installedCostInr),
     carbonPct: pct(totals.carbonTCo2e, baseline.totals.carbonTCo2e),
   };
   const drift = final.evaluation.maxDriftRatio;
@@ -451,6 +516,10 @@ export async function optimizeLeastMaterialStructure(building: Building, options
     deltas,
     feasible,
     comparisonPill: `${signed(deltas.concretePct)} Concrete · ${signed(deltas.steelPct)} Steel · Score ${final.rating.totalScore}/100 · Drift ${drift.toFixed(4)} ${drift <= 0.004 ? 'PASS' : 'FAIL'}`,
+    rateLocality: final.evaluation.costAndCarbon.rateLocality,
+    rateEffectiveDate: final.evaluation.costAndCarbon.rateEffectiveDate,
+    rateProvenance: final.evaluation.costAndCarbon.rateProvenance,
+    missingCostInputs: totals.missingInputs ?? final.evaluation.costAndCarbon.missingInputs,
     candidates,
     options: finalOptions,
     derived: final.derived,
@@ -506,11 +575,23 @@ export async function convergeStructuralDesignTo85Plus(
   const verifyBackend = params.verifyBackend ?? 'auto';
   const beforeScore = initial.rating.totalScore;
   const actionsApplied: string[] = [];
+  const connectivity = initial.evaluation.connectivityAudit;
+  // A bare architectural grid can still be used for a diagnostic sizing
+  // trial. Never tune a disconnected supplied frame or a broken vertical
+  // chain. A trial cannot converge until the connectivity check passes.
+  const hasSuppliedFrame = building.floors.some(f => f.beams?.length);
+  if (!connectivity.connected && (hasSuppliedFrame || connectivity.supportPaths.issues.length > 0)) {
+    return { ...initial, audit: {
+      triggered: false, optimizerPasses: 0, beforeScore, finalScore: beforeScore,
+      converged: false, actionsApplied: ['blocked_unresolved_support_path'],
+    } };
+  }
 
   const isTargetMet = (
     ev: StructuralEvaluationResult,
     rt: StructuralRatingScorecard,
   ): boolean =>
+    ev.connectivityAudit.connected &&
     rt.vetoFailureCount === 0 &&
     rt.totalScore >= targetMinScore &&
     ev.maxDcRatio <= 0.92 &&
@@ -728,6 +809,12 @@ export async function convergeStructuralDesignTo85Plus(
 
     curOpts = stateOptions(initial.options, curGrade, curSteel, st);
     curCtx = await run(building, curOpts, 'builtin-fea');
+    // A larger section can push a support away from a coordinated stilt
+    // station. Keep the last connected design even if the trial scores higher.
+    if (best.evaluation.connectivityAudit.connected && !curCtx.evaluation.connectivityAudit.connected) {
+      actionsApplied.push(`pass${p}:rejected_disconnected_trial`);
+      break;
+    }
 
     const failCount = (evCheck: StructuralEvaluationResult, rtCheck: StructuralRatingScorecard) =>
       rtCheck.vetoFailureCount * 10 +

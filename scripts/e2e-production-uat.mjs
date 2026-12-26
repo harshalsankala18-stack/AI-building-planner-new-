@@ -14,6 +14,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -38,6 +39,36 @@ console.log(`Ephemeral Server Port: ${TEST_PORT}`);
 console.log(`Isolated Storage Temp: ${tempStorage}\n`);
 
 let serverProcess = null;
+
+// Fresh local stores have no example projects. Exercise the same canonical
+// save path as the studio before asking the production routes to read it.
+async function seedUatProject() {
+  const require = createRequire(import.meta.url);
+  const vite = createRequire(require.resolve('vite/package.json', { paths: [path.join(root, 'packages/frontend')] }));
+  const fixture = path.join(tempStorage, 'canonical-fixture.cjs');
+  await vite('esbuild').build({
+    entryPoints: [path.join(root, 'packages/backend/src/__fixtures__/canonical-building.ts')],
+    bundle: true, platform: 'node', format: 'cjs', outfile: fixture,
+  });
+  const building = require(fixture).createMockCanonicalBuilding();
+  building.projectId = building.metadata.projectId = 'proj-uat-01';
+  const saved = await fetch(`${BASE_URL}/api/projects/proj-uat-01/canonical`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer demo_token' },
+    body: JSON.stringify({ building }),
+  });
+  if (!saved.ok) throw new Error(`Could not seed UAT project (HTTP ${saved.status})`);
+}
+
+async function currentRevision() {
+  const head = await fetch(`${BASE_URL}/api/projects/proj-uat-01/canonical`, {
+    headers: { Authorization: 'Bearer demo_token' },
+  });
+  if (!head.ok) throw new Error(`Canonical read failed (HTTP ${head.status})`);
+  const { revision } = await head.json();
+  if (!Number.isInteger(revision)) throw new Error('Missing canonical revision');
+  return revision;
+}
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -144,6 +175,7 @@ async function runTests() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      expectedBaseRevision: await currentRevision(),
       prompt: 'Expand the living room by 3ft on the east side and add 200 sq ft terrace',
       floorId: 'floor-0',
       lockedRoomIds: ['room-2'],
@@ -206,6 +238,7 @@ async function runTests() {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      expectedBaseRevision: await currentRevision(),
       scene: {
         nodes: updatedNodes,
         rootNodeIds: [...getSceneData.scene.rootNodeIds, testNodeId],
@@ -219,6 +252,7 @@ async function runTests() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      expectedBaseRevision: await currentRevision(),
       prompt: 'Add a 2.5m dining table and 4 chairs in the living room',
     }),
   });
@@ -230,6 +264,8 @@ async function runTests() {
   // Reset 3D scene
   const resetRes = await fetch(`${BASE_URL}/api/projects/proj-uat-01/pascal-scene/reset`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedBaseRevision: await currentRevision() }),
   });
   if (resetRes.status !== 200) {
     const errText = await resetRes.text();
@@ -298,6 +334,7 @@ async function main() {
         NODE_ENV: 'test',
         DATABASE_PROVIDER: 'local',
         STORAGE_PROVIDER: 'local',
+        LOCAL_OUTPUT_DIR: path.join(tempStorage, 'output'),
         LOCAL_STORAGE_DIR: tempStorage,
         RATE_LIMIT_DISABLED: 'true', // enable for non-throttled test suite
       },
@@ -315,6 +352,7 @@ async function main() {
     await fetchWithRetry(`${BASE_URL}/api/health/capabilities`, {}, 20, 1000);
     console.log('Server is online and responding!\n');
 
+    await seedUatProject();
     await runTests();
   } catch (error) {
     console.error('UAT Suite encountered an unhandled error:', error);

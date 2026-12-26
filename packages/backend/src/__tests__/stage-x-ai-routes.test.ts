@@ -14,6 +14,37 @@ afterEach(async () => {
 });
 
 describe('Stage X AI routes (/api/ai/status & advisor/render routes)', () => {
+  it('uses the configured image model, distinguishes a timeout and never retries it as a text request', async () => {
+    const { resolveServiceConfig } = await import('../env.js');
+    const config = resolveServiceConfig({ GEMINI_IMAGE_MODEL: 'custom-image-test' });
+    expect(config.imageTimeoutMs).toBe(180_000);
+    expect(config.providerTimeoutMs).toBe(60_000);
+    expect(resolveServiceConfig({ GEMINI_IMAGE_TIMEOUT_MS: '900000' }).imageTimeoutMs).toBe(300_000);
+    const calls: string[] = [];
+    const gemini = new GeminiProvider({
+      apiKey: 'synthetic',
+      fetchImplementation: async url => {
+        calls.push(String(url));
+        throw new Error('Provider request timed out.');
+      },
+    });
+    server = createBackendServer({ gemini, config });
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+    const res = await fetch(base + '/api/projects/test/ai/photoreal-render', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + createDemoSession().token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: PNG_B64 }),
+    });
+    expect(res.status).toBe(504);
+    expect(await res.json()).toMatchObject({ error: { code: 'AI_PROVIDER_TIMEOUT' } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('/custom-image-test:');
+    expect(await (await fetch(base + '/api/ai/status')).json()).toMatchObject({
+      imageStatus: 'TIMEOUT', textStatus: 'NOT_VERIFIED',
+    });
+  });
+
   it('enforces auth, exposes /api/ai/status, and validates Gemini 4 & Nano Banana 2.1 responses', async () => {
     const mockFetch = (async (url: string, init?: { body?: string }) => {
       const parsedBody = init?.body ? JSON.parse(init.body) : {};
@@ -161,6 +192,7 @@ describe('Stage X AI routes (/api/ai/status & advisor/render routes)', () => {
     const renderJson = await renderRes.json();
     expect(renderJson.model).toBe('gemini-nano-banana-2.1');
     expect(renderJson.renderedDataUrl).toContain('data:image/png;base64,');
+    expect(await (await fetch(`${base}/api/ai/status`)).json()).toMatchObject({ imageStatus: 'REACHABLE' });
 
     const structRes = await fetch(`${base}/api/projects/p1/ai/structural-advisor`, {
       method: 'POST',

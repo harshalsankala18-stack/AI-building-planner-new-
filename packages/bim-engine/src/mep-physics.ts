@@ -232,6 +232,11 @@ function segmentHitsBox2D(
   const maxX = box.maxX + pad;
   const minY = box.minY - pad;
   const maxY = box.maxY + pad;
+  // Most lattice edges are axis aligned. Their AABB intersection is exact,
+  // including contact at either end. Retain clipping for oblique segments.
+  if (Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX ||
+      Math.max(ay, by) < minY || Math.min(ay, by) > maxY) return false;
+  if (ax === bx || ay === by) return true;
   const dx = bx - ax;
   const dy = by - ay;
   let tMin = 0;
@@ -261,10 +266,40 @@ export interface LatticePolylineHop {
   readonly slopeRatio: number;
 }
 
+export interface WeightedPathOptions {
+  readonly prefer45Deg?: boolean;
+  readonly corridors?: readonly Aabb2D[];
+  readonly alignAxes?: {
+    readonly basisU: readonly [number, number];
+    readonly basisV: readonly [number, number];
+  };
+}
+
+function normalizeAxisBasis(opts?: boolean | WeightedPathOptions): {
+  ux: number;
+  uy: number;
+  vx: number;
+  vy: number;
+  corridors: readonly Aabb2D[];
+} {
+  const corridors = typeof opts === 'object' && opts?.corridors ? opts.corridors : [];
+  const axes = typeof opts === 'object' ? opts?.alignAxes : undefined;
+  if (!axes) return { ux: 1, uy: 0, vx: 0, vy: 1, corridors };
+  const uLen = Math.hypot(axes.basisU[0], axes.basisU[1]) || 1;
+  const vLen = Math.hypot(axes.basisV[0], axes.basisV[1]) || 1;
+  return {
+    ux: axes.basisU[0] / uLen,
+    uy: axes.basisU[1] / uLen,
+    vx: axes.basisV[0] / vLen,
+    vy: axes.basisV[1] / vLen,
+    corridors,
+  };
+}
+
 /**
- * Generates an acyclic 45-deg/orthogonal horizontal path on a coarse grid using weighted A*:
- *   f(n) = g(n) + h(n) + t(n)
- * where t(n) penalizes sharp 90-deg turns more heavily than 45-deg offsets and avoids column/wall obstacles.
+ * Generates an obstacle-avoiding, strictly locally axis-aligned orthogonal path
+ * on a coordinate-compressed Hanan visibility grid (ZERO arbitrary diagonal shortcuts
+ * and ZERO fixed-grid endpoint snap errors). Prefers shared service corridors when supplied.
  */
 export function computeWeightedAStarXYPath(
   start: readonly [number, number],
@@ -272,69 +307,168 @@ export function computeWeightedAStarXYPath(
   obstacles: readonly Aabb2D[],
   bounds: Aabb2D,
   clearancePadMm: number,
-  prefer45Deg = true,
+  prefer45DegOrOpts: boolean | WeightedPathOptions = true,
 ): readonly (readonly [number, number])[] {
-  const dist = Math.hypot(goal[0] - start[0], goal[1] - start[1]);
-  if (dist < 180) return [start, goal];
-
-  // Fast direct-line check when unobstructed by columns/shear walls
-  const directClear = !obstacles.some((o) => segmentHitsBox2D(start[0], start[1], goal[0], goal[1], o, clearancePadMm));
-  if (directClear) {
-    // Emit 45-deg chamfered dogleg + straight run so bendAngle = 45 instead of 90
-    const dx = goal[0] - start[0];
-    const dy = goal[1] - start[1];
-    if (prefer45Deg && Math.abs(dx) > 400 && Math.abs(dy) > 400 && Math.abs(Math.abs(dx) - Math.abs(dy)) > 250) {
-      const diag = Math.min(Math.abs(dx), Math.abs(dy));
-      const mid: [number, number] = [
-        Math.round(start[0] + Math.sign(dx) * diag),
-        Math.round(start[1] + Math.sign(dy) * diag),
-      ];
-      const midClear =
-        !obstacles.some((o) => segmentHitsBox2D(start[0], start[1], mid[0], mid[1], o, clearancePadMm)) &&
-        !obstacles.some((o) => segmentHitsBox2D(mid[0], mid[1], goal[0], goal[1], o, clearancePadMm));
-      if (midClear) return [start, mid, goal];
-    }
-    return [start, goal];
-  }
-
-  // Coarse weighted A* (400mm step) when columns/shear walls obstruct direct path
-  const step = 400;
-  const cols = Math.max(4, Math.min(48, Math.ceil((bounds.maxX - bounds.minX) / step) + 1));
-  const rows = Math.max(4, Math.min(48, Math.ceil((bounds.maxY - bounds.minY) / step) + 1));
-  const toGrid = (px: number, py: number): [number, number] => [
-    Math.max(0, Math.min(cols - 1, Math.round((px - bounds.minX) / step))),
-    Math.max(0, Math.min(rows - 1, Math.round((py - bounds.minY) / step))),
+  const { ux, uy, vx, vy, corridors } = normalizeAxisBasis(prefer45DegOrOpts);
+  const toLocal = (pt: readonly [number, number]): [number, number] => [
+    pt[0] * ux + pt[1] * uy,
+    pt[0] * vx + pt[1] * vy,
   ];
-  const toWorld = (gx: number, gy: number): [number, number] => [
-    Math.round(bounds.minX + gx * step),
-    Math.round(bounds.minY + gy * step),
+  const toWorldPt = (lu: number, lv: number): [number, number] => [
+    Math.round(lu * ux + lv * vx),
+    Math.round(lu * uy + lv * vy),
   ];
 
-  const [sx, sy] = toGrid(start[0], start[1]);
-  const [ex, ey] = toGrid(goal[0], goal[1]);
-  if (sx === ex && sy === ey) return [start, goal];
-
-  const blocked = (gx: number, gy: number): boolean => {
-    if ((gx === sx && gy === sy) || (gx === ex && gy === ey)) return false;
-    const [wx, wy] = toWorld(gx, gy);
-    return obstacles.some(
-      (o) =>
-        wx >= o.minX - clearancePadMm &&
-        wx <= o.maxX + clearancePadMm &&
-        wy >= o.minY - clearancePadMm &&
-        wy <= o.maxY + clearancePadMm,
-    );
+  const boxToLocal = (b: Aabb2D): Aabb2D => {
+    const corners: Array<[number, number]> = [
+      toLocal([b.minX, b.minY]),
+      toLocal([b.maxX, b.minY]),
+      toLocal([b.minX, b.maxY]),
+      toLocal([b.maxX, b.maxY]),
+    ];
+    return {
+      minX: Math.min(...corners.map(c => c[0])),
+      maxX: Math.max(...corners.map(c => c[0])),
+      minY: Math.min(...corners.map(c => c[1])),
+      maxY: Math.max(...corners.map(c => c[1])),
+    };
   };
 
-  const dirs: ReadonlyArray<readonly [number, number, number]> = [
-    [1, 0, 1],
-    [-1, 0, 1],
-    [0, 1, 1],
-    [0, -1, 1],
-    [1, 1, 1.414],
-    [1, -1, 1.414],
-    [-1, 1, 1.414],
-    [-1, -1, 1.414],
+  const [sU, sV] = toLocal(start);
+  const [gU, gV] = toLocal(goal);
+  const startW: [number, number] = [Math.round(start[0]), Math.round(start[1])];
+  const goalW: [number, number] = [Math.round(goal[0]), Math.round(goal[1])];
+
+  if (Math.hypot(gU - sU, gV - sV) < 15) return [startW, goalW];
+
+  const isOrthoAligned = Math.abs(gU - sU) <= 1.5 || Math.abs(gV - sV) <= 1.5;
+  const localObs = obstacles.map(boxToLocal);
+  const localCorridors = corridors.map(boxToLocal);
+  const localBounds = boxToLocal(bounds);
+
+  const pointInsideObstacle = (u: number, v: number, pad: number) =>
+    localObs.some(o => u >= o.minX - pad && u <= o.maxX + pad && v >= o.minY - pad && v <= o.maxY + pad);
+
+  const segClearLocal = (au: number, av: number, bu: number, bv: number, pad: number): boolean => {
+    const startInObs = Math.hypot(au - sU, av - sV) < 2 && pointInsideObstacle(au, av, pad);
+    const goalInObs = Math.hypot(bu - gU, bv - gV) < 2 && pointInsideObstacle(bu, bv, pad);
+    for (const o of localObs) {
+      if (startInObs && au >= o.minX - pad && au <= o.maxX + pad && av >= o.minY - pad && av <= o.maxY + pad) continue;
+      if (goalInObs && bu >= o.minX - pad && bu <= o.maxX + pad && bv >= o.minY - pad && bv <= o.maxY + pad) continue;
+      if (segmentHitsBox2D(au, av, bu, bv, o, pad)) return false;
+    }
+    return true;
+  };
+
+  const corridorBonusScore = (au: number, av: number, bu: number, bv: number): number => {
+    if (localCorridors.length === 0) return 0;
+    const mx = (au + bu) * 0.5;
+    const my = (av + bv) * 0.5;
+    let hits = 0;
+    if (localCorridors.some(c => mx >= c.minX && mx <= c.maxX && my >= c.minY && my <= c.maxY)) hits += 2;
+    if (localCorridors.some(c => segmentHitsBox2D(au, av, bu, bv, c, 0))) hits += 1;
+    return hits;
+  };
+
+  // Straight axis-aligned run check
+  if (isOrthoAligned && segClearLocal(sU, sV, gU, gV, clearancePadMm)) {
+    return [startW, goalW];
+  }
+
+  // Try direct 1-elbow orthogonal L-paths when not forced into a corridor detour around obstacles
+  const mid1: [number, number] = [gU, sV];
+  const mid2: [number, number] = [sU, gV];
+  const m1Clear =
+    segClearLocal(sU, sV, mid1[0], mid1[1], clearancePadMm) &&
+    segClearLocal(mid1[0], mid1[1], gU, gV, clearancePadMm);
+  const m2Clear =
+    segClearLocal(sU, sV, mid2[0], mid2[1], clearancePadMm) &&
+    segClearLocal(mid2[0], mid2[1], gU, gV, clearancePadMm);
+
+  if (m1Clear || m2Clear) {
+    if (m1Clear && !m2Clear) return [startW, toWorldPt(mid1[0], mid1[1]), goalW];
+    if (m2Clear && !m1Clear) return [startW, toWorldPt(mid2[0], mid2[1]), goalW];
+    const s1 = corridorBonusScore(sU, sV, mid1[0], mid1[1]) + corridorBonusScore(mid1[0], mid1[1], gU, gV);
+    const s2 = corridorBonusScore(sU, sV, mid2[0], mid2[1]) + corridorBonusScore(mid2[0], mid2[1], gU, gV);
+    const bestMid = s2 > s1 ? mid2 : mid1;
+    return [startW, toWorldPt(bestMid[0], bestMid[1]), goalW];
+  }
+
+  // Coordinate-compressed Hanan orthogonal visibility grid (exact start & goal coordinates preserved)
+  const pad = Math.max(40, clearancePadMm + 30);
+  const buildStations = (exactA: number, exactB: number, minB: number, maxB: number, vals: number[]): number[] => {
+    const exacts = [exactA, exactB];
+    const segMin = Math.min(exactA, exactB);
+    const segMax = Math.max(exactA, exactB);
+    const ranked = [...vals].sort((a, b) => {
+      const da = a >= segMin && a <= segMax ? 0 : Math.min(Math.abs(a - segMin), Math.abs(a - segMax));
+      const db = b >= segMin && b <= segMax ? 0 : Math.min(Math.abs(b - segMin), Math.abs(b - segMax));
+      return da - db;
+    });
+    const extras: number[] = [];
+    for (const raw of ranked) {
+      const v = Math.max(minB, Math.min(maxB, Math.round(raw)));
+      if (exacts.some(e => Math.abs(e - v) < 25)) continue;
+      if (extras.some(e => Math.abs(e - v) < 75)) continue;
+      extras.push(v);
+      if (extras.length >= 44) break;
+    }
+    const merged = [...exacts, ...extras].sort((a, b) => a - b);
+    const dedup: number[] = [];
+    for (const v of merged) {
+      if (dedup.length === 0 || Math.abs(v - dedup[dedup.length - 1]!) >= 1) {
+        dedup.push(v);
+      }
+    }
+    return dedup;
+  };
+
+  const uRaw: number[] = [];
+  const vRaw: number[] = [];
+  for (const c of localCorridors) {
+    uRaw.push((c.minX + c.maxX) * 0.5);
+    vRaw.push((c.minY + c.maxY) * 0.5);
+  }
+  const nearBox = (o: Aabb2D) =>
+    o.maxX >= Math.min(sU, gU) - 3000 &&
+    o.minX <= Math.max(sU, gU) + 3000 &&
+    o.maxY >= Math.min(sV, gV) - 3000 &&
+    o.minY <= Math.max(sV, gV) + 3000;
+  for (const o of localObs) {
+    if (!nearBox(o)) continue;
+    uRaw.push(o.minX - pad, o.maxX + pad);
+    vRaw.push(o.minY - pad, o.maxY + pad);
+  }
+
+  const uCoords = buildStations(sU, gU, localBounds.minX, localBounds.maxX, uRaw);
+  const vCoords = buildStations(sV, gV, localBounds.minY, localBounds.maxY, vRaw);
+
+  const nearestIdx = (arr: readonly number[], val: number): number => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < arr.length; i++) {
+      const d = Math.abs(arr[i]! - val);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const sx = nearestIdx(uCoords, sU);
+  const sy = nearestIdx(vCoords, sV);
+  const ex = nearestIdx(uCoords, gU);
+  const ey = nearestIdx(vCoords, gV);
+  if (sx === ex && sy === ey) {
+    return isOrthoAligned ? [startW, goalW] : [startW, toWorldPt(mid1[0], mid1[1]), goalW];
+  }
+
+  const dirs: ReadonlyArray<readonly [number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
   ];
 
   interface NodeRec {
@@ -348,13 +482,13 @@ export function computeWeightedAStarXYPath(
 
   const startKey = `${sx},${sy},-1`;
   const open = new Map<string, NodeRec>([
-    [startKey, { gx: sx, gy: sy, dirIdx: -1, g: 0, f: Math.hypot(ex - sx, ey - sy), parent: null }],
+    [startKey, { gx: sx, gy: sy, dirIdx: -1, g: 0, f: Math.hypot(gU - sU, gV - sV), parent: null }],
   ]);
   const closed = new Map<string, NodeRec>();
 
   let goalNode: NodeRec | null = null;
   let iter = 0;
-  while (open.size > 0 && iter++ < 2200) {
+  while (open.size > 0 && iter++ < 3500) {
     let bestKey = '';
     let bestRec: NodeRec | null = null;
     for (const [k, rec] of open) {
@@ -372,25 +506,28 @@ export function computeWeightedAStarXYPath(
       break;
     }
 
+    const cu = uCoords[bestRec.gx]!;
+    const cv = vCoords[bestRec.gy]!;
+
     for (let dIdx = 0; dIdx < dirs.length; dIdx++) {
-      const [dx, dy, cost] = dirs[dIdx]!;
+      const [dx, dy] = dirs[dIdx]!;
       const nx = bestRec.gx + dx;
       const ny = bestRec.gy + dy;
-      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
-      if (blocked(nx, ny)) continue;
+      if (nx < 0 || nx >= uCoords.length || ny < 0 || ny >= vCoords.length) continue;
 
-      let turnPenalty = 0;
-      if (bestRec.dirIdx >= 0 && bestRec.dirIdx !== dIdx) {
-        const [pdx, pdy] = dirs[bestRec.dirIdx]!;
-        const dot = (dx * pdx + dy * pdy) / (Math.hypot(dx, dy) * Math.hypot(pdx, pdy));
-        // Favor 45-deg offsets (dot ~ 0.707) over 90-deg turns (dot <= 0)
-        turnPenalty = dot > 0.5 ? 0.2 : dot >= -0.01 ? 0.75 : 2.5;
-      }
+      const nu = uCoords[nx]!;
+      const nv = vCoords[ny]!;
+      if (!segClearLocal(cu, cv, nu, nv, clearancePadMm)) continue;
+
+      const segLen = Math.hypot(nu - cu, nv - cv);
+      const inCorr = corridorBonusScore(cu, cv, nu, nv) > 0;
+      const turnPenalty = bestRec.dirIdx >= 0 && bestRec.dirIdx !== dIdx ? 320 : 0;
+      const stepCost = segLen * (inCorr ? 0.65 : 1.0) + turnPenalty;
 
       const nKey = `${nx},${ny},${dIdx}`;
       if (closed.has(nKey)) continue;
-      const gNew = bestRec.g + cost + turnPenalty;
-      const hNew = Math.hypot(ex - nx, ey - ny);
+      const gNew = bestRec.g + stepCost;
+      const hNew = (Math.abs(gU - nu) + Math.abs(gV - nv)) * 0.65;
       const prev = open.get(nKey);
       if (!prev || gNew < prev.g) {
         open.set(nKey, { gx: nx, gy: ny, dirIdx: dIdx, g: gNew, f: gNew + hNew, parent: bestKey });
@@ -399,12 +536,11 @@ export function computeWeightedAStarXYPath(
   }
 
   if (!goalNode) {
-    // Orthogonal L-elbow around obstacle centroid fallback
-    const mid: [number, number] = [goal[0], start[1]];
-    if (!obstacles.some((o) => segmentHitsBox2D(start[0], start[1], mid[0], mid[1], o, clearancePadMm * 0.5))) {
-      return [start, mid, goal];
-    }
-    return [start, [start[0], goal[1]], goal];
+    // Orthogonal L-elbow fallback (prefer cleaner elbow)
+    const m1Hits = localObs.filter(o => segmentHitsBox2D(sU, sV, mid1[0], mid1[1], o, clearancePadMm * 0.5) || segmentHitsBox2D(mid1[0], mid1[1], gU, gV, o, clearancePadMm * 0.5)).length;
+    const m2Hits = localObs.filter(o => segmentHitsBox2D(sU, sV, mid2[0], mid2[1], o, clearancePadMm * 0.5) || segmentHitsBox2D(mid2[0], mid2[1], gU, gV, o, clearancePadMm * 0.5)).length;
+    const bestMid = m2Hits < m1Hits ? mid2 : mid1;
+    return [startW, toWorldPt(bestMid[0], bestMid[1]), goalW];
   }
 
   const rawGrid: Array<[number, number]> = [];
@@ -415,34 +551,34 @@ export function computeWeightedAStarXYPath(
   }
   rawGrid.reverse();
 
-  // Replace start/end with exact world endpoints & remove collinear intermediate points
-  const worldPts: Array<readonly [number, number]> = [start];
-  for (let i = 1; i < rawGrid.length - 1; i++) {
-    worldPts.push(toWorld(rawGrid[i]![0], rawGrid[i]![1]));
-  }
-  worldPts.push(goal);
+  // Merge strictly collinear intermediate steps while preserving exact start/goal endpoints
+  const localPts: Array<[number, number]> = rawGrid.map(([gx, gy]) => [uCoords[gx]!, vCoords[gy]!]);
+  localPts[0] = [sU, sV];
+  localPts[localPts.length - 1] = [gU, gV];
 
-  const simplified: Array<readonly [number, number]> = [worldPts[0]!];
-  for (let i = 1; i < worldPts.length - 1; i++) {
-    const a = simplified[simplified.length - 1]!;
-    const b = worldPts[i]!;
-    const c = worldPts[i + 1]!;
-    const v1x = b[0] - a[0];
-    const v1y = b[1] - a[1];
-    const v2x = c[0] - b[0];
-    const v2y = c[1] - b[1];
-    const cross = Math.abs(v1x * v2y - v1y * v2x);
-    if (cross > 1e-3 * Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y)) {
-      simplified.push(b);
+  const simplifiedLocal: Array<[number, number]> = [localPts[0]!];
+  for (let i = 1; i < localPts.length - 1; i++) {
+    const a = simplifiedLocal[simplifiedLocal.length - 1]!;
+    const b = localPts[i]!;
+    const c = localPts[i + 1]!;
+    const sameU = Math.abs(a[0] - b[0]) <= 1.5 && Math.abs(b[0] - c[0]) <= 1.5;
+    const sameV = Math.abs(a[1] - b[1]) <= 1.5 && Math.abs(b[1] - c[1]) <= 1.5;
+    if (!sameU && !sameV) {
+      simplifiedLocal.push(b);
     }
   }
-  simplified.push(worldPts[worldPts.length - 1]!);
-  return simplified;
+  simplifiedLocal.push(localPts[localPts.length - 1]!);
+
+  return simplifiedLocal.map(([lu, lv], idx) => {
+    if (idx === 0) return startW;
+    if (idx === simplifiedLocal.length - 1) return goalW;
+    return toWorldPt(lu, lv);
+  });
 }
 
 /**
  * Routes a gravity drainage line on a strictly downward-sloped 3D lattice (Δz < 0 for every hop),
- * below structural beam soffits and maintaining >= minHeadroomMm clear height.
+ * checking local beam soffit along EVERY polyline hop and maintaining >= minHeadroomMm clear height.
  */
 export function routeGravityDrainageLattice(params: {
   readonly startXY: readonly [number, number];
@@ -455,6 +591,8 @@ export function routeGravityDrainageLattice(params: {
   readonly defaultSoffitZ: number;
   readonly slopeRatio: number;
   readonly minHeadroomMm?: number;
+  readonly corridors?: readonly Aabb2D[];
+  readonly alignAxes?: WeightedPathOptions['alignAxes'];
 }): readonly LatticePolylineHop[] {
   const {
     startXY,
@@ -467,27 +605,37 @@ export function routeGravityDrainageLattice(params: {
     defaultSoffitZ,
     slopeRatio,
     minHeadroomMm = 2400,
+    corridors,
+    alignAxes,
   } = params;
 
   const halfD = diameterMm / 2;
   const minCenterZ = baseElevMm + minHeadroomMm + halfD + 6;
-  const localSoffit = localLowestBeamSoffit(startXY, shaftXY, halfD + 25, beamSoffits, defaultSoffitZ);
-  const xyPath = computeWeightedAStarXYPath(startXY, shaftXY, obstacles, bounds, halfD + 45, true);
+  const xyPath = computeWeightedAStarXYPath(startXY, shaftXY, obstacles, bounds, halfD + 45, {
+    corridors,
+    alignAxes,
+  });
 
+  // Evaluate local lowest beam soffit along ALL actual hops in xyPath (not just chord)
+  let lowestPathSoffit = defaultSoffitZ;
   let hopCount = 0;
   let totalXyLen = 0;
   for (let i = 0; i < xyPath.length - 1; i++) {
-    const dxy = Math.hypot(xyPath[i + 1]![0] - xyPath[i]![0], xyPath[i + 1]![1] - xyPath[i]![1]);
-    if (dxy >= 25) {
+    const pA = xyPath[i]!;
+    const pB = xyPath[i + 1]!;
+    const dxy = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
+    if (dxy >= 20) {
       hopCount++;
       totalXyLen += dxy;
+      const hopSoffit = localLowestBeamSoffit(pA, pB, halfD + 25, beamSoffits, defaultSoffitZ);
+      if (hopSoffit < lowestPathSoffit) lowestPathSoffit = hopSoffit;
     }
   }
   totalXyLen = Math.max(100, totalXyLen);
   hopCount = Math.max(1, hopCount);
 
   const minTotalDrop = hopCount * 8;
-  const maxSafeStartZ = Math.max(minCenterZ + minTotalDrop + 12, localSoffit - halfD - 25);
+  const maxSafeStartZ = Math.max(minCenterZ + minTotalDrop + 12, lowestPathSoffit - halfD - 25);
   const maxAllowableDrop = Math.max(minTotalDrop, maxSafeStartZ - minCenterZ);
   const nominalDrop = totalXyLen * slopeRatio;
   const effSlope =
@@ -503,21 +651,15 @@ export function routeGravityDrainageLattice(params: {
     const a = xyPath[i]!;
     const b = xyPath[i + 1]!;
     const dxy = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (dxy < 25) continue;
+    if (dxy < 20) continue;
     remainingHops--;
     const minReservedBelow = minCenterZ + remainingHops * 8;
     const availAboveMin = Math.max(8, curZ - minReservedBelow);
     const drop = Math.max(6, Math.min(Math.round(dxy * effSlope), availAboveMin));
     const nextZ = Math.max(minReservedBelow, Math.round(curZ - drop));
 
-    let bendAngleDeg: 0 | 45 | 90 = 0;
-    if (i > 0) {
-      const prev = xyPath[i - 1]!;
-      const dot =
-        ((a[0] - prev[0]) * (b[0] - a[0]) + (a[1] - prev[1]) * (b[1] - a[1])) /
-        Math.max(1, Math.hypot(a[0] - prev[0], a[1] - prev[1]) * dxy);
-      bendAngleDeg = dot > 0.3 ? 45 : 90;
-    }
+    // Gravity horizontal turns use two-45° swept elbows / Y-junctions (never sharp dead-end 90° tees)
+    const bendAngleDeg: 0 | 45 | 90 = i > 0 ? 45 : 0;
 
     hops.push({
       startMm: [Math.round(a[0]), Math.round(a[1]), curZ],

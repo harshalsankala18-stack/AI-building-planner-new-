@@ -24,6 +24,8 @@ export type FoundationSystemType =
   | 'bored_pile_cap'
   | 'piled_raft_cprf';
 
+export type FootingProfilePreference = 'stepped' | 'uniform' | 'sloped';
+
 export type BuildingArchetypeId =
   | 'residential_apartment'
   | 'commercial_it_park'
@@ -109,6 +111,7 @@ export interface BuildingStructuralPreferences {
   readonly columnType?: ColumnSectionType;
   readonly framingSystem?: FramingSystemId;
   readonly foundationPreference?: 'auto' | FoundationSystemType;
+  readonly footingProfile?: FootingProfilePreference;
   readonly seismicZone?: 'II' | 'III' | 'IV' | 'V';
   readonly soilType?: 'I' | 'II' | 'III';
   readonly importanceFactor?: number;

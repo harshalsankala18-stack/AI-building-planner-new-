@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Building, Floor } from '@ai-floor-planner/core';
-import { AnnotationLayout, roomAnnotation, polygonCentroid, getFloorContentBounds } from '@ai-floor-planner/geometry-engine';
+import { AnnotationLayout, roomAnnotation, polygonCentroid, getFloorContentBounds, deriveUnifiedStructuralFrame } from '@ai-floor-planner/geometry-engine';
 import { selectExportFloors, resolveExportScope, ExportError } from './export-selection.js';
 import { verifyPdfArtifact } from './artifact-verifier.js';
 
@@ -109,9 +109,14 @@ export class PdfExportService {
     ];
 
     const pageRefs: string[] = [];
+    const unifiedStructural = options.drawingKind === 'STRUCTURAL' ? deriveUnifiedStructuralFrame(building) : undefined;
 
     for (let pIdx = 0; pIdx < totalFloorPages; pIdx++) {
-      const canonicalFloor = floorsToExport[pIdx]!;
+      const baseFloor = floorsToExport[pIdx]!;
+      const resolvedFrame = unifiedStructural?.byFloorId.get(baseFloor.id);
+      const canonicalFloor = resolvedFrame
+        ? { ...baseFloor, columns: resolvedFrame.columns, beams: resolvedFrame.beams }
+        : baseFloor;
       const floor = options.drawingKind==='STRUCTURAL'?{...canonicalFloor,name:`${canonicalFloor.name} - Structural Layout`,rooms:[],walls:[],doors:[],windows:[],stairs:[],canonicalStaircases:[],furniture:[]}:canonicalFloor;
       const bounds = getFloorContentBounds(floor);
       const modelWidth = Math.max(1, bounds.width);
@@ -473,13 +478,13 @@ export class PdfExportService {
               const hw = Math.max(3.5, ((sym.widthMm ?? 450) * fitScale) / 2);
               const hd = Math.max(3.5, ((sym.depthMm ?? 450) * fitScale) / 2);
               cmds.push(`${(sx - hw).toFixed(3)} ${(sy - hd).toFixed(3)} ${(hw * 2).toFixed(3)} ${(hd * 2).toFixed(3)} re S`);
-              if (sym.kind === 'PLUMB_SHAFT') {
+              if (sym.kind === 'PLUMB_SHAFT' && !sym.unresolvedShaft) {
                 cmds.push(`${(sx - hw).toFixed(3)} ${(sy - hd).toFixed(3)} m ${(sx + hw).toFixed(3)} ${(sy + hd).toFixed(3)} l S`);
                 cmds.push(`${(sx + hw).toFixed(3)} ${(sy - hd).toFixed(3)} m ${(sx - hw).toFixed(3)} ${(sy + hd).toFixed(3)} l S`);
               }
               cmds.push(
                 sym.discipline === 'PLUMBING' ? '0.01 0.42 0.65 rg' : '0.68 0.08 0.08 rg',
-                `BT /F1 5.5 Tf ${(sx - 4).toFixed(3)} ${(sy + hd + 2).toFixed(3)} Td (${ascii(sym.kind)}) Tj ET`,
+                `BT /F1 5.5 Tf ${(sx - 4).toFixed(3)} ${(sy + hd + 2).toFixed(3)} Td (${sym.unresolvedShaft ? 'UNRESOLVED' : ascii(sym.kind)}) Tj ET`,
               );
             }
           }

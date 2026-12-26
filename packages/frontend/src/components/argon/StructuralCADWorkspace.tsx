@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import type { EditorContextValue } from '../../stores/editor-store';
 import {
   Layers,
@@ -26,7 +26,13 @@ export type StructuralCADViewMode =
 export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = ({ editor }) => {
   const { building } = editor;
   const [viewMode, setViewMode] = useState<StructuralCADViewMode>('FOUNDATION_COLUMNS');
-  const [selectedFloorId, setSelectedFloorId] = useState<string>(() => building.floors[0]?.id || '');
+  const [selectedFloorId, setSelectedFloorId] = useState<string>(() => editor.activeFloor?.id || building.floors[0]?.id || '');
+
+  useEffect(() => {
+    if (editor.activeFloor?.id && building.floors.some(f => f.id === editor.activeFloor.id)) {
+      setSelectedFloorId(editor.activeFloor.id);
+    }
+  }, [editor.activeFloor?.id, building.floors]);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
@@ -417,7 +423,10 @@ export const StructuralCADWorkspace: React.FC<{ editor: EditorContextValue }> = 
             {building.floors.map((f, i) => (
               <button
                 key={f.id}
-                onClick={() => setSelectedFloorId(f.id)}
+                onClick={() => {
+                  setSelectedFloorId(f.id);
+                  editor.switchFloor(f.id);
+                }}
                 className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
                   (activeFloor?.id === f.id)
                     ? 'bg-indigo-600 text-white'

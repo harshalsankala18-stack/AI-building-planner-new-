@@ -1,8 +1,17 @@
 import { plateContains } from '@ai-floor-planner/geometry-engine';
+import type { FootingProfilePreference } from '@ai-floor-planner/core';
 import { shallowSettlement, validSettlementProfile, type SettlementProfile } from './settlement.js';
 import { clipBay, plateMeasure, type Plate } from '../structural-plate.js';
 import type { DerivedBuildingFrame } from '../building-to-frame.js';
 import type { AnalyzedFrameResult } from '../analyze-frame.js';
+import {
+  computeFoundationEconomics,
+  type FoundationEconomicsBreakdown,
+  type InstalledCostRateInput,
+  type MissingCostInput,
+} from '../installed-cost.js';
+
+export type { FootingProfilePreference };
 
 /**
  * Part 2 mandatory foundation designer (IS 456:2000 Cl. 34, IS 1904:1986,
@@ -19,11 +28,48 @@ export interface Part2FoundationOptions {
   /** Manual override; 'auto' keeps the code-based selection. */
   readonly settlementProfile?: SettlementProfile;
   readonly foundationType?: 'auto' | Part2FoundationType;
+  /** Project preference when isolated spread pads are feasible (defaults to 'stepped'). */
+  readonly footingProfile?: FootingProfilePreference;
+  readonly installedCostRateInput?: InstalledCostRateInput;
   readonly fckMpa?: number;
   readonly fyMpa?: number;
   /** Multiplier on the EQ component of base demand (seismic scenario upgrade). Default 1. */
   readonly eqScale?: number;
   readonly direction?: {x: number; y: number};
+}
+
+export interface FootingProfileComparisonEntry {
+  readonly profile: FootingProfilePreference;
+  readonly label: string;
+  readonly feasible: boolean;
+  readonly blockingReasons: readonly string[];
+  readonly maxBearingRatio: number;
+  readonly maxOneWayShearRatio: number;
+  readonly maxPunchingRatio: number;
+  readonly maxStepTransitionPunchingRatio: number;
+  readonly anchorageOk: boolean;
+  readonly boundaryClearanceOk: boolean;
+  readonly padOverlapCount: number;
+  readonly pccThicknessMm: number;
+  readonly concreteM3: number;
+  readonly pccM3: number;
+  readonly excavationM3: number;
+  readonly steelKg: number;
+  readonly formworkM2: number;
+  readonly concreteSavedVsUniformPct: number;
+  readonly excavationCrewHours: number;
+  readonly pccCrewHours: number;
+  readonly formworkCrewHours: number;
+  readonly rebarCrewHours: number;
+  readonly concretingCrewHours: number;
+  readonly totalCrewHours: number;
+  readonly materialCostInr: number;
+  readonly labourCostInr: number;
+  readonly installedCostInr: number;
+  readonly costComplete: boolean;
+  readonly missingCostInputs: readonly MissingCostInput[];
+  readonly locality: string;
+  readonly effectiveDate: string;
 }
 
 export interface FoundationRebarMesh {
@@ -79,6 +125,29 @@ export interface Part2FootingDesign {
   readonly edgeHookMm?: number;
   readonly starterDowelLengthMm?: number;
   readonly concreteSavedVsFlatPct?: number;
+  readonly footingProfile?: FootingProfilePreference;
+  readonly stepTransitionPunchingTauVMpa?: number;
+  readonly stepTransitionPunchingCapMpa?: number;
+  readonly anchorageLdMm?: number;
+  readonly anchorageProvidedMm?: number;
+  readonly anchorageOk?: boolean;
+  readonly boundaryClearanceMm?: number;
+  readonly boundaryOk?: boolean;
+  readonly slopedHaunch?: {
+    readonly baseEdgeMm: number;
+    readonly pedestalTopMm: number;
+    readonly slopeDropMm: number;
+    readonly topPadWidthMm: number;
+    readonly topPadLengthMm: number;
+    readonly concreteSavedVsUniformPct: number;
+  };
+  readonly profileQuantities?: {
+    readonly pccM3: number;
+    readonly excavationM3: number;
+    readonly concreteM3: number;
+    readonly formworkM2: number;
+    readonly steelKg: number;
+  };
   readonly septicClearanceMinMm?: number;
   readonly piles?: readonly { readonly tag: string; readonly xMm: number; readonly yMm: number; readonly diameterMm: number; readonly lengthMm: number }[];
   readonly status: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
@@ -134,6 +203,11 @@ export interface Part2FoundationDesign {
   readonly concreteM3: number;
   readonly steelKg: number;
   readonly allPass: boolean;
+  readonly footingProfile: FootingProfilePreference;
+  readonly settlementVerified: boolean;
+  readonly padOverlapCount: number;
+  readonly isolatedProfileComparison: readonly FootingProfileComparisonEntry[];
+  readonly economics: FoundationEconomicsBreakdown;
   readonly piledRaftSummary?: {
     readonly standard: 'IS_19117_IS_2911';
     readonly pileLoadSharePct: number;
@@ -253,7 +327,16 @@ function punching(pu: number, qu: number, colW: number, colD: number, dMm: numbe
   return { tauV, cap: ks * 0.25 * Math.sqrt(fck) };
 }
 
-function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: string, soil?: SettlementProfile): Part2FootingDesign {
+function designPad(
+  d: BaseDemand,
+  sbc: number,
+  fck: number,
+  fy: number,
+  tag: string,
+  soil?: SettlementProfile,
+  profile: FootingProfilePreference = 'stepped',
+  boundaryPlate?: Plate,
+): Part2FootingDesign {
   // Equal-overhang plan: solve (colW + 2c)(colD + 2c) >= 1.1*P/SBC so both projections match closely
   const area = (1.1 * d.serviceKn) / sbc;
   const colSum = d.colW + d.colD;
@@ -261,6 +344,12 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
   const overhangInit = Math.max(400, (-colSum + Math.sqrt(disc)) / 4);
   let B = Math.max(1200, ceilTo(d.colW + 2 * overhangInit, 50));
   let L = Math.max(1200, ceilTo(d.colD + 2 * overhangInit, 50));
+  const barDiaEst = d.factoredKn > 1400 ? 20 : 16;
+  const matDiaEst = d.factoredKn > 1200 ? 16 : 12;
+  const ldTensionMm = Math.round((0.87 * fy * matDiaEst) / (4 * 1.4 * 1.6)); // IS 456 Cl. 26.2.1 tension Ld
+  const minAnchorageOverhang = Math.max(400, ceilTo(ldTensionMm - 150 + 50, 50));
+  if ((B - d.colW) / 2 < minAnchorageOverhang) B = ceilTo(d.colW + 2 * minAnchorageOverhang, 50);
+  if ((L - d.colD) / 2 < minAnchorageOverhang) L = ceilTo(d.colD + 2 * minAnchorageOverhang, 50);
   const pressures = () => {
     const a = (B * L) / 1e6;
     const p = (1.1 * d.serviceKn) / a;
@@ -291,47 +380,138 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
     if (one.tauV <= one.tauC && pun.tauV <= pun.cap) break;
   }
 
-  // Two-stage stepped pedestal (base thickness >= 300 mm + pedestal drop >= 150 mm)
-  let pedDropMm = Math.max(150, Math.min(dTotal - 300, Math.floor((dTotal * 0.42) / 50) * 50));
-  let baseD = Math.max(300, dTotal - pedDropMm);
-  const stepOut = Math.max(150, Math.min(Math.floor((B - d.colW) / 4), Math.round(pedDropMm * 0.85 / 50) * 50));
-  const pedWidthMm = Math.min(B - 200, d.colW + 2 * stepOut);
-  const pedLengthMm = Math.min(L - 200, d.colD + 2 * stepOut);
+  let depthMm = dTotal;
+  let pedDropMm: number | undefined;
+  let pedWidthMm: number | undefined;
+  let pedLengthMm: number | undefined;
+  let stepTransitionPunch = { tauV: round(pun.tauV, 3), cap: round(pun.cap, 3) };
+  let concreteM3 = (L * B * dTotal) / 1e9;
+  let formworkM2 = (2 * (L + B) * dTotal) / 1e6;
+  let concreteSavedVsFlatPct = 0;
+  let slopedHaunch: Part2FootingDesign['slopedHaunch'];
 
-  // Verify pedestal-edge one-way shear & pedestal-face punching against baseD; bump baseD if needed
-  for (; baseD + pedDropMm <= 2000; baseD += 50) {
-    const dEffBase = baseD - 50 - 8;
-    const aPed = Math.max(0, (L - pedLengthMm) / 2);
-    const vuEdge = (qu * (B / 1000) * Math.max(0, aPed - dEffBase)) / 1000;
-    const tauEdge = (vuEdge * 1000) / (B * dEffBase);
-    const ptBase = Math.max(0.12, (100 * ast) / (B * dEffBase));
-    const tauCBase = tauCIs456(ptBase, fck);
-    const punEdge = punching(d.factoredKn, qu, pedWidthMm, pedLengthMm, dEffBase, fck);
-    if (tauEdge <= tauCBase && punEdge.tauV <= punEdge.cap) break;
+  if (profile === 'stepped') {
+    pedDropMm = Math.max(150, Math.min(dTotal - 300, Math.floor((dTotal * 0.42) / 50) * 50));
+    let baseD = Math.max(300, dTotal - pedDropMm);
+    const stepOut = Math.max(150, Math.min(Math.floor((B - d.colW) / 4), Math.round(pedDropMm * 0.85 / 50) * 50));
+    pedWidthMm = Math.min(B - 200, d.colW + 2 * stepOut);
+    pedLengthMm = Math.min(L - 200, d.colD + 2 * stepOut);
+
+    let punEdge = { tauV: 0, cap: 1 };
+    for (; baseD + pedDropMm <= 2000; baseD += 50) {
+      const dEffBase = baseD - 50 - 8;
+      const aPed = Math.max(0, (L - pedLengthMm) / 2);
+      const vuEdge = (qu * (B / 1000) * Math.max(0, aPed - dEffBase)) / 1000;
+      const tauEdge = (vuEdge * 1000) / (B * dEffBase);
+      const ptBase = Math.max(0.12, (100 * ast) / (B * dEffBase));
+      const tauCBase = tauCIs456(ptBase, fck);
+      punEdge = punching(d.factoredKn, qu, pedWidthMm, pedLengthMm, dEffBase, fck);
+      if (tauEdge <= tauCBase && punEdge.tauV <= punEdge.cap) break;
+    }
+    depthMm = baseD;
+    const dEffCenter = baseD + pedDropMm - 58;
+    pun = punching(d.factoredKn, qu, d.colW, d.colD, dEffCenter, fck);
+    stepTransitionPunch = { tauV: round(punEdge.tauV, 3), cap: round(punEdge.cap, 3) };
+    const vFlat = L * B * (baseD + pedDropMm);
+    const vStepped = L * B * baseD + pedLengthMm * pedWidthMm * pedDropMm;
+    concreteSavedVsFlatPct = round(Math.max(0, (1 - vStepped / Math.max(1, vFlat)) * 100), 1);
+    concreteM3 = vStepped / 1e9;
+    formworkM2 = (2 * (L + B) * baseD + 2 * (pedLengthMm + pedWidthMm) * pedDropMm) / 1e6;
+  } else if (profile === 'sloped') {
+    let baseEdgeMm = Math.max(250, Math.floor((dTotal * 0.44) / 50) * 50);
+    const topPadW = Math.min(B - 200, d.colW + 150);
+    const topPadL = Math.min(L - 200, d.colD + 150);
+    let punEdge = { tauV: 0, cap: 1 };
+    for (; baseEdgeMm < dTotal - 100; baseEdgeMm += 50) {
+      const dEffEdge = Math.max(180, (baseEdgeMm + (dTotal - baseEdgeMm) * 0.35) - 58);
+      punEdge = punching(d.factoredKn, qu, topPadW, topPadL, dEffEdge, fck);
+      const aPed = Math.max(0, (L - topPadL) / 2);
+      const vuEdge = (qu * (B / 1000) * Math.max(0, aPed - dEffEdge)) / 1000;
+      const tauEdge = (vuEdge * 1000) / (B * dEffEdge);
+      const tauCBase = tauCIs456(Math.max(0.12, (100 * ast) / (B * dEffEdge)), fck);
+      if (tauEdge <= tauCBase && punEdge.tauV <= punEdge.cap) break;
+    }
+    const slopeDropMm = Math.max(100, dTotal - baseEdgeMm);
+    depthMm = baseEdgeMm;
+    stepTransitionPunch = { tauV: round(punEdge.tauV, 3), cap: round(punEdge.cap, 3) };
+    const aBot = B * L;
+    const aTop = topPadW * topPadL;
+    const vFrustum = ((aBot + Math.sqrt(aBot * aTop) + aTop) / 3) * slopeDropMm;
+    const vSloped = B * L * baseEdgeMm + vFrustum;
+    const vFlat = L * B * dTotal;
+    concreteSavedVsFlatPct = round(Math.max(0, (1 - vSloped / Math.max(1, vFlat)) * 100), 1);
+    concreteM3 = vSloped / 1e9;
+    const s1 = Math.hypot((L - topPadL) / 2, slopeDropMm);
+    const s2 = Math.hypot((B - topPadW) / 2, slopeDropMm);
+    const slopedSurfaceMm2 = 2 * ((B + topPadW) / 2) * s1 + 2 * ((L + topPadL) / 2) * s2;
+    formworkM2 = (2 * (L + B) * baseEdgeMm + slopedSurfaceMm2) / 1e6;
+    slopedHaunch = {
+      baseEdgeMm,
+      pedestalTopMm: dTotal,
+      slopeDropMm,
+      topPadWidthMm: topPadW,
+      topPadLengthMm: topPadL,
+      concreteSavedVsUniformPct: concreteSavedVsFlatPct,
+    };
   }
-  // Re-evaluate column-face punching using total center depth = baseD + pedDropMm (exact M1 parity)
-  const dEffCenter = baseD + pedDropMm - 58;
-  pun = punching(d.factoredKn, qu, d.colW, d.colD, dEffCenter, fck);
-  const vFlat = L * B * (baseD + pedDropMm);
-  const vStepped = L * B * baseD + pedLengthMm * pedWidthMm * pedDropMm;
-  const concreteSavedVsFlatPct = round(Math.max(0, (1 - vStepped / Math.max(1, vFlat)) * 100), 1);
 
   const mesh = chooseMesh((ast / B) * 1000);
   const p = pressures();
   const settle = shallowSettlement((1.1 * d.serviceKn) / ((B * L) / 1e6), B / 1000, soil)?.totalMm ?? null;
-  const pass = p.max <= 1.25 * sbc && p.min >= 0 && one.tauV <= one.tauC && pun.tauV <= pun.cap;
   const overhangXMm = Math.round((B - d.colW) / 2);
   const overhangYMm = Math.round((L - d.colD) / 2);
   const overhangDiffMm = Math.abs((L - d.colD) - (B - d.colW));
-  const barDiaEst = d.factoredKn > 1400 ? 20 : 16;
+  const anchorageProvidedMm = Math.min(overhangXMm, overhangYMm) - 50 + 150;
+  const anchorageOk = anchorageProvidedMm >= ldTensionMm;
+  let boundaryOk = true;
+  let boundaryClearanceMm = 500;
+  if (boundaryPlate && boundaryPlate.length > 0) {
+    const rad = (d.orientationDeg * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const hw = B / 2, hl = L / 2;
+    const corners = [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].map(([lx, ly]) => ({
+      x: d.xMm + lx! * cos - ly! * sin,
+      y: d.yMm + lx! * sin + ly! * cos,
+    }));
+    const allIn = corners.every(pt => plateContains(boundaryPlate, pt.x, pt.y));
+    boundaryOk = allIn;
+    boundaryClearanceMm = allIn ? 250 : -150;
+  }
+  const pass =
+    p.max <= 1.25 * sbc &&
+    (1.1 * d.serviceKn) / ((B * L) / 1e6) <= sbc &&
+    p.min >= 0 &&
+    one.tauV <= one.tauC &&
+    pun.tauV <= pun.cap &&
+    stepTransitionPunch.tauV <= stepTransitionPunch.cap &&
+    anchorageOk;
+
+  const pccM3 = ((L + 200) * (B + 200) * 125) / 1e9;
+  const excavationM3 = ((L + 500) * (B + 500) * 1500) / 1e9;
+  const nxBars = Math.max(6, Math.ceil((B - 100) / mesh.spacingMm) + 1);
+  const nyBars = Math.max(6, Math.ceil((L - 100) / mesh.spacingMm) + 1);
+  const unitKgPerM = (mesh.diaMm * mesh.diaMm) / 162;
+  const dowelKg = 4 * ((46 * barDiaEst + 300) / 1000) * ((barDiaEst * barDiaEst) / 162);
+  const steelKg = round(
+    (nxBars * ((L + 200) / 1000) + nyBars * ((B + 200) / 1000)) * unitKgPerM + dowelKg,
+    1,
+  );
 
   return {
-    tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm: baseD,
-    baseDepthMm: baseD,
-    pedestalDropMm: pedDropMm,
-    pedestalDepthMm: pedDropMm,
-    pedestalWidthMm: pedWidthMm,
-    pedestalLengthMm: pedLengthMm,
+    tag, kind: 'PAD', columnTags: [d.tag], centreMm: [d.xMm, d.yMm], lengthMm: L, widthMm: B, depthMm,
+    footingProfile: profile,
+    baseDepthMm: depthMm,
+    ...(pedDropMm !== undefined ? { pedestalDropMm: pedDropMm, pedestalDepthMm: pedDropMm } : {}),
+    ...(pedWidthMm !== undefined ? { pedestalWidthMm: pedWidthMm } : {}),
+    ...(pedLengthMm !== undefined ? { pedestalLengthMm: pedLengthMm } : {}),
+    ...(slopedHaunch ? { slopedHaunch } : {}),
+    stepTransitionPunchingTauVMpa: stepTransitionPunch.tauV,
+    stepTransitionPunchingCapMpa: stepTransitionPunch.cap,
+    anchorageLdMm: ldTensionMm,
+    anchorageProvidedMm,
+    anchorageOk,
+    boundaryClearanceMm,
+    boundaryOk,
     orientationDeg: d.orientationDeg,
     columnWidthMm: d.colW,
     columnDepthMm: d.colD,
@@ -345,6 +525,13 @@ function designPad(d: BaseDemand, sbc: number, fck: number, fy: number, tag: str
     edgeHookMm: 150,
     starterDowelLengthMm: 46 * barDiaEst + 300,
     concreteSavedVsFlatPct,
+    profileQuantities: {
+      pccM3: round(pccM3, 3),
+      excavationM3: round(excavationM3, 2),
+      concreteM3: round(concreteM3, 3),
+      formworkM2: round(formworkM2, 2),
+      steelKg,
+    },
     septicClearanceMinMm: 500,
     topElevationMm: 0, serviceLoadKn: round(d.serviceKn, 1), factoredLoadKn: round(d.factoredKn, 1),
     sigmaMaxKpa: round(p.max, 1), sigmaMinKpa: round(p.min, 1), sbcKnM2: sbc,
@@ -454,6 +641,7 @@ export function designFoundationSystem(
   const sbc = Math.max(80, Math.min(600, options.sbcKnM2 ?? derived.sbcKnM2 ?? 200));
   const fck = options.fckMpa ?? Math.min(derived.fckMpa, 35);
   const fy = options.fyMpa ?? derived.fyMpa;
+  const requestedProfile: FootingProfilePreference = options.footingProfile ?? 'stepped';
   const eqScale = options.eqScale ?? 1;
   const soil = validSettlementProfile(options.settlementProfile) ? options.settlementProfile : undefined;
   const demands = baseDemands(derived, analysis, eqScale, options.direction);
@@ -461,9 +649,112 @@ export function designFoundationSystem(
   // Storeys above ground; the terrace roof slab is not a storey.
   const aboveGround = derived.levels.filter(l => l.floorUse !== 'BASEMENT' && l.floorUse !== 'ROOF').length;
   const hasBasement = derived.levels.some(l => l.floorUse === 'BASEMENT');
+  const rateInput: InstalledCostRateInput = options.installedCostRateInput ?? {
+    currency: derived.currency,
+    concreteRatePerM3: derived.concreteRatePerM3,
+    steelRatePerMt: derived.steelRatePerMt,
+    shutteringRatePerM2: derived.shutteringRatePerM2,
+    concretePlacementLabourPerM3: derived.concretePlacementLabourPerM3,
+    rebarFixingLabourPerMt: derived.rebarFixingLabourPerMt,
+    shutteringLabourPerM2: derived.shutteringLabourPerM2,
+    rateLocality: derived.costRateLocality,
+    rateEffectiveDate: derived.costRateEffectiveDate,
+    strictNoFallback: Boolean(derived.costRateStatus === 'INCOMPLETE_INPUTS'),
+  };
+
+  const buildProfilePads = (prof: FootingProfilePreference) =>
+    demands.map((d, i) => designPad(d, sbc, fck, fy, `F${i + 1}`, soil, prof, derived.baseFootprintMm));
+  const padsStepped = buildProfilePads('stepped');
+  const padsUniform = buildProfilePads('uniform');
+  const padsSloped = buildProfilePads('sloped');
+  const uniformConcreteTotal = Math.max(
+    0.01,
+    padsUniform.reduce((s, f) => s + (f.profileQuantities?.concreteM3 ?? (f.lengthMm * f.widthMm * f.depthMm) / 1e9), 0),
+  );
+
+  const summarizeIsolatedProfile = (
+    prof: FootingProfilePreference,
+    label: string,
+    padsList: readonly Part2FootingDesign[],
+  ): FootingProfileComparisonEntry => {
+    const ovCount = padsList.filter((f, i) => padsList.some((g, j) => j !== i && overlaps(f, g, 0))).length;
+    const maxB = Math.max(0, ...padsList.map(f => f.sigmaMaxKpa / f.sbcKnM2));
+    const maxO = Math.max(0, ...padsList.map(f => f.oneWayShearTauVMpa / Math.max(0.05, f.oneWayShearTauCMpa)));
+    const maxP = Math.max(0, ...padsList.map(f => f.punchingTauVMpa / Math.max(0.05, f.punchingCapacityMpa)));
+    const maxStepP = Math.max(
+      0,
+      ...padsList.map(f => (f.stepTransitionPunchingTauVMpa ?? f.punchingTauVMpa) / Math.max(0.05, f.stepTransitionPunchingCapMpa ?? f.punchingCapacityMpa)),
+    );
+    const anchOk = padsList.every(f => f.anchorageOk !== false);
+    const bndOk = padsList.every(f => f.boundaryOk !== false);
+    const concM3 = padsList.reduce((s, f) => s + (f.profileQuantities?.concreteM3 ?? 0), 0);
+    const pccM3 = padsList.reduce((s, f) => s + (f.profileQuantities?.pccM3 ?? 0), 0);
+    const excM3 = padsList.reduce((s, f) => s + (f.profileQuantities?.excavationM3 ?? 0), 0);
+    const stKg = padsList.reduce((s, f) => s + (f.profileQuantities?.steelKg ?? 0), 0);
+    const fwM2 = padsList.reduce((s, f) => s + (f.profileQuantities?.formworkM2 ?? 0), 0);
+    const covPct = (100 * padsList.reduce((s, f) => s + f.lengthMm * f.widthMm, 0)) / Math.max(1, plateAreaMm2);
+    const blocking: string[] = [];
+    if (ovCount > 0) blocking.push(`${ovCount} overlapping isolated pad(s)`);
+    if (covPct > 45) blocking.push(`Footprint coverage ${round(covPct, 1)}% > 45% raft threshold`);
+    if (maxB > 1.25) blocking.push(`Bearing ratio ${round(maxB, 2)} > 1.25`);
+    if (maxO > 1.0) blocking.push(`One-way shear D/C ${round(maxO, 2)} > 1.0`);
+    if (maxP > 1.0 || maxStepP > 1.0) blocking.push(`Punching shear D/C ${round(Math.max(maxP, maxStepP), 2)} > 1.0`);
+    if (!anchOk) blocking.push('Tension anchorage Ld exceeds pad overhang');
+    if (aboveGround >= 6) blocking.push(`${aboveGround} storeys >= 6 mid-rise raft threshold`);
+    if (sbc < 200) blocking.push(`SBC ${sbc} kN/m² < 200`);
+    if (hasBasement) blocking.push('Basement level present (raft/waterproofing required)');
+    const econ = computeFoundationEconomics({
+      excavationM3: excM3,
+      pccM3,
+      concreteM3: concM3,
+      steelKg: stKg,
+      formworkM2: fwM2,
+      profileKind: prof,
+      rateInput,
+    });
+    return {
+      profile: prof,
+      label,
+      feasible: blocking.length === 0,
+      blockingReasons: blocking,
+      maxBearingRatio: round(maxB, 3),
+      maxOneWayShearRatio: round(maxO, 3),
+      maxPunchingRatio: round(maxP, 3),
+      maxStepTransitionPunchingRatio: round(maxStepP, 3),
+      anchorageOk: anchOk,
+      boundaryClearanceOk: bndOk,
+      padOverlapCount: ovCount,
+      pccThicknessMm: 125,
+      concreteM3: round(concM3, 2),
+      pccM3: round(pccM3, 2),
+      excavationM3: round(excM3, 2),
+      steelKg: round(stKg, 0),
+      formworkM2: round(fwM2, 2),
+      concreteSavedVsUniformPct: round(Math.max(0, (1 - concM3 / uniformConcreteTotal) * 100), 1),
+      excavationCrewHours: econ.crewHours.excavation,
+      pccCrewHours: econ.crewHours.pcc,
+      formworkCrewHours: econ.crewHours.formwork,
+      rebarCrewHours: econ.crewHours.rebar,
+      concretingCrewHours: econ.crewHours.concreting,
+      totalCrewHours: econ.crewHours.total,
+      materialCostInr: econ.materialCostInr,
+      labourCostInr: econ.labourCostInr,
+      installedCostInr: econ.installedCostInr,
+      costComplete: econ.costComplete,
+      missingCostInputs: econ.missingInputs,
+      locality: econ.locality,
+      effectiveDate: econ.effectiveDate,
+    };
+  };
+
+  const isolatedProfileComparison: FootingProfileComparisonEntry[] = [
+    summarizeIsolatedProfile('stepped', 'Stepped Pedestal Pad (IS 456)', padsStepped),
+    summarizeIsolatedProfile('uniform', 'Uniform Flat Pad (Reference)', padsUniform),
+    summarizeIsolatedProfile('sloped', 'Sloped / Tapered Haunch Pad', padsSloped),
+  ];
 
   // Trial pads give the footprint coverage that drives the IS 2950 raft decision.
-  const trialPads = demands.map((d, i) => designPad(d, sbc, fck, fy, `F${i + 1}`, soil));
+  const trialPads = requestedProfile === 'uniform' ? padsUniform : requestedProfile === 'sloped' ? padsSloped : padsStepped;
   const padAreaMm2 = trialPads.reduce((s, f) => s + f.lengthMm * f.widthMm, 0);
   const coverage = (100 * padAreaMm2) / Math.max(1, plateAreaMm2);
   const overlapCount = trialPads.filter((f, i) => trialPads.some((g, j) => j !== i && overlaps(f, g, 0))).length;
@@ -518,7 +809,7 @@ export function designFoundationSystem(
     demands.forEach((d, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), d]));
     let cf = 0, pad = 0;
     for (const g of groups.values()) {
-      if (g.length === 1) footings.push(designPad(g[0]!, sbc, fck, fy, `F${++pad}`, soil));
+      if (g.length === 1) footings.push(designPad(g[0]!, sbc, fck, fy, `F${++pad}`, soil, requestedProfile, derived.baseFootprintMm));
       else footings.push(combine(g, sbc, fck, fy, `CF${++cf}`, soil));
     }
     tieBeams = tieLines(derived, selected === 'pad_footing' ? 'PLINTH_TIE' : 'STRAP', 230, selected === 'pad_footing' ? 450 : 600, selected === 'pad_footing' ? 'TB' : 'SB');
@@ -726,11 +1017,47 @@ export function designFoundationSystem(
 
   const shearWallTermination = wallTags.map(tag => ({ wallTag: tag, terminatesOn: wallSupport }));
   const concreteM3 =
-    footings.filter(f => f.kind !== 'RAFT_ZONE').reduce((s, f) => s + (f.lengthMm * f.widthMm * f.depthMm) / 1e9, 0) +
+    footings.filter(f => f.kind !== 'RAFT_ZONE').reduce((s, f) => {
+      if (f.profileQuantities) return s + f.profileQuantities.concreteM3;
+      const baseVol = (f.lengthMm * f.widthMm * f.depthMm) / 1e9;
+      const pedVol = f.pedestalDropMm
+        ? ((f.pedestalLengthMm ?? f.lengthMm) * (f.pedestalWidthMm ?? f.widthMm) * f.pedestalDropMm) / 1e9
+        : 0;
+      return s + baseVol + pedVol;
+    }, 0) +
     (raft ? (plateAreaMm2 * raft.thicknessMm) / 1e9 : 0) +
-    footings.reduce((s, f) => s + ((f.pedestalDropMm ?? 0) * f.lengthMm * f.widthMm) / 1e9, 0) +
+    footings.filter(f => f.kind === 'RAFT_ZONE').reduce((s, f) => s + ((f.pedestalDropMm ?? 0) * Math.min(f.lengthMm, 1800) * Math.min(f.widthMm, 1800)) / 1e9, 0) +
     tieBeams.reduce((s, t) => s + (Math.hypot(t.endMm[0] - t.startMm[0], t.endMm[1] - t.startMm[1]) * t.widthMm * t.depthMm) / 1e9, 0) +
     footings.flatMap(f => f.piles ?? []).reduce((s, p) => s + (Math.PI / 4) * (p.diameterMm / 1000) ** 2 * (p.lengthMm / 1000), 0);
+
+  const systemPccM3 =
+    raft
+      ? (plateAreaMm2 * 125) / 1e9
+      : footings.reduce((s, f) => s + (f.profileQuantities?.pccM3 ?? ((f.lengthMm + 200) * (f.widthMm + 200) * 125) / 1e9), 0);
+  const systemExcavationM3 =
+    raft
+      ? (plateAreaMm2 * 2200) / 1e9
+      : footings.reduce((s, f) => s + (f.profileQuantities?.excavationM3 ?? ((f.lengthMm + 500) * (f.widthMm + 500) * 1500) / 1e9), 0);
+  const systemFormworkM2 =
+    raft
+      ? ((derived.boundsMm.maxX - derived.boundsMm.minX + derived.boundsMm.maxY - derived.boundsMm.minY) * 2 * (raft.thicknessMm / 1000)) / 1000
+      : footings.reduce((s, f) => {
+          if (f.profileQuantities) return s + f.profileQuantities.formworkM2;
+          const baseFw = (2 * (f.lengthMm + f.widthMm) * f.depthMm) / 1e6;
+          const pedFw = f.pedestalDropMm ? (2 * ((f.pedestalLengthMm ?? f.lengthMm) + (f.pedestalWidthMm ?? f.widthMm)) * f.pedestalDropMm) / 1e6 : 0;
+          return s + baseFw + pedFw;
+        }, 0) +
+        tieBeams.reduce((s, t) => s + (Math.hypot(t.endMm[0] - t.startMm[0], t.endMm[1] - t.startMm[1]) * 2 * t.depthMm) / 1e6, 0);
+  const systemSteelKg = round(concreteM3 * (selected === 'mat_raft' ? 95 : selected === 'bored_pile_cap' ? 80 : 70), 0);
+  const economics = computeFoundationEconomics({
+    excavationM3: systemExcavationM3,
+    pccM3: systemPccM3,
+    concreteM3,
+    steelKg: systemSteelKg,
+    formworkM2: systemFormworkM2,
+    profileKind: selected === 'pad_footing' ? requestedProfile : 'system',
+    rateInput,
+  });
   const maxBearingRatio = Math.max(0, ...footings.map(f => f.sigmaMaxKpa / Math.max(1, f.kind === 'PILE_CAP' ? f.sbcKnM2 : 1.25 * f.sbcKnM2)));
   const maxPunchingRatio = Math.max(0, ...footings.map(f => f.punchingTauVMpa / Math.max(1e-6, f.punchingCapacityMpa)));
   const maxOneWayShearRatio = Math.max(0, ...footings.map(f => (f.oneWayShearTauCMpa > 0 ? f.oneWayShearTauVMpa / f.oneWayShearTauCMpa : 0)));
@@ -817,9 +1144,14 @@ export function designFoundationSystem(
     maxPunchingRatio: round(maxPunchingRatio, 3),
     maxOneWayShearRatio: round(maxOneWayShearRatio, 3),
     settlementSource: soil?.source,
+    settlementVerified: maxSettlementMm !== null,
     maxSettlementMm,
+    footingProfile: requestedProfile,
+    padOverlapCount: overlapCount,
+    isolatedProfileComparison,
+    economics,
     concreteM3: round(concreteM3, 1),
-    steelKg: round(concreteM3 * (selected === 'mat_raft' ? 95 : selected === 'bored_pile_cap' ? 80 : 70), 0),
+    steelKg: systemSteelKg,
     allPass: leveledFootings.every(f => f.status === 'PASS') && maxSettlementMm !== null && maxSettlementMm <= 50,
     ...(piledRaftSummary ? { piledRaftSummary } : {}),
     professionalReviewRequired: true,

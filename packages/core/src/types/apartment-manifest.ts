@@ -16,10 +16,13 @@ import {
 } from './enums';
 
 /** Specification for an individual residential apartment unit. */
-export interface DynamicApartmentUnitSpec {
+import type { UnitAreaInput } from '../area-requirements';
+
+export interface DynamicApartmentUnitSpec extends UnitAreaInput {
   readonly unitIndex: number;
   readonly bhkType: ApartmentBhkType;
-  readonly targetCarpetSqFt?: number;
+  /** BHK sizing preference for automatic planning only. */
+  readonly sizingHintSqFt?: number;
   readonly attachedBathCount?: number;
   readonly hasUtilityBalcony: boolean;
 }

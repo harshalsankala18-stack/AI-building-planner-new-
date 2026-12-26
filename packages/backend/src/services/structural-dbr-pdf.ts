@@ -199,12 +199,29 @@ export async function renderConsultingDbrPdf(
   let page: PDFPage = pdf.addPage([pageWidth, pageHeight]);
   let y = pageHeight - 40;
 
+  const wb = result.designStatus === 'PRELIMINARY_CODE_CHECKED';
+  const isDiagnosticFailure =
+    !wb ||
+    result.overallStatus === 'FAIL' ||
+    result.connectivityAudit?.connected === false ||
+    result.structuralRating?.vetoPassed === false ||
+    result.structuralRating?.grade === 'F' ||
+    result.structuralRating?.readinessStatus === 'FAILED' ||
+    result.structuralRating?.readinessStatus === 'UNVERIFIED';
+  const diagnosticReason =
+    result.connectivityAudit?.unresolvedLoadPath ??
+    result.structuralRating?.blockingFailures?.[0] ??
+    'Engineering checks failed or frame unverified.';
+
   const newPage = (headerTitle?: string) => {
     page = pdf.addPage([pageWidth, pageHeight]);
     y = pageHeight - 38;
     if (headerTitle) {
-      page.drawRectangle({ x: marginX, y: pageHeight - 30, width: pageWidth - marginX * 2, height: 16, color: rgb(0.95, 0.94, 0.91) });
-      page.drawText(cleanAscii(`${buildingName} | ${headerTitle}`), { x: marginX + 6, y: pageHeight - 25, size: 7.5, font: bold, color: rgb(0.35, 0.22, 0.09) });
+      page.drawRectangle({ x: marginX, y: pageHeight - 30, width: pageWidth - marginX * 2, height: 16, color: isDiagnosticFailure ? rgb(0.99, 0.92, 0.92) : rgb(0.95, 0.94, 0.91) });
+      page.drawText(
+        cleanAscii(`${buildingName} | ${isDiagnosticFailure ? 'DIAGNOSTIC ONLY - DO NOT ISSUE | ' : ''}${headerTitle}`),
+        { x: marginX + 6, y: pageHeight - 25, size: 7.5, font: bold, color: isDiagnosticFailure ? rgb(0.72, 0.10, 0.10) : rgb(0.35, 0.22, 0.09) },
+      );
       y = pageHeight - 48;
     }
   };
@@ -237,25 +254,46 @@ export async function renderConsultingDbrPdf(
     y -= 24;
   };
 
-  const wb = result.designStatus === 'PRELIMINARY_CODE_CHECKED';
-
   // ═══════════════════════════════════════════════════════════════════════════
   // PAGE 1: EXECUTIVE COVER, CERTIFICATE, 3D SNAPSHOT & MATERIAL/GEOTECH BASIS
   // ═══════════════════════════════════════════════════════════════════════════
   page.drawRectangle({ x: marginX, y: pageHeight - 96, width: pageWidth - marginX * 2, height: 64, color: rgb(0.08, 0.11, 0.17) });
-  page.drawText('STRUCTURAL DESIGN BASIS REPORT (DBR)', { x: marginX + 14, y: pageHeight - 54, size: 15.5, font: bold, color: rgb(1, 1, 1) });
+  page.drawText(
+    isDiagnosticFailure ? 'STRUCTURAL DBR - DIAGNOSTIC ONLY (NOT READY)' : 'STRUCTURAL DESIGN BASIS REPORT (DBR)',
+    { x: marginX + 14, y: pageHeight - 54, size: isDiagnosticFailure ? 13.5 : 15.5, font: bold, color: isDiagnosticFailure ? rgb(1, 0.72, 0.72) : rgb(1, 1, 1) },
+  );
   page.drawText(cleanAscii(`Project: ${buildingName} | Rev: ${result.revision}`), { x: marginX + 14, y: pageHeight - 72, size: 9.5, font: body, color: rgb(0.82, 0.86, 0.92) });
-  page.drawText('Notice: Automated FEA & RCC preliminary engineering output for Licensed Structural Engineer sign-off.', { x: marginX + 14, y: pageHeight - 86, size: 7.5, font: body, color: rgb(0.96, 0.72, 0.35) });
+  page.drawText(
+    isDiagnosticFailure
+      ? cleanAscii(`DIAGNOSTIC ONLY - DO NOT ISSUE FOR CONSTRUCTION: ${diagnosticReason}`)
+      : 'Notice: Automated FEA & RCC preliminary engineering output for Licensed Structural Engineer sign-off.',
+    { x: marginX + 14, y: pageHeight - 86, size: 7.5, font: isDiagnosticFailure ? bold : body, color: isDiagnosticFailure ? rgb(1, 0.55, 0.55) : rgb(0.96, 0.72, 0.35) },
+  );
+
+  if (isDiagnosticFailure) {
+    page.drawRectangle({ x: marginX, y: pageHeight - 109, width: pageWidth - marginX * 2, height: 12, color: rgb(0.78, 0.14, 0.14) });
+    page.drawText(
+      cleanAscii(`ENGINEERING GATE ${result.structuralRating?.readinessStatus ?? 'FAILED'} - ${diagnosticReason}`),
+      { x: marginX + 8, y: pageHeight - 106, size: 7.0, font: bold, color: rgb(1, 1, 1) },
+    );
+  }
 
   if (wb && result.structuralRating) {
     const scoreBoxX = pageWidth - marginX - 96;
-    page.drawRectangle({ x: scoreBoxX, y: pageHeight - 88, width: 84, height: 48, color: dcRgb(result.maxDcRatio ?? 0.7) });
-    page.drawText(`${result.structuralRating.totalScore}/100`, { x: scoreBoxX + 14, y: pageHeight - 60, size: 14, font: bold, color: rgb(1, 1, 1) });
-    page.drawText(`GRADE ${result.structuralRating.grade}`, { x: scoreBoxX + 14, y: pageHeight - 77, size: 8.5, font: bold, color: rgb(1, 1, 1) });
+    const scoreBoxColor = isDiagnosticFailure ? rgb(0.78, 0.16, 0.16) : dcRgb(result.maxDcRatio ?? 0.7);
+    page.drawRectangle({ x: scoreBoxX, y: pageHeight - 88, width: 84, height: 48, color: scoreBoxColor });
+    page.drawText(
+      isDiagnosticFailure ? 'FAILED' : `${result.structuralRating.totalScore}/100`,
+      { x: scoreBoxX + 14, y: pageHeight - 60, size: isDiagnosticFailure ? 12.5 : 14, font: bold, color: rgb(1, 1, 1) },
+    );
+    page.drawText(
+      isDiagnosticFailure ? `${result.structuralRating.totalScore}/100 · GR ${result.structuralRating.grade}` : `GRADE ${result.structuralRating.grade}`,
+      { x: scoreBoxX + 8, y: pageHeight - 77, size: 7.8, font: bold, color: rgb(1, 1, 1) },
+    );
   }
 
   // Embed live 3D canvas PNG snapshot if provided, otherwise vector 3D axonometric frame
-  let visualBottomY = pageHeight - 285;
+  const visualBottomY = pageHeight - 285;
   let embeddedImage = false;
   if (snapshotPngBase64) {
     try {

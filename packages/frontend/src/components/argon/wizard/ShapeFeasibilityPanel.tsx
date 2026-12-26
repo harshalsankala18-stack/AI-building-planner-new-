@@ -7,6 +7,7 @@ import {
   type BhkType,
   type WizardState,
 } from "../../../stores/useStudioStore";
+import { apartmentInputs } from "../../../services/flat-areas";
 import { resolveIntakePlot } from "../../../services/intake-plot";
 
 export function wizardFeasibility(wizard: WizardState) {
@@ -28,7 +29,10 @@ export function ShapeFeasibilityPanel({
 }: {
   result: ReturnType<typeof wizardFeasibility>;
 }) {
-  const { updateWizard } = useStudioStore();
+  const { updateWizard, wizard } = useStudioStore();
+  const requested = wizard.areaMode === 'specified_unit_areas'
+    ? apartmentInputs(wizard).reduce((total, row) => total + (row.input.targetCarpetSqFt ?? 0), 0)
+    : wizard.areaMode === 'custom_rera' ? wizard.flatsPerFloor * (wizard.customAreaConfig?.targetCarpetAreaSqft ?? 0) : 0;
   const m = result.mathBreakdown;
   return (
     <section
@@ -41,7 +45,9 @@ export function ShapeFeasibilityPanel({
           : "bg-amber-50 text-amber-950")
       }
     >
-      <strong>{result.feasible ? "Plot fits the program" : result.code}</strong>
+      <strong>{result.feasible ? "Preliminary plot and shape check passed" : result.code}</strong>
+      {requested > 0 && <p>Requested carpet per floor {requested.toLocaleString('en-IN', { maximumFractionDigits: 8 })} sq ft.
+        Each flat still needs an exact area check after layout generation.</p>}
       {!result.feasible && (
         <p>
           {result.reason} Minimum {m.requiredWidthM} × {m.requiredDepthM} m.

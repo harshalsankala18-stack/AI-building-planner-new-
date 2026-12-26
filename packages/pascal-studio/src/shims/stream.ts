@@ -29,7 +29,7 @@ export class EventEmitter {
 }
 
 export class Writable extends EventEmitter {
-  write(chunk: any, encoding?: any, cb?: any): boolean {
+  write(_chunk: any, encoding?: any, cb?: any): boolean {
     const callback = typeof encoding === 'function' ? encoding : cb;
     if (callback) callback();
     return true;

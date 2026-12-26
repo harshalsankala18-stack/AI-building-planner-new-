@@ -144,6 +144,11 @@ export interface CreateFloorParams {
   name?: string;
   floorHeight?: number;
   boundary?: Polygon;
+  floorUse?: Floor['floorUse'];
+  elevationMm?: number;
+  slabThicknessMm?: number;
+  isUnframedLevel?: boolean;
+  unframedReason?: string;
   furniture?: readonly CanonicalFurnitureItem[];
 }
 
@@ -168,7 +173,11 @@ export interface CreateFurnitureItemParams {
   elevationMm?: number;
   rotationDeg?: number;
   anchorWall?: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST' | 'CENTER';
+  styleId?: string;
+  materialId?: string;
+  furnitureFinish?: string;
   color?: string;
+  scaleFactor?: number;
   locked?: boolean;
 }
 
@@ -336,6 +345,11 @@ export function createFloor(params: CreateFloorParams): Floor {
     name: params.name ?? `Floor ${params.level}`,
     floorHeight: params.floorHeight ?? DEFAULTS.FLOOR_HEIGHT,
     boundary: params.boundary ?? { points: [] },
+    ...(params.floorUse !== undefined ? { floorUse: params.floorUse } : {}),
+    ...(params.elevationMm !== undefined ? { elevationMm: params.elevationMm } : {}),
+    ...(params.slabThicknessMm !== undefined ? { slabThicknessMm: params.slabThicknessMm } : {}),
+    ...(params.isUnframedLevel !== undefined ? { isUnframedLevel: params.isUnframedLevel } : {}),
+    ...(params.unframedReason !== undefined ? { unframedReason: params.unframedReason } : {}),
     rooms: [],
     walls: [],
     doors: [],
@@ -534,7 +548,11 @@ export function createFurnitureItem(params: CreateFurnitureItemParams): Canonica
     rotationDeg: params.rotationDeg ?? 0,
     anchorWall: params.anchorWall,
     layer: 'A-FURN',
+    ...(params.styleId ? { styleId: params.styleId } : {}),
+    ...(params.materialId ? { materialId: params.materialId } : {}),
+    ...(params.furnitureFinish ? { furnitureFinish: params.furnitureFinish } : {}),
     color: params.color,
+    ...(params.scaleFactor !== undefined ? { scaleFactor: params.scaleFactor } : {}),
     locked: params.locked ?? false,
   };
 }

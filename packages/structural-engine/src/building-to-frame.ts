@@ -1,14 +1,25 @@
 import { clipBay, plateMeasure, supportsBeam, type Plate } from './structural-plate.js';
+import { compareCoordinatedFrame, type SupportPathIssue } from './support-paths.js';
+import {
+  resolveInstalledCostSchedule,
+  type InstalledCostRateInput,
+  type MissingCostInput,
+  type RateProvenanceEntry,
+} from './installed-cost.js';
 import {
   auditColumnGeometry,
   buildFloorKeepOutZones,
   columnIntrudesZone,
   consolidateStructuralAxes,
+  deriveConnectedBeamPairs,
+  isConvergedOrthogonalExplicitFrame,
   occupiedColumnGrid,
   plateContains,
+  reconcileRoofCoreFraming,
   supportsColumn,
   type ColumnGeometryAudit,
   type GridColumnPoint,
+  type OrthogonalFrameAxes,
 } from '@ai-floor-planner/geometry-engine';
 import {
   getBuildingArchetype,
@@ -16,11 +27,13 @@ import {
   type BuildingArchetypeId,
   type ColumnSectionType,
   type Floor,
+  type FootingProfilePreference,
   type FoundationSystemType,
   type FramingSystemId,
   type Point,
   type StaircaseStyleId,
 } from '@ai-floor-planner/core';
+import type { SettlementProfile } from './part2/settlement.js';
 import { computeColumnSectionProperties, computePebTaperedISectionProperties } from './column-pm-engine.js';
 import type { FrameElement, FrameModel, FrameNode, Vector6 } from './ts-fea-solver.js';
 import {
@@ -44,6 +57,11 @@ export interface BuildingToFrameOptions {
   readonly columnType?: ColumnSectionType;
   readonly framingSystem?: FramingSystemId;
   readonly foundationPreference?: 'auto' | FoundationSystemType;
+  readonly footingProfile?: FootingProfilePreference;
+  readonly settlementProfile?: SettlementProfile;
+  readonly excavationLabourPerM3?: number | null;
+  readonly pccMaterialPerM3?: number | null;
+  readonly pccPlacementLabourPerM3?: number | null;
   readonly waterTableDepthM?: number;
   readonly staircaseStyleId?: StaircaseStyleId;
   readonly archetypeId?: BuildingArchetypeId;
@@ -62,9 +80,16 @@ export interface BuildingToFrameOptions {
   readonly responseReductionFactor?: number;
   readonly basicWindSpeedMs?: number;
   readonly sbcKnM2?: number;
-  readonly concreteRatePerM3?: number;
-  readonly steelRatePerMt?: number;
-  readonly shutteringRatePerM2?: number;
+  readonly concreteRatePerM3?: number | null;
+  readonly steelRatePerMt?: number | null;
+  readonly shutteringRatePerM2?: number | null;
+  readonly concretePlacementLabourPerM3?: number | null;
+  readonly rebarFixingLabourPerMt?: number | null;
+  readonly shutteringLabourPerM2?: number | null;
+  readonly rateLocality?: string;
+  readonly rateEffectiveDate?: string;
+  readonly rateSource?: string;
+  readonly strictNoCostFallback?: boolean;
   readonly currency?: 'INR' | 'USD';
   readonly upsizedMembers?: Readonly<Record<string, { readonly widthMm: number; readonly depthMm: number }>>;
   readonly shearWallThicknessOverrideMm?: Readonly<Record<string, number>>;
@@ -196,6 +221,10 @@ export interface FrameLevelMeta {
   readonly levelElevationMm: number;
   readonly floorHeightMm: number;
   readonly floorUse?: Floor['floorUse'];
+  readonly isUnframedLevel?: boolean;
+  /** Explicit empty datum, distinct from failed reconciliation of roof supports. */
+  readonly isBareRoofDatum?: boolean;
+  readonly unframedReason?: string;
   readonly nodeIds: readonly string[];
   readonly seismicWeightKn: number;
   readonly lateralForceKn: number;
@@ -219,6 +248,9 @@ export interface DerivedBuildingFrame {
   readonly columnType: ColumnSectionType;
   readonly framingSystem: FramingSystemId;
   readonly foundationPreference: 'auto' | FoundationSystemType;
+  readonly footingProfile: FootingProfilePreference;
+  readonly settlementProfile?: SettlementProfile;
+  readonly costScheduleInput: InstalledCostRateInput;
   readonly waterTableDepthM: number;
   readonly staircaseStyleId: StaircaseStyleId;
   readonly archetypeId: BuildingArchetypeId;
@@ -240,6 +272,14 @@ export interface DerivedBuildingFrame {
   readonly concreteRatePerM3: number;
   readonly steelRatePerMt: number;
   readonly shutteringRatePerM2: number;
+  readonly concretePlacementLabourPerM3: number;
+  readonly rebarFixingLabourPerMt: number;
+  readonly shutteringLabourPerM2: number;
+  readonly costRateLocality: string;
+  readonly costRateEffectiveDate: string;
+  readonly costRateStatus: 'CUSTOM_COMPLETE' | 'REFERENCE_SCHEDULE' | 'FALLBACK_ON_MISSING_INPUT' | 'INCOMPLETE_INPUTS';
+  readonly costRateProvenance: readonly RateProvenanceEntry[];
+  readonly costMissingInputs: readonly MissingCostInput[];
   readonly currency: 'INR' | 'USD';
   readonly seismicCoeffAh: number;
   readonly saOverG: number;
@@ -265,6 +305,7 @@ export interface DerivedBuildingFrame {
   readonly shearWalls: readonly FrameShearWallMeta[];
   readonly baseColumnNodes: readonly { readonly columnTag: string; readonly baseNodeId: string; readonly widthMm: number; readonly depthMm: number; readonly orientationDeg: number; readonly xMm: number; readonly yMm: number }[];
   readonly geometryAudit: ColumnGeometryAudit;
+  readonly sourceSupportIssues?: readonly SupportPathIssue[];
   readonly cityCode: IndianCityEnvelopeId;
   readonly codeRegime: CodeRegimeId;
   readonly plotAreaM2?: number;
@@ -274,6 +315,7 @@ export interface DerivedBuildingFrame {
   readonly outriggerLevels: readonly number[];
   readonly wallTransferAboveBase: boolean;
   readonly totalAppliedDeadLoadKn: number;
+  readonly frameAxes?: OrthogonalFrameAxes;
 }
 
 export function normalizeDesignCode(raw?: string): DesignCodeId {
@@ -388,149 +430,6 @@ function computeTributaryAreas(
     }
   }
   return Array.from(counts, count => activeSamples ? count * totalAreaM2 / activeSamples : totalAreaM2 / cols.length);
-}
-
-function buildConnectedBeamPairs(
-  cols: readonly GridColumnPoint[],
-  floor: Floor,
-  plate: Plate,
-  active: readonly boolean[],
-): Array<[number, number]> {
-  const pairSet = new Set<string>();
-  const pairs: Array<[number, number]> = [];
-  const addPair = (a: number, b: number) => {
-    if (a === b || !active[a] || !active[b]) return;
-    const dx = Math.abs(cols[a]!.x - cols[b]!.x);
-    const dy = Math.abs(cols[a]!.y - cols[b]!.y);
-    const dist = Math.hypot(dx, dy);
-    const isOrtho = dx <= 1250 || dy <= 1250;
-    const maxSpan = isOrtho ? 15500 : 9500;
-    if (dist < 1350 || dist > maxSpan) return; // Zero short stub beams (< 1.35m)
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    const key = `${lo}_${hi}`;
-    if (!pairSet.has(key)) {
-      if (!supportsBeam(plate, cols[a]!, cols[b]!)) return false;
-      pairSet.add(key);
-      pairs.push([lo, hi]);
-    }
-    return true;
-  };
-
-  // Map explicit floor beams if available (only along valid grid spans >= 1350mm)
-  if (floor.beams && floor.beams.length > 0) {
-    const nearestCol = (pt: Point) => {
-      let best = -1;
-      let bestDist = 1100;
-      for (let i = 0; i < cols.length; i++) {
-        const d = Math.hypot(cols[i]!.x - pt.x, cols[i]!.y - pt.y);
-        if (d < bestDist) {
-          bestDist = d;
-          best = i;
-        }
-      }
-      return best;
-    };
-    for (const beam of floor.beams) {
-      const a = nearestCol(beam.startPoint);
-      const b = nearestCol(beam.endPoint);
-      if (a >= 0 && b >= 0 && a !== b) {
-        const isOrtho = Math.abs(cols[a]!.x - cols[b]!.x) <= 700 || Math.abs(cols[a]!.y - cols[b]!.y) <= 700;
-        if (isOrtho) addPair(a, b);
-      }
-    }
-  }
-
-  // Group into horizontal (Y-bands) and vertical (X-bands) frame lines (1200mm consolidated band tolerance)
-  const bandCluster = (values: number[]) => {
-    const sorted = [...values].sort((a, b) => a - b);
-    const bands: number[] = [];
-    for (const v of sorted) {
-      if (bands.length === 0 || Math.abs(v - bands[bands.length - 1]!) > 1200) {
-        bands.push(v);
-      }
-    }
-    return bands;
-  };
-
-  const activeIdx = cols.map((_, idx) => idx).filter(idx => active[idx]);
-  const yBands = bandCluster(activeIdx.map(idx => cols[idx]!.y));
-  for (const yb of yBands) {
-    const row = cols
-      .map((c, idx) => ({ c, idx }))
-      .filter(item => active[item.idx] && Math.abs(item.c.y - yb) <= 1200)
-      .sort((a, b) => a.c.x - b.c.x);
-    for (let i = 0; i < row.length - 1; i++) {
-      addPair(row[i]!.idx, row[i + 1]!.idx);
-    }
-  }
-
-  const xBands = bandCluster(activeIdx.map(idx => cols[idx]!.x));
-  for (const xb of xBands) {
-    const colLine = cols
-      .map((c, idx) => ({ c, idx }))
-      .filter(item => active[item.idx] && Math.abs(item.c.x - xb) <= 1200)
-      .sort((a, b) => a.c.y - b.c.y);
-    for (let i = 0; i < colLine.length - 1; i++) {
-      addPair(colLine[i]!.idx, colLine[i + 1]!.idx);
-    }
-  }
-
-  // Ensure every active column has at least one X-major and one Y-major framing beam when a valid plate-supported span exists
-  for (const idx of activeIdx) {
-    const c = cols[idx]!;
-    let hasX = false;
-    let hasY = false;
-    for (const [a, b] of pairs) {
-      if (a !== idx && b !== idx) continue;
-      const dx = Math.abs(cols[a]!.x - cols[b]!.x);
-      const dy = Math.abs(cols[a]!.y - cols[b]!.y);
-      if (dx >= dy) hasX = true;
-      if (dy >= dx) hasY = true;
-    }
-    if (!hasX) {
-      const candX = activeIdx
-        .filter(j => j !== idx && Math.abs(cols[j]!.x - c.x) >= Math.abs(cols[j]!.y - c.y))
-        .sort((j1, j2) => Math.hypot(cols[j1]!.x - c.x, cols[j1]!.y - c.y) - Math.hypot(cols[j2]!.x - c.x, cols[j2]!.y - c.y));
-      for (const j of candX) {
-        if (addPair(idx, j)) break;
-      }
-    }
-    if (!hasY) {
-      const candY = activeIdx
-        .filter(j => j !== idx && Math.abs(cols[j]!.y - c.y) >= Math.abs(cols[j]!.x - c.x))
-        .sort((j1, j2) => Math.hypot(cols[j1]!.x - c.x, cols[j1]!.y - c.y) - Math.hypot(cols[j2]!.x - c.x, cols[j2]!.y - c.y));
-      for (const j of candY) {
-        if (addPair(idx, j)) break;
-      }
-    }
-  }
-
-  // Ensure every column node on the floor is connected in a single spanning component
-  const parent = cols.map((_, i) => i);
-  const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x]!)));
-  const unite = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent[ra] = rb;
-  };
-  for (const [a, b] of pairs) unite(a, b);
-
-  // Connect disconnected components by shortest horizontal bridge
-  const allEdges: Array<{ a: number; b: number; dist: number }> = [];
-  for (let i = 0; i < cols.length; i++) {
-    for (let j = i + 1; j < cols.length; j++) {
-      allEdges.push({ a: i, b: j, dist: Math.hypot(cols[i]!.x - cols[j]!.x, cols[i]!.y - cols[j]!.y) });
-    }
-  }
-  allEdges.sort((u, v) => u.dist - v.dist);
-  for (const edge of allEdges) {
-    if (find(edge.a) !== find(edge.b)) {
-      if (addPair(edge.a, edge.b)) unite(edge.a, edge.b);
-    }
-  }
-
-  return pairs;
 }
 
 type CoreEdge = { p1: [number, number]; p2: [number, number] };
@@ -672,14 +571,16 @@ function buildCoreWallSegments(
   elasticModulusMpa: number,
   concreteDensityKnM3: number,
 ): FrameShearWallMeta[] {
+  const activeIndices = cols.map((_, idx) => idx).filter(idx => active[idx]);
   const out: FrameShearWallMeta[] = [];
+  if (activeIndices.length === 0) return out;
   let swCounter = 0;
 
   const nearestTwoCols = (mx: number, my: number): [string, string] => {
     const ranked = cols
       .map((c, idx) => ({ idx, d: Math.hypot(c.x - mx, c.y - my) })).filter(c => active[c.idx])
       .sort((a, b) => a.d - b.d);
-    const a = ranked[0]?.idx ?? 0;
+    const a = ranked[0]?.idx ?? activeIndices[0]!;
     const b = ranked[1]?.idx ?? a;
     return [`N_L${levelIdx}_C${a}`, `N_L${levelIdx}_C${b}`];
   };
@@ -836,6 +737,8 @@ export function buildingToFrame(
     options.framingSystem ?? metaPrefs?.framingSystem ?? archetypeSpec.recommendedFraming ?? 'smrf';
   const foundationPreference: 'auto' | FoundationSystemType =
     options.foundationPreference ?? metaPrefs?.foundationPreference ?? 'auto';
+  const footingProfile: FootingProfilePreference =
+    options.footingProfile ?? metaPrefs?.footingProfile ?? 'stepped';
   const waterTableDepthM = clampNum(options.waterTableDepthM ?? metaPrefs?.waterTableDepthM, 6.0, 0.5, 30.0);
 
   const designCode = normalizeDesignCode(options.designCode);
@@ -887,9 +790,26 @@ export function buildingToFrame(
   const basicWindSpeedMs = clampNum(options.basicWindSpeedMs ?? metaPrefs?.basicWindSpeedMs, 39, 33, 55);
   const sbcKnM2 = clampNum(options.sbcKnM2 ?? metaPrefs?.sbcKnM2, 200, 80, 600);
   const currency: 'INR' | 'USD' = options.currency === 'USD' ? 'USD' : 'INR';
-  const concreteRatePerM3 = clampNum(options.concreteRatePerM3, currency === 'USD' ? 85 : 6500, 50, 25000);
-  const steelRatePerMt = clampNum(options.steelRatePerMt, currency === 'USD' ? 900 : 68000, 400, 200000);
-  const shutteringRatePerM2 = clampNum(options.shutteringRatePerM2, currency === 'USD' ? 14 : 480, 5, 5000);
+  const concreteRatePerM3 = clampNum(options.concreteRatePerM3 ?? undefined, currency === 'USD' ? 85 : 6500, 50, 25000);
+  const steelRatePerMt = clampNum(options.steelRatePerMt ?? undefined, currency === 'USD' ? 900 : 68000, 400, 200000);
+  const shutteringRatePerM2 = clampNum(options.shutteringRatePerM2 ?? undefined, currency === 'USD' ? 14 : 480, 5, 5000);
+  const costScheduleInput: InstalledCostRateInput = {
+    currency,
+    ...(Object.prototype.hasOwnProperty.call(options, 'concreteRatePerM3') ? { concreteRatePerM3: options.concreteRatePerM3 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'steelRatePerMt') ? { steelRatePerMt: options.steelRatePerMt } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'shutteringRatePerM2') ? { shutteringRatePerM2: options.shutteringRatePerM2 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'concretePlacementLabourPerM3') ? { concretePlacementLabourPerM3: options.concretePlacementLabourPerM3 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'rebarFixingLabourPerMt') ? { rebarFixingLabourPerMt: options.rebarFixingLabourPerMt } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'shutteringLabourPerM2') ? { shutteringLabourPerM2: options.shutteringLabourPerM2 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'excavationLabourPerM3') ? { excavationLabourPerM3: options.excavationLabourPerM3 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'pccMaterialPerM3') ? { pccMaterialPerM3: options.pccMaterialPerM3 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, 'pccPlacementLabourPerM3') ? { pccPlacementLabourPerM3: options.pccPlacementLabourPerM3 } : {}),
+    ...(options.rateLocality ? { rateLocality: options.rateLocality } : {}),
+    ...(options.rateEffectiveDate ? { rateEffectiveDate: options.rateEffectiveDate } : {}),
+    ...(options.rateSource ? { rateSource: options.rateSource } : {}),
+    ...(options.strictNoCostFallback ? { strictNoFallback: true } : {}),
+  };
+  const costSchedule = resolveInstalledCostSchedule(costScheduleInput);
 
   const fckMpa = CONCRETE_FCK[concreteGrade];
   const fyMpa = STEEL_FY[steelGrade];
@@ -929,9 +849,25 @@ export function buildingToFrame(
 
   const boundsMm = polygonBounds(firstBoundary);
   const levelCount = sortedFloors.length + 1; // base + stories
-  const { cols: rawCols, plates, topStorey, activeColumns } = occupiedColumnGrid(sortedFloors, firstBoundary);
-  if (activeColumns.some(active => active.filter(Boolean).length < 3))
-    throw new Error('Occupied floor plate has fewer than three continuous column supports.');
+  const { cols: rawCols, plates, topStorey, activeColumns, axes: frameAxes } = occupiedColumnGrid(sortedFloors, firstBoundary);
+  const hasExplicitInputCols = sortedFloors.some(f => (f.columns?.length ?? 0) > 0);
+  const isConvergedExplicitOrtho = isConvergedOrthogonalExplicitFrame(sortedFloors, frameAxes);
+  // Analyse an explicitly coordinated trial as drawn. Applying the automatic
+  // height profile here used to relocate supports after the parking check.
+  // Other systems and section-optimisation runs are separate design trials.
+  const suppliedStilt = building.metadata?.tags?.includes('PROVISIONAL_EXISTING_PROFILE') &&
+    !!building.metadata.areaAssessment?.parking?.coordination &&
+    sortedFloors[0]?.floorUse === 'STILT_PARKING';
+  const coordinated = suppliedStilt && isConvergedExplicitOrtho &&
+    columnType === 'rectangular_rcc' && framingSystem === 'smrf' && !Object.keys(upsized).length;
+  const roofUnframedReasonByFloorIdx = reconcileRoofCoreFraming(
+    rawCols,
+    sortedFloors,
+    plates,
+    activeColumns,
+    frameAxes,
+    topStorey,
+  );
 
   // Face-pinned column growth guard: shift stacks outward (away from lifts/stairs/ducts/OTS)
   // if height-scaled or optimizer-upsized dimensions cross a keep-out perimeter.
@@ -950,8 +886,8 @@ export function buildingToFrame(
     };
     for (let c = 0; c < cols.length; c++) {
       const col = cols[c]!;
-      let reqW = Math.max(col.widthMm, baseHeightW);
-      let reqD = Math.max(col.depthMm, baseHeightD);
+      let reqW = coordinated ? col.widthMm : Math.max(col.widthMm, baseHeightW);
+      let reqD = coordinated ? col.depthMm : Math.max(col.depthMm, baseHeightD);
       for (let s = 0; s < sortedFloors.length; s++) {
         if (!activeColumns[s]?.[c]) continue;
         const fl = sortedFloors[s]!;
@@ -967,18 +903,35 @@ export function buildingToFrame(
       const intrudesAt = (x: number, y: number, w: number, d: number, ori: number) =>
         keepOutZones.some(z => columnIntrudesZone({ ...col, x, y, widthMm: w, depthMm: d, orientationDeg: ori }, z));
       if (!intrudesAt(col.x, col.y, reqW, reqD, curOri)) continue;
+      if (coordinated) {
+        throw Object.assign(new Error('Coordinated support C' + (c + 1) + ' requires a new keep-out check.'),
+          { code: 'STILT_COORDINATION_FAILED' });
+      }
 
       const hitZones = keepOutZones.filter(z => columnIntrudesZone({ ...col, widthMm: reqW, depthMm: reqD, orientationDeg: curOri }, z));
       let solved = false;
       const candPoints: Array<{ x: number; y: number; dist: number }> = [{ x: col.x, y: col.y, dist: 0 }];
+      const toLocalU = (px: number, py: number) => px * frameAxes.basisU.x + py * frameAxes.basisU.y;
+      const toLocalV = (px: number, py: number) => px * frameAxes.basisV.x + py * frameAxes.basisV.y;
+      const matchesGridForCol = (px: number, py: number) => {
+        if (!frameAxes.isOrthogonalPlot) return true;
+        const pu = toLocalU(px, py);
+        const pv = toLocalV(px, py);
+        return cols.some((other, j) => {
+          if (j === c) return false;
+          const ou = toLocalU(other.x, other.y);
+          const ov = toLocalV(other.x, other.y);
+          return Math.abs(ou - pu) <= frameAxes.toleranceMm || Math.abs(ov - pv) <= frameAxes.toleranceMm;
+        });
+      };
       for (const hz of hitZones) {
         for (const pad of [50, 150, 300, 500, 750, 1000]) {
           const rx = Math.max(reqW, reqD) / 2 + pad;
           const pts = [
-            { x: snap50(hz.outerMinX - rx), y: snap50(col.y) },
-            { x: snap50(hz.outerMaxX + rx), y: snap50(col.y) },
-            { x: snap50(col.x), y: snap50(hz.outerMinY - rx) },
-            { x: snap50(col.x), y: snap50(hz.outerMaxY + rx) },
+            { x: snap50(hz.outerMinX - rx), y: col.y },
+            { x: snap50(hz.outerMaxX + rx), y: col.y },
+            { x: col.x, y: snap50(hz.outerMinY - rx) },
+            { x: col.x, y: snap50(hz.outerMaxY + rx) },
             { x: snap50(hz.outerMinX - rx), y: snap50(hz.outerMinY - rx) },
             { x: snap50(hz.outerMaxX + rx), y: snap50(hz.outerMinY - rx) },
             { x: snap50(hz.outerMinX - rx), y: snap50(hz.outerMaxY + rx) },
@@ -989,12 +942,17 @@ export function buildingToFrame(
       }
       for (let r = 100; r <= 1200; r += 100) {
         for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]] as const) {
-          candPoints.push({ x: snap50(col.x + dx), y: snap50(col.y + dy), dist: Math.hypot(dx, dy) });
+          candPoints.push({
+            x: dx === 0 ? col.x : snap50(col.x + dx),
+            y: dy === 0 ? col.y : snap50(col.y + dy),
+            dist: Math.hypot(dx, dy),
+          });
         }
       }
       candPoints.sort((a, b) => a.dist - b.dist);
       const validPoints = candPoints.filter(p =>
         fitsAtAllActivePlates(c, p.x, p.y) &&
+        matchesGridForCol(p.x, p.y) &&
         !cols.some((other, j) => j !== c && Math.hypot(other.x - p.x, other.y - p.y) < 800),
       );
       const altOri = Math.abs(curOri - 90) <= 12 ? 0 : (curOri <= 12 || curOri >= 168 ? 90 : curOri);
@@ -1085,6 +1043,9 @@ export function buildingToFrame(
     levelElevationMm: number;
     floorHeightMm: number;
     floorUse?: Floor['floorUse'];
+    isUnframedLevel?: boolean;
+    isBareRoofDatum?: boolean;
+    unframedReason?: string;
     nodeIds: string[];
     seismicWeightKn: number;
     floorAreaM2: number;
@@ -1104,7 +1065,13 @@ export function buildingToFrame(
       ? [Math.round(sortedFloors.length * 0.5), Math.round(sortedFloors.length * 0.8)]
       : [];
 
-  const beamPairSets = sortedFloors.map((floor, i) => buildConnectedBeamPairs(cols, floor, plates[i]!.frame, activeColumns[i]!));
+  const beamPairSets = sortedFloors.map((floor, i) => {
+    const beamPlate =
+      i === 0 && floor.floorUse === 'STILT_PARKING' && plates[1]
+        ? [...plates[0]!.frame, ...plates[1]!.frame]
+        : plates[i]!.frame;
+    return deriveConnectedBeamPairs(cols, floor, beamPlate, activeColumns[i]!, frameAxes, hasExplicitInputCols, isConvergedExplicitOrtho);
+  });
   let totalElements = 0;
   const masonryRatio = masonryDensityKnM3 / 20.0;
 
@@ -1136,8 +1103,9 @@ export function buildingToFrame(
       if (!activeColumns[s]![c]) continue;
       const col = cols[c]!;
       const colId = `C${c + 1}_L${l}`;
-      const baseWidth = floor.columnWidthMm ?? col.widthMm;
-      const baseDepth = floor.columnDepthMm ?? col.depthMm;
+      const sourceColumn = coordinated ? floor.columns.find(c => c.id === colId) : undefined;
+      const baseWidth = sourceColumn?.width ?? floor.columnWidthMm ?? col.widthMm;
+      const baseDepth = sourceColumn?.depth ?? floor.columnDepthMm ?? col.depthMm;
       const tribC = tribAreas[c]!;
       const columnGroupId: 'CG1' | 'CG2' | 'CG3' | 'CG4' | 'CG5' =
         sortedFloors.length >= 10
@@ -1192,10 +1160,10 @@ export function buildingToFrame(
               ? (isInteriorHeavy ? Math.max(600, baseDepth) : Math.max(550, baseDepth))
               : (isInteriorHeavy ? Math.max(400, baseDepth) : Math.max(350, baseDepth));
 
-      const defaultW = floor.columnWidthMm
+      const defaultW = coordinated || floor.columnWidthMm
         ? baseWidth
         : Math.max(300, baseStartW - taperTier * 50);
-      const defaultD = floor.columnDepthMm
+      const defaultD = coordinated || floor.columnDepthMm
         ? baseDepth
         : Math.max(sortedFloors.length >= 4 ? 450 : 350, baseStartD - taperTier * 50);
 
@@ -1420,7 +1388,7 @@ export function buildingToFrame(
         (Math.abs(p1.y - boundsMm.minY) < 500 && Math.abs(p2.y - boundsMm.minY) < 500) ||
         (Math.abs(p1.y - boundsMm.maxY) < 500 && Math.abs(p2.y - boundsMm.maxY) < 500);
       const isSecondaryPlinthTie =
-        s === 0 && !isPtBandBeam && framingSystem !== 'peb_portal_frame' && !isOuterEdgeBeam && spanMm <= 3400 && sortedFloors.length <= 4;
+        !coordinated && s === 0 && !isPtBandBeam && framingSystem !== 'peb_portal_frame' && !isOuterEdgeBeam && spanMm <= 3400 && sortedFloors.length <= 4;
       const isOutriggerLevel = outriggerLevels.includes(l);
       const isNearStair = (floor.stairs ?? []).some(st => {
         const mx = (p1.x + p2.x) / 2;
@@ -1434,12 +1402,13 @@ export function buildingToFrame(
         return mx >= cb.minX - 600 && mx <= cb.maxX + 600 && my >= cb.minY - 600 && my <= cb.maxY + 600;
       });
       const override = upsized[beamId];
+      const sourceBeam = coordinated ? floor.beams?.find(m => m.id === beamId) : undefined;
       const widthMm = override
         ? override.widthMm
-        : floor.beamWidthMm ?? (isPtBandBeam ? (spanMm >= 5500 ? 450 : 350) : isSecondaryPlinthTie ? 150 : isOutriggerLevel ? 400 : sortedFloors.length >= 16 ? 350 : sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
+        : sourceBeam?.widthMm ?? floor.beamWidthMm ?? (isPtBandBeam ? (spanMm >= 5500 ? 450 : 350) : isSecondaryPlinthTie ? 150 : isOutriggerLevel ? 400 : sortedFloors.length >= 16 ? 350 : sortedFloors.length >= 4 && spanMm >= 4800 ? 300 : 230);
       const depthMm = override
         ? override.depthMm
-        : floor.beamDepthMm ?? (isPtBandBeam
+        : sourceBeam?.depthMm ?? floor.beamDepthMm ?? (isPtBandBeam
           ? Math.max(280, Math.min(450, Math.round((spanMm / 20) / 25) * 25))
           : isSecondaryPlinthTie
             ? 300
@@ -1660,6 +1629,11 @@ export function buildingToFrame(
       levelElevationMm: zMm,
       floorHeightMm: hMm,
       floorUse: floor.floorUse,
+      isUnframedLevel: floor.isUnframedLevel || roofUnframedReasonByFloorIdx.has(s),
+      isBareRoofDatum: floor.floorUse === 'ROOF' && floor.isUnframedLevel === true &&
+        Boolean(floor.unframedReason?.trim()) && !floor.rooms.length && !floor.walls.length &&
+        !floor.columns.length && !floor.beams?.length && !floor.stairs.length,
+      unframedReason: floor.unframedReason ?? roofUnframedReasonByFloorIdx.get(s),
       nodeIds: floorNodeIds,
       seismicWeightKn: levelSeismicWeightKn,
       floorAreaM2,
@@ -1753,6 +1727,9 @@ export function buildingToFrame(
       levelElevationMm: lvl.levelElevationMm,
       floorHeightMm: lvl.floorHeightMm,
       floorUse: lvl.floorUse,
+      isUnframedLevel: lvl.isUnframedLevel,
+      isBareRoofDatum: lvl.isBareRoofDatum,
+      unframedReason: lvl.unframedReason,
       nodeIds: lvl.nodeIds,
       seismicWeightKn: lvl.seismicWeightKn,
       lateralForceKn: qiKn,
@@ -1910,6 +1887,9 @@ export function buildingToFrame(
     columnType,
     framingSystem,
     foundationPreference,
+    footingProfile,
+    ...(options.settlementProfile ? { settlementProfile: options.settlementProfile } : {}),
+    costScheduleInput,
     waterTableDepthM,
     staircaseStyleId,
     archetypeId,
@@ -1931,6 +1911,14 @@ export function buildingToFrame(
     concreteRatePerM3,
     steelRatePerMt,
     shutteringRatePerM2,
+    concretePlacementLabourPerM3: costSchedule.concretePlacementLabourPerM3,
+    rebarFixingLabourPerMt: costSchedule.rebarFixingLabourPerMt,
+    shutteringLabourPerM2: costSchedule.shutteringLabourPerM2,
+    costRateLocality: costSchedule.locality,
+    costRateEffectiveDate: costSchedule.effectiveDate,
+    costRateStatus: costSchedule.status,
+    costRateProvenance: costSchedule.provenance,
+    costMissingInputs: costSchedule.missingInputs,
     currency,
     seismicCoeffAh,
     saOverG,
@@ -1956,6 +1944,7 @@ export function buildingToFrame(
     shearWalls,
     baseColumnNodes,
     geometryAudit,
+    ...(suppliedStilt ? { sourceSupportIssues: compareCoordinatedFrame(sortedFloors, columnMetas, beamMetas) } : {}),
     cityCode,
     codeRegime,
     plotAreaM2: options.plotAreaM2,
@@ -1965,5 +1954,6 @@ export function buildingToFrame(
     outriggerLevels,
     wallTransferAboveBase,
     totalAppliedDeadLoadKn,
+    frameAxes,
   };
 }

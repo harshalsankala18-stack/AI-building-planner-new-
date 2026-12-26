@@ -1,12 +1,190 @@
-import type {
-  ArchitecturalQualityPillar,
-  ArchitecturalQualityScorecard,
-  Building,
-  Floor,
-  Room,
+import {
+  canonicalGeometryHash,
+  DoorType,
+  RoomType,
+  WindowType,
+  type ArchitecturalQualityPillar,
+  type ArchitecturalQualityScorecard,
+  type ArchitecturalScoreBreakdown,
+  type ArchitecturalScoreCap,
+  type ArchitecturalScoreDeduction,
+  type Building,
+  type Floor,
+  type Room,
+  type Window,
 } from '@ai-floor-planner/core';
-import { RoomType } from '@ai-floor-planner/core';
 import { galleryDepthVarianceMm, polygonArea, orientedDimensions, polygonIntersectionArea } from '@ai-floor-planner/geometry-engine';
+
+export function windowOperableFraction(w: Window): number {
+  if (w.fixedOnly === true || w.type === WindowType.Fixed) return 0;
+  if (w.type === WindowType.Casement || /casement/i.test(w.category ?? '')) return 0.9;
+  if (w.type === WindowType.Ventilator || /louver/i.test(w.category ?? '')) return 0.8;
+  if (/sliding_3track/i.test(w.category ?? '')) return 0.66;
+  return 0.5;
+}
+
+export interface FloorVentilationMetrics {
+  readonly floorId: string;
+  readonly floorLevel: number;
+  readonly floorName: string;
+  readonly habitableAreaMm2: number;
+  readonly habitableGlazedMm2: number;
+  readonly habitableOperableMm2: number;
+  readonly habitableWfrPct: number;
+  readonly habitableOperableWfrPct: number;
+  readonly habitableCount: number;
+  readonly habitableCreditSum: number;
+  readonly wetCount: number;
+  readonly wetCreditSum: number;
+  readonly floorIssues: readonly string[];
+}
+
+export function measureFloorVentilationMetrics(floor: Floor, building?: Building): FloorVentilationMetrics {
+  const ext = getFloorExtBounds(floor);
+  const otsAndShafts = floor.rooms.filter(
+    r => r.openToSky || r.type === RoomType.OTS || r.type === RoomType.ServiceShaft || r.spaceUse === 'VOID',
+  );
+  const otsVoidRooms = otsAndShafts.filter(r => r.openToSky || r.type === RoomType.OTS);
+  const unitGroups = floor.apartmentUnits?.length ? floor.apartmentUnits : [{ id: 'house_main' }];
+  const habitableRooms = floor.rooms.filter(
+    r =>
+      (r.unitId || unitGroups[0]?.id === 'house_main') &&
+      [RoomType.Bedroom, RoomType.Living, RoomType.FamilyLiving, RoomType.Drawing, RoomType.Dining, RoomType.Kitchen].includes(r.type),
+  );
+  const wetRooms = floor.rooms.filter(
+    r => r.type === RoomType.Bathroom && (r.unitId || unitGroups[0]?.id === 'house_main'),
+  );
+  const outdoorBalconyIds = new Set(
+    floor.rooms
+      .filter(r => r.type === RoomType.Balcony && (r.spaceUse === 'OUTDOOR' || isOnBoundaryOrOts(r, ext, otsVoidRooms)))
+      .map(r => r.id),
+  );
+
+  const winsByRoom = new Map<string, Window[]>();
+  for (const w of floor.windows) {
+    const arr = winsByRoom.get(w.roomId) ?? [];
+    arr.push(w);
+    winsByRoom.set(w.roomId, arr);
+  }
+
+  const floorIssues: string[] = [];
+  let habitableAreaMm2 = 0;
+  let habitableGlazedMm2 = 0;
+  let habitableOperableMm2 = 0;
+  let habitableCreditSum = 0;
+
+  const balconyDoorMetrics = (roomId: string) => {
+    let glazed = 0;
+    let operable = 0;
+    for (const d of floor.doors) {
+      if (
+        (d.type === DoorType.Sliding || d.category === 'balcony_sliding_glass' || d.category === 'french_double_glass') &&
+        d.connectsRooms.includes(roomId) &&
+        d.connectsRooms.some(otherId => otherId !== roomId && outdoorBalconyIds.has(otherId))
+      ) {
+        const doorArea = Math.max(0, d.width) * Math.max(0, d.height || 2100);
+        const frac = d.category === 'french_double_glass' ? 0.85 : 0.5;
+        glazed += doorArea;
+        operable += doorArea * frac;
+      }
+    }
+    return { glazed, operable };
+  };
+
+  for (const hr of habitableRooms) {
+    const area = Math.max(1, polygonArea(hr.boundary));
+    let glazed = 0;
+    let operable = 0;
+    const directWins = winsByRoom.get(hr.id) ?? [];
+    for (const w of directWins) {
+      const wArea = Math.max(0, w.width) * Math.max(0, w.height);
+      glazed += wArea;
+      operable += wArea * windowOperableFraction(w);
+    }
+    const balc = balconyDoorMetrics(hr.id);
+    glazed += balc.glazed;
+    operable += balc.operable;
+
+    // Open-passage pooling between Living and Dining/FamilyLiving
+    if (hr.type === RoomType.Living || hr.type === RoomType.Dining || hr.type === RoomType.FamilyLiving) {
+      const partnerIds = floor.doors
+        .filter(
+          d =>
+            (d.type === DoorType.OpenPassage || d.width >= 1500) &&
+            d.connectsRooms.includes(hr.id),
+        )
+        .flatMap(d => d.connectsRooms)
+        .filter(id => id !== hr.id);
+      for (const pid of partnerIds) {
+        const partner = floor.rooms.find(r => r.id === pid);
+        if (!partner || partner.unitId !== hr.unitId) continue;
+        if (![RoomType.Living, RoomType.Dining, RoomType.FamilyLiving].includes(partner.type)) continue;
+        for (const pw of winsByRoom.get(partner.id) ?? []) {
+          const wArea = Math.max(0, pw.width) * Math.max(0, pw.height);
+          glazed += wArea * 0.5;
+          operable += wArea * windowOperableFraction(pw) * 0.5;
+        }
+        const pBalc = balconyDoorMetrics(partner.id);
+        glazed += pBalc.glazed * 0.5;
+        operable += pBalc.operable * 0.5;
+      }
+    }
+
+    habitableAreaMm2 += area;
+    habitableGlazedMm2 += glazed;
+    habitableOperableMm2 += operable;
+
+    const opWfr = operable / area;
+    const glWfr = glazed / area;
+    if (operable < 50_000) {
+      // Zero operable aperture (missing window or Fixed/tiny pane)
+      if (directWins.length > 0 && glazed > 0) {
+        floorIssues.push(`[L${floor.level}] Habitable room "${hr.name}" has only fixed/tiny glazing (0 m² operable) — fails natural ventilation.`);
+      } else {
+        floorIssues.push(`[L${floor.level}] Habitable room "${hr.name}" lacks direct daylight window.`);
+      }
+    } else if (opWfr >= 0.04 && operable >= 450_000 && glWfr >= 0.075) {
+      habitableCreditSum += 1;
+    } else {
+      const partial = Math.min(0.6, Math.min(opWfr / 0.04, operable / 450_000) * 0.6);
+      habitableCreditSum += partial;
+      floorIssues.push(`[L${floor.level}] Habitable room "${hr.name}" operable WFR ${(opWfr * 100).toFixed(1)}% (${(operable / 1e6).toFixed(2)} m²) below 4.0% / 0.45 m² target.`);
+    }
+  }
+
+  let wetCreditSum = 0;
+  for (const bath of wetRooms) {
+    const extWet = isOnBoundaryOrOts(bath, ext, otsAndShafts);
+    const bathWins = winsByRoom.get(bath.id) ?? [];
+    const bathOpMm2 = bathWins.reduce(
+      (sum, w) => sum + Math.max(0, w.width) * Math.max(0, w.height) * windowOperableFraction(w),
+      0,
+    );
+    const hasOnlyInvalidFixed = bathWins.length > 0 && bathOpMm2 < 120_000;
+    const touchesShaftDuct = otsAndShafts.some(s => sharesOrthogonalEdge(bath, s, 400));
+    if (bathOpMm2 >= 120_000 || (!hasOnlyInvalidFixed && touchesShaftDuct && floor.windows.length > 0) || (extWet && floor.windows.length === 0 && !building?.floors.some(f => f.windows.length > 0))) {
+      wetCreditSum += 1;
+    } else {
+      floorIssues.push(`[L${floor.level}] Unventilated bathroom "${bath.name}" lacks operable ventilator (>= 0.12 m²) onto exterior/OTS/DUCT.`);
+    }
+  }
+
+  return {
+    floorId: floor.id,
+    floorLevel: floor.level,
+    floorName: floor.name,
+    habitableAreaMm2,
+    habitableGlazedMm2,
+    habitableOperableMm2,
+    habitableWfrPct: habitableAreaMm2 > 0 ? (100 * habitableGlazedMm2) / habitableAreaMm2 : 0,
+    habitableOperableWfrPct: habitableAreaMm2 > 0 ? (100 * habitableOperableMm2) / habitableAreaMm2 : 0,
+    habitableCount: habitableRooms.length,
+    habitableCreditSum,
+    wetCount: wetRooms.length,
+    wetCreditSum,
+    floorIssues,
+  };
+}
 
 const JUNK_HALL_NAME_RE = /\b(cross\s*hall|bedroom\s*hall)\b/i;
 const OVERSIZED_ENTRANCE_HALL_RE = /\bentrance\s*hall\b/i;
@@ -116,9 +294,6 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
   }
 
   const ext = getFloorExtBounds(floor);
-  const otsAndShafts = floor.rooms.filter(
-    r => r.type === RoomType.ServiceShaft || r.type === RoomType.OTS || r.openToSky || r.spaceUse === 'VOID',
-  );
   const otsVoidRooms = floor.rooms.filter(
     r => r.type === RoomType.OTS || r.architecturalRole === 'OPEN_TO_SKY_VOID' || r.openToSky,
   );
@@ -165,7 +340,7 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     spatialDetails.push(`Penalty: disallowed filler hall (${names})`);
   }
 
-  let unitCount = Math.max(1, unitGroups.length);
+  const unitCount = Math.max(1, unitGroups.length);
   for (const unit of unitGroups) {
     const unitIds = new Set(unit.rooms.map(r => r.id));
     const roomById = new Map(unit.rooms.map(r => [r.id, r]));
@@ -425,55 +600,38 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     );
   }
 
-  // ─── 3. Daylight, Cross-Ventilation & Wet Ducts (20 pts) ──────────────────
+  // ─── 3. Daylight, Cross-Ventilation & Wet Ducts (20 pts across all floors) ───
   const ventDetails: string[] = [];
-  const windowByRoomId = new Set(floor.windows.map(w => w.roomId));
-  const outdoorBalconyIds = new Set(
-    floor.rooms
-      .filter(r => r.type === RoomType.Balcony && (r.spaceUse === 'OUTDOOR' || isOnBoundaryOrOts(r, ext, otsVoidRooms)))
-      .map(r => r.id),
+  const residentialFloors = building.floors.filter(
+    f => f.floorUse === 'RESIDENTIAL' || (f.apartmentUnits?.length ?? 0) > 0,
   );
-  const hasBalconyGlassSlider = (roomId: string) =>
-    floor.doors.some(
-      d =>
-        (d.type === 'sliding' || d.category === 'balcony_sliding_glass' || d.category === 'french_double_glass') &&
-        d.connectsRooms.includes(roomId) &&
-        d.connectsRooms.some(otherId => otherId !== roomId && outdoorBalconyIds.has(otherId)),
-    );
-  let ventilatedHabitable = 0;
-  for (const hr of habitableRooms) {
-    const hasDirectWindow = windowByRoomId.has(hr.id);
-    const touchesLight = isOnBoundaryOrOts(hr, ext, otsVoidRooms);
-    const isGlazedLivingOrDining =
-      (hr.type === RoomType.Living || hr.type === RoomType.Dining) && (touchesLight || hasBalconyGlassSlider(hr.id));
-    const hasBedroomOrStudyBalconySlider =
-      (hr.type === RoomType.Bedroom || hr.type === RoomType.Study || hr.type === RoomType.FamilyLiving || hr.type === RoomType.Drawing) &&
-      hasBalconyGlassSlider(hr.id);
-    if (hasDirectWindow || isGlazedLivingOrDining || hasBedroomOrStudyBalconySlider) {
-      ventilatedHabitable++;
-    } else {
-      issues.push(`Habitable room "${hr.name}" lacks direct daylight window.`);
-    }
-  }
-  const daylightPts =
-    habitableRooms.length > 0 ? Math.round((ventilatedHabitable / habitableRooms.length) * 12) : 0;
+  const ventFloors = residentialFloors.length > 0 ? residentialFloors : [floor];
+  const floorVentMetrics = ventFloors.map(f => measureFloorVentilationMetrics(f, building));
+  const totalHabCount = floorVentMetrics.reduce((s, m) => s + m.habitableCount, 0);
+  const totalHabCredit = floorVentMetrics.reduce((s, m) => s + m.habitableCreditSum, 0);
+  const totalWetCount = floorVentMetrics.reduce((s, m) => s + m.wetCount, 0);
+  const totalWetCredit = floorVentMetrics.reduce((s, m) => s + m.wetCreditSum, 0);
+  const totalHabAreaMm2 = floorVentMetrics.reduce((s, m) => s + m.habitableAreaMm2, 0);
+  const totalHabGlazedMm2 = floorVentMetrics.reduce((s, m) => s + m.habitableGlazedMm2, 0);
+  const totalHabOperableMm2 = floorVentMetrics.reduce((s, m) => s + m.habitableOperableMm2, 0);
 
-  let ventilatedWet = 0;
-  for (const bath of wetRooms) {
-    const extWet = isOnBoundaryOrOts(bath, ext, otsAndShafts);
-    const hasVentWindow = windowByRoomId.has(bath.id);
-    if (extWet || hasVentWindow) {
-      ventilatedWet++;
-    } else {
-      issues.push(`Unventilated bathroom "${bath.name}" not backed on exterior/OTS or DUCT shaft.`);
+  const daylightPts = totalHabCount > 0 ? Math.round((totalHabCredit / totalHabCount) * 12) : 0;
+  const wetPts = totalWetCount > 0 ? Math.round((totalWetCredit / totalWetCount) * 8) : 8;
+  const ventScore = Math.max(0, Math.min(20, daylightPts + wetPts));
+
+  for (const m of floorVentMetrics) {
+    for (const iss of m.floorIssues) {
+      issues.push(iss);
     }
   }
-  const wetPts = wetRooms.length > 0 ? Math.round((ventilatedWet / wetRooms.length) * 8) : 8;
-  const ventScore = Math.max(0, Math.min(20, daylightPts + wetPts));
-  if (habitableRooms.length > 0 && ventilatedHabitable === habitableRooms.length && ventilatedWet === wetRooms.length) {
-    strengths.push(`100% habitable daylight (${ventilatedHabitable}/${habitableRooms.length}) & wet-duct ventilation`);
+  const aggWfrPct = totalHabAreaMm2 > 0 ? (100 * totalHabGlazedMm2) / totalHabAreaMm2 : 0;
+  const aggOpWfrPct = totalHabAreaMm2 > 0 ? (100 * totalHabOperableMm2) / totalHabAreaMm2 : 0;
+  if (totalHabCount > 0 && Math.abs(totalHabCredit - totalHabCount) < 0.01 && Math.abs(totalWetCredit - totalWetCount) < 0.01) {
+    strengths.push(`100% habitable operable daylight (${totalHabCount}/${totalHabCount} across ${ventFloors.length} floor(s), Op-WFR ${aggOpWfrPct.toFixed(1)}%) & wet-duct ventilation`);
   }
-  ventDetails.push(`Habitable windows ${ventilatedHabitable}/${habitableRooms.length} (${daylightPts}/12) · Wet ducts ${ventilatedWet}/${wetRooms.length} (${wetPts}/8)`);
+  ventDetails.push(
+    `Op-WFR ${aggOpWfrPct.toFixed(1)}% / Gross ${aggWfrPct.toFixed(1)}% (${ventFloors.length} floor(s)) · Habitable ${Math.round(totalHabCredit)}/${totalHabCount} (${daylightPts}/12) · Wet ${Math.round(totalWetCredit)}/${totalWetCount} (${wetPts}/8)`,
+  );
 
   // ─── 4. Code, Circulation, Structure & Fire Egress (20 pts) ───────────────
   const codeDetails: string[] = [];
@@ -592,7 +750,10 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     rawTotal = Math.min(84, Math.max(0, rawTotal - galleryPenalty));
   }
   if (hasHabitableAspectViolation) {
-    rawTotal = Math.min(64, rawTotal);
+    rawTotal = Math.min(72, Math.max(0, rawTotal - 25));
+  }
+  if (totalHabCount > 0 && ventScore <= 4) {
+    rawTotal = Math.min(54, rawTotal);
   }
   const totalScore = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
@@ -604,11 +765,169 @@ export function scoreArchitecturalPlan(building: Building): ArchitecturalQuality
     { id: 'furnishing_alignment', label: 'Architectural Furnishing & Alignment', score: furnScore, maxScore: 15, details: furnDetails },
   ];
 
+  // Build ordered, auditable formula breakdown so deductions & caps never look like arithmetic errors.
+  const pillarSubtotal = spatialScore + propScore + ventScore + codeScore + furnScore;
+  const deductions: ArchitecturalScoreDeduction[] = [];
+  const capsApplied: ArchitecturalScoreCap[] = [];
+  if (spatialHardPenalty >= 15) {
+    deductions.push({ id: 'spatial_hard_penalty', label: 'Disallowed filler hall or bedroom entry penalty', points: 8 });
+  }
+  if (hasHabitableAspectViolation) {
+    deductions.push({ id: 'anti_regression_aspect_ratio', label: 'Habitable room/bath aspect ratio > 1.85:1 penalty', points: 25 });
+  }
+  if (hasOversizedDuct) {
+    deductions.push({ id: 'anti_regression_oversized_duct', label: 'Oversized duct/shaft > 8.0 m² penalty', points: 25 });
+  }
+  if (builtFloorAreaMm2 > 0 && commonCircAreaMm2 / builtFloorAreaMm2 > 0.35) {
+    deductions.push({ id: 'anti_regression_common_circulation', label: 'Common circulation > 35% of gross plate penalty', points: 25 });
+  }
+
+  let track = pillarSubtotal - deductions.reduce((s, d) => s + d.points, 0);
+  if (badBathrooms > 0) {
+    const after = Math.min(88, track);
+    capsApplied.push({
+      id: 'bad_bathroom_cap',
+      label: 'Bathroom proportion violation cap (max 88)',
+      maxScore: 88,
+      applied: after < track,
+      beforeScore: track,
+      afterScore: after,
+    });
+    track = after;
+  }
+  if (galleryVariance > 50) {
+    const galleryPenalty = Math.min(20, Math.ceil((galleryVariance - 50) / 100));
+    deductions.push({ id: 'gallery_variance', label: `Facade gallery depth variance (${Math.ceil(galleryVariance)} mm > 50 mm)`, points: galleryPenalty });
+    const afterSub = Math.max(0, track - galleryPenalty);
+    const afterCap = Math.min(84, afterSub);
+    capsApplied.push({
+      id: 'gallery_variance_cap',
+      label: 'Gallery variance cap (max 84)',
+      maxScore: 84,
+      applied: afterCap < afterSub,
+      beforeScore: afterSub,
+      afterScore: afterCap,
+    });
+    track = afterCap;
+  }
+  if (hasHabitableAspectViolation) {
+    deductions.push({ id: 'habitable_aspect_cap_deduction', label: 'Additional habitable aspect violation penalty', points: 25 });
+    const afterSub = Math.max(0, track - 25);
+    const afterCap = Math.min(72, afterSub);
+    capsApplied.push({
+      id: 'habitable_aspect_cap',
+      label: 'Habitable aspect ratio hard cap (max 72)',
+      maxScore: 72,
+      applied: afterCap < afterSub,
+      beforeScore: afterSub,
+      afterScore: afterCap,
+    });
+    track = afterCap;
+  }
+  if (totalHabCount > 0 && ventScore <= 4) {
+    const afterCap = Math.min(54, track);
+    capsApplied.push({
+      id: 'low_ventilation_cap',
+      label: 'Severe ventilation shortfall cap (max 54)',
+      maxScore: 54,
+      applied: afterCap < track,
+      beforeScore: track,
+      afterScore: afterCap,
+    });
+    track = afterCap;
+  }
+  const finalGrade = gradeFromScore(totalScore);
+  const geometryHash = (() => {
+    try { return canonicalGeometryHash(building); } catch { return undefined; }
+  })();
+  const breakdown: ArchitecturalScoreBreakdown = {
+    pillarSubtotal,
+    deductions,
+    capsApplied,
+    finalScore: totalScore,
+    grade: finalGrade,
+    ruleVersion: 1,
+    assessmentRevision: building.version,
+    ...(geometryHash ? { geometryHash } : {}),
+  };
+
   return {
     totalScore,
-    grade: gradeFromScore(totalScore),
+    grade: finalGrade,
     pillars,
     issues: [...new Set(issues)],
     strengths: [...new Set(strengths)],
+    breakdown,
+  };
+}
+
+export interface ScoreReconciliationResult {
+  readonly reconciled: boolean;
+  readonly pillarSubtotal: number;
+  readonly authoritativeScore: number;
+  readonly grade: ArchitecturalQualityScorecard['grade'];
+  readonly formulaAdjusted: boolean;
+  readonly discrepancyReason?: string;
+}
+
+/**
+ * Reconciles a scorecard's pillar subtotal, documented deductions/caps, totalScore, and grade.
+ * Intentional formula deductions/caps with a valid breakdown reconcile cleanly (`reconciled: true`),
+ * whereas altered totals lacking a matching formula breakdown fail reconciliation (`reconciled: false`).
+ */
+export function reconcileArchitecturalScorecard(scorecard: ArchitecturalQualityScorecard): ScoreReconciliationResult {
+  const pillarSubtotal = scorecard.pillars.reduce((s, p) => s + Number(p.score ?? 0), 0);
+  const b = scorecard.breakdown;
+  if (!b) {
+    const matches = pillarSubtotal === scorecard.totalScore && gradeFromScore(pillarSubtotal) === scorecard.grade;
+    return {
+      reconciled: matches,
+      pillarSubtotal,
+      authoritativeScore: matches ? scorecard.totalScore : pillarSubtotal,
+      grade: gradeFromScore(matches ? scorecard.totalScore : pillarSubtotal),
+      formulaAdjusted: false,
+      ...(matches ? {} : { discrepancyReason: `Reported total (${scorecard.totalScore}) differs from pillar sum (${pillarSubtotal}) without an authorized formula breakdown.` }),
+    };
+  }
+  if (b.pillarSubtotal !== pillarSubtotal) {
+    return {
+      reconciled: false,
+      pillarSubtotal,
+      authoritativeScore: pillarSubtotal,
+      grade: gradeFromScore(pillarSubtotal),
+      formulaAdjusted: false,
+      discrepancyReason: `Breakdown subtotal (${b.pillarSubtotal}) does not match live pillar sum (${pillarSubtotal}).`,
+    };
+  }
+  let track = b.pillarSubtotal;
+  const dedById = new Map(b.deductions.map(d => [d.id, d.points]));
+  for (const preId of ['spatial_hard_penalty', 'anti_regression_aspect_ratio', 'anti_regression_oversized_duct', 'anti_regression_common_circulation']) {
+    track -= dedById.get(preId) ?? 0;
+  }
+  const capById = new Map(b.capsApplied.map(c => [c.id, c]));
+  const bathCap = capById.get('bad_bathroom_cap');
+  if (bathCap) track = Math.min(bathCap.maxScore, track);
+  if (dedById.has('gallery_variance')) {
+    track = Math.max(0, track - dedById.get('gallery_variance')!);
+    const galCap = capById.get('gallery_variance_cap');
+    if (galCap) track = Math.min(galCap.maxScore, track);
+  }
+  if (dedById.has('habitable_aspect_cap_deduction')) {
+    track = Math.max(0, track - dedById.get('habitable_aspect_cap_deduction')!);
+    const habCap = capById.get('habitable_aspect_cap');
+    if (habCap) track = Math.min(habCap.maxScore, track);
+  }
+  const ventCap = capById.get('low_ventilation_cap');
+  if (ventCap) track = Math.min(ventCap.maxScore, track);
+  const replayed = Math.max(0, Math.min(100, Math.round(track)));
+  const expectedGrade = gradeFromScore(replayed);
+  const matches = replayed === scorecard.totalScore && b.finalScore === replayed && scorecard.grade === expectedGrade && b.grade === expectedGrade;
+  return {
+    reconciled: matches,
+    pillarSubtotal,
+    authoritativeScore: matches ? replayed : pillarSubtotal,
+    grade: matches ? expectedGrade : gradeFromScore(pillarSubtotal),
+    formulaAdjusted: matches && replayed !== pillarSubtotal,
+    ...(matches ? {} : { discrepancyReason: `Score breakdown replay (${replayed}, Grade ${expectedGrade}) disagrees with reported scorecard (${scorecard.totalScore}, Grade ${scorecard.grade}).` }),
   };
 }

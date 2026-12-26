@@ -5,7 +5,7 @@
  */
 
 export { worldToScreen, screenToWorld, fitToView, scaleToScreen } from './coordinate-transform';
-export { renderFloor, renderBuilding, exportSVG, cleanRoomDisplayName, mmToFeetInches } from './svg-renderer';
+export { renderFloor, renderBuilding, exportSVG, cleanRoomDisplayName, mmToFeetInches, flatEntryNumbers } from './svg-renderer';
 export { renderRoadAccessOverlay, renderMepOverlays } from './mep-svg-layer';
 
 // Render configuration

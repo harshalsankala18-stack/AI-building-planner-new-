@@ -327,3 +327,230 @@ export function getDefaultFurnitureStyleForKind(kindOrLabel?: string): Furniture
   }
   return FURNITURE_STYLE_CATALOG.find((x) => x.category === cat) ?? FURNITURE_STYLE_CATALOG[0]!;
 }
+
+/** Canonical registry of real local PBR furniture `.glb` assets under `assets/furniture/*.glb`. */
+export const KNOWN_FURNITURE_GLB_KINDS: ReadonlySet<string> = new Set<string>([
+  'sofa_3seater',
+  'sofa_2seater',
+  'sofa_l_sectional',
+  'armchair',
+  'coffee_table',
+  'tv_console',
+  'area_rug',
+  'indoor_plant',
+  'bed_king',
+  'bed_queen',
+  'bed_single',
+  'side_table',
+  'wardrobe',
+  'dining_table_6',
+  'dining_table_4',
+  'dining_chair',
+  'study_desk',
+  'kitchen_counter',
+  'refrigerator',
+  'wc_toilet',
+  'wash_basin',
+  'shower_tray',
+  'ceiling_fan',
+  'ceiling_light_recessed',
+  'pendant_light',
+  'wall_sconce',
+  'car_sedan',
+]);
+
+export const FURNITURE_ASSET_ALIASES: Readonly<Record<string, string>> = {
+  sofa_3: 'sofa_3seater',
+  sofa: 'sofa_3seater',
+  sectional_sofa: 'sofa_l_sectional',
+  l_sofa: 'sofa_l_sectional',
+  sofa_2: 'sofa_2seater',
+  loveseat: 'sofa_2seater',
+  lounge_chair: 'armchair',
+  accent_chair: 'armchair',
+  rug: 'area_rug',
+  carpet: 'area_rug',
+  plant: 'indoor_plant',
+  planter: 'indoor_plant',
+  tv_unit: 'tv_console',
+  tv_wall_unit: 'tv_console',
+  media_console: 'tv_console',
+  king_bed: 'bed_king',
+  queen_bed: 'bed_queen',
+  double_bed: 'bed_queen',
+  bed: 'bed_queen',
+  single_bed: 'bed_single',
+  nightstand: 'side_table',
+  bedside_table: 'side_table',
+  wardrobe_sliding: 'wardrobe',
+  cupboard: 'wardrobe',
+  closet: 'wardrobe',
+  dining_table_6s: 'dining_table_6',
+  dining_table: 'dining_table_4',
+  round_table: 'dining_table_4',
+  conference_table: 'dining_table_6',
+  table: 'coffee_table',
+  chair: 'dining_chair',
+  office_chair: 'dining_chair',
+  study_chair: 'dining_chair',
+  desk: 'study_desk',
+  work_desk: 'study_desk',
+  executive_desk: 'study_desk',
+  counter: 'kitchen_counter',
+  kitchen_counter_cooktop: 'kitchen_counter',
+  kitchen_sink_counter: 'kitchen_counter',
+  stove: 'kitchen_counter',
+  oven: 'kitchen_counter',
+  cooktop: 'kitchen_counter',
+  fridge: 'refrigerator',
+  washing_machine: 'kitchen_counter',
+  bistro_table: 'coffee_table',
+  patio_chair: 'armchair',
+  toilet: 'wc_toilet',
+  water_closet: 'wc_toilet',
+  commode: 'wc_toilet',
+  sink: 'wash_basin',
+  wash_basin_vanity: 'wash_basin',
+  vanity: 'wash_basin',
+  basin: 'wash_basin',
+  shower: 'shower_tray',
+  shower_enclosure: 'shower_tray',
+  bathtub: 'shower_tray',
+  downlight: 'ceiling_light_recessed',
+  downlight_recessed: 'ceiling_light_recessed',
+  recessed_light: 'ceiling_light_recessed',
+  ceiling_light: 'ceiling_light_recessed',
+  ceiling_fan_modern: 'ceiling_fan',
+  fan: 'ceiling_fan',
+  floor_lamp: 'pendant_light',
+  lamp: 'side_table',
+  sconce: 'wall_sconce',
+  car: 'car_sedan',
+  vehicle: 'car_sedan',
+  parking_car: 'car_sedan',
+};
+
+export interface FurnitureAssetResolution {
+  readonly assetId: string | null;
+  readonly requestedAsset: string;
+  readonly available: boolean;
+  readonly matchedVia: 'kind' | 'type' | 'alias' | 'label' | 'unavailable';
+}
+
+/**
+ * Resolve a canonical furniture item's catalog PBR asset identifier.
+ * Explicitly returns `available: false` (`assetId: null`) when the item
+ * names a kind/type outside the GLB asset catalog so callers can surface
+ * missing assets transparently instead of silently substituting a wrong mesh.
+ */
+export function resolveFurnitureAsset(item: {
+  readonly kind?: string;
+  readonly type?: string;
+  readonly category?: string;
+  readonly label?: string;
+  readonly mountType?: string;
+}): FurnitureAssetResolution {
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const genericKinds = new Set(['misc', 'furniture', 'custom', 'item']);
+
+  const rawKind = typeof item.kind === 'string' && item.kind.trim().length > 0 ? item.kind.trim() : '';
+  if (rawKind && !genericKinds.has(normalize(rawKind))) {
+    const normKind = normalize(rawKind);
+    if (KNOWN_FURNITURE_GLB_KINDS.has(normKind)) {
+      return { assetId: normKind, requestedAsset: rawKind, available: true, matchedVia: 'kind' };
+    }
+    const aliased = FURNITURE_ASSET_ALIASES[normKind];
+    if (aliased && KNOWN_FURNITURE_GLB_KINDS.has(aliased)) {
+      return { assetId: aliased, requestedAsset: rawKind, available: true, matchedVia: 'alias' };
+    }
+    return { assetId: null, requestedAsset: rawKind, available: false, matchedVia: 'unavailable' };
+  }
+
+  const rawType = typeof item.type === 'string' && item.type.trim().length > 0 ? item.type.trim() : '';
+  if (rawType && !genericKinds.has(normalize(rawType))) {
+    const normType = normalize(rawType);
+    if (KNOWN_FURNITURE_GLB_KINDS.has(normType)) {
+      return { assetId: normType, requestedAsset: rawType, available: true, matchedVia: 'type' };
+    }
+    const aliased = FURNITURE_ASSET_ALIASES[normType];
+    if (aliased && KNOWN_FURNITURE_GLB_KINDS.has(aliased)) {
+      return { assetId: aliased, requestedAsset: rawType, available: true, matchedVia: 'alias' };
+    }
+  }
+
+  const label = (item.label ?? '').toLowerCase();
+  const labelRules: Array<[RegExp, string]> = [
+    [/\btv\b|media/, 'tv_console'],
+    [/sofa|couch/, 'sofa_3seater'],
+    [/\bbed\b/, 'bed_queen'],
+    [/wardrobe|closet/, 'wardrobe'],
+    [/dining/, 'dining_table_4'],
+    [/kitchen|counter|stove/, 'kitchen_counter'],
+    [/fridge|refrigerator/, 'refrigerator'],
+    [/toilet|\bwc\b/, 'wc_toilet'],
+    [/basin|sink|vanity/, 'wash_basin'],
+    [/shower/, 'shower_tray'],
+    [/\bfan\b/, 'ceiling_fan'],
+    [/\bcar\b|vehicle/, 'car_sedan'],
+    [/chair/, 'dining_chair'],
+    [/desk/, 'study_desk'],
+  ];
+  for (const [pattern, assetId] of labelRules) {
+    if (pattern.test(label)) {
+      return { assetId, requestedAsset: rawKind || rawType || item.label || assetId, available: true, matchedVia: 'label' };
+    }
+  }
+
+  return {
+    assetId: null,
+    requestedAsset: rawKind || rawType || item.label || 'unknown_furniture',
+    available: false,
+    matchedVia: 'unavailable',
+  };
+}
+
+export interface ResolvedFurnitureMaterial {
+  readonly finishId?: string;
+  readonly label: string;
+  readonly hex: string;
+  readonly roughness: number;
+  readonly metalness: number;
+  readonly isCustomColor: boolean;
+}
+
+/** Resolve supported furniture finish swatch or explicit color hex from canonical fields. */
+export function resolveFurnitureMaterialSpec(item: {
+  readonly furnitureFinish?: string;
+  readonly materialId?: string;
+  readonly color?: string;
+}): ResolvedFurnitureMaterial | undefined {
+  const finishKey = (item.furnitureFinish ?? item.materialId ?? '').trim().toLowerCase();
+  const swatch = finishKey
+    ? FURNITURE_SWATCH_CATALOG.find((s) => s.id.toLowerCase() === finishKey)
+    : undefined;
+  const rawColor = typeof item.color === 'string' && /^#[0-9a-f]{6}$/i.test(item.color.trim())
+    ? item.color.trim().toUpperCase()
+    : undefined;
+
+  if (swatch) {
+    return {
+      finishId: swatch.id,
+      label: swatch.label,
+      hex: rawColor ?? swatch.hex,
+      roughness: swatch.roughness ?? 0.65,
+      metalness: swatch.metalness ?? 0.05,
+      isCustomColor: Boolean(rawColor && rawColor.toUpperCase() !== swatch.hex.toUpperCase()),
+    };
+  }
+  if (rawColor) {
+    return {
+      finishId: finishKey || undefined,
+      label: finishKey || rawColor,
+      hex: rawColor,
+      roughness: 0.65,
+      metalness: 0.05,
+      isCustomColor: true,
+    };
+  }
+  return undefined;
+}

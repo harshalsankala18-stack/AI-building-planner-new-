@@ -489,8 +489,10 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
 
   // 1. Site Node
   const siteId = toPascalId('site', building.site?.id ?? 'default-site');
-  const sitePoints: [number, number][] = building.site?.plotBoundary?.points
-    ? building.site.plotBoundary.points.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number])
+  const rawBoundaryPoints = building.site?.plotBoundary?.points;
+  const hasCanonicalPlotBoundary = Array.isArray(rawBoundaryPoints) && rawBoundaryPoints.length >= 3;
+  const sitePoints: [number, number][] = hasCanonicalPlotBoundary
+    ? rawBoundaryPoints.map(p => [safeNum(p.x) / 1000, safeNum(p.y) / 1000] as [number, number])
     : [
       [0, 0],
       [safeNum(building.site?.plotWidth, 30000) / 1000, 0],
@@ -500,6 +502,11 @@ export function canonicalToPascal(building: Building, options: CanonicalToPascal
 
   const siteMetadata: Record<string, unknown> = {
     canonicalId: building.site?.id ?? 'default-site',
+    hasCanonicalPlotBoundary,
+    plotBoundaryPointsMm: hasCanonicalPlotBoundary ? rawBoundaryPoints : [],
+    ...(building.site?.setbacks ? { declaredSetbacks: building.site.setbacks } : {}),
+    ...(building.site?.roadFacing ? { roadFacing: building.site.roadFacing } : {}),
+    ...(building.regulatoryContext ? { regulatoryContext: building.regulatoryContext } : {}),
     siteZones: building.site?.siteZones ?? [],
     accessPoints: building.site?.accessPoints ?? [],
   };

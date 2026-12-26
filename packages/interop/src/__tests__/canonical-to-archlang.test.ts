@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { compile } from '@chanmeng666/archlang';
 import {
   canonicalToArchLang,
   compileCanonicalFloorWithArchLang,
@@ -9,6 +10,29 @@ import {
 import { createMockCanonicalBuilding } from '../__fixtures__/canonical-building';
 
 describe('canonicalToArchLang Translator & Presentation Engine', () => {
+  it('fits crowded annotation text without removing a measurement or rewriting the plan', () => {
+    const base = createMockCanonicalBuilding();
+    const floor = base.floors[0]!;
+    const rooms = Array.from({length: 16}, (_, i) => ({
+      ...floor.rooms[0]!, id: 'room_' + i, x: i * 2000, y: 0, width: 2000, height: 3000,
+      name: 'Flat ' + (201 + i) + ' Living Room',
+    }));
+    const building = { ...base, floors: [{ ...floor, rooms, walls: [], doors: [], windows: [], stairs: [], columns: [] }] };
+    const original = canonicalToArchLang(building, floor.id, {showDimensions: true});
+    const result = compileCanonicalFloorWithArchLang(building, floor.id, {showDimensions: true});
+    const before = compile(original).scene!, after = compile(result.source).scene!;
+    expect(after.sheet?.drawingFits).toBe(true);
+    expect(after.sizes.roomFont).toBeLessThan(before.sizes.roomFont);
+    expect(result.source.replace(/  paper .*\n  scale .*\n/, '')).toBe(original);
+    const labels = (scene: typeof before) => scene.nodes.flatMap(n =>
+      n.prim.t === 'text' && (n.layer === 'dims' || n.layer === 'labels') ? [n.layer + '/' + n.prim.value] : []);
+    const remaining = labels(after);
+    for (const label of labels(before)) {
+      const index = remaining.indexOf(label);
+      expect(index).toBeGreaterThanOrEqual(0);
+      remaining.splice(index, 1);
+    }
+  });
   it('generates valid .arch source for a typical floor', () => {
     const building = createMockCanonicalBuilding();
     const source = canonicalToArchLang(building, 'floor-0');

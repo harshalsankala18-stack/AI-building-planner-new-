@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalBuildingHash } from '@ai-floor-planner/core';
 import {
   analyzeFrame,
   architectureGeometryHash as computeArchGeomHash,
@@ -19,10 +20,13 @@ import {
   computeMinClearHeadroomMm,
   detectBimClashes,
   groupBimClashes,
+  measureHvElvSeparationMm,
+  verticalRiserContacts,
 } from './clash-engine.js';
+import { deriveProjectNamespaceUuid } from './global-id.js';
 import { auditIdsCompliance } from './ids-auditor.js';
 import { pointInRing } from './mep-physics.js';
-import { buildMepSystem3D } from './mep-3d-router.js';
+import { auditRoutingIntegrity, buildMepSystem3D, distributionGraph } from './mep-3d-router.js';
 import {
   CODE_REGIME_SPECS,
   type BimBuildInput,
@@ -42,6 +46,7 @@ export function computeCanonicalRevisionHash(input: BimBuildInput): string {
     id: b.id,
     version: b.version,
     archHash: computeArchGeomHash(b),
+    sourceHash: canonicalBuildingHash(b),
     reroute: Boolean(input.rerouteClashes),
     currency: input.currency ?? 'INR',
     codeRegime: input.codeRegime ?? 'NBC_2016',
@@ -66,59 +71,6 @@ function measureShaftMixingViolations(segments: readonly MepSegment3D[]): number
     }
   }
   return violations;
-}
-
-function segClearance3D(a: MepSegment3D, b: MepSegment3D): number {
-  const ax = Math.max(15, a.widthMm / 2);
-  const az = Math.max(15, a.heightMm / 2);
-  const bx = Math.max(15, b.widthMm / 2);
-  const bz = Math.max(15, b.heightMm / 2);
-  const p1 = a.startMm;
-  const q1 = a.endMm;
-  const p2 = b.startMm;
-  const q2 = b.endMm;
-  let best = 9999;
-  for (let i = 0; i <= 6; i++) {
-    const t = i / 6;
-    const x1 = p1[0] + (q1[0] - p1[0]) * t;
-    const y1 = p1[1] + (q1[1] - p1[1]) * t;
-    const z1 = p1[2] + (q1[2] - p1[2]) * t;
-    const ux = q2[0] - p2[0];
-    const uy = q2[1] - p2[1];
-    const uz = q2[2] - p2[2];
-    const lenSq = ux * ux + uy * uy + uz * uz;
-    const s = lenSq > 1e-6
-      ? Math.max(0, Math.min(1, ((x1 - p2[0]) * ux + (y1 - p2[1]) * uy + (z1 - p2[2]) * uz) / lenSq))
-      : 0;
-    const x2 = p2[0] + ux * s;
-    const y2 = p2[1] + uy * s;
-    const z2 = p2[2] + uz * s;
-    const xyc = Math.hypot(x1 - x2, y1 - y2) - (ax + bx);
-    const zc = Math.abs(z1 - z2) - (az + bz);
-    const clear = Math.max(xyc, zc);
-    if (clear < best) best = Math.round(clear);
-  }
-  return best;
-}
-
-function measureHvElvSeparationMm(segments: readonly MepSegment3D[]): number {
-  const hv = segments.filter(
-    s => s.kind === 'ELEC_FEEDER_CONDUIT' && Math.hypot(s.endMm[0] - s.startMm[0], s.endMm[1] - s.startMm[1]) > 20,
-  );
-  const elv = segments.filter(
-    s => s.kind === 'ELEC_ELV_CONDUIT' && Math.hypot(s.endMm[0] - s.startMm[0], s.endMm[1] - s.startMm[1]) > 20,
-  );
-  if (hv.length === 0 || elv.length === 0) return 240;
-  let minSep = 9999;
-  for (const e of elv) {
-    for (const h of hv) {
-      if (h.storyIndex !== e.storyIndex) continue;
-      if (e.unitId && h.unitId && e.unitId !== h.unitId) continue;
-      const clear = segClearance3D(e, h);
-      if (clear < minSep) minSep = clear;
-    }
-  }
-  return minSep === 9999 ? 240 : Math.max(0, minSep);
 }
 
 function countFloatingExteriorArtifacts(
@@ -158,11 +110,23 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
   const projectKey = building.id || building.projectId || 'vanto';
 
   // 1. Structural Evaluation & Derived Frame
-  let structural = input.structuralEvaluation;
-  const derived = buildingToFrame(building, {
+  const metaPrefs = building.metadata?.structuralPreferences;
+  const resolvedStructInput: Partial<import('@ai-floor-planner/structural-engine').BuildingToFrameOptions> = {
     currency,
+    ...(metaPrefs?.columnType ? { columnType: metaPrefs.columnType } : {}),
+    ...(metaPrefs?.framingSystem ? { framingSystem: metaPrefs.framingSystem } : {}),
+    ...(metaPrefs?.foundationPreference ? { foundationPreference: metaPrefs.foundationPreference } : {}),
+    ...(metaPrefs?.seismicZone ? { seismicZone: metaPrefs.seismicZone } : {}),
+    ...(metaPrefs?.soilType ? { soilType: metaPrefs.soilType } : {}),
+    ...(typeof metaPrefs?.sbcKnM2 === 'number' ? { sbcKnM2: metaPrefs.sbcKnM2 } : {}),
+    ...(typeof metaPrefs?.waterTableDepthM === 'number' ? { waterTableDepthM: metaPrefs.waterTableDepthM } : {}),
+    ...(typeof metaPrefs?.basicWindSpeedMs === 'number' ? { basicWindSpeedMs: metaPrefs.basicWindSpeedMs } : {}),
+    ...(metaPrefs?.concreteGrade ? { concreteGrade: metaPrefs.concreteGrade } : {}),
+    ...(metaPrefs?.steelGrade ? { steelGrade: metaPrefs.steelGrade } : {}),
     ...input.structuralInput,
-  });
+  };
+  let structural = input.structuralEvaluation;
+  const derived = buildingToFrame(building, resolvedStructInput);
 
   if (!structural) {
     const analyzed = await analyzeFrame(derived.frame, 'builtin-fea');
@@ -199,7 +163,7 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
   };
 
   if (input.rerouteClashes) {
-    const rerouted = autoRerouteClashes(initialMep.segments, structural, initialApprovedSleeves);
+    const rerouted = autoRerouteClashes(initialMep.segments, structural, initialApprovedSleeves, initialMep.clearanceBoxes);
     activeSegments = rerouted.segments;
     bwicSleeves = buildBwicSleeveSchedule(activeSegments, structural, projectKey);
     const approvedAfter = bwicSleeves.filter(s => s.status === 'APPROVED');
@@ -222,9 +186,17 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
   const bwicConfiningStirrups = computeBwicConfiningStirrups(approvedSleeves, structural);
   const bwicBbsCsv = formatBwicBbsCsv(bwicConfiningStirrups, revisionId, archHash);
 
-  const mep = {
+  const mep = activeSegments === initialMep.segments ? initialMep : {
     ...initialMep,
     segments: activeSegments,
+    ...distributionGraph(deriveProjectNamespaceUuid(projectKey), activeSegments, initialMep.equipment),
+    schedules: {
+      ...initialMep.schedules,
+      electrical: {
+        ...initialMep.schedules.electrical,
+        hvElvSeparationMm: measureHvElvSeparationMm(activeSegments),
+      },
+    },
   };
 
   const minHeadroomMm = computeMinClearHeadroomMm(activeSegments, structural);
@@ -256,6 +228,7 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     revisionId,
     architectureGeometryHash: archHash,
     bwicConfiningStirrups,
+    boqRateInput: input.boqRateInput,
   });
 
   // 6. Compile semantic IFC4 Reference View 1.2 STEP (IfcOpenShell primary -> TS fallback) with real Openings, Ports & 5D Cost
@@ -307,10 +280,14 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
   const gravitySegs = activeSegments.filter(s => s.isGravityDrainage || s.kind === 'SWR_BRANCH' || s.kind === 'HVAC_CONDENSATE');
   const flatSlopeGravityRuns = gravitySegs.filter(s => s.endMm[2] >= s.startMm[2]).length;
   const metrics: BimPhase1Metrics = {
+    routingIntegrity: auditRoutingIntegrity(initialMep, mep),
+    verticalRiserContacts: verticalRiserContacts(activeSegments, structural),
+    requiresOpeningReview: Boolean(building.mepEngineering || building.mep || building.metadata?.areaAssessment ||
+      building.floors.some(f => f.architecture || f.voidBoundaries !== undefined)),
     flatSlopeGravityRuns,
     fakeSyntheticSleeves: 0,
     shaftMixingViolations: measureShaftMixingViolations(activeSegments),
-    hvElvMinSeparationMm: measureHvElvSeparationMm(activeSegments),
+    hvElvMinSeparationMm: mep.schedules.electrical.hvElvSeparationMm,
     minElectricalTrayBendRadiusMm: mep.schedules.electrical.minTrayBendRadiusMm,
     voidSprinklerStories: new Set(activeSegments.filter(s => s.kind === 'FIRE_VOID_SPRINKLER').map(s => s.storyIndex)).size,
     distributionSystemCount: mep.distributionSystems.length,
@@ -333,6 +310,24 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     codeRegime,
     metrics,
   });
+
+  const preliminaryBlockReasons: string[] = [];
+  if (structural.overallStatus === 'FAIL') {
+    preliminaryBlockReasons.push(`Structural evaluation ${structural.overallStatus}`);
+  }
+  if (!idsAudit.coordinationReady) {
+    const hardCount = activeClashes.filter(c => c.severity === 'HARD').length;
+    preliminaryBlockReasons.push(
+      `BIM coordination failed (${hardCount} hard clashes, ${metrics.rerouteRequiredSleeveCount} reroute-required sleeves)`,
+    );
+  }
+  const finalBoq5d =
+    preliminaryBlockReasons.length > 0 && !boq5d.preliminaryOnlyReason
+      ? {
+          ...boq5d,
+          preliminaryOnlyReason: `Preliminary estimate only (${preliminaryBlockReasons.join('; ')}). Resolve engineering issues before tender or savings claims.`,
+        }
+      : boq5d;
 
   return {
     schemaVersion: '1.0.0',
@@ -373,7 +368,7 @@ export async function buildFederatedBimModel(input: BimBuildInput): Promise<BimF
     cobieCsv,
     rerouteSummary,
     idsAudit,
-    boq5d,
+    boq5d: finalBoq5d,
     metrics,
     ifcVerification,
     phase2,

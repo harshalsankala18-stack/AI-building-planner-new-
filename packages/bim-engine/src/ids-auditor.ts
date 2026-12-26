@@ -38,6 +38,10 @@ export interface IdsAuditInput {
 export function auditIdsCompliance(input: IdsAuditInput): BimScorecard {
   const checks: IdsCheckItem[] = [];
   const metrics = input.metrics;
+  const routing = metrics?.routingIntegrity;
+  const lostLinks = routing?.lostConnectionIds.length ?? 0;
+  const slopeDeficits = routing?.gravitySlopeDeficitIds.length ?? 0;
+  const contacts = metrics?.requiresOpeningReview ? metrics.verticalRiserContacts ?? [] : [];
 
   // Pillar 1: Spatial Hierarchy Completeness & Valid 22-char UUIDv5 GlobalIds (20 pts)
   const hasProjectStructure = input.ifcVerification.completeness === 'complete' && input.storeysCount >= 1;
@@ -80,9 +84,9 @@ export function auditIdsCompliance(input: IdsAuditInput): BimScorecard {
     title: 'IFC Class, Pset_* & IfcDistributionPort Graph',
     maxPoints: 20,
     earnedPoints: psetPts,
-    status: psetPts >= 17 ? 'PASS' : psetPts >= 12 ? 'WARN' : 'FAIL',
+    status: lostLinks ? 'FAIL' : psetPts >= 17 ? 'PASS' : psetPts >= 12 ? 'WARN' : 'FAIL',
     metricLabel: `${Math.round(psetCoverage * 100)}% Pset · ${input.mep.distributionSystems?.length ?? 0} Systems`,
-    details: `${withPsets}/${totalEls} elements carry standard Pset_*; ${input.mep.portConnections?.length ?? 0} SOURCE->SINK port links.`,
+    details: `${withPsets}/${totalEls} elements carry standard Pset_*; ${input.mep.portConnections?.length ?? 0} SOURCE->SINK port links. ${lostLinks} prior connection(s) lost.`,
   });
 
   // Pillar 3: Multi-Discipline Two-Physics MEP Coverage & Shaft/HV-ELV Integrity (20 pts)
@@ -106,7 +110,7 @@ export function auditIdsCompliance(input: IdsAuditInput): BimScorecard {
     title: 'Two-Physics MEP Slopes, 120-min Shafts & HV/ELV Segregation',
     maxPoints: 20,
     earnedPoints: mepPts,
-    status: mepPts >= 18 ? 'PASS' : mepPts >= 12 ? 'WARN' : 'FAIL',
+    status: slopeDeficits ? 'FAIL' : mepPts >= 18 ? 'PASS' : mepPts >= 12 ? 'WARN' : 'FAIL',
     metricLabel: `${coveredCount}/4 Trades · ${flatGravity} Flat Gravity · ${hvElvSep}mm HV/ELV`,
     details: `Manning gravity velocity ${input.mep.schedules.plumbing.minManningVelocityMs ?? 0.72}-${input.mep.schedules.plumbing.maxManningVelocityMs ?? 0.78} m/s; segregated 120-min PHE/Elec/Fire shafts.`,
   });
@@ -154,7 +158,7 @@ export function auditIdsCompliance(input: IdsAuditInput): BimScorecard {
     details: `Architecture, Structural RCC/Rebar/BWIC, Plumbing, Electrical, HVAC & Fire reconciled under single revision ${input.revisionId ?? 'N/A'}.`,
   });
 
-  const bimScore = Math.max(
+  const metadataScore = Math.max(
     0,
     Math.min(
       100,
@@ -162,18 +166,73 @@ export function auditIdsCompliance(input: IdsAuditInput): BimScorecard {
     ),
   );
 
-  const grade: BimScorecard['grade'] =
-    bimScore >= 85 ? 'EXCELLENT' : bimScore >= 70 ? 'GOOD' : bimScore >= 50 ? 'NEEDS_COORDINATION' : 'CRITICAL';
-  const badgeColor: BimScorecard['badgeColor'] =
-    bimScore >= 85 ? 'emerald' : bimScore >= 65 ? 'amber' : 'rose';
+  const modeledTrades: Array<{ flag: boolean; disc: 'PLUMBING' | 'ELECTRICAL' | 'HVAC' | 'FIRE'; extraFail: boolean }> = [
+    { flag: hasPlumb, disc: 'PLUMBING', extraFail: flatGravity > 0 || shaftMixing > 0 },
+    { flag: hasElec, disc: 'ELECTRICAL', extraFail: shaftMixing > 0 || hvElvSep < 150 },
+    { flag: hasHvac, disc: 'HVAC', extraFail: false },
+    { flag: hasFire, disc: 'FIRE', extraFail: false },
+  ];
+  const systemsCoordinatedCount = modeledTrades.filter(
+    t =>
+      t.flag &&
+      !t.extraFail &&
+      !routing?.affectedDisciplines.includes(t.disc) &&
+      !contacts.some(c => c.discipline === t.disc) &&
+      !input.clashes.some(
+        c => (c.severity === 'HARD' || c.pairKind === 'MAINTENANCE_CLEARANCE') &&
+          (c.elementADiscipline === t.disc || c.elementBDiscipline === t.disc),
+      ),
+  ).length;
+
+  const blockingReasons: string[] = [];
+  if (contacts.length) blockingReasons.push(`${contacts.length} vertical service and concrete slab contact(s) require explicit opening review.`);
+  if (lostLinks) blockingReasons.push(`${lostLinks} of ${routing!.originalConnectionCount} original MEP connection(s) have no verified path after rerouting.`);
+  if (slopeDeficits) blockingReasons.push(`${slopeDeficits} gravity run(s) have a missing or insufficient fall for the specified slope.`);
+  const access = input.clashes.filter(c => c.pairKind === 'MAINTENANCE_CLEARANCE');
+  if (access.length) blockingReasons.push(`${access.length} equipment access zone(s) obstructed. Check ${access[0]!.elementBName}.`);
+  if (hardCount > 0) blockingReasons.push(`${hardCount} hard clash(es) unresolved`);
+  if (rerouteSleeves > 0) blockingReasons.push(`${rerouteSleeves} beam penetration(s) require rerouting`);
+  if (fakeSleeves > 0) blockingReasons.push(`${fakeSleeves} synthetic sleeve(s) disallowed`);
+  if (flatGravity > 0) blockingReasons.push(`${flatGravity} flat-slope gravity drainage run(s)`);
+  if (shaftMixing > 0) blockingReasons.push(`${shaftMixing} MEP/electrical shaft mixing violation(s)`);
+  if (hvElvSep < 150) blockingReasons.push(`HV/ELV separation ${hvElvSep}mm < 150mm`);
+  if (input.minHeadroomMm < 2400) blockingReasons.push(`Headroom ${input.minHeadroomMm}mm < 2400mm`);
+
+  const coordinationReady = blockingReasons.length === 0;
+  const coordinationStatus: BimScorecard['coordinationStatus'] = coordinationReady ? 'PASS' : 'FAIL';
+
+  // Hard coordination/physics blockers can NEVER earn a GOOD/EXCELLENT grade or amber/emerald badge
+  const rawGrade: BimScorecard['grade'] =
+    metadataScore >= 85 ? 'EXCELLENT' : metadataScore >= 70 ? 'GOOD' : metadataScore >= 50 ? 'NEEDS_COORDINATION' : 'CRITICAL';
+  const grade: BimScorecard['grade'] = coordinationReady
+    ? rawGrade
+    : hardCount > 5 || fakeSleeves > 0 || rerouteSleeves > 0 || shaftMixing > 0 || flatGravity > 0 || input.minHeadroomMm < 2400
+      ? 'CRITICAL'
+      : 'NEEDS_COORDINATION';
+  const badgeColor: BimScorecard['badgeColor'] = !coordinationReady
+    ? 'rose'
+    : metadataScore >= 85
+      ? 'emerald'
+      : metadataScore >= 65
+        ? 'amber'
+        : 'rose';
+  const bimScore = metadataScore;
 
   return {
     bimScore,
+    metadataScore,
+    coordinationStatus,
+    coordinationReady,
+    systemsModeledCount: coveredCount,
+    systemsCoordinatedCount,
+    blockingReasons,
     revisionId: input.revisionId,
     codeRegime: input.codeRegime ?? 'NBC_2016',
     grade,
     badgeColor,
     checks,
-    summary: `BIM Score ${bimScore}/100 (${grade.replace('_', ' ')}) — ${hardCount} hard clash(es), ${flatGravity} flat gravity runs, ${coveredCount}/4 MEP systems coordinated, ${activeDisciplines}/6 5D BOQ trades (${input.codeRegime ?? 'NBC_2016'}).`,
+    summary: coordinationReady
+      ? `BIM Score ${bimScore}/100 (${grade.replace(/_/g, ' ')}) — 0 hard clashes, ${flatGravity} flat gravity runs, ${systemsCoordinatedCount}/${coveredCount} MEP systems clash-free, ${activeDisciplines}/6 5D BOQ trades (${input.codeRegime ?? 'NBC_2016'}).`
+      : `COORDINATION FAILED (${grade.replace(/_/g, ' ')}) — Metadata ${metadataScore}/100, ${hardCount} hard clash(es), ${rerouteSleeves} reroute-required penetration(s), ${systemsCoordinatedCount}/${coveredCount} MEP trades clash-free (${flatGravity} flat gravity runs, ${activeDisciplines}/6 5D BOQ trades, ${input.codeRegime ?? 'NBC_2016'}).`,
   };
 }

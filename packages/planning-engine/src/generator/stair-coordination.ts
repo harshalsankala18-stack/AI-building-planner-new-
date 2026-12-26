@@ -18,12 +18,12 @@ function onArrivalRoute(room: Room, stair: Stair, point: { x: number; y: number 
     || (stair.x - room.x >= 1100 && point.x <= stair.x - 100));
 }
 
-function coreObstructed(floor: Floor, room: Room): boolean {
-  const inset = rectToPolygon(room.x + 100, room.y + 100, room.width - 200, room.height - 200);
+export function coreObstructed(floor: Floor, room: Room, margin = 100): boolean {
+  const inset = rectToPolygon(room.x + margin, room.y + margin, room.width - 2 * margin, room.height - 2 * margin);
   return floor.columns.some(column => polygonsOverlap(inset, rectToPolygon(column.position.x - column.width / 2, column.position.y - column.depth / 2, column.width, column.depth)))
     || floor.rooms.some(other => other.id !== room.id && polygonsOverlap(inset, other.boundary))
     || floor.walls.some(wall => [wall.startPoint, wall.endPoint, { x: (wall.startPoint.x + wall.endPoint.x) / 2, y: (wall.startPoint.y + wall.endPoint.y) / 2 }]
-      .some(p => p.x > room.x + 100 && p.x < room.x + room.width - 100 && p.y > room.y + 100 && p.y < room.y + room.height - 100));
+      .some(p => p.x > room.x + margin && p.x < room.x + room.width - margin && p.y > room.y + margin && p.y < room.y + room.height - margin));
 }
 
 /** Bounded proposal: one aligned rectangular core, two returning flights and a

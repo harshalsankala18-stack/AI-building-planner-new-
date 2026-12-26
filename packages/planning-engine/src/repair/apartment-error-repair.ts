@@ -803,6 +803,14 @@ function repairMinDimensions(params: MinDimRepairParams): {
         if (i === j) continue;
         const roomB = rooms[j]!;
         if (roomA.unitId && roomA.unitId !== roomB.unitId) continue;
+        // Never resize vertically stacked cores, shafts, or light-wells from a
+        // single floor pass — that breaks slab opening continuity with stilt/terrace.
+        if (
+          roomB.type === RoomType.ServiceShaft ||
+          roomB.type === RoomType.OTS ||
+          roomB.type === RoomType.Staircase ||
+          roomB.type === RoomType.Lift
+        ) continue;
 
         const shared = findSharedWallSegment(roomA, roomB);
         if (!shared) continue;
@@ -1582,7 +1590,7 @@ export function healFloorGeometryForCompliance(floor: Floor): { floor: Floor; he
   let rooms = floor.rooms.map(r => ({ ...r }));
   let walls = floor.walls.map(w => ({ ...w }));
   let doors = floor.doors.map(d => ({ ...d }));
-  let windows = floor.windows.map(w => ({ ...w }));
+  const windows = floor.windows.map(w => ({ ...w }));
   let healed = false;
 
   // 1. Ensure party walls dividing units meet 230 mm minimum thickness

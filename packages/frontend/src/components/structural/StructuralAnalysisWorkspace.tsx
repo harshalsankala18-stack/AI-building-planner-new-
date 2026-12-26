@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StiltComparison } from './StiltComparison';
 import { Sparkles } from 'lucide-react';
 import {
   STAIRCASE_STYLES,
   architectureGeometryHash,
+  canonicalBuildingHash,
   type Building,
   type BuildingArchetypeId,
   type ColumnSectionType,
@@ -148,6 +150,9 @@ interface StructuralRatingScorecard {
   vetoGates?: VetoGateItem[];
   vetoFailureCount?: number;
   vetoPassed?: boolean;
+  connectivityPassed?: boolean;
+  readinessStatus?: 'CONSTRUCTION_READY' | 'FAILED' | 'UNVERIFIED';
+  blockingFailures?: string[];
 }
 
 interface PourStageItem {
@@ -177,14 +182,53 @@ interface CostAndCarbonSummary {
   concreteRatePerM3: number;
   steelRatePerMt: number;
   shutteringRatePerM2: number;
+  concretePlacementLabourPerM3?: number;
+  rebarFixingLabourPerMt?: number;
+  shutteringLabourPerM2?: number;
   totalConcreteM3: number;
+  totalSteelKg?: number;
   totalSteelMt: number;
   totalShutteringM2: number;
   totalCementBags: number;
   totalSandM3: number;
   totalAggregateM3: number;
+  concreteMaterialInr?: number;
+  steelMaterialInr?: number;
+  shutteringMaterialInr?: number;
+  materialCostInr?: number;
+  concretePlacementLabourInr?: number;
+  rebarFixingLabourInr?: number;
+  shutteringLabourInr?: number;
+  labourCostInr?: number;
+  installedCostInr?: number;
+  installedCostUsd?: number;
   totalCostInr: number;
   totalCostUsd: number;
+  materialSharePct?: number;
+  labourSharePct?: number;
+  rateLocality?: string;
+  rateEffectiveDate?: string;
+  rateStatus?: string;
+  rateProvenance?: Array<{
+    key: string;
+    label: string;
+    basis: string;
+    category: string;
+    rateInr: number;
+    unit: string;
+    source: string;
+    locality: string;
+    effectiveDate: string;
+    customOverride: boolean;
+  }>;
+  missingInputs?: Array<{
+    field: string;
+    label: string;
+    unit: string;
+    reason: string;
+    fallbackApplied: boolean;
+    fallbackRateInr: number;
+  }>;
   embodiedCarbonTonnes: number;
   concreteCarbonKgPerM3: number;
 }
@@ -250,11 +294,14 @@ type SolveResult = {
     waterTableDepthM: number;
     maxBearingPressureKpa: number;
     maxPunchingShearDc: number;
-    estimatedSettlementMm: number;
+    estimatedSettlementMm: number | null;
     totalPileCount: number;
     pileLengthM: number;
     status: CheckStatus;
     rationale: string;
+    footingProfile?: 'stepped' | 'uniform' | 'sloped';
+    settlementVerified?: boolean;
+    padOverlapCount?: number;
   };
   staircaseDesign?: {
     staircaseStyleId: StaircaseStyleId;
@@ -348,6 +395,34 @@ type SolveResult = {
   concreteM3?: number;
   steelMt?: number;
   boundsMm?: { minX: number; maxX: number; minY: number; maxY: number };
+  coordinationIssues?: string[];
+  connectivityAudit?: {
+    supportPaths?: {
+      checkedColumns: number;
+      rootedColumns: number;
+      checkedBeams: number;
+      issues: Array<{ floorIndex: number; memberId: string; reason: string }>;
+      crossingsWithoutNode: Array<{ floorIndex: number; first: string; second: string }>;
+    };
+    connected: boolean;
+    status: 'PASS' | 'FAIL';
+    affectedFloors: number[];
+    unresolvedLoadPath: string | null;
+    floors: Array<{
+      floorIndex: number;
+      storyName: string;
+      floorUse?: string;
+      columnCount: number;
+      beamCount: number;
+      shearWallCount?: number;
+      connected: boolean;
+      verified?: boolean;
+      framingStatus?: 'CONNECTED' | 'DISCONNECTED' | 'UNVERIFIED_EMPTY_LEVEL' | 'INTENTIONALLY_UNFRAMED';
+      framingReason?: string;
+      componentSizes: number[];
+      isolatedColumnTags: string[];
+    }>;
+  };
   columns?: Array<InspectorColumnItem & { xMm: number; yMm: number }>;
   beams?: Array<InspectorBeamItem & { startMm: [number, number]; endMm: [number, number] }>;
   slabs?: InspectorSlabItem[];
@@ -397,17 +472,33 @@ function statusBadgeVariant(status?: CheckStatus): 'pass' | 'warn' | 'error' | '
 export function StructuralAnalysisWorkspace({
   projectId,
   building,
+  activeFloorId,
+  onActiveFloorChange,
+  expectedBaseRevision,
   onBuildingUpdate,
+  onRevisionConflict,
   onOpenDetailingInCad,
 }: {
   projectId: string;
   building?: Building;
-  onBuildingUpdate?: (updated: Building) => void;
+  activeFloorId?: string;
+  onActiveFloorChange?: (floorId: string) => void;
+  expectedBaseRevision?: number;
+  onBuildingUpdate?: (
+    updated: Building,
+    meta?: { revision?: number; canonicalHash?: string },
+  ) => void;
+  onRevisionConflict?: (conflict: {
+    expectedBaseRevision?: number;
+    currentRevision?: number;
+    currentHash?: string;
+    currentBuilding?: Building;
+  }) => void;
   onOpenDetailingInCad?: () => void;
 }) {
   // Engineering Controls
   const [designCode, setDesignCode] = useState('IS_456_2000');
-  const [cityCode, setCityCode] = useState<'mumbai' | 'delhi' | 'chennai' | 'pune' | 'india_nbc'>('mumbai');
+  const [cityCode, setCityCode] = useState<'mumbai' | 'delhi' | 'chennai' | 'pune' | 'india_nbc'>('india_nbc');
   const [codeRegime, setCodeRegime] = useState<'STATE_BYELAW_NBC_2016' | 'NBCS_2026_SP7'>('STATE_BYELAW_NBC_2016');
   const [solverBackend, setSolverBackend] = useState('auto');
   const [columnType, setColumnType] = useState<ColumnSectionType>(
@@ -431,6 +522,9 @@ export function StructuralAnalysisWorkspace({
   );
   const [foundationPreference, setFoundationPreference] = useState<'auto' | FoundationSystemType>(
     building?.metadata?.structuralPreferences?.foundationPreference ?? 'auto',
+  );
+  const [footingProfile, setFootingProfile] = useState<'stepped' | 'uniform' | 'sloped'>(
+    building?.metadata?.structuralPreferences?.footingProfile ?? 'stepped',
   );
   const [waterTableDepthM, setWaterTableDepthM] = useState(
     building?.metadata?.structuralPreferences?.waterTableDepthM ?? 6.0,
@@ -459,11 +553,14 @@ export function StructuralAnalysisWorkspace({
   const [basicWindSpeedMs, setBasicWindSpeedMs] = useState(39);
   const [sbcKnM2, setSbcKnM2] = useState(200);
 
-  // Cost Rate Controls (Stage P)
+  // Cost Rate Controls (Stage P + Phase C Labour)
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
   const [concreteRatePerM3, setConcreteRatePerM3] = useState(7200);
   const [steelRatePerMt, setSteelRatePerMt] = useState(68000);
   const [shutteringRatePerM2, setShutteringRatePerM2] = useState(650);
+  const [concretePlacementLabourPerM3, setConcretePlacementLabourPerM3] = useState<number | null>(1150);
+  const [rebarFixingLabourPerMt, setRebarFixingLabourPerMt] = useState<number | null>(12500);
+  const [shutteringLabourPerM2, setShutteringLabourPerM2] = useState<number | null>(320);
 
   // Flagship Studio UI States
   const [result, setResult] = useState<SolveResult | null>(null);
@@ -472,8 +569,23 @@ export function StructuralAnalysisWorkspace({
   const [inputsDrawerOpen, setInputsDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showScorecardPopover, setShowScorecardPopover] = useState(false);
+  const sortedBuildingFloors = useMemo(
+    () => [...(building?.floors ?? [])].sort((a, b) => a.level - b.level),
+    [building?.floors],
+  );
+  const syncedFloorIdx = useMemo(() => {
+    if (!activeFloorId) return -1;
+    return sortedBuildingFloors.findIndex(f => f.id === activeFloorId);
+  }, [sortedBuildingFloors, activeFloorId]);
+
   const [storySliceLimit, setStorySliceLimit] = useState<'all' | number>('all');
-  const [selectedFloorIdx, setSelectedFloorIdx] = useState(0);
+  const [selectedFloorIdx, setSelectedFloorIdx] = useState<number>(() => (syncedFloorIdx >= 0 ? syncedFloorIdx : 0));
+
+  useEffect(() => {
+    if (syncedFloorIdx >= 0) {
+      setSelectedFloorIdx(syncedFloorIdx);
+    }
+  }, [syncedFloorIdx]);
   const [caseIndex, setCaseIndex] = useState(0);
   const [selectedElement, setSelectedElement] = useState<Structural3DConcreteElement | null>(null);
   const [isolateCage, setIsolateCage] = useState(false);
@@ -520,6 +632,7 @@ export function StructuralAnalysisWorkspace({
   const [p2SimResult, setP2SimResult] = useState<Part2SeismicResult | null>(null);
   const [p2UpgradeNote, setP2UpgradeNote] = useState('');
   const [rebarCage, setRebarCage] = useState<Part2ViewerOverlay['rebarCage']>(null);
+  const sourceHash = useMemo(() => building && canonicalBuildingHash(building), [building]);
   const geometryHash = useMemo(() => (building ? architectureGeometryHash(building) : ''), [building]);
 
   const viewerRef = useRef<Structural3DRebarViewerHandle | null>(null);
@@ -580,6 +693,7 @@ export function StructuralAnalysisWorkspace({
       framingSystem,
       floorBeamSystem,
       foundationPreference,
+      footingProfile,
       waterTableDepthM,
       archetypeId: building?.metadata?.archetypeId,
       staircaseStyleId: building?.metadata?.staircaseStyleId,
@@ -601,19 +715,25 @@ export function StructuralAnalysisWorkspace({
       concreteRatePerM3,
       steelRatePerMt,
       shutteringRatePerM2,
+      concretePlacementLabourPerM3,
+      rebarFixingLabourPerMt,
+      shutteringLabourPerM2,
       currency,
       solverBackend,
+      expectedBaseRevision: expectedBaseRevision ?? building?.version,
       ...(includeBuilding && building ? { building } : {}),
     }),
     [
       designCode, cityCode, codeRegime, seismicZone, soilType, concreteGrade, steelGrade,
-      columnType, columnCoreTier, framingSystem, floorBeamSystem, foundationPreference, waterTableDepthM,
+      columnType, columnCoreTier, framingSystem, floorBeamSystem, foundationPreference, footingProfile, waterTableDepthM,
       concreteDensityKnM3, steelDensityKgM3, masonryDensityKnM3,
       slabThicknessMm, shearWallThicknessMm, clearCoverBeamMm, clearCoverColumnMm,
       clearCoverFootingMm, liveLoadKnM2, floorFinishKnM2, importanceFactor,
       responseReductionFactor, basicWindSpeedMs, sbcKnM2,
-      concreteRatePerM3, steelRatePerMt, shutteringRatePerM2, currency,
-      solverBackend, building,
+      concreteRatePerM3, steelRatePerMt, shutteringRatePerM2,
+      concretePlacementLabourPerM3, rebarFixingLabourPerMt, shutteringLabourPerM2,
+      currency, expectedBaseRevision, building,
+      solverBackend,
     ],
   );
 
@@ -647,8 +767,17 @@ export function StructuralAnalysisWorkspace({
       if (!response.ok) {
         let message = 'Structural request failed (' + response.status + ')';
         try {
-          const payload = (await response.json()) as { error?: { message?: string } };
+          const payload = (await response.json()) as {
+            error?: { message?: string };
+            expectedBaseRevision?: number;
+            currentRevision?: number;
+            currentHash?: string;
+            currentBuilding?: Building;
+          };
           if (payload.error?.message) message = payload.error.message;
+          if (response.status === 409) {
+            onRevisionConflict?.(payload);
+          }
         } catch {
           // ignore
         }
@@ -656,7 +785,7 @@ export function StructuralAnalysisWorkspace({
       }
       return response;
     },
-    [endpoint, building, effectiveProjectId],
+    [endpoint, building, effectiveProjectId, onRevisionConflict],
   );
 
   const runAnalysis = useCallback(
@@ -677,8 +806,15 @@ export function StructuralAnalysisWorkspace({
         const data = (await response.json()) as SolveResult;
         if (controller.signal.aborted) return;
         setResult(data);
+        if (data.concreteGrade && data.concreteGrade !== concreteGrade) {
+          setConcreteGrade(data.concreteGrade);
+        }
         setCaseIndex(0);
-        setSelectedFloorIdx(0);
+        setSelectedFloorIdx(prev =>
+          syncedFloorIdx >= 0
+            ? Math.min(syncedFloorIdx, Math.max(0, (data.stories?.length ?? 1) - 1))
+            : Math.min(Math.max(0, prev), Math.max(0, (data.stories?.length ?? 1) - 1)),
+        );
         if (collapseDrawer) setInputsDrawerOpen(false);
       } catch (e) {
         if ((e as Error)?.name === 'AbortError') return;
@@ -759,7 +895,12 @@ export function StructuralAnalysisWorkspace({
     }
   };
 
+  const prevStructuralProjectRef = useRef<string | null>(null);
   useEffect(() => {
+    if (prevStructuralProjectRef.current !== null && prevStructuralProjectRef.current !== effectiveProjectId) {
+      setResult(null);
+    }
+    prevStructuralProjectRef.current = effectiveProjectId;
     if (skipVersionRef.current !== null && building?.version === skipVersionRef.current) {
       skipVersionRef.current = null;
       return;
@@ -767,7 +908,6 @@ export function StructuralAnalysisWorkspace({
     void runAnalysis(false);
     return () => abortRef.current?.abort();
     // 1:1 live sync: any architectural geometry change re-derives the frame.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveProjectId, building?.id, building?.version, geometryHash]);
 
   // X-ray rebar cage (instanced in the viewer) for the selected storey or selected member's storey.
@@ -791,7 +931,6 @@ export function StructuralAnalysisWorkspace({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.revision, result?.part2?.sync.architectureGeometryHash, result?.leastMaterial?.comparisonPill, result?.framingSystem, result?.columnType, view3dMode, cageStory]);
 
   const runLeastMaterial = async () => {
@@ -889,7 +1028,10 @@ export function StructuralAnalysisWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildRequestPayload(true)),
       });
-      const data = (await response.json()) as SolveResult;
+      const data = (await response.json()) as SolveResult & {
+        projectRevision?: number;
+        canonicalHash?: string;
+      };
       setResult(data);
       setInputsDrawerOpen(false);
       setShowSavingsCard(Boolean(data.optimizationDelta));
@@ -898,7 +1040,10 @@ export function StructuralAnalysisWorkspace({
       }
       if (data.updatedBuilding && onBuildingUpdate) {
         skipVersionRef.current = data.updatedBuilding.version;
-        onBuildingUpdate(data.updatedBuilding);
+        onBuildingUpdate(data.updatedBuilding, {
+          revision: data.projectRevision ?? data.updatedBuilding.version,
+          canonicalHash: data.canonicalHash,
+        });
       }
       setOptimizeNote(
         `Best Structure ("${data.selectedCandidate?.name ?? 'Optimized'}") — Rating ${data.beforeRating?.totalScore ?? 0} -> ${data.structuralRating?.totalScore ?? 0}/100, Max D/C ${(data.maxDcRatio ?? 0).toFixed(3)}.`,
@@ -1048,8 +1193,8 @@ export function StructuralAnalysisWorkspace({
     return bbsFilterType === 'ALL' ? entries : entries.filter(e => e.memberType === bbsFilterType);
   }, [result, bbsFilterType]);
 
-  const activeCase = result?.cases[caseIndex];
-  const selectedMemberRef = selectedElement?.id || result?.columns?.[0]?.id || activeCase?.members[0]?.id || '';
+  const activeCase = result?.cases?.[caseIndex];
+  const selectedMemberRef = selectedElement?.id || result?.columns?.[0]?.id || activeCase?.members?.[0]?.id || '';
   const rating = result?.structuralRating;
   const maxStoryIndex = Math.max(0, (result?.stories?.length ?? 1) - 1);
   const currentPourStage = pour4dOpen && result?.pourStages?.length
@@ -1180,8 +1325,8 @@ export function StructuralAnalysisWorkspace({
             <span className="text-[10px] opacity-80">{inputsDrawerOpen ? 'Hide' : 'Open'}</span>
           </button>
 
-          <span className="hidden sm:inline-flex items-center rounded-full border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur-md">
-            {result?.backend === 'pynite' ? 'PyNiteFEA 3.2.1' : '3D FEA'} · {result?.concreteGrade ?? concreteGrade}/{result?.steelGrade ?? steelGrade} · Zone {result?.seismicZone ?? seismicZone}
+          <span data-testid="structural-datum-summary" className="hidden sm:inline-flex items-center rounded-full border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur-md">
+            {result?.backend === 'pynite' ? 'PyNiteFEA 3.2.1' : '3D FEA'} · {result?.concreteGrade ?? concreteGrade}/{result?.steelGrade ?? steelGrade} · Zone {result?.seismicZone ?? seismicZone}{result?.totalHeightM ? ` · Frame EL +${result.totalHeightM.toFixed(2)}m` : ''}
           </span>
 
           {/* Direct 6-Column Type Quick Selector */}
@@ -1268,9 +1413,9 @@ export function StructuralAnalysisWorkspace({
         </div>
 
         {/* Compact KPI Pill */}
-        <div className="pointer-events-auto hidden md:flex items-center gap-4 rounded-full border border-slate-700/70 bg-slate-900/85 px-4 py-1 text-[11px] text-slate-200 backdrop-blur-md shadow-lg">
+        <div className="pointer-events-auto hidden md:flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-700/70 bg-slate-900/95 px-3 py-1.5 text-xs text-slate-200 backdrop-blur-md shadow-lg">
           <div className="flex items-center gap-1.5">
-            <span className="text-slate-400">Vb</span>
+            <span className="text-slate-300">Base shear</span>
             <dd data-testid="kpi-base-shear" className="font-mono font-bold text-white tabular-nums">
               {result?.baseShearKn?.toFixed(1) ?? '—'}
             </dd>
@@ -1287,15 +1432,55 @@ export function StructuralAnalysisWorkspace({
           <div className="h-3 w-px bg-slate-700" />
           <div className="flex items-center gap-1.5">
             <span className="text-slate-400">Drift</span>
-            <span className="font-mono font-bold text-emerald-300 tabular-nums">
+            <span className={`font-mono font-bold tabular-nums ${result?.maxDriftRatio !== undefined && result.maxDriftRatio > 0.004 ? 'text-red-300' : 'text-slate-100'}`}>
               {result?.maxDriftRatio?.toFixed(4) ?? '—'}
             </span>
           </div>
+          {result?.connectivityAudit && (() => {
+            const audit = result.connectivityAudit;
+            const unverifiedFloors = audit.floors.filter(f => f.framingStatus === 'UNVERIFIED_EMPTY_LEVEL');
+            const unframedFloors = audit.floors.filter(f => f.framingStatus === 'INTENTIONALLY_UNFRAMED');
+            const firstSplit = audit.floors.find(f => f.componentSizes.length > 1);
+            const firstFramedSizes = audit.floors.find(f => f.componentSizes.length > 0)?.componentSizes.join('+') ?? '0';
+            const statusText = !audit.connected
+              ? unverifiedFloors.length > 0
+                ? `Frame Unverified (Empty Level: ${unverifiedFloors.map(f => f.storyName).join(', ')})`
+                : firstSplit
+                  ? `Frame Disconnected · ${firstSplit.storyName.replace(/_PLAN$/i, '').replaceAll('_', ' ')} · ${firstSplit.componentSizes.length} groups`
+                  : 'Frame Disconnected'
+              : unframedFloors.length > 0
+                ? `Frame Connected (${firstFramedSizes}) · Intentionally Unframed: ${unframedFloors.map(f => f.storyName).join(', ')}`
+                : `Frame Connected (${firstFramedSizes})`;
+            const tooltipText =
+              audit.unresolvedLoadPath ??
+              (unframedFloors.length > 0
+                ? unframedFloors.map(f => f.framingReason).filter(Boolean).join(' | ')
+                : 'Single connected structural frame per floor');
+            return (
+              <>
+                <div className="h-3 w-px bg-slate-700" />
+                <div
+                  data-testid="frame-connectivity-pill"
+                  className={`flex items-center gap-1 font-mono text-[10.5px] font-semibold ${
+                    audit.connected ? 'text-emerald-300' : 'text-red-300'
+                  }`}
+                  title={tooltipText}
+                >
+                  <span>{statusText}</span>
+                </div>
+              </>
+            );
+          })()}
           {result?.costAndCarbon && (
             <>
               <div className="h-3 w-px bg-slate-700" />
-              <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-amber-200">
-                <span>{formatMoney(result.costAndCarbon.totalCostInr, result.costAndCarbon.totalCostUsd)}</span>
+              <div data-testid="installed-cost-status-pill" className="flex items-center gap-1.5 font-mono text-[10.5px] text-amber-200">
+                <span>
+                  Installed {formatMoney(result.costAndCarbon.installedCostInr ?? result.costAndCarbon.totalCostInr, result.costAndCarbon.installedCostUsd ?? result.costAndCarbon.totalCostUsd)}
+                  {result.costAndCarbon.materialCostInr != null && result.costAndCarbon.labourCostInr != null
+                    ? ` (Mat ₹${Math.round(result.costAndCarbon.materialCostInr).toLocaleString('en-IN')} + Lab ₹${Math.round(result.costAndCarbon.labourCostInr).toLocaleString('en-IN')})`
+                    : ''}
+                </span>
                 <span className="text-slate-400">·</span>
                 <span>{result.costAndCarbon.embodiedCarbonTonnes.toFixed(1)} tCO₂e</span>
               </div>
@@ -1304,17 +1489,44 @@ export function StructuralAnalysisWorkspace({
         </div>
 
         {/* Right Rating Badge + Fullscreen */}
-        <div className="pointer-events-auto relative flex items-center gap-2">
+        {(() => {
+          const connectivityFailed = result?.connectivityAudit
+            ? !result.connectivityAudit.connected
+            : rating?.connectivityPassed === false;
+          const isUnverifiedLevel =
+            rating?.readinessStatus === 'UNVERIFIED' ||
+            Boolean(result?.connectivityAudit?.floors.some(f => f.framingStatus === 'UNVERIFIED_EMPTY_LEVEL'));
+          const isFailedRating = Boolean(connectivityFailed || isUnverifiedLevel || (rating && (!rating.vetoPassed || rating.grade === 'F' || rating.readinessStatus === 'FAILED')));
+          const readinessTag = isUnverifiedLevel ? 'UNVERIFIED' : isFailedRating ? 'FAILED' : 'PASS';
+          return (
+        <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
             data-testid="structural-rating-badge"
             onClick={() => setShowScorecardPopover(prev => !prev)}
-            className="flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md hover:border-amber-400 transition"
+            className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition ${
+              busy && !result
+                ? 'border-slate-600 bg-slate-900/85'
+                : isFailedRating
+                  ? 'border-red-500/80 bg-red-950/90 hover:border-red-300'
+                  : 'border-slate-700/80 bg-slate-900/85 hover:border-amber-400'
+            }`}
           >
-            <span className="font-mono text-amber-300 tabular-nums">{rating ? `${rating.totalScore}/100` : '—/100'}</span>
-            <span className={`rounded px-1.5 py-0.5 text-[10px] ${rating?.grade === 'F' ? 'bg-red-500/25 text-red-200' : 'bg-amber-500/20 text-amber-200'}`}>
-              {rating?.grade ?? '—'}
-            </span>
+            {busy && !result ? (
+              <span className="font-mono text-amber-200">Calculating...</span>
+            ) : (
+              <>
+                {isFailedRating && (
+                  <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                    {readinessTag}
+                  </span>
+                )}
+                <span className="font-mono text-amber-300 tabular-nums">{rating ? `Score ${rating.totalScore}/100` : 'Pending'}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[10px] ${rating?.grade === 'F' ? 'bg-red-500/25 text-red-200' : 'bg-amber-500/20 text-amber-200'}`}>
+                  {rating?.grade ?? '—'}
+                </span>
+              </>
+            )}
           </button>
 
           <button
@@ -1327,13 +1539,21 @@ export function StructuralAnalysisWorkspace({
             {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
           </button>
 
+          {result?.connectivityAudit && building?.metadata?.tags?.includes('PROVISIONAL_EXISTING_PROFILE') &&
+            building.metadata.areaAssessment?.parking?.coordination && rating && (
+            <button type="button" aria-expanded={showScorecardPopover}
+              onClick={() => {setInputsDrawerOpen(false); setShowScorecardPopover(prev=>!prev);}}
+              className="rounded-full bg-teal-900 px-3 py-1.5 text-xs font-semibold text-white">Stilt layouts</button>
+          )}
           {showScorecardPopover && rating && (
             <div
               data-testid="structural-scorecard-popover"
-              className="absolute right-20 top-11 z-40 w-[390px] max-h-[78vh] overflow-y-auto rounded-xl border border-[#DDD6CC] bg-white p-3.5 shadow-2xl text-[#181D23]"
+              className="absolute left-0 top-full z-40 w-[410px] max-w-full max-h-[54vh] overflow-y-auto rounded-xl border border-[#DDD6CC] bg-white p-3.5 shadow-2xl text-[#181D23]"
             >
               <div className="flex items-center justify-between border-b border-[#EAE4DB] pb-2 mb-2.5">
-                <span className="text-xs font-bold">6-Pillar Structural Scorecard ({rating.totalScore}/100 · Grade {rating.grade})</span>
+                <span className={`text-xs font-bold ${isFailedRating ? 'text-red-700' : ''}`}>
+                  {isFailedRating ? `${readinessTag} · ` : ''}6-Pillar Scorecard ({rating.totalScore}/100 · Grade {rating.grade})
+                </span>
                 <button type="button" onClick={() => setShowScorecardPopover(false)} className="text-xs font-bold text-[#525866]">×</button>
               </div>
               <div className="space-y-2">
@@ -1352,26 +1572,30 @@ export function StructuralAnalysisWorkspace({
                   </div>
                 ))}
               </div>
-              {rating.vetoGates && rating.vetoGates.length > 0 && (
-                <div data-testid="structural-veto-gates" className="mt-3 pt-2 border-t border-[#EAE4DB]">
-                  <div className="flex items-center justify-between text-[10.5px] font-bold mb-1.5">
-                    <span>8 Hard-Fail Veto Gates</span>
-                    <span className={rating.vetoFailureCount === 0 ? 'text-emerald-700' : 'text-red-700'}>
-                      {rating.vetoFailureCount ?? 0}/8 Veto Failures
+              <div data-testid="structural-veto-gates" className="mt-3 pt-2 border-t border-[#EAE4DB]">
+                <div className="flex items-center justify-between text-[10.5px] font-bold mb-1.5">
+                  <span>Hard-Fail Engineering Veto Gates</span>
+                  <span className={!connectivityFailed && (rating.vetoFailureCount ?? 0) === 0 ? 'text-emerald-700' : 'text-red-700'}>
+                    {rating.vetoFailureCount ?? 0}/8 Member Vetos{connectivityFailed ? ' + Connectivity FAIL' : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-1">
+                  <div className={`flex items-center justify-between text-[10px] rounded px-2 py-1 ${connectivityFailed ? 'bg-red-50 border border-red-200' : 'bg-[#FAF8F4]'}`}>
+                    <span className="truncate pr-2 font-semibold text-[#181D23]">3D Frame Connectivity &amp; Level Framing</span>
+                    <span className={`font-mono font-bold shrink-0 ${connectivityFailed ? 'text-red-700' : 'text-emerald-700'}`}>
+                      {connectivityFailed ? 'FAIL' : 'PASS'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-1">
-                    {rating.vetoGates.map(v => (
-                      <div key={v.id} className="flex items-center justify-between text-[10px] rounded bg-[#FAF8F4] px-2 py-1">
-                        <span className="truncate pr-2 text-[#181D23]">{v.label}</span>
-                        <span className={`font-mono font-bold shrink-0 ${v.passed ? 'text-emerald-700' : 'text-red-700'}`}>
-                          {v.passed ? 'PASS' : 'FAIL'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  {rating.vetoGates?.map(v => (
+                    <div key={v.id} className="flex items-center justify-between text-[10px] rounded bg-[#FAF8F4] px-2 py-1">
+                      <span className="truncate pr-2 text-[#181D23]">{v.label}</span>
+                      <span className={`font-mono font-bold shrink-0 ${v.passed ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {v.passed ? 'PASS' : 'FAIL'}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              )}
+              </div>
               {result?.regionalEnvelope && (
                 <div data-testid="structural-regional-envelope-card" className="mt-3 pt-2 border-t border-[#EAE4DB] text-[10.5px] text-[#525866] space-y-0.5">
                   <p className="font-bold text-[#181D23]">{result.regionalEnvelope.cityLabel} · {result.regionalEnvelope.codeRegime === 'NBCS_2026_SP7' ? 'NBCS 2026 (SP 7:2026)' : 'State Byelaw / NBC 2016'}</p>
@@ -1385,6 +1609,71 @@ export function StructuralAnalysisWorkspace({
                   )}
                 </div>
               )}
+              {result?.connectivityAudit && (
+                <div data-testid="frame-connectivity-levels" className="mt-2 pt-2 border-t border-[#EAE4DB] text-[10px] space-y-1">
+                  <p className="font-bold text-[#181D23]">Per-Level Framing Status</p>
+                  {!!result.coordinationIssues?.length && (
+                    <details className="text-red-800">
+                      <summary>{result.coordinationIssues.length} unresolved architectural conflicts</summary>
+                      {result.coordinationIssues.map((issue,i) => <p key={i}>{issue}</p>)}
+                    </details>
+                  )}
+                  {building?.metadata?.tags?.includes('PROVISIONAL_EXISTING_PROFILE') &&
+                    building.metadata.areaAssessment?.parking?.coordination && (
+                    <StiltComparison
+                      sourceHash={sourceHash}
+                      revision={JSON.stringify([effectiveProjectId,building.version,sourceHash,result.revision,buildRequestPayload(false)])}
+                      compare={(compareGrades,compareHeights,signal,compareWindows) => send('coordinate-stilt', {
+                        method:'POST',signal,headers:{'Content-Type':'application/json'},
+                        body:JSON.stringify({...buildRequestPayload(true),compareGrades,compareHeights,compareWindows}),
+                      },false)}
+                    />
+                  )}
+                  {result.connectivityAudit.supportPaths && (
+                    <div data-testid="frame-support-paths" className="space-y-1 leading-snug">
+                      <p>{result.connectivityAudit.supportPaths.rootedColumns} of {result.connectivityAudit.supportPaths.checkedColumns} columns trace to a restrained base · {result.connectivityAudit.supportPaths.checkedBeams} beams checked.</p>
+                      {result.connectivityAudit.supportPaths.issues.length > 0 && (
+                        <details className="text-red-800">
+                          <summary className="cursor-pointer">{result.connectivityAudit.supportPaths.issues.length} support path issues</summary>
+                          {result.connectivityAudit.supportPaths.issues.map((i, index) => (
+                            <p key={index}>Level {i.floorIndex} · {i.memberId} · {i.reason}</p>
+                          ))}
+                        </details>
+                      )}
+                      {result.connectivityAudit.supportPaths.crossingsWithoutNode.length > 0 && (
+                        <details className="text-amber-800">
+                          <summary className="cursor-pointer">Review beam crossings without a shared node ({result.connectivityAudit.supportPaths.crossingsWithoutNode.length})</summary>
+                          <p>These crossings provide no modelled connection. Verify the joint details and elevations.</p>
+                          {result.connectivityAudit.supportPaths.crossingsWithoutNode.map(c => (
+                            <p key={c.first + '/' + c.second}>Level {c.floorIndex} · {c.first} / {c.second}</p>
+                          ))}
+                        </details>
+                      )}
+                    </div>
+                  )}
+                  {result.connectivityAudit.floors.map(fl => (
+                    <div key={fl.floorIndex} className="rounded bg-[#FAF8F4] px-2 py-1 space-y-0.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#181D23]">{fl.storyName} ({fl.columnCount}C / {fl.beamCount}B)</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            fl.framingStatus === 'INTENTIONALLY_UNFRAMED'
+                              ? 'text-amber-700'
+                              : fl.connected
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                          }`}
+                        >
+                          {fl.framingStatus ?? (fl.connected ? 'CONNECTED' : 'DISCONNECTED')}
+                        </span>
+                      </div>
+                      {fl.framingReason && (
+                        <p className="text-[9.5px] text-[#525866] leading-snug">{fl.framingReason}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               {result?.irregularity && (
                 <div className="mt-2 pt-2 border-t border-[#EAE4DB] text-[10.5px] text-[#525866] space-y-0.5">
                   <p>Shape: <strong>{result.irregularity.buildingShape}</strong> · Max Torsion Ratio: <strong>{result.irregularity.maxTorsionRatio}</strong></p>
@@ -1394,6 +1683,8 @@ export function StructuralAnalysisWorkspace({
             </div>
           )}
         </div>
+          );
+        })()}
       </header>
 
       {/* FLOATING SUB-RIBBON: LEAST-MATERIAL, IS 1343 PT & COLUMN CORE REDUCTION PILLS */}
@@ -1444,16 +1735,22 @@ export function StructuralAnalysisWorkspace({
             <FloorOptimizerControl
               projectId={effectiveProjectId}
               building={building}
+              expectedBaseRevision={expectedBaseRevision ?? building?.version}
               currentFloorCount={Math.max(1, (building?.floors.filter(f => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'BASEMENT' && f.floorUse !== 'ROOF').length ?? 4))}
               columnType={columnType}
+              onRevisionConflict={onRevisionConflict}
               onOptimized={(res) => {
                 if (onBuildingUpdate && res.updatedBuilding) {
                   skipVersionRef.current = res.updatedBuilding.version;
-                  onBuildingUpdate(res.updatedBuilding);
+                  onBuildingUpdate(res.updatedBuilding, {
+                    revision: res.revision,
+                    canonicalHash: res.canonicalHash,
+                  });
                   const prefs = res.updatedBuilding.metadata?.structuralPreferences;
                   if (prefs?.columnType) setColumnType(prefs.columnType);
                   if (prefs?.framingSystem) setFramingSystem(prefs.framingSystem);
                   if (prefs?.foundationPreference) setFoundationPreference(prefs.foundationPreference);
+                  if (prefs?.footingProfile) setFootingProfile(prefs.footingProfile);
                   if (prefs?.concreteGrade) setConcreteGrade(prefs.concreteGrade);
                   if (prefs?.steelGrade) setSteelGrade(prefs.steelGrade);
                   setOptimizeNote(res.summary);
@@ -1461,6 +1758,7 @@ export function StructuralAnalysisWorkspace({
                     columnType: prefs?.columnType ?? columnType,
                     framingSystem: prefs?.framingSystem ?? framingSystem,
                     foundationPreference: prefs?.foundationPreference ?? foundationPreference,
+                    footingProfile: prefs?.footingProfile ?? footingProfile,
                     concreteGrade: prefs?.concreteGrade ?? concreteGrade,
                     steelGrade: prefs?.steelGrade ?? steelGrade,
                     building: res.updatedBuilding,
@@ -1574,6 +1872,24 @@ export function StructuralAnalysisWorkspace({
               </label>
 
               <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                Footing Profile
+                <select
+                  data-testid="structural-footing-profile-selector"
+                  value={footingProfile}
+                  onChange={e => {
+                    const nextP = e.target.value as 'stepped' | 'uniform' | 'sloped';
+                    setFootingProfile(nextP);
+                    void runAnalysis(false, { footingProfile: nextP });
+                  }}
+                  className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px] text-[#181D23]"
+                >
+                  <option value="stepped">Stepped Pedestal (Default)</option>
+                  <option value="uniform">Uniform Flat Pad</option>
+                  <option value="sloped">Sloped / Haunched</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
                 City / Regional Envelope
                 <select
                   data-testid="structural-city-envelope-selector"
@@ -1589,7 +1905,7 @@ export function StructuralAnalysisWorkspace({
                   <option value="delhi">Delhi (DDA UBBL / DFS Rule 27)</option>
                   <option value="chennai">Chennai (TNCDBR G.O. 194 — 19.50 m)</option>
                   <option value="pune">Pune (UDCPR)</option>
-                  <option value="india_nbc">Pan-India NBC Baseline</option>
+                  <option value="india_nbc">Pan-India baseline · city unconfirmed</option>
                 </select>
               </label>
 
@@ -1760,8 +2076,47 @@ export function StructuralAnalysisWorkspace({
                   <input type="number" step="1000" min={40000} max={140000} value={steelRatePerMt} onChange={e => setSteelRatePerMt(Number(e.target.value) || 68000)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]" />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
-                  Shuttering (₹/m²)
+                  Shuttering Material (₹/m²)
                   <input type="number" step="50" min={250} max={2500} value={shutteringRatePerM2} onChange={e => setShutteringRatePerM2(Number(e.target.value) || 650)} className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]" />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                  Placement Labour (₹/m³)
+                  <input
+                    data-testid="input-labour-concrete-placement"
+                    type="number"
+                    step="50"
+                    min={0}
+                    max={10000}
+                    value={concretePlacementLabourPerM3 ?? ''}
+                    onChange={e => setConcretePlacementLabourPerM3(e.target.value === '' ? null : Number(e.target.value))}
+                    className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                  Rebar Fixing Labour (₹/MT)
+                  <input
+                    data-testid="input-labour-rebar-fixing"
+                    type="number"
+                    step="500"
+                    min={0}
+                    max={60000}
+                    value={rebarFixingLabourPerMt ?? ''}
+                    onChange={e => setRebarFixingLabourPerMt(e.target.value === '' ? null : Number(e.target.value))}
+                    className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] font-medium text-[#525866]">
+                  Shuttering Labour (₹/m²)
+                  <input
+                    data-testid="input-labour-shuttering"
+                    type="number"
+                    step="25"
+                    min={0}
+                    max={5000}
+                    value={shutteringLabourPerM2 ?? ''}
+                    onChange={e => setShutteringLabourPerM2(e.target.value === '' ? null : Number(e.target.value))}
+                    className="rounded border border-[#E2DDD5] bg-white px-2 py-1 text-[11px]"
+                  />
                 </label>
               </div>
             </div>
@@ -1798,6 +2153,8 @@ export function StructuralAnalysisWorkspace({
               onClick={() => {
                 setStorySliceLimit(st.storyIndex);
                 setSelectedFloorIdx(st.storyIndex);
+                const mappedFloor = sortedBuildingFloors[st.storyIndex];
+                if (mappedFloor?.id) onActiveFloorChange?.(mappedFloor.id);
               }}
               className={`w-full rounded px-1.5 py-0.5 font-mono truncate max-w-[54px] ${
                 storySliceLimit === st.storyIndex ? 'bg-amber-500 text-slate-950 font-bold' : 'hover:bg-slate-800 text-slate-300'
@@ -1824,7 +2181,11 @@ export function StructuralAnalysisWorkspace({
             onChange={e => {
               const v = Number(e.target.value);
               setStorySliceLimit(v);
-              if (v >= 0) setSelectedFloorIdx(v);
+              if (v >= 0) {
+                setSelectedFloorIdx(v);
+                const mappedFloor = sortedBuildingFloors[v];
+                if (mappedFloor?.id) onActiveFloorChange?.(mappedFloor.id);
+              }
             }}
             aria-label="Floor Slice Level"
             className="w-14 accent-amber-500 cursor-pointer"
@@ -1929,8 +2290,14 @@ export function StructuralAnalysisWorkspace({
                   : 'Lift-Core Shear Walls & Footing Sizing'}
               </h3>
               <select
+                data-testid="structural-floor-select"
                 value={selectedFloorIdx}
-                onChange={e => setSelectedFloorIdx(Number(e.target.value))}
+                onChange={e => {
+                  const idx = Number(e.target.value);
+                  setSelectedFloorIdx(idx);
+                  const mappedFloor = sortedBuildingFloors[idx];
+                  if (mappedFloor?.id) onActiveFloorChange?.(mappedFloor.id);
+                }}
                 className="rounded border border-[#E2DDD5] bg-white px-2 py-0.5 text-[11px]"
               >
                 {floorOptions.map((name, idx) => (
@@ -2078,6 +2445,80 @@ export function StructuralAnalysisWorkspace({
                   </div>
                 </div>
 
+                {result.costAndCarbon && (
+                  <div
+                    data-testid="installed-cost-comparison-card"
+                    className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F4] p-3 text-[11px] text-[#181D23] space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAE4DB] pb-1.5">
+                      <span className="font-bold uppercase tracking-wider text-[#B45309]">
+                        Installed Structural Cost Breakdown (Material + Site Labour, INR)
+                      </span>
+                      <span className="text-[10px] text-[#525866]">
+                        {result.costAndCarbon.rateLocality ?? 'India Reference'} · {result.costAndCarbon.rateEffectiveDate ?? '2026-10-01'}
+                      </span>
+                    </div>
+
+                    {result.costAndCarbon.missingInputs && result.costAndCarbon.missingInputs.length > 0 && (
+                      <div
+                        data-testid="installed-cost-missing-inputs"
+                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10.5px] text-amber-900"
+                      >
+                        <strong>Missing / fallback rate inputs:</strong>{' '}
+                        {result.costAndCarbon.missingInputs.map(m => `${m.label} (${m.unit})`).join('; ')}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+                      <div className="rounded bg-white border border-[#EAE4DB] p-2">
+                        <div className="text-[10px] font-sans text-[#525866]">Quantities</div>
+                        <div>{result.costAndCarbon.totalConcreteM3.toFixed(1)} m³ conc</div>
+                        <div>{(result.costAndCarbon.totalSteelKg ?? Math.round(result.costAndCarbon.totalSteelMt * 1000)).toLocaleString('en-IN')} kg ({result.costAndCarbon.totalSteelMt.toFixed(2)} MT)</div>
+                        <div>{result.costAndCarbon.totalShutteringM2.toFixed(0)} m² formwork</div>
+                      </div>
+                      <div className="rounded bg-white border border-[#EAE4DB] p-2">
+                        <div className="text-[10px] font-sans text-[#525866]">Material Supply Only</div>
+                        <div>Conc: ₹{Math.round(result.costAndCarbon.concreteMaterialInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div>Steel: ₹{Math.round(result.costAndCarbon.steelMaterialInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div>Formwork: ₹{Math.round(result.costAndCarbon.shutteringMaterialInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div className="font-bold pt-0.5 border-t border-[#F1EDE6]">Subtotal: ₹{Math.round(result.costAndCarbon.materialCostInr ?? 0).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div className="rounded bg-white border border-[#EAE4DB] p-2">
+                        <div className="text-[10px] font-sans text-[#525866]">Site Labour Only</div>
+                        <div>Pour/Cure: ₹{Math.round(result.costAndCarbon.concretePlacementLabourInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div>Rebar Fix: ₹{Math.round(result.costAndCarbon.rebarFixingLabourInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div>Shuttering: ₹{Math.round(result.costAndCarbon.shutteringLabourInr ?? 0).toLocaleString('en-IN')}</div>
+                        <div className="font-bold pt-0.5 border-t border-[#F1EDE6]">Subtotal: ₹{Math.round(result.costAndCarbon.labourCostInr ?? 0).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div className="rounded bg-white border border-[#EAE4DB] p-2 flex flex-col justify-between">
+                        <div>
+                          <div className="text-[10px] font-sans text-[#525866]">Installed Total (No Overlap)</div>
+                          <div data-testid="installed-cost-total-inr" className="text-sm font-bold text-[#B45309]">
+                            ₹{Math.round(result.costAndCarbon.installedCostInr ?? result.costAndCarbon.totalCostInr).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-[#525866]">
+                          Mat {result.costAndCarbon.materialSharePct ?? '—'}% · Lab {result.costAndCarbon.labourSharePct ?? '—'}%
+                        </div>
+                      </div>
+                    </div>
+
+                    {result.leastMaterial && (
+                      <div data-testid="least-material-installed-comparison" className="flex flex-wrap items-center justify-between gap-2 rounded bg-white border border-emerald-200 px-2.5 py-1.5 text-[10.5px]">
+                        <span>
+                          <strong>Layout Cost Comparison ({result.leastMaterial.optimized.concreteGrade}/{result.leastMaterial.optimized.steelGrade} vs Baseline):</strong>{' '}
+                          Baseline Installed ₹{Math.round(result.leastMaterial.baseline.totals.installedCostInr ?? result.leastMaterial.baseline.totals.costInr).toLocaleString('en-IN')}
+                          {' → '}
+                          Optimized Installed ₹{Math.round(result.leastMaterial.optimized.totals.installedCostInr ?? result.leastMaterial.optimized.totals.costInr).toLocaleString('en-IN')}
+                        </span>
+                        <span className="font-mono text-emerald-700 font-semibold">
+                          Mat {result.leastMaterial.deltas.materialCostPct ?? result.leastMaterial.deltas.costPct}% · Lab {result.leastMaterial.deltas.labourCostPct ?? result.leastMaterial.deltas.costPct}% · Installed {result.leastMaterial.deltas.installedCostPct ?? result.leastMaterial.deltas.costPct}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {result.slabs && result.slabs.length > 0 && (
                   <div className="rounded-lg border border-[#EAE4DB] overflow-x-auto">
                     <table data-testid="slab-schedule-table" className="w-full text-left text-[11px] border-collapse">
@@ -2182,9 +2623,18 @@ export function StructuralAnalysisWorkspace({
                       <div className="rounded-lg border border-[#EAE4DB] bg-[#FAF8F4] p-3 text-[11px] space-y-1">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-[#181D23]">Geotech & Foundation</span>
-                          <ArgonBadge variant={statusBadgeVariant(result.foundationSummary.status)}>{result.foundationSummary.selectedType.replace(/_/g, ' ')}</ArgonBadge>
+                          <div className="flex items-center gap-1">
+                            {result.foundationSummary.footingProfile && (
+                              <span className="rounded bg-[#EAE4DB] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#525866]">
+                                {result.foundationSummary.footingProfile}
+                              </span>
+                            )}
+                            <ArgonBadge variant={statusBadgeVariant(result.foundationSummary.status)}>{result.foundationSummary.selectedType.replace(/_/g, ' ')}</ArgonBadge>
+                          </div>
                         </div>
-                        <p className="font-mono text-[#525866]">Settlement: <strong>{result.foundationSummary.estimatedSettlementMm} mm</strong> · Punch D/C: <strong>{result.foundationSummary.maxPunchingShearDc}</strong></p>
+                        <p className="font-mono text-[#525866]">
+                          Settlement: <strong>{result.foundationSummary.estimatedSettlementMm !== null ? `${result.foundationSummary.estimatedSettlementMm} mm` : 'Unverified (soil profile needed)'}</strong> · Punch D/C: <strong>{result.foundationSummary.maxPunchingShearDc}</strong>
+                        </p>
                         <p className="font-mono text-[#525866]">{result.foundationSummary.totalPileCount > 0 ? `Bored Piles: ${result.foundationSummary.totalPileCount} × ${result.foundationSummary.pileLengthM}m` : `Bearing Max: ${result.foundationSummary.maxBearingPressureKpa} kPa / ${result.foundationSummary.sbcKnM2} SBC`}</p>
                       </div>
                     )}
@@ -2429,7 +2879,7 @@ export function StructuralAnalysisWorkspace({
       {/* SLEEK FLOATING BOTTOM PILL DOCK */}
       <nav
         data-testid="structural-subview-tabs"
-        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-1 text-[10.5px] text-slate-200 shadow-2xl backdrop-blur-md max-w-[calc(100vw-24px)] overflow-x-auto whitespace-nowrap"
+        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex w-max max-w-[calc(100%-24px)] flex-wrap items-center justify-center gap-0.5 rounded-xl border border-slate-700/80 bg-slate-900/95 px-2 py-1 text-xs text-slate-200 shadow-2xl backdrop-blur-md whitespace-nowrap"
       >
         {([
           ['concrete', 'Concrete Pour'],

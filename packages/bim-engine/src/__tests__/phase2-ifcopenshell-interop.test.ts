@@ -323,12 +323,34 @@ describe('Phase 2: Native IfcOpenShell v0.9 Sidecar, IDS 1.0, BCF 3.0, COBie 2.4
 
   it('2.4 Native IfcClash reports 0 hard clashes on coordinated model AND catches intentional geometric intersection', async () => {
     const b = makeBuilding(2, 3400);
+    const solid = await buildFederatedBimModel({ building: b, rerouteClashes: true, useIfcOpenShell: true });
+    // Solid panels must still clash. A pipe alone never authorises cutting a hole.
+    expect(solid.ifcStepContent).not.toContain('MEP Service Shaft Cutout');
+    const blocked = await runIfcClashNative(solid.ifcStepContent, 15, 35);
+    expect(blocked.hardClashCount).toBeGreaterThan(0);
+
+    // This synthetic positive control specifies the two adjacent panel profiles,
+    // including an internal void and a notch on each side of the panel joint.
+    expect(solid.metrics.verticalRiserContacts?.length).toBeGreaterThan(0);
+    const frame = structuredClone(solid.structuralEvaluation!);
+    for (const panel of frame.structural3dModel.concreteElements) {
+      if (panel.memberType !== 'SLAB') continue;
+      if (/^S3_L/.test(panel.id)) Object.assign(panel, { footprintMm: [[
+        [[0,7333],[3500,7333],[3500,8000],[3200,8000],[3200,8500],[3500,8500],[3500,11000],[0,11000],[0,7333]],
+        [[1900,8000],[1900,8500],[3100,8500],[3100,8000],[1900,8000]],
+        [[450,10150],[450,10550],[850,10550],[850,10150],[450,10150]],
+      ]] });
+      if (/^S6_L/.test(panel.id)) Object.assign(panel, { footprintMm: [[
+        [[3500,7333],[7000,7333],[7000,11000],[3500,11000],[3500,8500],[3700,8500],[3700,8000],[3500,8000],[3500,7333]],
+      ]] });
+    }
     const coordinated = await buildFederatedBimModel({
-      building: b,
+      building: b, structuralEvaluation: frame,
       rerouteClashes: true,
       useIfcOpenShell: true,
     });
     expect(coordinated.rerouteSummary.hardClashesAfter).toBe(0);
+    expect(coordinated.metrics.verticalRiserContacts).toEqual([]);
     const cleanClash = await runIfcClashNative(coordinated.ifcStepContent, 15, 35);
     expect(cleanClash.hardClashCount).toBe(0);
     expect(cleanClash.geometryKernel).toBe('hybrid-cgal-simple-opencascade');

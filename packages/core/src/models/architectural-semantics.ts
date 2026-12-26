@@ -67,6 +67,16 @@ export function architecturalBoundaryRole(
     return "OPEN_BOUNDARY";
   const distinctUnits = new Set(owners.map((r) => r.unitId).filter(Boolean));
   if (distinctUnits.size > 1) return "FULL_HEIGHT_WALL";
+  // Only the shared access edge carries the refuge door. The other deck
+  // edges retain their parapets, and ordinary terraces remain open.
+  if (
+    !exterior &&
+    owners.length === 2 &&
+    distinctUnits.size === 0 &&
+    owners.some((r) => r.type === "terrace" && r.tags?.includes("common:refuge")) &&
+    owners.some((r) => r.type === "corridor" || r.type === "foyer" || r.architecturalRole === "LIFT_LOBBY")
+  )
+    return "FULL_HEIGHT_WALL";
   if (owners.some((r) => requiresEnclosure(architecturalSpaceRole(r))))
     return "FULL_HEIGHT_WALL";
   if (

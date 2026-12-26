@@ -74,6 +74,11 @@ export interface MepSegment3D {
   readonly manningVelocityMs?: number;
   readonly bendAngleDeg?: 0 | 45 | 90;
   readonly bendRadiusMm?: number;
+  readonly fittingType?: '45_DEG_SWEPT_ELBOW' | '45_DEG_WYE' | 'LONG_RADIUS_BEND' | 'STANDARD_90_ELBOW' | 'PULL_BOX_OFFSET';
+  readonly cleanoutAccess?: boolean;
+  readonly pullingAccessRequired?: boolean;
+  readonly quarterBendCount?: number;
+  readonly routeRole?: 'SHAFT_RISER' | 'CORRIDOR_TRUNK' | 'WALL_HEADER' | 'BRANCH_DROP';
   readonly bandClassification?: 'HV_BAND_II' | 'ELV_BAND_I';
   readonly shaftId?: 'PHE_WET_SHAFT' | 'ELEC_DRY_SHAFT' | 'FIRE_SHAFT' | 'HVAC_SHAFT';
   readonly shaftFireRatingMin?: 120;
@@ -215,6 +220,8 @@ export interface ElectricalSchedule {
   readonly risingMainBusbarRatingA: number;
   readonly hvElvSeparationMm: number;
   readonly minTrayBendRadiusMm: number;
+  readonly minConduitBendRadiusMm?: number;
+  readonly cpwdBendRuleRef?: string;
   readonly rows: readonly ElectricalUnitScheduleRow[];
 }
 
@@ -292,6 +299,8 @@ export interface BimElementMeta {
   readonly minMm: BimPoint3D;
   readonly maxMm: BimPoint3D;
   readonly polygonMm?: readonly (readonly [number, number])[];
+  /** Canonical clipped slab components in mm. Each polygon has an outer ring followed by any voids. */
+  readonly footprintMm?: StructuralEvaluationResult['structural3dModel']['concreteElements'][number]['footprintMm'];
   readonly segmentAxis?: {
     readonly startMm: BimPoint3D;
     readonly endMm: BimPoint3D;
@@ -352,12 +361,16 @@ export interface BimClashGroupSummary {
   readonly hard: number;
   readonly clearance: number;
   readonly clashIds: readonly string[];
+  readonly segmentIds?: readonly string[];
+  readonly sampleDescription?: string;
+  readonly maxPenetrationMm?: number;
 }
 
 export interface BimClashGroups {
   readonly byRun: readonly BimClashGroupSummary[];
   readonly byLevelGrid: readonly BimClashGroupSummary[];
   readonly byZone: readonly BimClashGroupSummary[];
+  readonly byPhysicalConflict?: readonly BimClashGroupSummary[];
 }
 
 export interface BimAutoRerouteResult {
@@ -392,6 +405,12 @@ export interface IdsCheckItem {
 
 export interface BimScorecard {
   readonly bimScore: number;
+  readonly metadataScore?: number;
+  readonly coordinationStatus?: 'PASS' | 'FAIL';
+  readonly coordinationReady?: boolean;
+  readonly systemsModeledCount?: number;
+  readonly systemsCoordinatedCount?: number;
+  readonly blockingReasons?: readonly string[];
   readonly revisionId?: string;
   readonly codeRegime?: IndianCodeRegime;
   readonly grade: 'EXCELLENT' | 'GOOD' | 'NEEDS_COORDINATION' | 'CRITICAL';
@@ -410,6 +429,11 @@ export interface Boq5dLineItem {
   readonly unit: string;
   readonly unitRate: number;
   readonly totalCost: number;
+  readonly materialRate?: number;
+  readonly labourRate?: number;
+  readonly materialCost?: number;
+  readonly labourCost?: number;
+  readonly rateBasis?: string;
   readonly currency: BimCurrencyCode;
 }
 
@@ -417,7 +441,19 @@ export interface Boq5dDisciplineSubtotal {
   readonly discipline: Boq5dLineItem['discipline'];
   readonly itemCount: number;
   readonly totalCost: number;
+  readonly materialCost?: number;
+  readonly labourCost?: number;
   readonly sharePct: number;
+}
+
+export interface Boq5dRateInput {
+  readonly locality?: string;
+  readonly effectiveDate?: string;
+  readonly source?: string;
+  readonly strictRates?: boolean;
+  readonly itemRatesInr?: Readonly<
+    Record<string, { readonly materialRateInr?: number | null; readonly labourRateInr?: number | null }>
+  >;
 }
 
 export interface Boq5dSummary {
@@ -425,6 +461,18 @@ export interface Boq5dSummary {
   readonly architectureGeometryHash?: string;
   readonly currency: BimCurrencyCode;
   readonly totalProjectCost: number;
+  readonly totalMaterialCost?: number;
+  readonly totalLabourCost?: number;
+  readonly materialSharePct?: number;
+  readonly labourSharePct?: number;
+  readonly structuralConcreteGrade?: string;
+  readonly rateLocality?: string;
+  readonly rateEffectiveDate?: string;
+  readonly rateSource?: string;
+  readonly assumptions?: string;
+  readonly rateCompletenessStatus?: 'REFERENCE_SCHEDULE' | 'CUSTOM_COMPLETE' | 'INCOMPLETE_MISSING_RATES';
+  readonly missingRateFields?: readonly string[];
+  readonly preliminaryOnlyReason?: string;
   readonly builtUpAreaSqM: number;
   readonly costPerSqM: number;
   readonly exactTotalCostDecimal34?: string;
@@ -549,7 +597,17 @@ export interface EmbodiedCarbonSummary {
   }[];
 }
 
+export interface MepRoutingIntegrity {
+  readonly originalConnectionCount: number;
+  readonly lostConnectionIds: readonly string[];
+  readonly gravitySlopeDeficitIds: readonly string[];
+  readonly affectedDisciplines: readonly MepDiscipline[];
+}
+
 export interface BimPhase1Metrics {
+  readonly routingIntegrity?: MepRoutingIntegrity;
+  readonly verticalRiserContacts?: readonly { segmentId: string; slabId: string; discipline: MepDiscipline }[];
+  readonly requiresOpeningReview?: boolean;
   readonly flatSlopeGravityRuns: number;
   readonly fakeSyntheticSleeves: number;
   readonly shaftMixingViolations: number;
@@ -594,6 +652,7 @@ export interface BimBuildInput {
   readonly rerouteClashes?: boolean;
   readonly useIfcOpenShell?: boolean;
   readonly structuralEvaluation?: StructuralEvaluationResult;
+  readonly boqRateInput?: Boq5dRateInput;
 }
 
 export interface BimFederatedModel {

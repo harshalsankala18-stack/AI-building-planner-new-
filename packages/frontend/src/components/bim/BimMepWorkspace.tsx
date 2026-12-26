@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Building } from '@ai-floor-planner/core';
+import { canonicalBuildingHash, type Building } from '@ai-floor-planner/core';
 import {
   AlertTriangle,
   Boxes,
@@ -47,6 +47,8 @@ import type { FragStreamWorkerResponse } from './fragStreamWorker';
 
 export interface BimMepWorkspaceProps {
   building: Building;
+  activeFloorId?: string;
+  onActiveFloorChange?: (floorId: string) => void;
 }
 
 type BimSubView = '3d' | 'clashes' | 'bwic' | 'schedules' | 'ids' | 'boq';
@@ -101,7 +103,7 @@ function formatGroupKeyLabel(rawKey: string): string {
   return rawKey;
 }
 
-export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) => {
+export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building, activeFloorId, onActiveFloorChange }) => {
   const [model, setModel] = useState<BimApiResponse | null>(null);
   const [importedModel, setImportedModel] = useState<ImportedIfcModel | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -112,7 +114,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
   const [subView, setSubView] = useState<BimSubView>('3d');
   const [scheduleTab, setScheduleTab] = useState<ScheduleTab>('plumbing');
-  const [clashGrouping, setClashGrouping] = useState<'list' | 'byRun' | 'byLevelGrid' | 'byZone'>('list');
+  const [clashGrouping, setClashGrouping] = useState<'list' | 'byRun' | 'byLevelGrid' | 'byZone' | 'byPhysicalConflict'>('list');
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
   const [codeRegime, setCodeRegime] = useState<IndianCodeRegime>('NBC_2016');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -176,6 +178,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
   const projectId = building.projectId || building.id || 'default-bim';
 
+  const sourceHash = useMemo(() => canonicalBuildingHash(building), [building]);
   const runBuild = useCallback(
     async (opts?: {
       rerouteClashes?: boolean;
@@ -187,6 +190,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
       const regime = opts?.targetCodeRegime ?? codeRegime;
       const reroute = opts?.rerouteClashes ?? isCoordinated;
       const seq = ++requestSeqRef.current;
+      setPhase2AuditResult(null);
       abortRef.current?.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -221,9 +225,21 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
           throw new Error(data?.error?.message || `BIM coordination request failed (${res.status})`);
         }
         const apiModel = data as BimApiResponse;
+        if (apiModel.sourceRevisionHash !== sourceHash) {
+          throw new Error('BIM source differs from this building revision. Refresh before coordination.');
+        }
+        if (apiModel.reviewOnly) {
+          const audit = apiModel.metrics?.routingIntegrity;
+          const links = audit?.lostConnectionIds.length ?? 0;
+          const slopes = audit?.gravitySlopeDeficitIds.length ?? 0;
+          const reason = apiModel.idsAudit.blockingReasons?.join(' ') || 'Review required.';
+          throw new Error(`Reroute blocked. Original model retained. ${apiModel.clashes.length} remaining conflicts, ${links} lost connections and ${slopes} slope failures. ${reason}`);
+        }
         setModel(apiModel);
         setSelectedClash(null);
-        const nowCoordinated = Boolean(opts?.rerouteClashes || apiModel.rerouteSummary?.hardClashesAfter === 0);
+        const nowCoordinated = apiModel.idsAudit.coordinationReady === true &&
+          apiModel.rerouteSummary?.hardClashesAfter === 0 &&
+          !apiModel.clashes.some(clash => clash.severity === 'HARD');
         setIsCoordinated(nowCoordinated);
 
         const basementAcUnitCount =
@@ -264,24 +280,33 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         }
       }
     },
-    [building, currency, isCoordinated, projectId],
+    [building, currency, isCoordinated, projectId, sourceHash, codeRegime],
   );
-
-  const structSyncSig = JSON.stringify({
-    prefs: building.metadata?.structuralPreferences ?? null,
-    stair: building.metadata?.staircaseStyleId ?? null,
-    arch: building.metadata?.archetypeId ?? null,
-    floors: building.floors.length,
-  });
 
   // Initial Federated Build on mount or building/structural revision change (preserves cached coordination unless model mutates)
   const prevVersionRef = useRef<string | null>(null);
+  const prevProjectIdRef = useRef<string | null>(null);
   useEffect(() => {
-    const sig = `${building.version}:${structSyncSig}`;
-    const isNewRevision = prevVersionRef.current !== null && prevVersionRef.current !== sig;
+    const sig = sourceHash;
+    const isProjectSwitch = prevProjectIdRef.current !== null && prevProjectIdRef.current !== projectId;
+    if (isProjectSwitch || prevVersionRef.current !== sig) {
+      setSelectedClash(null);
+      setSelectedElement(null);
+      setFocusPoint(null);
+      setPhase2AuditResult(null);
+      delete (window as unknown as { __STAGE_Y_BIM_METRICS__?: unknown }).__STAGE_Y_BIM_METRICS__;
+      setModel(null);
+      setIsCoordinated(false);
+    }
+    prevProjectIdRef.current = projectId;
+    const isNewRevision = isProjectSwitch || (prevVersionRef.current !== null && prevVersionRef.current !== sig);
     prevVersionRef.current = sig;
     void runBuild({ rerouteClashes: isNewRevision ? false : undefined, targetCurrency: currency, forceRebuild: isNewRevision });
-  }, [building.id, building.version, structSyncSig]);
+    return () => {
+      requestSeqRef.current++;
+      abortRef.current?.abort();
+    };
+  }, [projectId, sourceHash]);
 
   // F / Esc keyboard shortcuts for Fullscreen canvas
   useEffect(() => {
@@ -304,6 +329,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
       action: 'export.ifc' | 'clashes.bcfzip' | 'boq-5d.csv' | 'cobie.csv' | 'cobie-2-4.xlsx' | 'ids-audit.json?format=xml' | 'report.pdf',
       fallbackName: string,
     ) => {
+      const seq = requestSeqRef.current;
       setIsDownloading(action);
       setErrorMsg(null);
       try {
@@ -320,7 +346,9 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
           const errJson = await res.json().catch(() => ({}));
           throw new Error(errJson?.error?.message || `Download failed (${res.status})`);
         }
+        if (res.headers.get('X-Source-Revision-Hash') !== sourceHash) throw new Error('Stale BIM download. Refresh the model.');
         const blob = await res.blob();
+        if (seq !== requestSeqRef.current) return;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -335,10 +363,12 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         setIsDownloading(null);
       }
     },
-    [codeRegime, currency, projectId],
+    [projectId, currency, codeRegime, sourceHash],
   );
 
   const runPhase2Validation = useCallback(async () => {
+    const seq = requestSeqRef.current;
+    setPhase2AuditResult(null);
     setPhase2AuditBusy(true);
     setErrorMsg(null);
     try {
@@ -354,7 +384,9 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         }),
       ]);
       if (!valRes.ok || !idsRes.ok) {
-        throw new Error(`Validation failed (HTTP ${valRes.status}/${idsRes.status})`);
+        const failure = !valRes.ok ? valRes : idsRes;
+        const details = await failure.json().catch(() => null);
+        throw new Error(details?.error?.message || `Validation failed (HTTP ${valRes.status}/${idsRes.status})`);
       }
       const valData = (await valRes.json()) as {
         overallPassed: boolean;
@@ -369,6 +401,10 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         passedSpecifications?: number;
         specifications?: readonly { name: string; status: boolean; totalApplicable: number; totalPassed?: number; totalPass?: number }[];
       };
+      if (seq !== requestSeqRef.current) return;
+      if ([valRes, idsRes].some(res => res.headers.get('X-Source-Revision-Hash') !== sourceHash)) {
+        throw new Error('Validation came from a different revision. Refresh the model.');
+      }
       setPhase2AuditResult({
         ...valData,
         idsTitle: idsData.title,
@@ -377,11 +413,11 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
         specifications: idsData.specifications,
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Phase 2 validation audit failed');
+      if (seq === requestSeqRef.current) setErrorMsg(err instanceof Error ? err.message : 'Phase 2 validation audit failed');
     } finally {
       setPhase2AuditBusy(false);
     }
-  }, [codeRegime, currency, projectId]);
+  }, [codeRegime, currency, projectId, sourceHash]);
 
   const handleUploadIfc = useCallback(
     async (file: File) => {
@@ -520,8 +556,10 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
     [projectId, codeRegime, currency],
   );
 
-  const scoreToneClass =
-    model?.idsAudit.badgeColor === 'emerald'
+  const coordReady = model?.idsAudit.coordinationReady === true && hardClashesCount === 0;
+  const scoreToneClass = !coordReady
+    ? 'bg-rose-600 text-white border-rose-500'
+    : model?.idsAudit.badgeColor === 'emerald'
       ? 'bg-emerald-600 text-white border-emerald-500'
       : model?.idsAudit.badgeColor === 'amber'
         ? 'bg-amber-500 text-slate-950 border-amber-400'
@@ -658,6 +696,16 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             </div>
           )}
 
+          {isLoading && !model && (
+            <div
+              data-testid="bim-pending-pill"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E2DDD5] bg-white/95 text-[11px] font-bold text-slate-700 shadow-sm"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+              <span>Pending / Calculating...</span>
+            </div>
+          )}
+
           {model && (
             <>
               <button
@@ -737,7 +785,13 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-extrabold shadow-sm transition ${scoreToneClass}`}
                 title="View IDS 5-Pillar OpenBIM Audit"
               >
-                <span>BIM Score {model.idsAudit.bimScore}/100</span>
+                <span>
+                  {isLoading
+                    ? 'Updating...'
+                    : coordReady
+                      ? `BIM Score ${model.idsAudit.bimScore}/100`
+                      : `COORDINATION FAILED · Meta ${model.idsAudit.bimScore}/100`}
+                </span>
               </button>
             </>
           )}
@@ -798,18 +852,34 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             >
               All Stories ({model.storeys.length})
             </button>
-            {model.storeys.map(st => (
+            {model.storeys.map(st => {
+              const sortedFloors = [...building.floors].sort((a, b) => a.level - b.level);
+              const matchedFloor = sortedFloors[st.storyIndex];
+              const isArchSynced = Boolean(activeFloorId && matchedFloor?.id === activeFloorId);
+              return (
               <button
                 key={st.storyIndex}
                 type="button"
-                onClick={() => setActiveStoryIndex(activeStoryIndex === st.storyIndex ? null : st.storyIndex)}
+                onClick={() => {
+                  const nextIdx = activeStoryIndex === st.storyIndex ? null : st.storyIndex;
+                  setActiveStoryIndex(nextIdx);
+                  if (nextIdx !== null && matchedFloor?.id) {
+                    onActiveFloorChange?.(matchedFloor.id);
+                  }
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold text-left transition ${
-                  activeStoryIndex === st.storyIndex ? 'bg-amber-600 text-white' : 'text-[#334155] hover:bg-black/5'
+                  activeStoryIndex === st.storyIndex
+                    ? 'bg-amber-600 text-white'
+                    : isArchSynced
+                      ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                      : 'text-[#334155] hover:bg-black/5'
                 }`}
+                title={isArchSynced ? 'Matches active floor in Architectural view' : st.storyName}
               >
-                {st.storyName}
+                {st.storyName}{isArchSynced ? ' •' : ''}
               </button>
-            ))}
+              );
+            })}
           </div>
 
           <div className="rounded-xl border border-[#E2DDD5] bg-white/92 backdrop-blur-md px-2.5 py-2 shadow-sm flex flex-col items-center gap-1.5 w-32">
@@ -944,6 +1014,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                       { id: 'byRun', label: `By Run (${model.clashGroups?.byRun.length ?? 0})` },
                       { id: 'byLevelGrid', label: `By Level+Grid (${model.clashGroups?.byLevelGrid.length ?? 0})` },
                       { id: 'byZone', label: `By Zone (${model.clashGroups?.byZone.length ?? 0})` },
+                      { id: 'byPhysicalConflict', label: `By Physical Conflict (${model.clashGroups?.byPhysicalConflict?.length ?? 0})` },
                     ] as const).map(grp => (
                       <button
                         key={grp.id}
@@ -961,7 +1032,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                     ))}
                   </div>
 
-                  {clashGrouping !== 'list' && model.clashGroups && model.clashGroups[clashGrouping].length > 0 ? (
+                  {clashGrouping !== 'list' && model.clashGroups && (model.clashGroups[clashGrouping]?.length ?? 0) > 0 ? (
                     <div className="overflow-x-auto rounded-xl border border-[#E2DDD5]">
                       <table className="w-full text-left border-collapse">
                         <thead className="bg-[#FAF9F6] text-[10px] uppercase text-[#5C6672] border-b border-[#E2DDD5]">
@@ -973,9 +1044,14 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#F1EFEA]">
-                          {model.clashGroups[clashGrouping].map(g => (
+                          {(model.clashGroups[clashGrouping] ?? []).map(g => (
                             <tr key={g.key} className="hover:bg-[#FAF9F6]">
-                              <td className="py-2 px-3 font-semibold">{formatGroupKeyLabel(g.key)}</td>
+                              <td className="py-2 px-3 font-semibold">
+                                <div>{formatGroupKeyLabel(g.key)}</div>
+                                {g.sampleDescription ? (
+                                  <div className="text-[10px] text-[#5C6672] font-normal mt-0.5">{g.sampleDescription}</div>
+                                ) : null}
+                              </td>
                               <td className="py-2 px-3 font-mono font-bold">{g.total}</td>
                               <td className="py-2 px-3 font-mono text-rose-700 font-bold">{g.hard}</td>
                               <td className="py-2 px-3 font-mono text-amber-700">{g.clearance}</td>
@@ -1266,13 +1342,30 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
               {subView === 'ids' && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
+                  <div className={`flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border ${coordReady ? 'bg-[#FAF9F6] border-[#E2DDD5]' : 'bg-rose-50/70 border-rose-300'}`}>
                     <div>
-                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">OpenBIM IDS Compliance Score</div>
+                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">
+                        {coordReady ? 'OpenBIM IDS Compliance Score' : 'OpenBIM Coordination Gate FAILED · Metadata Completeness'}
+                      </div>
                       <div className="text-3xl font-extrabold text-[#181D23] mt-0.5">
-                        {model.idsAudit.bimScore} <span className="text-sm font-semibold text-[#5C6672]">/ 100 · {model.idsAudit.grade}</span>
+                        {coordReady ? (
+                          <>
+                            {model.idsAudit.bimScore} <span className="text-sm font-semibold text-[#5C6672]">/ 100 · {model.idsAudit.grade}</span>
+                          </>
+                        ) : (
+                          <>
+                            FAILED <span className="text-sm font-semibold text-rose-800">· Meta {model.idsAudit.bimScore}/100 ({model.idsAudit.grade.replace(/_/g, ' ')})</span>
+                          </>
+                        )}
                       </div>
                       <p className="text-xs text-[#475569] mt-1">{model.idsAudit.summary}</p>
+                      {!coordReady && model.idsAudit.blockingReasons && model.idsAudit.blockingReasons.length > 0 && (
+                        <ul data-testid="bim-blocking-reasons" className="mt-2 list-disc list-inside text-[11px] font-semibold text-rose-800 space-y-0.5">
+                          {model.idsAudit.blockingReasons.map((r, i) => (
+                            <li key={i}>{r}</li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                     <div className={`px-4 py-2 rounded-xl font-bold text-sm border ${scoreToneClass}`}>
                       @ifc-lite/sdk: {model.ifcVerification.completeness.toUpperCase()} ({model.ifcVerification.schema})
@@ -1453,15 +1546,56 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
 
               {subView === 'boq' && (
                 <div className="space-y-4">
+                  {(model.boq5d.preliminaryOnlyReason || !model.idsAudit.coordinationReady) && (
+                    <div
+                      data-testid="bim-boq-preliminary-warning"
+                      className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-xs font-semibold flex items-start gap-2"
+                    >
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-700" />
+                      <div>
+                        <div className="font-bold uppercase tracking-wide text-[10.5px]">Preliminary Cost Estimate Only — Do Not Claim Tender Readiness or Savings</div>
+                        <div className="mt-0.5 font-normal">
+                          {model.boq5d.preliminaryOnlyReason || 'Active MEP/engineering checks have unresolved failures. Resolve clashes/gates first.'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {model.boq5d.rateCompletenessStatus === 'INCOMPLETE_MISSING_RATES' && (
+                    <div
+                      data-testid="bim-boq-incomplete-warning"
+                      className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs"
+                    >
+                      <strong>Estimate Incomplete (Missing Rates):</strong> {(model.boq5d.missingRateFields ?? []).join(', ')}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DDD5]">
                     <div>
-                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">Total 6-Discipline 5D Project Cost</div>
+                      <div className="text-[11px] uppercase font-bold text-[#5C6672]">
+                        Total 6-Discipline 5D Installed Cost {model.boq5d.structuralConcreteGrade ? `(${model.boq5d.structuralConcreteGrade})` : ''}
+                      </div>
                       <div className="text-2xl font-extrabold text-[#181D23]">
                         {fmtMoney(model.boq5d.totalProjectCost, model.boq5d.currency)}
                         <span className="ml-2 text-xs font-semibold text-[#5C6672]">
                           ({fmtMoney(model.boq5d.costPerSqM, model.boq5d.currency)} / m² · {model.boq5d.builtUpAreaSqM} m²)
                         </span>
                       </div>
+                      {typeof model.boq5d.totalMaterialCost === 'number' && typeof model.boq5d.totalLabourCost === 'number' && (
+                        <div data-testid="bim-boq-material-labour-split" className="mt-1.5 flex flex-wrap gap-3 text-xs font-semibold">
+                          <span className="text-slate-700">
+                            Material Supply: <strong>{fmtMoney(model.boq5d.totalMaterialCost, model.boq5d.currency)}</strong> ({model.boq5d.materialSharePct ?? 0}%)
+                          </span>
+                          <span className="text-amber-800">
+                            Installation Labour: <strong>{fmtMoney(model.boq5d.totalLabourCost, model.boq5d.currency)}</strong> ({model.boq5d.labourSharePct ?? 0}%)
+                          </span>
+                        </div>
+                      )}
+                      {model.boq5d.rateSource && (
+                        <div data-testid="bim-boq-rate-provenance" className="mt-1.5 text-[10.5px] text-[#5C6672]">
+                          Basis: {model.boq5d.rateLocality} · Effective {model.boq5d.rateEffectiveDate} · {model.boq5d.rateSource} · Status: {model.boq5d.rateCompletenessStatus}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       {(['INR', 'USD'] as const).map(c => (
@@ -1470,7 +1604,7 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                           type="button"
                           onClick={() => {
                             setCurrency(c);
-                            void runBuild({ rerouteClashes: model.rerouteSummary.hardClashesAfter === 0, targetCurrency: c });
+                            void runBuild({ rerouteClashes: isCoordinated, targetCurrency: c });
                           }}
                           className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                             currency === c ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-[#475569] border-[#E2DDD5]'
@@ -1530,7 +1664,10 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                           <th className="py-2 px-3">Discipline</th>
                           <th className="py-2 px-3">Description</th>
                           <th className="py-2 px-3 text-right">Quantity</th>
-                          <th className="py-2 px-3 text-right">Rate</th>
+                          <th className="py-2 px-3 text-right">Mat Rate</th>
+                          <th className="py-2 px-3 text-right">Lab Rate</th>
+                          <th className="py-2 px-3 text-right">Material Cost</th>
+                          <th className="py-2 px-3 text-right">Labour Cost</th>
                           <th className="py-2 px-3 text-right">Total Cost</th>
                         </tr>
                       </thead>
@@ -1541,7 +1678,10 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
                             <td className="py-1.5 px-3 font-semibold">{item.discipline}</td>
                             <td className="py-1.5 px-3">{item.description}</td>
                             <td className="py-1.5 px-3 text-right font-mono">{item.quantity} {item.unit}</td>
-                            <td className="py-1.5 px-3 text-right font-mono">{item.unitRate.toLocaleString()}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{(item.materialRate ?? item.unitRate).toLocaleString()}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{(item.labourRate ?? 0).toLocaleString()}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{fmtMoney(item.materialCost ?? item.totalCost, item.currency)}</td>
+                            <td className="py-1.5 px-3 text-right font-mono">{fmtMoney(item.labourCost ?? 0, item.currency)}</td>
                             <td className="py-1.5 px-3 text-right font-bold">{fmtMoney(item.totalCost, item.currency)}</td>
                           </tr>
                         ))}
@@ -1621,13 +1761,13 @@ export const BimMepWorkspace: React.FC<BimMepWorkspaceProps> = ({ building }) =>
             disabled={isRerouting || isLoading}
             onClick={() => void runBuild({ rerouteClashes: true })}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition shadow-2xs ${
-              hardClashesCount === 0 && model?.rerouteSummary.segmentsModifiedCount
+              coordReady && model?.rerouteSummary.segmentsModifiedCount
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-amber-700 hover:bg-amber-800 text-white'
             }`}
           >
             {isRerouting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-            <span>{hardClashesCount === 0 && model?.rerouteSummary.segmentsModifiedCount ? 'Coordinated (0 Clashes)' : 'Auto-Reroute Clashes'}</span>
+            <span>{coordReady && model?.rerouteSummary.segmentsModifiedCount ? 'Coordination checks passed' : 'Auto-Reroute Clashes'}</span>
           </button>
 
           <button

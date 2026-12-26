@@ -189,6 +189,41 @@ export function evaluateArchitecturalComplianceScore(
     }
   }
 
+  const allResFloors = building.floors.filter(
+    f => f.floorUse === 'RESIDENTIAL' || (f.apartmentUnits?.length ?? 0) > 0,
+  );
+  for (const fl of allResFloors) {
+    const flHabitable = fl.rooms.filter(
+      r => r.unitId && [RoomType.Living, RoomType.Bedroom, RoomType.Kitchen, RoomType.Dining].includes(r.type),
+    );
+    const fixedOrMissing = flHabitable.filter(r => {
+      const wins = fl.windows.filter(w => w.roomId === r.id);
+      const validOpArea = wins.reduce((sum, w) => {
+        if (w.fixedOnly === true || w.type === 'fixed') return sum;
+        return sum + Math.max(0, w.width) * Math.max(0, w.height) * 0.5;
+      }, 0);
+      const hasBalcDoor = fl.doors.some(
+        d =>
+          (d.type === 'sliding' || d.category === 'balcony_sliding_glass' || d.category === 'french_double_glass') &&
+          d.connectsRooms.includes(r.id),
+      );
+      return validOpArea < 50_000 && !hasBalcDoor;
+    });
+    if (fixedOrMissing.length > 0 && (fl.id !== typicalFloor.id || fl.windows.length > 0)) {
+      const pctBad = fixedOrMissing.length / Math.max(1, flHabitable.length);
+      if (pctBad >= 0.5) {
+        redConflictCount++;
+        hardRejected = true;
+        violations.push({
+          category: 'RED_CONFLICT',
+          penalty: 25,
+          hardReject: true,
+          message: `Floor ${fl.level} (${fl.name}) has ${fixedOrMissing.length}/${flHabitable.length} habitable rooms lacking operable daylight openings.`,
+        });
+      }
+    }
+  }
+
   // ─── 2. Habitable Bedroom Proportions (-20 pts per violation) ─────────────
   const bedrooms = typicalFloor.rooms.filter(
     r =>

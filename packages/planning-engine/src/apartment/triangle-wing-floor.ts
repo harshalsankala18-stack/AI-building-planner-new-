@@ -149,9 +149,13 @@ export function solveTriangleFloor(
     x: origin.x + x,
     y: origin.y + y,
   });
-  const stairLength = 3900,
-    stairWidth = 2100,
-    lift = 1650;
+  const lift = 1650;
+  const fullStairFits =
+    5400 / coreWidth + 3350 / coreDepth <= 1 &&
+    lift / coreWidth + (3350 + lift) / coreDepth <= 1 &&
+    coreWidth >= 5400 + 1100;
+  const stairLength = fullStairFits ? 5400 : 3900,
+    stairWidth = fullStairFits ? 3350 : 2100;
   const atriumX = Math.max(stairLength + 1100, coreWidth * 0.62);
   const atriumY = coreDepth * (1 - atriumX / coreWidth);
   if (

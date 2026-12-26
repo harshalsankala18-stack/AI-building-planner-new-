@@ -83,8 +83,11 @@ try {
       const fps=await page.evaluate(()=>window.__STAGE_V2_BUILDING_METRICS__.medianFps);
       checks(shape+' exterior FPS',fps>=50);console.log(JSON.stringify({shape,fps}));
       if(shape==='l_shape')await capture('02-3d-building-l-shape-uniform-galleries-and-piers.png',fps>=50&&m.galleryDepthVarianceMm<=50);
-      const analysis=page.waitForResponse(r=>r.url().includes('/structural/analyze')&&r.status()===200,{timeout:180000});
-      await test('tab-structural').click();const model=await(await analysis).json();
+      const analysis=page.waitForResponse(r=>r.url().includes('/structural/analyze')&&r.request().method()==='POST',{timeout:180000});
+      await test('tab-structural').click();
+      const analyzed=await analysis;
+      const model=await analyzed.json();
+      assert.equal(analyzed.status(),200,model.error?.message ?? 'Structural analysis failed');
       await page.waitForFunction(()=>window.__PART2_STRUCTURAL_METRICS__?.foundationMeshCount>0,null,{timeout:120000});
       const proof=auditFrame(model,b);
       proof.foundationMeshCount=await page.evaluate(()=>window.__PART2_STRUCTURAL_METRICS__.foundationMeshCount);
@@ -97,7 +100,9 @@ try {
         });
         checks(shape+' safe shear wall colours', walls.safe>0 && walls.red===0);
         checks(shape+' member and slab capacities',model.maxDcRatio <= 1);
-        frameRows.push({shape, ...proof,maxMemberDc:model.maxDcRatio,safeWallMeshes:walls.safe,redSafeWallMeshes:walls.red, concreteM3:model.concreteM3, steelTonnes:model.steelMt});
+        const connected = model.connectivityAudit?.connected === true;
+        checks(shape+' connected frame', connected);
+        frameRows.push({shape, ...proof,connected,readiness:model.structuralRating?.readinessStatus,maxMemberDc:model.maxDcRatio,safeWallMeshes:walls.safe,redSafeWallMeshes:walls.red, concreteM3:model.concreteM3, steelTonnes:model.steelMt});
         checks(shape+' nonempty frame',model.part2.canonical.columns.length>0 &&
           model.part2.canonical.beams.length>0 && model.structural3dModel.concreteElements.some(e=>e.memberType==='SLAB'));
         await page.screenshot({path:path.join(scratch,shape+'-frame.png')});

@@ -59,6 +59,18 @@ export async function analyzeFrame(
   model: FrameModel,
   solverBackend: SolverBackend = 'auto',
 ): Promise<AnalyzedFrameResult> {
+  if (model.nodes.length === 0 || model.elements.length === 0) {
+    return {
+      backend: 'builtin-fea',
+      cases: model.loadCases.map(loadCase => ({
+        id: loadCase.id,
+        normalizedFreeResidual: 0,
+        nodes: [],
+        members: [],
+      })),
+      pDeltaApplied: false,
+    };
+  }
   const pythonResult = await callPythonPyNite(model, solverBackend);
   if (pythonResult) return pythonResult;
   return {

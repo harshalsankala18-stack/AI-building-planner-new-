@@ -5,7 +5,7 @@ import { refitRoomBoundaries } from './interflat-court';
 
 /** Keep a balcony slab on its facade datum. Beyond the railing the setback is
  * open air, so the same recess must participate in CAD, 3D and frame clipping. */
-export function alignGalleryProjections(floor: Floor): Floor {
+export function alignGalleryProjections(floor: Floor, utilityLimitMm = 1440): Floor {
   const ring = (p: Polygon): Ring => p.points.map(v => [v.x,v.y]);
   const fromRing = (r: Ring): Polygon => ({points:r.slice(0,-1).map(([x,y])=>({x,y}))});
   const cutsByUnit = new Map<string, Polygon[]>();
@@ -24,7 +24,7 @@ export function alignGalleryProjections(floor: Floor): Floor {
     const a = host.startPoint, dx = host.endPoint.x - a.x, dy = host.endPoint.y - a.y;
     const length = Math.hypot(dx,dy);
     const offset = (p: Point) => ((p.y-a.y)*dx-(p.x-a.x)*dy)/length;
-    const projection = room.type === RoomType.Utility ? 1440 : 1500;
+    const projection = room.type === RoomType.Utility ? utilityLimitMm : 1500;
     const offsets = room.boundary.points.map(offset);
     const doorOffset = offset(doors[0]!.position);
     const lo = Math.min(...offsets), hi = Math.max(...offsets);

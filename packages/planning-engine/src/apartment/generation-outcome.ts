@@ -1,4 +1,4 @@
-import type { ApartmentGenerationOutcome, MultiSheetApartmentConfig } from '@ai-floor-planner/core';
+import { AreaFeasibilityError, AreaInputError, type ApartmentGenerationOutcome, type MultiSheetApartmentConfig } from '@ai-floor-planner/core';
 import { solveMultiSheetApartmentProject } from './multi-sheet-apartment-solver';
 
 /** Non-throwing generation boundary. Search failure is never proof of infeasibility.
@@ -23,8 +23,22 @@ export function generateApartmentOutcome(config: MultiSheetApartmentConfig): Apa
   const physicallyEmpty = width <= 0 || depth <= 0;
   let reason = 'The requested setbacks leave no positive buildable envelope.';
   if (!physicallyEmpty) {
-    try { return { status: 'PLAN', result: solveMultiSheetApartmentProject(config) }; }
-    catch (error) { reason = error instanceof Error ? error.message : String(error); }
+    try {
+      const result = solveMultiSheetApartmentProject(config);
+      const area = result.building.metadata.areaAssessment;
+      if (area?.status === 'BLOCKED' && config.areaMode !== 'auto_built_up') {
+        return { status:'SEARCH_EXHAUSTED', reason:area.issues[0] ?? 'No verified exact area match.',
+          alternativeChanges:[], alternativeSearch:'NOT_RUN', professionalReviewRequired:true };
+      }
+      return { status: 'PLAN', result };
+    }
+    catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+      if (error instanceof AreaFeasibilityError || error instanceof AreaInputError) {
+        return { status: error instanceof AreaInputError ? 'INVALID_INPUT' : 'INFEASIBLE', reason,
+          alternativeChanges: [], alternativeSearch: 'NOT_RUN', professionalReviewRequired: true };
+      }
+    }
   }
   // Search the nearest supported flat count and smallest available envelope
   // profile first. This is an explicit alternative proposal, never a site edit.
@@ -46,6 +60,7 @@ export function generateApartmentOutcome(config: MultiSheetApartmentConfig): Apa
       const alternative = solveMultiSheetApartmentProject({ ...config, flatsPerFloor: c.count,
         plotWidthMm: c.plotWidthMm, plotDepthMm: c.plotDepthMm,
         units: Array.from({ length: c.count }, (_, i) => ({ ...units[Math.min(i, units.length - 1)]!, unitIndex: i + 1 })) });
+      if (alternative.building.metadata.areaAssessment?.status === 'BLOCKED') continue;
       return { status: physicallyEmpty ? 'INFEASIBLE' : 'SEARCH_EXHAUSTED', reason, alternative,
         alternativeChanges: changes, alternativeSearch: 'BOUNDED', professionalReviewRequired: true };
     } catch { /* An alternative is offered only if it actually generated. */ }

@@ -224,6 +224,7 @@ export async function generateBestStructure(
     });
     const rating = scoreStructuralDesign(optPass.evaluation, building);
     const safe =
+      optPass.evaluation.connectivityAudit.connected &&
       optPass.evaluation.maxDcRatio <= 0.92 &&
       optPass.evaluation.maxDriftRatio <= 0.0040;
 

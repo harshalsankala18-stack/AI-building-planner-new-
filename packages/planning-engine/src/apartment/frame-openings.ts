@@ -15,6 +15,7 @@ export type FrameLink = {
   type: DoorType;
   width: number;
   id: string;
+  preferredRun?: number;
 };
 export function frameWallsAndDoors(
   floor: Floor,
@@ -42,7 +43,14 @@ export function frameWallsAndDoors(
       return { ...w, boundaryRole: "OPEN_BOUNDARY" as const };
     return w;
   });
-  const doors: Door[] = links.flatMap(({ a, b, type, width, id }) => {
+  // After a room merge two links can share both owners. Each host below
+  // receives one centred opening, so retain the wider request for that pair.
+  const unique = new Map<string, FrameLink>();
+  for (const link of links) {
+    const key = JSON.stringify([link.a, link.b].sort());
+    if ((unique.get(key)?.width ?? 0) < link.width) unique.set(key, link);
+  }
+  const doors: Door[] = [...unique.values()].flatMap(({ a, b, type, width, id, preferredRun }) => {
     const host = walls
       .filter((w) => w.roomIds.includes(a) && w.roomIds.includes(b))
       .map((w) => ({
@@ -52,7 +60,14 @@ export function frameWallsAndDoors(
           w.endPoint.y - w.startPoint.y,
         ),
       }))
-      .sort((a, b) => b.length - a.length)[0];
+      .sort((a, b) => {
+        // Preserve the original slider orientation on a relocated balcony.
+        if (preferredRun && preferredRun >= width + 300) {
+          const match = Number(b.length === preferredRun) - Number(a.length === preferredRun);
+          if (match) return match;
+        }
+        return b.length - a.length;
+      })[0];
     if (!host || host.length < 900) return [];
     const { startPoint: p, endPoint: q } = host.w;
     return [

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   createBuilding,
   createFloor,
+  createFurnitureItem,
   createRoom,
   createWall,
   Direction,
@@ -13,6 +14,25 @@ import {
 } from '../apartment/interior-furnishing-engine';
 
 describe('Room-Scaled Interior Furnishing Engine (§Stage G)', () => {
+  it('keeps a measured set and locked edits consistent across floor and building on repeated synthesis', () => {
+    const building = createBuilding({ projectId:'measured-test', name:'Measured home', site:{
+      plotWidth:16000, plotDepth:14000, roadFacing:Direction.South,
+      setbacks:{front:1000,rear:1000,left:1000,right:1000},
+    } });
+    const floor = createFloor({buildingId:building.id,level:1,name:'Residential'});
+    const room = {...createRoom({floorId:floor.id,name:'Bedroom',type:RoomType.Bedroom,
+      x:0,y:0,width:4200,height:3800}),tags:['apartment:compact-access']};
+    const bed = createFurnitureItem({id:room.id+'__fit_bed_queen',roomId:room.id,floorId:floor.id,
+      type:'bed',kind:'bed_queen',xMm:140,yMm:750,widthMm:2050,depthMm:1600,rotationDeg:270});
+    const locked = {...bed,id:'saved-wardrobe',type:'wardrobe' as const,kind:'wardrobe' as const,
+      xMm:3200,yMm:400,widthMm:600,depthMm:1500,locked:true};
+    const once = synthesizeBasicInteriors({...building,floors:[{...floor,rooms:[room],furniture:[bed,locked]}]});
+    const twice = synthesizeBasicInteriors(once);
+    expect(twice.furniture).toEqual(twice.floors[0]!.furniture);
+    expect(twice.furniture!.filter(i=>i.mountType!=='ceiling')).toEqual([bed,locked]);
+    expect(twice.furniture).toEqual(once.furniture);
+  });
+
   it('classifies compact, standard, and spacious living & bedroom rooms accurately', () => {
     expect(classifyRoomSizeTier(RoomType.Living, 3000, 4200, 12.6)).toBe('compact');
     expect(classifyRoomSizeTier(RoomType.Living, 4000, 5000, 20.0)).toBe('standard');

@@ -153,6 +153,24 @@ export class GeminiProvider extends BaseAIProvider {
   readonly sleepFn: (ms: number) => Promise<void>;
   private lastRequestAtMs = 0;
   private quotaCooldownUntil = 0;
+  private lastImage?: { model: string; checkedAt: number; status: string };
+
+  getImageHealth() {
+    return this.lastImage && { ...this.lastImage };
+  }
+
+  private lastCompletion?: { model: string; checkedAt: number; status: string; lastSuccessAt?: number };
+
+  /** Process-local evidence from text generation only. Never cache credentials, prompts or response bodies. */
+  getGenerationHealth() {
+    return this.lastCompletion && { ...this.lastCompletion };
+  }
+
+  private recordCompletion(model: string, status: string) {
+    const checkedAt = Date.now();
+    const lastSuccessAt = status === 'REACHABLE' ? checkedAt : this.lastCompletion?.lastSuccessAt;
+    this.lastCompletion = { model, checkedAt, status, lastSuccessAt };
+  }
   private readonly minRequestIntervalMs: number;
   lastFallbackReason: string | null = null;
 
@@ -324,6 +342,7 @@ export class GeminiProvider extends BaseAIProvider {
           const content = this.extractOutputText(result.body);
           const parsed = wantsJson ? parseJsonContent(content) : undefined;
           const rawUsage = asRecord(result.body.usageMetadata);
+          this.recordCompletion(currentModel, 'REACHABLE');
           return response(
             content,
             parsed,
@@ -334,6 +353,14 @@ export class GeminiProvider extends BaseAIProvider {
         } catch (err) {
           lastError = err;
           const status = extractHttpStatus(err);
+          const message = err instanceof Error ? err.message : '';
+          this.recordCompletion(currentModel,
+            isAuthHttpError(status) ? 'AUTH_FAILED' :
+            status === 429 ? (/quota|resource_exhausted/i.test(message) ? 'QUOTA_EXCEEDED' : 'RATE_LIMITED') :
+            status === 404 ? 'MODEL_UNAVAILABLE' :
+            status === 408 || /abort|timed? ?out/i.test(message) ? 'TIMEOUT' :
+            status && status >= 500 ? 'TEMPORARILY_UNAVAILABLE' :
+            !status && isTransientHttpError(null, err) ? 'NETWORK_ERROR' : 'REQUEST_ERROR');
           if (status === 429) {
             this.quotaCooldownUntil = Date.now() + 5 * 60_000;
             throw err;
@@ -441,7 +468,7 @@ export class GeminiProvider extends BaseAIProvider {
       const model = request.imageModel?.trim() || DEFAULT_GEMINI_IMAGE_MODEL;
       const endpoint = `${this.endpointBase}/${encodeURIComponent(model)}:generateContent`;
       const parts = buildGeminiParts({ userPrompt: request.prompt, images: request.images });
-      const timeoutMs = request.timeoutMs ?? Math.max(45_000, this.options.timeoutMs);
+      const deadline = Date.now() + (request.timeoutMs ?? Math.max(45_000, this.options.timeoutMs));
 
       let lastErr: unknown;
       for (let attempt = 0; attempt <= 1; attempt++) {
@@ -450,6 +477,10 @@ export class GeminiProvider extends BaseAIProvider {
           await this.sleepAbortable(800, request.signal);
         }
         try {
+          // Share one budget across transient retries. A timeout must not
+          // initiate another potentially billable image request.
+          const timeoutMs = deadline - Date.now();
+          if (timeoutMs <= 0) throw new Error('Provider request timed out.');
           const result = await postJson(
             {
               apiKey: this.options.apiKey,
@@ -490,6 +521,7 @@ export class GeminiProvider extends BaseAIProvider {
           if (!imageBase64) {
             throw new AISafetyError('Nano Banana image response contained no inline image payload.');
           }
+          this.lastImage = { model, checkedAt: Date.now(), status: 'REACHABLE' };
           return {
             imageBase64,
             mimeType,
@@ -500,7 +532,12 @@ export class GeminiProvider extends BaseAIProvider {
         } catch (err) {
           lastErr = err;
           const status = extractHttpStatus(err);
-          if (isAuthHttpError(status) || status === 400 || status === 404 || !isTransientHttpError(status, err)) {
+          const timedOut = err instanceof Error && /timed out|timeout/i.test(err.message);
+          this.lastImage = {
+            model, checkedAt: Date.now(),
+            status: timedOut ? 'TIMEOUT' : isAuthHttpError(status) ? 'AUTH_FAILED' : status === 429 ? 'RATE_LIMITED' : 'FAILED',
+          };
+          if (timedOut || isAuthHttpError(status) || status === 400 || status === 404 || !isTransientHttpError(status, err)) {
             throw err;
           }
         }

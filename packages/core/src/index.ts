@@ -27,6 +27,7 @@ export * from './models/mixed-unit-program';
 export * from './models/opening-migration';
 
 export * from './models/architectural-semantics';
+export * from './models/plan-heights';
 export * from './catalog/stage-t-catalog';
 export * from './indian-building-styles';
 export * from './building-archetypes';
@@ -38,3 +39,11 @@ export * from './models/indian-floor-plates';
 export * from './feasibility-engine';
 export * from './models/radial-wing-frame';
 export * from './types/space-strategy';
+
+export * from './area-requirements';
+export * from './area-arithmetic';
+export * from './area-feasibility';
+export * from './sizing-strategy';
+export * from './types/recovery';
+export * from './site-parcel';
+export * from './site-importers';

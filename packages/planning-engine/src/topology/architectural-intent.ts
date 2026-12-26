@@ -65,6 +65,7 @@ export interface IntentClause {
 export interface MandatoryRequirements {
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly unitTypes: readonly ApartmentBhkType[];
+  readonly targetWeights?: readonly number[];
   readonly everyBathroomVentilated: true;
   readonly everyFlatAccessibleFromCommonCore: true;
   readonly stairCount: number;
@@ -178,6 +179,7 @@ export interface InterpretIntentInput {
   readonly aiPrompt?: string;
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly unitTypes: readonly ApartmentBhkType[];
+  readonly targetWeights?: readonly number[];
   /** Road-facing side, used only to resolve "road-facing" style phrasing. */
   readonly roadSide?: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST';
   /** Explicit architectural footprint shape; authoritative for core placement. */
@@ -563,6 +565,7 @@ export function interpretArchitecturalIntent(input: InterpretIntentInput): Archi
   const mandatory: MandatoryRequirements = {
     flatsPerFloor: input.flatsPerFloor,
     unitTypes: input.unitTypes,
+    ...(input.targetWeights ? { targetWeights: input.targetWeights } : {}),
     everyBathroomVentilated: true,
     everyFlatAccessibleFromCommonCore: true,
     stairCount,

@@ -1,11 +1,16 @@
 import { createHash } from 'node:crypto';
+import { studyVertical } from '../services/vertical-study.js';
+import { isCoordinatedStilt, studyStilt, stiltTrialIssues } from '../services/stilt-study.js';
+import { assessAreas, auditStiltVertical, checkStiltFit } from '@ai-floor-planner/planning-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
+  canonicalGeometryHash,
   parseStructuralProjectForExport,
   structuralProjectReviewJson,
   type Building,
   type BuildingArchetypeId,
   type ColumnSectionType,
+  type FootingProfilePreference,
   type FoundationSystemType,
   type FramingSystemId,
   type StaircaseStyleId,
@@ -15,6 +20,7 @@ import { structuralDetailingToDxf } from '@ai-floor-planner/interop/dxf';
 import {
   analyzeFrame,
   buildingToFrame,
+  evaluateFrameConnectivity,
   evaluateStructuralDesign,
   generateBestStructure,
   memberDiagram,
@@ -55,9 +61,25 @@ import { renderConsultingDbrPdf } from '../services/structural-dbr-pdf.js';
 import { renderConsultantConstructionPdf } from '../services/structural-construction-pdf.js';
 import { sessionForRequest } from './auth-routes.js';
 import { getProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
-import type { ProjectRepository } from '../persistence/project-repository.js';
+import {
+  RevisionConflictError,
+  type ProjectRepository,
+} from '../persistence/project-repository.js';
+import {
+  extractTruthfulProjectStatus,
+  markComplianceStaleIfAssessed,
+} from '../services/project-status.js';
 import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 import { canonicalRevisionHash } from '../services/geometry-report.js';
+
+function parseExpectedBaseRevision(body: unknown): number | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const obj = body as Record<string, unknown>;
+  const raw = obj.expectedBaseRevision ?? obj.baseRevision;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
 
 type ReviewedResult = Awaited<ReturnType<typeof analyzeFrame>> & {
   revision: string;
@@ -87,6 +109,7 @@ type WorkbenchResult = Awaited<ReturnType<typeof analyzeFrame>> &
     part2?: Omit<Part2StructuralOutputs, 'jointBbsCsv'>;
     leastMaterial?: Omit<LeastMaterialResult, 'derived' | 'analysis' | 'evaluation' | 'rating' | 'options'>;
     optimizerAudit?: ConvergenceAudit;
+    coordinationIssues?: string[];
   };
 
 type AnyAnalysisResult = ReviewedResult | WorkbenchResult;
@@ -104,7 +127,13 @@ interface CachedReportRecord {
   jointBbsCsv?: string;
 }
 
-type Part2Options = { settlementProfile?: SettlementProfile; sbcKnM2?: number; foundationType?: 'auto' | Part2FoundationType; scenario?: SeismicScenario };
+type Part2Options = {
+  settlementProfile?: SettlementProfile;
+  sbcKnM2?: number;
+  foundationType?: 'auto' | Part2FoundationType;
+  footingProfile?: FootingProfilePreference;
+  scenario?: SeismicScenario;
+};
 
 function parseScenario(payload: Record<string, unknown> | null | undefined): SeismicScenario | undefined {
   const zone = payload?.simZone;
@@ -117,9 +146,14 @@ function parseScenario(payload: Record<string, unknown> | null | undefined): Sei
 function part2Options(payload: Record<string, unknown> | null | undefined, existing?: BuildingToFrameOptions): Part2Options {
   const sbc = typeof payload?.sbcKnM2 === 'number' ? payload.sbcKnM2 : existing?.sbcKnM2;
   const ft = payload?.foundationType;
+  const fp = payload?.footingProfile;
   return {
     sbcKnM2: typeof sbc === 'number' && Number.isFinite(sbc) ? Math.max(80, Math.min(600, sbc)) : undefined,
-    foundationType: ft === 'pad_footing' || ft === 'combined_strap' || ft === 'mat_raft' || ft === 'bored_pile_cap' ? ft : 'auto',
+    foundationType: ft === 'pad_footing' || ft === 'combined_strap' || ft === 'mat_raft' || ft === 'bored_pile_cap' || ft === 'piled_raft_cprf' ? ft : 'auto',
+    footingProfile:
+      fp === 'stepped' || fp === 'uniform' || fp === 'sloped'
+        ? fp
+        : existing?.footingProfile,
     settlementProfile: validSettlementProfile(payload?.settlementProfile) ? payload.settlementProfile : undefined,
     scenario: parseScenario(payload),
   };
@@ -212,6 +246,24 @@ function extractWorkbenchOptions(
 ): BuildingToFrameOptions & { solverBackend: SolverBackend } {
   const numOpt = (v: unknown, fallback?: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  const rateField = (
+    key:
+      | 'concreteRatePerM3'
+      | 'steelRatePerMt'
+      | 'shutteringRatePerM2'
+      | 'concretePlacementLabourPerM3'
+      | 'rebarFixingLabourPerMt'
+      | 'shutteringLabourPerM2',
+  ): Record<string, number | null> => {
+    if (payload && Object.prototype.hasOwnProperty.call(payload, key)) {
+      const raw = payload[key];
+      return { [key]: typeof raw === 'number' && Number.isFinite(raw) ? raw : null };
+    }
+    if (existing && Object.prototype.hasOwnProperty.call(existing, key) && existing[key] !== undefined) {
+      return { [key]: existing[key] ?? null };
+    }
+    return {};
+  };
   return {
     cityCode: (typeof payload?.cityCode === 'string' ? payload.cityCode : existing?.cityCode) as BuildingToFrameOptions['cityCode'],
     codeRegime: (typeof payload?.codeRegime === 'string' ? payload.codeRegime : existing?.codeRegime) as BuildingToFrameOptions['codeRegime'],
@@ -233,6 +285,13 @@ function extractWorkbenchOptions(
     ) as FramingSystemId | undefined,
     columnCoreTier: (typeof payload?.columnCoreTier === 'string' ? payload.columnCoreTier : existing?.columnCoreTier) as BuildingToFrameOptions['columnCoreTier'],
     foundationPreference: (typeof payload?.foundationPreference === 'string' ? payload.foundationPreference : existing?.foundationPreference) as ('auto' | FoundationSystemType) | undefined,
+    footingProfile: (
+      payload?.footingProfile === 'stepped' ||
+      payload?.footingProfile === 'uniform' ||
+      payload?.footingProfile === 'sloped'
+        ? payload.footingProfile
+        : existing?.footingProfile
+    ) as FootingProfilePreference | undefined,
     waterTableDepthM: numOpt(payload?.waterTableDepthM, existing?.waterTableDepthM),
     staircaseStyleId: (typeof payload?.staircaseStyleId === 'string' ? payload.staircaseStyleId : existing?.staircaseStyleId) as StaircaseStyleId | undefined,
     archetypeId: (typeof payload?.archetypeId === 'string' ? payload.archetypeId : existing?.archetypeId) as BuildingArchetypeId | undefined,
@@ -250,9 +309,16 @@ function extractWorkbenchOptions(
     responseReductionFactor: numOpt(payload?.responseReductionFactor, existing?.responseReductionFactor),
     basicWindSpeedMs: numOpt(payload?.basicWindSpeedMs, existing?.basicWindSpeedMs),
     sbcKnM2: numOpt(payload?.sbcKnM2, existing?.sbcKnM2),
-    concreteRatePerM3: numOpt(payload?.concreteRatePerM3, existing?.concreteRatePerM3),
-    steelRatePerMt: numOpt(payload?.steelRatePerMt, existing?.steelRatePerMt),
-    shutteringRatePerM2: numOpt(payload?.shutteringRatePerM2, existing?.shutteringRatePerM2),
+    ...rateField('concreteRatePerM3'),
+    ...rateField('steelRatePerMt'),
+    ...rateField('shutteringRatePerM2'),
+    ...rateField('concretePlacementLabourPerM3'),
+    ...rateField('rebarFixingLabourPerMt'),
+    ...rateField('shutteringLabourPerM2'),
+    rateLocality: typeof payload?.rateLocality === 'string' ? payload.rateLocality : existing?.rateLocality,
+    rateEffectiveDate: typeof payload?.rateEffectiveDate === 'string' ? payload.rateEffectiveDate : existing?.rateEffectiveDate,
+    rateSource: typeof payload?.rateSource === 'string' ? payload.rateSource : existing?.rateSource,
+    strictNoCostFallback: typeof payload?.strictNoCostFallback === 'boolean' ? payload.strictNoCostFallback : existing?.strictNoCostFallback,
     currency: payload?.currency === 'USD' ? 'USD' : existing?.currency ?? 'INR',
     solverBackend: requestedBackend,
   };
@@ -268,9 +334,11 @@ function workbenchFromParts(
   p2opts: Part2Options = {},
 ): { result: WorkbenchResult; jointBbsCsv: string } {
   const { jointBbsCsv, ...part2Raw } = buildPart2Outputs(building, derived, analysis, evaluation, structuralRating, {
-    sbcKnM2: p2opts.sbcKnM2 ?? derived.sbcKnM2,
+    sbcKnM2: p2opts.sbcKnM2 ?? (derived.waterTableDepthM < 2.5 ? Math.max(80, Math.round(derived.sbcKnM2 * 0.85 * 10) / 10) : derived.sbcKnM2),
     foundationType: p2opts.foundationType,
+    footingProfile: p2opts.footingProfile ?? derived.footingProfile,
     settlementProfile: p2opts.settlementProfile,
+    installedCostRateInput: derived.costScheduleInput,
     scenario: p2opts.scenario,
   });
   // Keep wire HTTP payload under Chromium's 10 MB inspector buffer: drop raw _UNCRACKED FEA duplicates,
@@ -362,13 +430,24 @@ async function runWorkbenchAnalysis(
   let analysis = await analyzeFrame(derived.frame, selected.solverBackend ?? 'auto');
   let evaluation = evaluateStructuralDesign(derived, analysis);
   let structuralRating = scoreStructuralDesign(evaluation, building);
+  // Section and grade searches cannot establish a missing support path.
+  // Retain the original disconnected frame and its diagnostic evidence.
+  const connected = evaluation.connectivityAudit.connected;
+  const coordinated = isCoordinatedStilt(building);
+  const conflicts = evaluation.connectivityAudit.supportPaths.crossingsWithoutNode.length;
+  const coordinationIssues = coordinated ? checkStiltFit(building) : undefined;
+  if (coordinationIssues?.length || (coordinated && conflicts)) {
+    evaluation = { ...evaluation, overallStatus:'FAIL' };
+  }
   let optimizerAudit: ConvergenceAudit = {
     triggered: false,
     optimizerPasses: 0,
     beforeScore: structuralRating.totalScore,
     finalScore: structuralRating.totalScore,
-    converged: structuralRating.totalScore >= 86,
-    actionsApplied: ['baseline_pass'],
+    converged: connected && structuralRating.totalScore >= 86 && !structuralRating.vetoFailureCount &&
+      evaluation.overallStatus === 'PASS' && (!coordinated || !conflicts),
+    actionsApplied: [!connected ? 'blocked_unresolved_support_path' :
+      coordinated ? 'evaluated_as_drawn' : 'baseline_pass'],
   };
   const userSizedMembers = options.upsizedMembers && Object.keys(options.upsizedMembers).length;
   const needsAutoConvergence =
@@ -377,7 +456,7 @@ async function runWorkbenchAnalysis(
     evaluation.maxDriftRatio > 0.0040 ||
     evaluation.ductileAudit.strongColumnWeakBeamPassPct < 100 ||
     evaluation.softStoreyAudit.status === 'FAIL';
-  if (!userSizedMembers && needsAutoConvergence) {
+  if (connected && !coordinated && !userSizedMembers && needsAutoConvergence) {
     const explicitGrade = Boolean((options as { explicitConcreteGrade?: boolean }).explicitConcreteGrade);
     const hasExplicitThickness = options.slabThicknessMm !== undefined || options.shearWallThicknessMm !== undefined;
     const conv = await convergeStructuralDesignTo85Plus(
@@ -422,7 +501,8 @@ async function runWorkbenchAnalysis(
         const alternative = await optimizeLeastMaterialStructure(building, { ...sizingOptions, maxMemberDc: 0.96 });
         if (alternative.feasible || alternative.rating.totalScore > sized.rating.totalScore) sized = alternative;
       }
-      if (sized.rating.totalScore > structuralRating.totalScore && sized.evaluation.maxDcRatio <= 0.98 &&
+      if (sized.evaluation.connectivityAudit.connected &&
+          sized.rating.totalScore > structuralRating.totalScore && sized.evaluation.maxDcRatio <= 0.98 &&
           sized.evaluation.maxDriftRatio <= 0.004 && sized.evaluation.ductileAudit.strongColumnWeakBeamPassPct === 100 &&
           sized.evaluation.softStoreyAudit.status !== 'FAIL') {
         selected = { ...options, ...sized.options,
@@ -444,7 +524,7 @@ async function runWorkbenchAnalysis(
     );
   }
   const { result, jointBbsCsv } = workbenchFromParts(building, revision, derived, analysis, evaluation, structuralRating, p2opts);
-  return { result: { ...result, optimizerAudit }, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv, options: selected };
+  return { result: { ...result, optimizerAudit, coordinationIssues }, frame: derived.frame, shearWallSegments: derived.shearWalls, derived, analysis, jointBbsCsv, options: selected };
 
 }
 
@@ -460,7 +540,7 @@ export function createStructuralAnalysisRoutes() {
     if (reports.size > 16 && oldest) reports.delete(oldest);
   };
 
-  return async function handleStructuralAnalysisRoute(
+  async function handleStructuralAnalysisRoute(
     request: IncomingMessage,
     response: ServerResponse,
     url: URL,
@@ -470,13 +550,21 @@ export function createStructuralAnalysisRoutes() {
     repository: ProjectRepository,
     storage?: ObjectStorageAdapter,
   ): Promise<boolean> {
-    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|construction-drawings\.pdf|bbs\.csv|detailing\.dxf|member-diagram|least-material|seismic-simulate|upgrade-zone|rebar-cage|joints-bbs\.csv)$/.exec(url.pathname);
+    const match = /^\/api\/projects\/([^/]+)\/structural\/(analyze|coordinate-stilt|optimize|optimize-floors|generate-best|simulate-column-failure|open-in-cad|report\.pdf|construction-drawings\.pdf|bbs\.csv|detailing\.dxf|member-diagram|least-material|seismic-simulate|upgrade-zone|rebar-cage|joints-bbs\.csv)$/.exec(url.pathname);
     if (!match) return false;
     const [, encodedId, action] = match;
     const projectId = decodeURIComponent(encodedId!);
-    const postActions = new Set(['analyze', 'optimize', 'optimize-floors', 'generate-best', 'simulate-column-failure', 'open-in-cad', 'least-material', 'seismic-simulate', 'upgrade-zone']);
+    const postActions = new Set(['analyze', 'coordinate-stilt', 'optimize', 'optimize-floors', 'generate-best', 'simulate-column-failure', 'open-in-cad', 'least-material', 'seismic-simulate', 'upgrade-zone']);
     const reply = (status: number, code: string, message: string) =>
       sendJson(response, status, { error: { code, message } });
+    const replyConflict = (err: RevisionConflictError) =>
+      sendJson(response, 409, {
+        error: { code: err.code, message: err.message },
+        expectedBaseRevision: err.expectedBaseRevision,
+        currentRevision: err.currentRevision,
+        currentHash: err.currentHash,
+        currentBuilding: err.currentBuilding,
+      });
 
     if (action === 'report.pdf' || action === 'construction-drawings.pdf') {
       if (request.method !== 'GET' && request.method !== 'POST') {
@@ -516,27 +604,28 @@ export function createStructuralAnalysisRoutes() {
       }
     }
 
-    const fallback = await repository.getProjectSnapshot(projectId);
-    let building = getProjectBuilding(projectId, false) ?? fallback?.building;
-    // 1:1 live sync: a posted client building whose architecture differs from the
-    // registry copy is the newer edit and becomes the source for the frame.
+    const fallback = await repository.getProjectSnapshot(projectId, undefined, true);
+    let building = fallback?.building ?? getProjectBuilding(projectId, false);
+    // Compute against a posted unsaved draft only locally; never overwrite the
+    // shared project registry before durability or revision checks succeed.
     const posted = parsedPayload?.building && Array.isArray(parsedPayload.building.floors) ? parsedPayload.building : undefined;
     if (posted && building && building.projectId === projectId && (posted.projectId ?? projectId) === projectId &&
-        architectureGeometryHash(posted) !== architectureGeometryHash(building)) {
+        (action === 'coordinate-stilt' || architectureGeometryHash(posted) !== architectureGeometryHash(building))) {
       building = { ...posted, projectId };
-      registerProjectBuilding(projectId, building);
     }
-    if ((!building || building.projectId !== projectId) && parsedPayload?.building && Array.isArray(parsedPayload.building.floors)) {
-      building =
-        parsedPayload.building.projectId === projectId
-          ? parsedPayload.building
-          : { ...parsedPayload.building, projectId };
-      registerProjectBuilding(projectId, building);
+    if ((!building || building.projectId !== projectId) && posted) {
+      building = posted.projectId === projectId ? posted : { ...posted, projectId };
     }
     if (!building || building.projectId !== projectId) {
       reply(404, 'PROJECT_NOT_FOUND', 'The architectural project could not be found.');
       return true;
     }
+
+    const expectedBaseRevision = parseExpectedBaseRevision(parsedPayload);
+    const idempotencyKey =
+      typeof parsedPayload?.idempotencyKey === 'string' && parsedPayload.idempotencyKey.trim().length > 0
+        ? parsedPayload.idempotencyKey.trim()
+        : undefined;
 
     const revision = architectureRevision(building);
     const geometryHash = architectureGeometryHash(building);
@@ -629,7 +718,7 @@ export function createStructuralAnalysisRoutes() {
         const wbRecord = isWorkbenchResult(record.result) ? record : await ensureCachedWorkbench();
         const wbRes = wbRecord.result as WorkbenchResult;
         const dxfPayload = buildDxfPayload(wbRecord);
-        let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, buildingName: wbRecord.buildingName, shearWallSegments: wbRecord.shearWallSegments });
+        let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, shearWallSegments: wbRecord.shearWallSegments });
         const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
         if (solverBase) {
           try {
@@ -717,11 +806,36 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
+    if (action === 'coordinate-stilt') {
+      if (posted?.projectId && posted.projectId !== projectId) {
+        reply(409, 'STILT_PROJECT_MISMATCH', 'The submitted project identity differs from the active project.');
+        return true;
+      }
+      const sourceRevisionHash = canonicalRevisionHash(building);
+      if (fallback && (fallback.canonicalHash !== sourceRevisionHash ||
+          (expectedBaseRevision !== undefined && fallback.versionNumber !== expectedBaseRevision))) {
+        reply(409, 'STALE_STILT_REVISION', 'Save or refresh the current revision before comparing layouts.');
+        return true;
+      }
+      const options = extractWorkbenchOptions(payload,undefined,requested);
+      const verticalReview = studyVertical(building);
+      const comparison = await studyStilt(building,options,payload?.compareGrades === true,
+        payload?.compareHeights === true,payload?.compareWindows === true);
+      const latest = await repository.getProjectSnapshot(projectId, undefined, true);
+      if (latest?.canonicalHash !== fallback?.canonicalHash) {
+        reply(409, 'STALE_STILT_REVISION', 'The project changed during comparison. Refresh and compare again.');
+        return true;
+      }
+      sendJson(response,200,{...comparison,verticalReview,revision,geometryHash,sourceRevisionHash,
+        sourceVersion:building.version,designStatus:'NOT_VERIFIED',saved:false,deliveryBlocked:true});
+      return true;
+    }
+
     if (action === 'open-in-cad') {
       const wbRecord = await ensureCachedWorkbench();
       const wbRes = wbRecord.result as WorkbenchResult;
       const dxfPayload = buildDxfPayload(wbRecord);
-      let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, buildingName: wbRecord.buildingName, shearWallSegments: wbRecord.shearWallSegments });
+      let dxfOut = structuralDetailingToDxf(wbRecord.building, { ...wbRes, shearWallSegments: wbRecord.shearWallSegments });
       const solverBase = process.env.STRUCTURAL_SOLVER_URL?.trim();
       if (solverBase) {
         try {
@@ -819,7 +933,10 @@ export function createStructuralAnalysisRoutes() {
       const { result, jointBbsCsv } = workbenchFromParts(building, revision, od, oa, oe, orating, p2opts);
       const full: WorkbenchResult & { recommendation?: string } = { ...result, leastMaterial: summary, recommendation };
       const withDesign: Building = { ...building, structuralDesign: full.part2!.canonical };
-      registerProjectBuilding(projectId, withDesign);
+      const latestDurable = await repository.getProjectSnapshot(projectId, undefined, true);
+      if (!latestDurable || architectureGeometryHash(latestDurable.building) === architectureGeometryHash(withDesign)) {
+        registerProjectBuilding(projectId, withDesign);
+      }
       setCache(cacheKey, {
         result: full,
         frame: od.frame,
@@ -846,13 +963,105 @@ export function createStructuralAnalysisRoutes() {
       return true;
     }
 
+    // A diagnostic can be returned for a failed frame, but neither structural
+    // write path may replace a project with a disconnected candidate.
+    const rejectBrokenFrame = (audit: StructuralEvaluationResult['connectivityAudit']) => {
+      if (audit.connected) return false;
+      sendJson(response, 422, {
+        error: {
+          code: 'UNRESOLVED_SUPPORT_PATH',
+          message: audit.unresolvedLoadPath ?? 'Resolve the structural support path before saving this revision.',
+        },
+        connectivityAudit: audit,
+      });
+      return true;
+    };
+    const verticalIssues = (candidate:Building) => {
+      try { return auditStiltVertical(candidate,building).issues; }
+      catch { return ['Cannot verify stairs, lifts or levels.']; }
+    };
+    const rejectSource = (audit: StructuralEvaluationResult['connectivityAudit']) => {
+      if (rejectBrokenFrame(audit)) return true;
+      if (!isCoordinatedStilt(building)) return false;
+      const issues = [...checkStiltFit(building),...verticalIssues(building)];
+      if (audit.supportPaths.crossingsWithoutNode.length) issues.push('Resolve beam crossings before saving.');
+      if (!issues.length) return false;
+      sendJson(response,422,{error:{code:'STILT_COORDINATION_FAILED',message:issues[0]},issues,connectivityAudit:audit});
+      return true;
+    };
+    const rejectUncoordinated = (candidate: Building, ev: StructuralEvaluationResult) => {
+      const req = building.metadata.generationBrief?.areaRequirements;
+      if (!req || !isCoordinatedStilt(building)) return false;
+      const issues = stiltTrialIssues(candidate, assessAreas(building,req), assessAreas(candidate,req));
+      issues.push(...verticalIssues(candidate));
+      if (ev.overallStatus !== 'PASS' || ev.connectivityAudit.supportPaths.crossingsWithoutNode.length ||
+          scoreStructuralDesign(ev,candidate).vetoFailureCount) issues.push('Structural review is unresolved.');
+      if (!issues.length) return false;
+      sendJson(response,422,{error:{code:'STILT_COORDINATION_FAILED',message:issues[0]},issues});
+      return true;
+    };
     if (action === 'generate-best') {
+      if (fallback) {
+        if (expectedBaseRevision === undefined) {
+          replyConflict(
+            new RevisionConflictError({
+              projectId,
+              expectedBaseRevision: -1,
+              currentRevision: fallback.versionNumber,
+              currentHash: fallback.canonicalHash,
+              currentBuilding: fallback.building,
+              code: 'MISSING_BASE_REVISION',
+              message: `Project ${projectId} already exists at revision ${fallback.versionNumber}; expectedBaseRevision is required for structural optimization.`,
+            }),
+          );
+          return true;
+        }
+        if (expectedBaseRevision !== fallback.versionNumber) {
+          replyConflict(
+            new RevisionConflictError({
+              projectId,
+              expectedBaseRevision,
+              currentRevision: fallback.versionNumber,
+              currentHash: fallback.canonicalHash,
+              currentBuilding: fallback.building,
+              code: 'REVISION_CONFLICT',
+              message: `Project ${projectId} is at revision ${fallback.versionNumber}; cannot write from base revision ${expectedBaseRevision}.`,
+            }),
+          );
+          return true;
+        }
+      }
       const existing = reports.get(cacheKey);
       const baseOptions = extractWorkbenchOptions(payload, existing?.options, requested);
+      if (rejectSource(evaluateFrameConnectivity(buildingToFrame(building, baseOptions)))) return true;
       const best = await generateBestStructure(building, baseOptions);
-      registerProjectBuilding(projectId, best.updatedBuilding);
-      const newRevision = canonicalRevisionHash(best.updatedBuilding);
-      const result: WorkbenchResult = {
+      const candidateBuilding = markComplianceStaleIfAssessed({ ...best.updatedBuilding, projectId });
+      if (rejectBrokenFrame(best.evaluation.connectivityAudit) ||
+          rejectBrokenFrame(evaluateFrameConnectivity(buildingToFrame(candidateBuilding, baseOptions)))) return true;
+      if (rejectUncoordinated(candidateBuilding,best.evaluation)) return true;
+      let commitRes;
+      try {
+        commitRes = await repository.commitProjectRevision(projectId, {
+          building: candidateBuilding,
+          expectedBaseRevision: expectedBaseRevision ?? 0,
+          source: 'structural',
+          idempotencyKey,
+        });
+      } catch (err) {
+        if (err instanceof RevisionConflictError) {
+          replyConflict(err);
+          return true;
+        }
+        throw err;
+      }
+      registerProjectBuilding(projectId, commitRes.building);
+      const newRevision = canonicalRevisionHash(commitRes.building);
+      const result: WorkbenchResult & {
+        projectRevision?: number;
+        canonicalHash?: string;
+        geometryHash?: string;
+        projectStatus?: ReturnType<typeof extractTruthfulProjectStatus>;
+      } = {
         ...best.analysis,
         ...best.evaluation,
         revision: newRevision,
@@ -869,15 +1078,19 @@ export function createStructuralAnalysisRoutes() {
         optimizationDelta: best.optimizationDelta,
         optimizedCount: best.optimizedCount,
         previousMaxDc: best.beforeEvaluation.maxDcRatio,
-        updatedBuilding: best.updatedBuilding,
+        updatedBuilding: commitRes.building,
+        projectRevision: commitRes.versionNumber,
+        canonicalHash: commitRes.canonicalHash,
+        geometryHash: canonicalGeometryHash(commitRes.building),
+        projectStatus: extractTruthfulProjectStatus(commitRes.building),
       };
-      const updatedCacheKey = session.token + ':' + projectId + ':' + architectureGeometryHash(best.updatedBuilding);
+      const updatedCacheKey = session.token + ':' + projectId + ':' + architectureGeometryHash(commitRes.building);
       setCache(updatedCacheKey, {
         result,
         frame: best.derived.frame,
         shearWallSegments: best.derived.shearWalls,
-        building: best.updatedBuilding,
-        buildingName: best.updatedBuilding.name,
+        building: commitRes.building,
+        buildingName: commitRes.building.name,
         options: baseOptions,
         upsizedMembers: {},
       });
@@ -886,7 +1099,38 @@ export function createStructuralAnalysisRoutes() {
     }
 
     if (action === 'optimize-floors') {
+      if (fallback) {
+        if (expectedBaseRevision === undefined) {
+          replyConflict(
+            new RevisionConflictError({
+              projectId,
+              expectedBaseRevision: -1,
+              currentRevision: fallback.versionNumber,
+              currentHash: fallback.canonicalHash,
+              currentBuilding: fallback.building,
+              code: 'MISSING_BASE_REVISION',
+              message: `Project ${projectId} already exists at revision ${fallback.versionNumber}; expectedBaseRevision is required for optimize-floors.`,
+            }),
+          );
+          return true;
+        }
+        if (expectedBaseRevision !== fallback.versionNumber) {
+          replyConflict(
+            new RevisionConflictError({
+              projectId,
+              expectedBaseRevision,
+              currentRevision: fallback.versionNumber,
+              currentHash: fallback.canonicalHash,
+              currentBuilding: fallback.building,
+              code: 'REVISION_CONFLICT',
+              message: `Project ${projectId} is at revision ${fallback.versionNumber}; cannot write from base revision ${expectedBaseRevision}.`,
+            }),
+          );
+          return true;
+        }
+      }
       const targetFloorCount = Number((parsedPayload as Record<string, unknown> | null)?.targetFloorCount ?? 4);
+      if (rejectSource(evaluateFrameConnectivity(buildingToFrame(building)))) return true;
       const optFloors = await optimizeBuildingForFloorCount(building, {
         targetFloorCount,
         archetypeId: (parsedPayload as Record<string, unknown> | null)?.archetypeId as BuildingArchetypeId | undefined,
@@ -900,13 +1144,27 @@ export function createStructuralAnalysisRoutes() {
         steelGrade: typeof parsedPayload?.steelGrade === 'string' ? parsedPayload.steelGrade : undefined,
         solverBackend: requested,
       });
-      registerProjectBuilding(projectId, optFloors.updatedBuilding);
-      await repository.saveProjectSnapshot(projectId, {
-        building: optFloors.updatedBuilding,
-        versionNumber: optFloors.updatedBuilding.version,
-        source: 'floor_optimizer',
-      });
-      const structuralRating = scoreStructuralDesign(optFloors.evaluation, optFloors.updatedBuilding);
+      const candidateBuilding = markComplianceStaleIfAssessed({ ...optFloors.updatedBuilding, projectId });
+      if (rejectBrokenFrame(optFloors.evaluation.connectivityAudit) ||
+          rejectBrokenFrame(evaluateFrameConnectivity(buildingToFrame(candidateBuilding)))) return true;
+      if (rejectUncoordinated(candidateBuilding,optFloors.evaluation)) return true;
+      let commitRes;
+      try {
+        commitRes = await repository.commitProjectRevision(projectId, {
+          building: candidateBuilding,
+          expectedBaseRevision: expectedBaseRevision ?? 0,
+          source: 'floor_optimizer',
+          idempotencyKey,
+        });
+      } catch (err) {
+        if (err instanceof RevisionConflictError) {
+          replyConflict(err);
+          return true;
+        }
+        throw err;
+      }
+      registerProjectBuilding(projectId, commitRes.building);
+      const structuralRating = scoreStructuralDesign(optFloors.evaluation, commitRes.building);
       const result: WorkbenchResult = {
         backend: requested === 'pynite' ? 'pynite' : 'builtin-fea',
         cases: [],
@@ -918,10 +1176,14 @@ export function createStructuralAnalysisRoutes() {
         shearWallsAnalyzed: optFloors.evaluation.shearWalls.length,
         designStatus: 'PRELIMINARY_CODE_CHECKED',
         structuralRating,
-        updatedBuilding: optFloors.updatedBuilding,
+        updatedBuilding: commitRes.building,
       };
       sendJson(response, 200, {
         ...result,
+        projectRevision: commitRes.versionNumber,
+        canonicalHash: commitRes.canonicalHash,
+        geometryHash: canonicalGeometryHash(commitRes.building),
+        projectStatus: extractTruthfulProjectStatus(commitRes.building),
         targetFloorCount: optFloors.targetFloorCount,
         previousFloorCount: optFloors.previousFloorCount,
         totalHeightM: optFloors.totalHeightM,
@@ -1008,7 +1270,10 @@ export function createStructuralAnalysisRoutes() {
 
     const workbenchOptions = extractWorkbenchOptions(payload, undefined, requested);
     const activeBuilding: Building =
-      workbenchOptions.columnType || workbenchOptions.framingSystem || workbenchOptions.foundationPreference
+      workbenchOptions.columnType ||
+      workbenchOptions.framingSystem ||
+      workbenchOptions.foundationPreference ||
+      workbenchOptions.footingProfile
         ? {
             ...building,
             metadata: {
@@ -1020,6 +1285,7 @@ export function createStructuralAnalysisRoutes() {
                 ...(workbenchOptions.columnType ? { columnType: workbenchOptions.columnType } : {}),
                 ...(workbenchOptions.framingSystem ? { framingSystem: workbenchOptions.framingSystem } : {}),
                 ...(workbenchOptions.foundationPreference ? { foundationPreference: workbenchOptions.foundationPreference } : {}),
+                ...(workbenchOptions.footingProfile ? { footingProfile: workbenchOptions.footingProfile } : {}),
                 ...(workbenchOptions.seismicZone ? { seismicZone: workbenchOptions.seismicZone as 'II' | 'III' | 'IV' | 'V' } : {}),
                 ...(workbenchOptions.soilType ? { soilType: workbenchOptions.soilType as 'I' | 'II' | 'III' } : {}),
                 ...(typeof workbenchOptions.sbcKnM2 === 'number' ? { sbcKnM2: workbenchOptions.sbcKnM2 } : {}),
@@ -1032,11 +1298,27 @@ export function createStructuralAnalysisRoutes() {
           }
         : building;
     const computed = await runWorkbenchAnalysis(activeBuilding, revision, workbenchOptions, part2Options(payload, workbenchOptions));
-    const syncedBuilding: Building = { ...activeBuilding, structuralDesign: computed.result.part2!.canonical };
-    registerProjectBuilding(projectId, syncedBuilding);
-    const syncedRevision = architectureRevision(syncedBuilding);
-    const syncedCacheKey = session.token + ':' + projectId + ':' + architectureGeometryHash(syncedBuilding);
-    const syncedResult: WorkbenchResult = { ...computed.result, revision: syncedRevision };
+    const syncedBuilding: Building = {
+      ...activeBuilding,
+      metadata: {
+        ...activeBuilding.metadata,
+        structuralPreferences: {
+          ...activeBuilding.metadata?.structuralPreferences,
+          ...(computed.result.concreteGrade ? { concreteGrade: computed.result.concreteGrade as any } : {}),
+          ...(computed.result.steelGrade ? { steelGrade: computed.result.steelGrade as any } : {}),
+          ...(computed.result.seismicZone ? { seismicZone: computed.result.seismicZone as any } : {}),
+        },
+      },
+      structuralDesign: computed.result.part2!.canonical,
+    };
+    const latestDurableAnalyze = await repository.getProjectSnapshot(projectId, undefined, true);
+    // Analysis is read-only for the architectural revision. Trial grades and
+    // seismic options belong to this session's report, not to the saved brief.
+    const source = latestDurableAnalyze?.building ?? getProjectBuilding(projectId, false);
+    if (source && architectureRevision(source) === revision) {
+      registerProjectBuilding(projectId, { ...source, structuralDesign: syncedBuilding.structuralDesign });
+    }
+    const syncedResult: WorkbenchResult = { ...computed.result, revision };
     const cacheEntry: CachedReportRecord = {
       result: syncedResult,
       frame: computed.frame,
@@ -1049,9 +1331,22 @@ export function createStructuralAnalysisRoutes() {
       analysis: computed.analysis,
       jointBbsCsv: computed.jointBbsCsv,
     };
-    setCache(syncedCacheKey, cacheEntry);
-    if (syncedCacheKey !== cacheKey) setCache(cacheKey, cacheEntry);
+    setCache(cacheKey, cacheEntry);
     sendJson(response, 200, syncedResult);
     return true;
+  }
+
+  // An otherwise valid source may also clash after a proposed section or
+  // storey change. Only translate this explicit modelling error.
+  return async (...args: Parameters<typeof handleStructuralAnalysisRoute>) => {
+    try {
+      return await handleStructuralAnalysisRoute(...args);
+    } catch (err) {
+      const [, response, , , sendJson] = args;
+      if (response.headersSent || !(err instanceof Error) || !('code' in err) ||
+          err.code !== 'STILT_COORDINATION_FAILED') throw err;
+      sendJson(response,422,{error:{code:err.code,message:err.message},issues:[err.message]});
+      return true;
+    }
   };
 }

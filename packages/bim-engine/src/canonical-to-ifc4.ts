@@ -41,6 +41,32 @@ function boxMetrics(minMm: BimPoint3D, maxMm: BimPoint3D) {
   };
 }
 
+type SlabFootprint = NonNullable<BimElementMeta['footprintMm']>;
+
+/** A clipped slab may be several disjoint solids. Its bounding box is never a quantity. */
+function slabMetrics(plate: SlabFootprint, depthMm: number, id: string) {
+  const invalid = () => new Error(`Invalid structural footprint or depth for slab ${id}`);
+  if (!plate.length || !Number.isFinite(depthMm) || depthMm <= 0) throw invalid();
+  let netMm2 = 0;
+  for (const polygon of plate) {
+    let componentMm2 = 0;
+    for (const [index, ring] of polygon.entries()) {
+      if (ring.length < 3) throw invalid();
+      const [ox, oy] = ring[0]!;
+      let twiceArea = 0;
+      for (const [i, [x, y]] of ring.entries()) {
+        const [u, v] = ring[(i + 1) % ring.length]!;
+        twiceArea += (x - ox) * (v - oy) - (y - oy) * (u - ox);
+      }
+      if (!Number.isFinite(twiceArea) || !twiceArea) throw invalid();
+      componentMm2 += (index === 0 ? 1 : -1) * Math.abs(twiceArea) / 2;
+    }
+    if (componentMm2 <= 0) throw invalid();
+    netMm2 += componentMm2;
+  }
+  return { areaM2: netMm2 / 1e6, volumeM3: netMm2 * depthMm / 1e9 };
+}
+
 function buildStoryMap(building: Building, structural: StructuralEvaluationResult) {
   return building.floors.map((floor, fi) => {
     const st = structural.stories[fi];
@@ -105,6 +131,8 @@ export function collectFederatedBimElements(
                 : 'Pset_FootingCommon';
 
     const m = boxMetrics(el.minMm, el.maxMm);
+    const footprintMm = el.memberType === 'SLAB' ? el.footprintMm : undefined;
+    if (footprintMm) Object.assign(m, slabMetrics(footprintMm, el.maxMm[2] - el.minMm[2], el.id));
     const shapeProfile = isPile ? 'CIRCLE' : (el.columnShapeProfile ?? 'RECT');
     elements.push({
       id: el.id,
@@ -116,6 +144,7 @@ export function collectFederatedBimElements(
       storyName: el.storyName,
       minMm: el.minMm,
       maxMm: el.maxMm,
+      ...(footprintMm ? { footprintMm } : {}),
       ...m,
       material:
         el.columnShapeProfile === 'CFST' || el.columnShapeProfile === 'SRC_I'
@@ -420,6 +449,12 @@ export function collectFederatedBimElements(
           ShaftFireRatingMin: seg.shaftFireRatingMin ?? 0,
           Rerouted: Boolean(seg.rerouted),
         },
+        // Match the shared IDS property set emitted by the native writer.
+        Pset_VantoMepCommon: {
+          ElementId: seg.id,
+          Discipline: seg.discipline,
+          System: seg.systemName,
+        },
       },
     });
   }
@@ -561,7 +596,7 @@ export function serializeBimToIfc4Step(
   lines.push(`${idOrg}=IFCORGANIZATION($,'Vanto OpenBIM Studio',$,$,$);`);
   lines.push(`${idPersonOrg}=IFCPERSONANDORGANIZATION(${idPerson},${idOrg},$);`);
   lines.push(`${idApp}=IFCAPPLICATION(${idOrg},'1.0','Vanto OpenBIM & MEP Studio','VantoBIM');`);
-  lines.push(`${idOwner}=IFCOWNERHISTORY(${idPersonOrg},${idApp},$,.ADDED.,$,${idPersonOrg},${idApp},0);`);
+  lines.push(`${idOwner}=IFCOWNERHISTORY(${idPersonOrg},${idApp},$,.NOCHANGE.,$,$,$,0);`);
 
   const idOrigin = nextId();
   const idDirZ = nextId();
@@ -650,7 +685,8 @@ export function serializeBimToIfc4Step(
   for (const el of elements) {
     const dx = Math.max(10, el.maxMm[0] - el.minMm[0]);
     const dy = Math.max(10, el.maxMm[1] - el.minMm[1]);
-    const dz = Math.max(10, el.maxMm[2] - el.minMm[2]);
+    const dz = el.footprintMm ? el.maxMm[2] - el.minMm[2] : Math.max(10, el.maxMm[2] - el.minMm[2]);
+    const quantities = el.footprintMm ? slabMetrics(el.footprintMm, dz, el.id) : el;
     const cx = (el.minMm[0] + el.maxMm[0]) / 2 - centerXMm;
     const cy = (el.minMm[1] + el.maxMm[1]) / 2 - centerYMm;
     const cz = el.minMm[2];
@@ -664,22 +700,42 @@ export function serializeBimToIfc4Step(
     const shape = nextId();
     const prod = nextId();
 
-    lines.push(`${pt3}=IFCCARTESIANPOINT((${cx.toFixed(1)},${cy.toFixed(1)},${cz.toFixed(1)}));`);
+    const precision = el.footprintMm ? 6 : 1;
+    lines.push(`${pt3}=IFCCARTESIANPOINT((${cx.toFixed(precision)},${cy.toFixed(precision)},${cz.toFixed(precision)}));`);
     lines.push(`${ax3}=IFCAXIS2PLACEMENT3D(${pt3},${idDirZ},${idDirX});`);
     lines.push(`${lp}=IFCLOCALPLACEMENT(${idBldgPlace},${ax3});`);
     const psetVals = Object.values(el.psets)[0];
     const shapeProf = typeof psetVals?.ShapeProfile === 'string' ? psetVals.ShapeProfile : 'RECT';
-    if (el.polygonMm && el.polygonMm.length >= 3) {
-      const polyPtIds: string[] = [];
-      for (const [px, py] of el.polygonMm) {
+    const closedCurve = (ring: NonNullable<BimElementMeta['polygonMm']>) => {
+      const [x0, y0] = ring[0]!;
+      const [x1, y1] = ring[ring.length - 1]!;
+      const vertices = x0 === x1 && y0 === y1 ? ring.slice(0, -1) : ring;
+      const polyPtIds = vertices.map(([px, py]) => {
         const pid = nextId();
-        lines.push(`${pid}=IFCCARTESIANPOINT((${(px - centerXMm - cx).toFixed(1)},${(py - centerYMm - cy).toFixed(1)}));`);
-        polyPtIds.push(pid);
-      }
+        lines.push(`${pid}=IFCCARTESIANPOINT((${(px - centerXMm - cx).toFixed(precision)},${(py - centerYMm - cy).toFixed(precision)}));`);
+        return pid;
+      });
       polyPtIds.push(polyPtIds[0]!);
       const pline = nextId();
       lines.push(`${pline}=IFCPOLYLINE((${polyPtIds.join(',')}));`);
-      lines.push(`${rect}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${pline});`);
+      return pline;
+    };
+    const solids = [ext];
+    if (el.footprintMm) {
+      for (const [i, polygon] of el.footprintMm.entries()) {
+        const [outer, ...holes] = polygon.map(closedCurve);
+        const profile = i === 0 ? rect : nextId();
+        lines.push(holes.length
+          ? `${profile}=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${outer},(${holes.join(',')}));`
+          : `${profile}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outer});`);
+        if (i > 0) {
+          const solid = nextId();
+          lines.push(`${solid}=IFCEXTRUDEDAREASOLID(${profile},${idAxis3D},${idDirZ},${dz.toFixed(precision)});`);
+          solids.push(solid);
+        }
+      }
+    } else if (el.polygonMm && el.polygonMm.length >= 3) {
+      lines.push(`${rect}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${closedCurve(el.polygonMm)});`);
     } else if (el.ifcClass === 'IfcPile' || shapeProf === 'CIRCLE' || shapeProf === 'CFST') {
       const rad = Math.max(25, Math.max(dx, dy) * 0.5);
       lines.push(`${rect}=IFCCIRCLEPROFILEDEF(.AREA.,$,${p2dAxis},${rad.toFixed(1)});`);
@@ -689,8 +745,8 @@ export function serializeBimToIfc4Step(
     } else {
       lines.push(`${rect}=IFCRECTANGLEPROFILEDEF(.AREA.,$,${p2dAxis},${dx.toFixed(1)},${dy.toFixed(1)});`);
     }
-    lines.push(`${ext}=IFCEXTRUDEDAREASOLID(${rect},${idAxis3D},${idDirZ},${dz.toFixed(1)});`);
-    lines.push(`${rep}=IFCSHAPEREPRESENTATION(${idSubCtx},'Body','SweptSolid',(${ext}));`);
+    lines.push(`${ext}=IFCEXTRUDEDAREASOLID(${rect},${idAxis3D},${idDirZ},${dz.toFixed(precision)});`);
+    lines.push(`${rep}=IFCSHAPEREPRESENTATION(${idSubCtx},'Body','SweptSolid',(${solids.join(',')}));`);
     lines.push(`${shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}));`);
 
     const stepClass = el.ifcClass.toUpperCase();
@@ -725,14 +781,14 @@ export function serializeBimToIfc4Step(
     const qArea = nextId();
     const qLen = nextId();
     const qSet = nextId();
-    lines.push(`${qVol}=IFCQUANTITYVOLUME('NetVolume',$,$,${el.volumeM3.toFixed(4)},$);`);
-    lines.push(`${qArea}=IFCQUANTITYAREA('NetArea',$,$,${el.areaM2.toFixed(4)},$);`);
+    lines.push(`${qVol}=IFCQUANTITYVOLUME('NetVolume',$,$,${quantities.volumeM3.toFixed(el.footprintMm ? 10 : 4)},$);`);
+    lines.push(`${qArea}=IFCQUANTITYAREA('NetArea',$,$,${quantities.areaM2.toFixed(el.footprintMm ? 10 : 4)},$);`);
     lines.push(`${qLen}=IFCQUANTITYLENGTH('Length',$,$,${el.lengthM.toFixed(4)},$);`);
     lines.push(`${qSet}=IFCELEMENTQUANTITY('${uuidv5ToIfcGlobalId(projectNs, `QTO:${el.id}`)}',${idOwner},'${qtoName}',$,'Vanto RV1.2 Qto',(${qVol},${qArea},${qLen}));`);
     lines.push(`${nextId()}=IFCRELDEFINESBYPROPERTIES('${uuidv5ToIfcGlobalId(projectNs, `RELQ:${el.id}`)}',${idOwner},$,$,(${prod}),${qSet});`);
 
     const bucket = storeyProducts.get(el.storyIndex) ?? storeyProducts.get(0);
-    if (bucket) bucket.push(prod);
+    if (bucket && el.ifcClass !== 'IfcSpace') bucket.push(prod);
 
     for (const [psetName, pObj] of Object.entries(el.psets)) {
       const propRefs: string[] = [];
@@ -751,6 +807,11 @@ export function serializeBimToIfc4Step(
 
   for (const [sIdx, prodRefs] of storeyProducts.entries()) {
     const sEnt = storeyEntityIds.get(sIdx);
+    // Spaces are spatial children, never contained physical products (IFC4 WR31 / WR41).
+    const spaces = spaceProductRefs.filter(space => space.storyIndex === sIdx).map(space => space.ref);
+    if (sEnt && spaces.length) {
+      lines.push(`${nextId()}=IFCRELAGGREGATES('${uuidv5ToIfcGlobalId(projectNs, `REL_STOREY_SPACES:${sIdx}`)}',${idOwner},$,$,${sEnt},(${spaces.join(',')}));`);
+    }
     if (sEnt && prodRefs.length > 0) {
       lines.push(`${nextId()}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${uuidv5ToIfcGlobalId(projectNs, `CONTAIN:${sIdx}`)}',${idOwner},$,$,(${prodRefs.join(',')}),${sEnt});`);
     }
@@ -844,7 +905,7 @@ export function serializeBimToIfc4Step(
   // Native IFC4 5D Cost Schedule + CostItems + CostQuantities + CostValue readable by @ifc-lite/sdk bim.cost
   if (opts.boqItems && opts.boqItems.length > 0) {
     const costSchedRef = nextId();
-    lines.push(`${costSchedRef}=IFCCOSTSCHEDULE('${uuidv5ToIfcGlobalId(projectNs, 'COSTSCHED')}',${idOwner},'Vanto 5D BOQ Schedule','5D Quantity & Cost',$,$,'ESTIMATED',.BUDGET.);`);
+    lines.push(`${costSchedRef}=IFCCOSTSCHEDULE('${uuidv5ToIfcGlobalId(projectNs, 'COSTSCHED')}',${idOwner},'Vanto 5D BOQ Schedule','5D Quantity & Cost',$,$,.ESTIMATE.,$,$,$);`);
     const costItemRefs: string[] = [];
     for (const item of opts.boqItems) {
       const qtyRef = nextId();
@@ -900,6 +961,7 @@ export async function compileIfcWithEngine(
   let geometryKernel = 'typescript-swept-solid';
   let spaceBoundariesCount: number | undefined;
   let originCenteredMaxM: number | undefined;
+  const compilerDiagnostics: string[] = [];
 
   if (useIfcOpenShell) {
     const controller = new AbortController();
@@ -956,6 +1018,7 @@ export async function compileIfcWithEngine(
               minMm: el.minMm,
               maxMm: el.maxMm,
               ...(el.polygonMm ? { polygonMm: el.polygonMm } : {}),
+              ...(el.footprintMm ? { footprintMm: el.footprintMm } : {}),
               ...(el.segmentAxis ? { segmentAxis: el.segmentAxis } : {}),
               psetName: firstPsetEntry?.[0] ?? 'Pset_ElementCommon',
               properties: firstPsetEntry?.[1] ?? {},
@@ -1001,10 +1064,14 @@ export async function compileIfcWithEngine(
           entityCount?: number;
           mvd?: string;
           geometryKernel?: string;
+          slabGeometryVersion?: number;
           spaceBoundariesCount?: number;
           originOffsetMm?: [number, number, number];
         };
-        if (typeof payload.ifcText === 'string' && payload.ifcText.includes('ISO-10303-21')) {
+        // Older sidecars silently ignore clipped footprints and infer unapproved riser holes.
+        if (fallbackClassCounts.IfcSlab && payload.slabGeometryVersion !== 1) {
+          compilerDiagnostics.push('Native IFC writer lacks canonical slab support. Used TypeScript slab geometry.');
+        } else if (typeof payload.ifcText === 'string' && payload.ifcText.includes('ISO-10303-21')) {
           ifcStepContent = payload.ifcText;
           compiledEntities = payload.entityCount ?? 0;
           compilerEngine = 'ifcopenshell';
@@ -1049,7 +1116,7 @@ export async function compileIfcWithEngine(
       ...(verified.exactCostDecimal34 ? { exactCostDecimal34: verified.exactCostDecimal34 } : {}),
       ...(verified.exactCostCurrency ? { exactCostCurrency: verified.exactCostCurrency } : {}),
       classCounts: verified.classCounts,
-      diagnostics: verified.diagnostics,
+      diagnostics: [...compilerDiagnostics, ...verified.diagnostics],
     },
   };
 }

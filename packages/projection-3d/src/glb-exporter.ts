@@ -9,6 +9,7 @@ import { MEP_MATERIALS, type Building } from '@ai-floor-planner/core';
 import {
   projectBuildingScene,
   type BuildingScene,
+  type SceneFurnitureItem,
   type SceneMesh,
 } from './building-scene-projector';
 
@@ -295,10 +296,107 @@ export function exportBuildingSceneToGlb(scene: BuildingScene): Uint8Array {
       name: sceneMesh.id,
       mesh: meshIdx,
       extras: {
+        sourceEntityId: sceneMesh.sourceEntityId,
         floorId: sceneMesh.floorId,
         kind: sceneMesh.kind,
         provenance: sceneMesh.provenance,
         canonicalRevision: sceneMesh.canonicalRevision,
+      },
+    });
+  }
+
+  for (const furn of (scene.furniture ?? []) as readonly SceneFurnitureItem[]) {
+    const hw = (furn.dimensionsMm.width * furn.scaleFactor) * 0.0005;
+    const hd = (furn.dimensionsMm.depth * furn.scaleFactor) * 0.0005;
+    const h = (furn.dimensionsMm.height * furn.scaleFactor) * 0.001;
+    // Local Y-up meters box resting at Y=0, front along -Z (matches +Y canonical under export_yup)
+    const boxVerts = [
+      [-hw, 0, -hd], [hw, 0, -hd], [hw, h, -hd], [-hw, h, -hd],
+      [-hw, 0, hd], [hw, 0, hd], [hw, h, hd], [-hw, h, hd],
+    ];
+    const boxFaces = [
+      [0, 2, 1], [0, 3, 2],
+      [4, 5, 6], [4, 6, 7],
+      [0, 1, 5], [0, 5, 4],
+      [3, 7, 6], [3, 6, 2],
+      [0, 4, 7], [0, 7, 3],
+      [1, 2, 6], [1, 6, 5],
+    ];
+    const vertexCount = boxFaces.length * 3;
+    const positions = new Float32Array(vertexCount * 3);
+    const normals = new Float32Array(vertexCount * 3);
+    let offset = 0;
+    for (const [i0, i1, i2] of boxFaces) {
+      const p0 = boxVerts[i0!]!, p1 = boxVerts[i1!]!, p2 = boxVerts[i2!]!;
+      const ux = p1[0]! - p0[0]!, uy = p1[1]! - p0[1]!, uz = p1[2]! - p0[2]!;
+      const wx = p2[0]! - p0[0]!, wy = p2[1]! - p0[1]!, wz = p2[2]! - p0[2]!;
+      let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      for (const [px, py, pz] of [p0, p1, p2]) {
+        positions[offset] = px!; positions[offset + 1] = py!; positions[offset + 2] = pz!;
+        normals[offset] = nx; normals[offset + 1] = ny; normals[offset + 2] = nz;
+        offset += 3;
+      }
+    }
+    const posViewInfo = appendBin(positions);
+    const posViewIdx = bufferViews.length;
+    bufferViews.push({ buffer: 0, byteOffset: posViewInfo.byteOffset, byteLength: posViewInfo.byteLength, target: 34962 });
+    const normViewInfo = appendBin(normals);
+    const normViewIdx = bufferViews.length;
+    bufferViews.push({ buffer: 0, byteOffset: normViewInfo.byteOffset, byteLength: normViewInfo.byteLength, target: 34962 });
+    const posAccessorIdx = accessors.length;
+    accessors.push({ bufferView: posViewIdx, componentType: 5126, count: vertexCount, type: 'VEC3', min: [-hw, 0, -hd], max: [hw, h, hd] });
+    const normAccessorIdx = accessors.length;
+    accessors.push({ bufferView: normViewIdx, componentType: 5126, count: vertexCount, type: 'VEC3' });
+
+    const matHex = furn.assetAvailable ? (furn.material?.hex ?? '#C29B6C') : '#EB4729';
+    const matKey = furn.assetAvailable
+      ? `MAT_Furn_${furn.material?.finishId ?? matHex.replace('#', '')}`
+      : 'MAT_Furniture_Unavailable';
+    let matIdx = materialIndexMap.get(matKey);
+    if (matIdx === undefined) {
+      const [r, g, b] = hexToLinearRgb(matHex);
+      matIdx = gltfMaterials.length;
+      gltfMaterials.push({
+        name: matKey,
+        pbrMetallicRoughness: {
+          baseColorFactor: [r, g, b, 1.0],
+          metallicFactor: furn.material?.metalness ?? 0.05,
+          roughnessFactor: furn.material?.roughness ?? 0.65,
+        },
+      });
+      materialIndexMap.set(matKey, matIdx);
+    }
+
+    const meshIdx = gltfMeshes.length;
+    gltfMeshes.push({
+      name: furn.id,
+      primitives: [{ attributes: { POSITION: posAccessorIdx, NORMAL: normAccessorIdx }, material: matIdx }],
+    });
+    const rotRadY = (-furn.rotationDeg * Math.PI) / 180;
+    const nodeIdx = 1 + childNodes.length;
+    childNodeIndices.push(nodeIdx);
+    childNodes.push({
+      name: furn.id,
+      mesh: meshIdx,
+      translation: [furn.centerMm.x * 0.001, furn.centerMm.z * 0.001, -furn.centerMm.y * 0.001],
+      rotation: [0, Math.sin(rotRadY / 2), 0, Math.cos(rotRadY / 2)],
+      extras: {
+        sourceEntityId: furn.sourceEntityId,
+        floorId: furn.floorId,
+        roomId: furn.roomId,
+        buildingId: furn.buildingId,
+        canonicalRevision: furn.canonicalRevision,
+        kind: 'furniture',
+        furnitureKind: furn.kind,
+        assetId: furn.assetId,
+        requestedAsset: furn.requestedAsset,
+        assetStatus: furn.assetAvailable ? 'AVAILABLE' : 'UNAVAILABLE',
+        dimensionsMm: furn.dimensionsMm,
+        elevationMm: furn.elevationMm,
+        rotationDeg: furn.rotationDeg,
+        provenance: furn.provenance,
       },
     });
   }

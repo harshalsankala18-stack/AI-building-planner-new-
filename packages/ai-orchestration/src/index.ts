@@ -265,7 +265,7 @@ export {
   COMMON_AREA_FLAT_ID,
   interpretPlanImageWithGemini,
 } from './orchestration/vision-interpretation';
-export { runGeminiApartmentPreflight } from './orchestration/apartment-preflight';
+export { runGeminiApartmentPreflight, type ApartmentVisualPreflightResult } from './orchestration/apartment-preflight';
 export { verifyImageQuality } from './orchestration/image-quality-gate';
 export { computeAspectAdaptedDimensions } from './orchestration/aspect-ratio';
 export {
@@ -274,6 +274,7 @@ export {
   finalizeReferenceSelection,
   type AvailableReferenceFile,
   type ReferenceDropRecord,
+  type ReferenceSelectionDiagnostics,
 } from './apartment/reference-library';
 export {
   synthesizeFloorOpenings,

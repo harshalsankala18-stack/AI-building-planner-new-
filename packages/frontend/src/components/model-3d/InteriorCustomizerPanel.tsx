@@ -44,10 +44,12 @@ export interface InteriorCustomizerPanelProps {
   readonly selectedNode: SelectedNodeInfo | null;
   readonly building?: Building;
   readonly activeFloorId?: string;
+  readonly lockedRoomIds?: readonly string[];
   readonly onUpdateDoor: (doorId: string, updates: Partial<Door>) => void;
   readonly onUpdateWindow: (winId: string, updates: Partial<Window>) => void;
   readonly onUpdateRoom: (roomId: string, updates: Partial<Room>) => void;
   readonly onUpdateFurniture: (itemId: string, updates: Partial<CanonicalFurnitureItem>) => void;
+  readonly onMoveWall?: (wallId: string, dxMm: number, dyMm: number) => void;
   readonly onDuplicateElement?: (elementId: string, elementType: string) => void;
   readonly onBulkApplyDoors: (updates: Partial<Door>) => void;
   readonly onBulkApplyWindows: (updates: Partial<Window>) => void;
@@ -94,10 +96,12 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
   selectedNode,
   building,
   activeFloorId,
+  lockedRoomIds,
   onUpdateDoor,
   onUpdateWindow,
   onUpdateRoom,
   onUpdateFurniture,
+  onMoveWall,
   onDuplicateElement,
   onBulkApplyDoors,
   onBulkApplyWindows,
@@ -111,6 +115,8 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
 }) => {
   const [doorSubFilter, setDoorSubFilter] = useState<'all' | DoorSubCategory>('all');
   const [furnCatTab, setFurnCatTab] = useState<FurnitureCategoryId>('sofa');
+  const [wallDxInput, setWallDxInput] = useState<string>('400');
+  const [wallDyInput, setWallDyInput] = useState<string>('0');
 
   const activeFloor = useMemo(
     () => building?.floors.find((f) => f.id === activeFloorId) ?? building?.floors[0],
@@ -128,14 +134,17 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
         ? (meta?.canonicalDoorId ?? meta?.canonicalId ?? selectedId.replace(/^door_/, ''))
         : rawNodeType === 'window'
           ? (meta?.canonicalWindowId ?? meta?.canonicalId ?? selectedId.replace(/^window_/, ''))
-          : (meta?.canonicalRoomId ?? meta?.canonicalId ?? selectedId.replace(/^(door|window|zone|item|wall)_/, ''));
+          : rawNodeType === 'wall'
+            ? (meta?.canonicalWallId ?? meta?.canonicalId ?? selectedId.replace(/^wall_/, ''))
+            : (meta?.canonicalRoomId ?? meta?.canonicalId ?? selectedId.replace(/^(door|window|zone|item|wall)_/, ''));
 
-  const kind: 'door' | 'window' | 'room' | 'furniture' | 'empty' = useMemo(() => {
+  const kind: 'door' | 'window' | 'room' | 'furniture' | 'wall' | 'empty' = useMemo(() => {
     if (!selectedNode) return 'empty';
     if (selectedType === 'door' || selectedId.startsWith('door_')) return 'door';
     if (selectedType === 'window' || selectedId.startsWith('window_')) return 'window';
     if (selectedType === 'zone' || selectedType === 'room' || selectedId.startsWith('zone_')) return 'room';
     if (selectedType === 'item' || selectedId.startsWith('item_')) return 'furniture';
+    if (selectedType === 'wall' || selectedId.startsWith('wall_')) return 'wall';
     return 'empty';
   }, [selectedNode, selectedType, selectedId]);
 
@@ -166,6 +175,43 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
       (f) => f.id === canonicalId || `item_${f.id.replace(/[^a-zA-Z0-9_-]/g, '_')}` === selectedId,
     );
   }, [kind, activeFloor, canonicalId, selectedId]);
+
+  const liveWall = useMemo(() => {
+    if (kind !== 'wall' || !activeFloor?.walls) return undefined;
+    return activeFloor.walls.find((w) => {
+      const sanitized = w.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const pId = sanitized.startsWith('wall_') ? sanitized : `wall_${sanitized}`;
+      return w.id === canonicalId || pId === selectedId || `wall_${sanitized}` === selectedId;
+    });
+  }, [kind, activeFloor, canonicalId, selectedId]);
+
+  const wallStartPt =
+    selectedNode?.data?.startPoint ??
+    (Array.isArray(selectedNode?.data?.start)
+      ? {
+          x: Math.round(Number(selectedNode.data.start[0]) * 1000),
+          y: Math.round(Number(selectedNode.data.start[1]) * 1000),
+        }
+      : undefined) ??
+    liveWall?.startPoint;
+  const wallEndPt =
+    selectedNode?.data?.endPoint ??
+    (Array.isArray(selectedNode?.data?.end)
+      ? {
+          x: Math.round(Number(selectedNode.data.end[0]) * 1000),
+          y: Math.round(Number(selectedNode.data.end[1]) * 1000),
+        }
+      : undefined) ??
+    liveWall?.endPoint;
+  const isLockedWall = Boolean(
+    liveWall &&
+      (liveWall.type === 'external' ||
+        String(liveWall.wallUse) === 'EXTERNAL' ||
+        String(liveWall.wallUse) === 'EXTERIOR_WALL' ||
+        String(liveWall.wallUse) === 'SHEAR_WALL' ||
+        liveWall.loadBearing ||
+        (liveWall.roomIds ?? []).some((rid) => lockedRoomIds?.includes(rid))),
+  );
 
   useEffect(() => {
     if (kind === 'furniture') {
@@ -213,12 +259,14 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
           ? `Window · ${liveWindow?.category?.replace(/_/g, ' ') || canonicalId}`
           : kind === 'furniture'
             ? liveItem?.label || selectedNode?.data?.name || 'Furniture Element'
-            : 'Click any 3D element to customize';
+            : kind === 'wall'
+              ? `Wall · ${liveWall?.id || canonicalId}`
+              : 'Click any 3D element to customize';
 
   return (
     <aside
       data-testid="3d-customizer-panel"
-      className="fixed top-[98px] right-3 bottom-20 w-[332px] z-40 rounded-2xl bg-[#161A20]/95 border border-white/15 text-slate-100 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden"
+      className="fixed top-[98px] right-3 bottom-20 w-[332px] z-30 rounded-2xl bg-[#161A20]/95 border border-white/15 text-slate-100 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden"
     >
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-white/5">
@@ -255,7 +303,9 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
                     ? '12 Window Styles · Frames · Glass'
                     : kind === 'furniture'
                       ? '80 Parametric Styles · 12 Swatches'
-                      : 'Interactive 3D Inspector'}
+                      : kind === 'wall'
+                        ? 'Structural Check · Live 3D Wall Shift'
+                        : 'Interactive 3D Inspector'}
             </p>
           </div>
         </div>
@@ -307,6 +357,124 @@ export const InteriorCustomizerPanel: React.FC<InteriorCustomizerPanelProps> = (
                 </div>
               </div>
             )}
+            {activeFloor && activeFloor.walls.length > 0 && (
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
+                  <SquareDashedBottom className="w-3.5 h-3.5 text-amber-400" /> Quick Wall Select
+                </div>
+                <div data-testid="3d-wall-list" className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                  {activeFloor.walls.slice(0, 20).map((wall) => {
+                    const wallLocked =
+                      wall.type === 'external' ||
+                      String(wall.wallUse) === 'EXTERNAL' ||
+                      String(wall.wallUse) === 'EXTERIOR_WALL' ||
+                      String(wall.wallUse) === 'SHEAR_WALL' ||
+                      wall.loadBearing ||
+                      (wall.roomIds ?? []).some((rid) => lockedRoomIds?.includes(rid));
+                    return (
+                      <button
+                        key={wall.id}
+                        type="button"
+                        data-testid={`3d-select-wall-${wall.id}`}
+                        onClick={() => {
+                          const sanitized = wall.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+                          const pascalWallId = sanitized.startsWith('wall_') ? sanitized : `wall_${sanitized}`;
+                          onSelectElement(pascalWallId, 'wall', {
+                            id: pascalWallId,
+                            type: 'wall',
+                            name: wall.id,
+                            startPoint: wall.startPoint,
+                            endPoint: wall.endPoint,
+                            metadata: { canonicalWallId: wall.id, canonicalId: wall.id, thickness: wall.thickness },
+                          });
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs flex items-center justify-between gap-2 transition cursor-pointer"
+                      >
+                        <span className="truncate font-medium">{wall.id}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {wallLocked ? 'Locked' : `${wall.thickness}mm`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* WALL GEOMETRY EDITOR */}
+        {kind === 'wall' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Wall Geometry
+              </span>
+              <button
+                type="button"
+                data-testid="3d-wall-back-btn"
+                onClick={() => onSelectElement('', 'empty', null)}
+                className="text-[10px] text-sky-400 hover:text-sky-300 underline cursor-pointer"
+              >
+                All Walls & Rooms
+              </button>
+            </div>
+            <div
+              data-testid="3d-wall-coords-readout"
+              className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-[11px] font-mono text-slate-200"
+            >
+              {wallStartPt && wallEndPt
+                ? `(${Math.round(wallStartPt.x)}, ${Math.round(wallStartPt.y)}) -> (${Math.round(wallEndPt.x)}, ${Math.round(wallEndPt.y)}) mm`
+                : 'Select a wall from this floor'}
+            </div>
+            {isLockedWall && (
+              <div
+                data-testid="3d-wall-lock-warning"
+                className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200 leading-relaxed"
+              >
+                Structural / perimeter / locked-room wall cannot be shifted in 3D. Select an unlocked interior partition wall.
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-[10px] text-slate-400 font-semibold uppercase">
+                Delta X (mm)
+                <input
+                  data-testid="3d-wall-dx-input"
+                  type="number"
+                  step={50}
+                  value={wallDxInput}
+                  disabled={isLockedWall}
+                  onChange={(e) => setWallDxInput(e.target.value)}
+                  className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400 disabled:opacity-50"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] text-slate-400 font-semibold uppercase">
+                Delta Y (mm)
+                <input
+                  data-testid="3d-wall-dy-input"
+                  type="number"
+                  step={50}
+                  value={wallDyInput}
+                  disabled={isLockedWall}
+                  onChange={(e) => setWallDyInput(e.target.value)}
+                  className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400 disabled:opacity-50"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              data-testid="3d-wall-move-apply-btn"
+              disabled={isLockedWall || !liveWall || !onMoveWall}
+              onClick={() => {
+                if (!liveWall || !onMoveWall) return;
+                const dxMm = Math.round(Number(wallDxInput) || 0);
+                const dyMm = Math.round(Number(wallDyInput) || 0);
+                onMoveWall(liveWall.id, dxMm, dyMm);
+              }}
+              className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Apply Wall Shift in 3D Scene
+            </button>
           </div>
         )}
 

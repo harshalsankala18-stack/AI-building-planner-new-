@@ -36,7 +36,7 @@ const PARKING_SYSTEM_OPTIONS: ReadonlyArray<{
   readonly spec: string;
 }> = [
   { id: 'surface_open', title: 'Surface Open Bays', spec: 'Setback apron parking · 3.0m ground clear' },
-  { id: 'standard_stilt', title: 'Standard Stilt', spec: '2.5×5.0m covered bays · 3.15m clear' },
+  { id: 'standard_stilt', title: 'Standard Stilt', spec: '2.5×5.0m covered bays · Check clearance below beams' },
   { id: 'underground_basement', title: 'Underground Basement (B1/B2)', spec: '1:8 ramp + B1/B2 vaults · 3.3m clear' },
   { id: 'hydraulic_stack', title: 'Hydraulic Stack Lifts', spec: '2–3× vertical ECS · ≥ 4.5m clear height' },
   { id: 'puzzle_lift_slide', title: 'Puzzle Lift & Slide', spec: 'Automated pallet matrix · 4.8m clear' },
@@ -75,11 +75,12 @@ export const Stage2FloorsAndParking: React.FC = () => {
     [parkingCfg, wizard.floorsCount, wizard.flatsPerFloor, wizard.plotWidthM, wizard.plotDepthM],
   );
 
-  const effectiveClearM = Math.max(3.15, parkingSummary.clearParkingHeightMm / 1000);
-  const actualBuildingHeightM = Math.round(
-    ((wizard.hasStiltParking ? effectiveClearM : 0) + wizard.floorsCount * 3.15) * 10,
-  ) / 10;
-  const isHighRise = actualBuildingHeightM > 15 || estimatedBuildingHeightM > 15;
+  const showStiltRise = wizard.coordinateStilt && wizard.areaMode !== 'auto_built_up' &&
+    parkingCfg.systemType === 'standard_stilt' && wizard.hasStiltParking;
+  const stiltRiseM = showStiltRise ? (wizard.structuralStiltHeightMm ?? 3150) / 1000 :
+    Math.max(3.15, parkingSummary.clearParkingHeightMm / 1000);
+  const actualBuildingHeightM = estimatedBuildingHeightM;
+  const isHighRise = actualBuildingHeightM > 15;
 
   const updateParkingConfig = (patch: Partial<ParkingEngineeringConfig>) => {
     const nextRaw: ParkingEngineeringConfig = {
@@ -191,13 +192,16 @@ export const Stage2FloorsAndParking: React.FC = () => {
           {/* Height Metric Callout */}
           <div className="p-3.5 bg-argon-surface/70 rounded-xl border border-argon-border space-y-2 text-xs">
             <div className="flex items-center justify-between font-mono">
-              <span className="text-argon-muted">Floor-to-Floor Height:</span>
-              <span className="text-argon-text font-bold">3.15 m clear</span>
+              <label htmlFor="typical-rise" className="text-argon-muted">Residential floor-to-floor height (mm)</label>
+              <input id="typical-rise" type="number" min={1} step={1}
+                value={wizard.typicalFloorHeightMm ?? 3150}
+                className="w-24 rounded border border-argon-border bg-argon-surface p-2 text-right font-bold text-argon-text"
+                onChange={event => updateWizard({ typicalFloorHeightMm: Number(event.target.value) })} />
             </div>
             <div className="flex items-center justify-between font-mono border-t border-argon-border/60 pt-2">
-              <span className="text-argon-text font-semibold">Total Building Height:</span>
+              <span className="text-argon-text font-semibold">Estimated rise to roof slab</span>
               <span className="text-argon-btn font-bold text-sm">
-                {actualBuildingHeightM} m
+                {actualBuildingHeightM.toFixed(3)} m
               </span>
             </div>
             {actualBuildingHeightM > 24 && (
@@ -559,7 +563,7 @@ export const Stage2FloorsAndParking: React.FC = () => {
               <span>Parking System &amp; Basement Engineering (B1/B2 / Mechanized ECS)</span>
             </h3>
             <p className="text-[11px] text-argon-muted">
-              Auto-adjusts basement slabs, 1:8 vehicular ramps, stilt clear height (4.5m–6.2m) &amp; ECS compliance.
+              Preliminary capacity and height estimates. Check the generated stilt report for clearance below beams.
             </p>
           </div>
           <span
@@ -570,7 +574,9 @@ export const Stage2FloorsAndParking: React.FC = () => {
                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
             }`}
           >
-            {parkingSummary.estimatedEcsCapacity} ECS Provided / {parkingSummary.requiredEcs} Req · {(parkingSummary.clearParkingHeightMm / 1000).toFixed(2)}m Clear
+            {parkingSummary.estimatedEcsCapacity} ECS estimated / {parkingSummary.requiredEcs} Req · {showStiltRise
+              ? stiltRiseM + ' m floor to floor'
+              : (parkingSummary.clearParkingHeightMm / 1000).toFixed(2) + ' m estimate'}
           </span>
         </div>
 

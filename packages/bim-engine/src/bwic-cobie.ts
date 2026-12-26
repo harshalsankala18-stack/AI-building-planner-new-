@@ -335,11 +335,13 @@ export function buildEmbodiedCarbonSummary(
   );
   const totalKgCo2e = concreteKg + rebarKg + structuralSteelKg + facadeArchKg + mepSystemsKg;
   const area = Math.max(50, builtUpAreaSqM);
+  const slabOrFootingGrade =
+    structural.fckMpa > 30 ? ' · Slabs/Footings M25-M30 basis' : '';
   return {
     totalKgCo2e,
     kgCo2ePerSqM: r2(totalKgCo2e / area),
     breakdown: [
-      { category: `Structural Concrete (${structural.concreteGrade})`, kgCo2e: concreteKg, sharePct: r2((concreteKg / Math.max(1, totalKgCo2e)) * 100) },
+      { category: `Structural Concrete (${structural.concreteGrade}${slabOrFootingGrade})`, kgCo2e: concreteKg, sharePct: r2((concreteKg / Math.max(1, totalKgCo2e)) * 100) },
       { category: `Reinforcement TMT (${structural.steelGrade})`, kgCo2e: rebarKg, sharePct: r2((rebarKg / Math.max(1, totalKgCo2e)) * 100) },
       ...(structuralSteelKg > 0
         ? [{ category: 'Structural Steel (SRC/CFST Core)', kgCo2e: structuralSteelKg, sharePct: r2((structuralSteelKg / Math.max(1, totalKgCo2e)) * 100) }]

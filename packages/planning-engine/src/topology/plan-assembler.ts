@@ -81,6 +81,7 @@ export interface AssembleInput {
   readonly archetype?: RoomSlicingArchetypeId;
   readonly staggeredBalconies?: boolean;
   readonly floorVariant?: 'ODD' | 'EVEN';
+  readonly compactPrivateZone?: boolean;
 }
 
 export interface AssembledPlan {
@@ -169,6 +170,7 @@ export function assembleStructureFromPartition(input: AssembleInput): AssembledP
     const localEnvelope = serviceBandEnvelope(frame, worldBox, localFlat, builtFace, perimeterRecesses, program.steppedButterflyWings);
 
     const sliced = sliceFlatRooms({
+      compactPrivateZone: input.compactPrivateZone ? 'rectangular' : undefined,
       minimumUtilityDepthMm: program.minimumUtilityDepthMm,
       includeStudyRoom: (program.radialWings && !program.steppedButterflyWings) || program.sideCourtyard ? undefined : program.includeStudyRoom,
       adaptRoomWidths: Boolean(program.interFlatOtsMode || program.flatOrientationMode),

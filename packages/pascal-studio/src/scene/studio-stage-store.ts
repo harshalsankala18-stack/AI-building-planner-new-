@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { SemanticQueryEvaluation } from '@ai-floor-planner/interop/bridge';
 import type { LightingPresetName } from './procedural-textures';
 
-export type StageTPickKind = 'furniture' | 'door' | 'window' | 'room';
+export type StageTPickKind = 'furniture' | 'door' | 'window' | 'room' | 'wall';
 
 export interface RenderCaptureRequest {
   requestId: string;
@@ -31,7 +31,7 @@ interface StudioStageState {
   lightingPreset: LightingPresetName;
   customizationVersion: number;
   aoEnabled: boolean;
-  displayedLevels: { mode: 'solo' | 'stacked' | 'exploded'; levelId: string | null };
+  displayedLevels: { mode: 'solo' | 'stacked' | 'exploded' | 'manual'; levelId: string | null };
   showSiteContext: boolean;
   hoveredNodeId: string | null;
   selectedNodeId: string | null;

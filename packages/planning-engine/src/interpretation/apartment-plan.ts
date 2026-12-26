@@ -57,6 +57,8 @@ export interface ApartmentRectMm {
 
 export interface ApartmentPlanRoom {
   readonly id: string;
+  /** Exact interior polygon when the room has a recess. Rect is its extent. */
+  readonly boundary?: readonly {x:number; y:number}[];
   readonly name: string;
   /** Raw typology/label (e.g. "master_bedroom", "LIVING / DINING"). */
   readonly type: string;

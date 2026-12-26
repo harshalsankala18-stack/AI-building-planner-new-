@@ -30,6 +30,7 @@ import { handleProjectListRoute } from './api/project-routes.js';
 import { createObjectStorageFromEnv, type ObjectStorageAdapter } from './storage/object-storage.js';
 import { createProjectRepositoryFromEnv, type ProjectRepository } from './persistence/project-repository.js';
 import { createJobQueueFromEnv, type JobQueueAdapter } from './jobs/job-queue.js';
+import { textGenerationEvidence } from './provider-evidence.js';
 import { GeminiProvider, type BaseAIProvider } from '@ai-floor-planner/ai-orchestration';
 import { resolveServiceConfig, type ServiceConfig } from './env.js';
 import { handleArchitecturalEvaluation } from './api/evaluation-routes.js';
@@ -39,6 +40,8 @@ import { createWalkthroughBakeRoutes } from './api/walkthrough-bake-routes.js';
 import { handleStageXAiRoutes } from './api/stage-x-ai-routes.js';
 import { handleEnhanceBrief } from './api/enhance-brief-routes.js';
 import { handleProjectGeneration } from './api/generation-routes.js';
+import { applyVerifiedFix, findVerifiedFixes } from './services/verified-fix-service.js';
+import { generateUtilizationRecommendations } from './services/utilization-recommendation-service.js';
 
 // Auto-load .env file if available in process.env or common locations
 if (typeof process.loadEnvFile === 'function') {
@@ -58,7 +61,7 @@ if (typeof process.loadEnvFile === 'function') {
   }
 }
 
-const MAX_BODY_BYTES = 25 * 1024 * 1024;
+const MAX_BIM_BODY_BYTES = 25 * 1024 * 1024;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -85,6 +88,7 @@ export function createGeminiProvider(config: ServiceConfig): GeminiProvider | nu
 }
 
 export type GeminiStatus =
+  | 'NOT_VERIFIED'
   | 'NOT_CONFIGURED'
   | 'REACHABLE'
   | 'AUTH_FAILED'
@@ -98,6 +102,8 @@ export type GeminiStatus =
 
 export interface ProviderStatusInfo {
   readonly configured: boolean;
+  readonly checkedAt?: string;
+  readonly lastSuccessAt?: string;
   readonly reachable: boolean;
   readonly status: GeminiStatus | string;
   readonly model: string;
@@ -109,15 +115,17 @@ export interface BackendHealthResponse {
   /** Plan generation mode: hybrid-gemini when live Gemini key is configured, else deterministic. */
   readonly planGeneration: 'deterministic' | 'hybrid-gemini';
   readonly gemini: ProviderStatusInfo;
+  readonly briefInterpreter: ProviderStatusInfo;
+  readonly effectivePlanGeneration: 'deterministic' | 'hybrid-gemini';
+  readonly imageProvider: 'configured' | 'not_configured';
+  readonly cloudflare: ProviderStatusInfo;
 }
 
 /**
  * Reports provider reachability.
  *
- * `status` is `ok` whenever the deterministic planner is available, which is
- * always: generation does not depend on a provider. A missing or unreachable
- * Gemini key degrades brief interpretation and advisory commentary only, and
- * is reported as such rather than as a generation outage.
+ * The planner remains available during a provider outage. The configured hybrid
+ * path is degraded until verified by a successful generation.
  */
 export async function checkProviderHealth(
   config: ServiceConfig,
@@ -132,12 +140,12 @@ export async function checkProviderHealth(
   const interpreterKind = deps.briefInterpreterKind ?? deps.interpreterKind ?? 'gemini';
 
   if (interpreterKind === 'local-stub') {
+    // A local interpreter can be healthy without any evidence of Google access.
+    const configured = config.geminiApiKey.length > 0;
     geminiStatus = {
-      configured: true,
-      reachable: true,
-      status: 'REACHABLE',
-      model: 'local-stub',
-      detail: 'Local stub brief interpreter active (dev opt-in)',
+      configured, reachable: false, model: config.geminiModel,
+      status: configured ? 'NOT_VERIFIED' : 'NOT_CONFIGURED',
+      detail: 'Local interpretation is active. Gemini was not contacted.',
     };
   } else if (config.geminiApiKey.length === 0 || !deps.gemini) {
     geminiStatus = {
@@ -148,25 +156,12 @@ export async function checkProviderHealth(
       detail: 'GEMINI_API_KEY is not configured; brief interpretation is unavailable',
     };
   } else {
-    try {
-      // `isAvailable` is the provider contract's own reachability probe.
-      const reachable = await deps.gemini.isAvailable();
-      geminiStatus = {
-        configured: true,
-        reachable,
-        status: reachable ? 'REACHABLE' : 'TEMPORARILY_UNAVAILABLE',
-        model: config.geminiModel,
-        detail: reachable ? undefined : 'Provider did not report itself available',
-      };
-    } catch (error) {
-      geminiStatus = {
-        configured: true,
-        reachable: false,
-        status: 'NETWORK_ERROR',
-        model: config.geminiModel,
-        detail: error instanceof Error ? error.message : 'Provider probe failed',
-      };
-    }
+    // Health polls never spend tokens. Only a recent successful completion on the
+    // configured model can establish reachability. Keep the last failure visible.
+    geminiStatus = {
+      configured: true, model: config.geminiModel,
+      ...textGenerationEvidence(deps.gemini instanceof GeminiProvider ? deps.gemini : undefined, config.geminiModel),
+    };
   }
 
   const planGeneration: BackendHealthResponse['planGeneration'] =
@@ -174,19 +169,23 @@ export async function checkProviderHealth(
       ? 'hybrid-gemini'
       : 'deterministic';
 
-  const healthResult: BackendHealthResponse & { imageProvider?: string } = {
-    // Deterministic generation is always available, so the service is `ok`
-    // even when the optional interpretation provider is not reachable.
-    status: 'ok',
+  const imageConfigured = Boolean(deps.provider);
+  return {
+    status: planGeneration === 'hybrid-gemini' && !geminiStatus.reachable ? 'degraded' : 'ok',
+    // Legacy clients read planGeneration as the configured preference.
     planGeneration,
+    effectivePlanGeneration: geminiStatus.reachable ? planGeneration : 'deterministic',
     gemini: geminiStatus,
+    briefInterpreter: interpreterKind === 'local-stub'
+      ? { configured: true, reachable: true, status: 'REACHABLE', model: 'local-stub' }
+      : geminiStatus,
+    imageProvider: imageConfigured ? 'configured' : 'not_configured',
+    cloudflare: {
+      configured: imageConfigured, reachable: false,
+      status: imageConfigured ? 'NOT_VERIFIED' : 'NOT_CONFIGURED',
+      model: config.fluxModel,
+    },
   };
-
-  if (deps.provider) {
-    healthResult.imageProvider = 'configured';
-  }
-
-  return healthResult;
 }
 
 export interface ServerDeps {
@@ -205,11 +204,15 @@ export interface ServerDeps {
 export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function createBackendServer(deps: ServerDeps): Server {
+  const routeDeps = {
+    ...deps,
+    store: deps.store ?? new ImageArtifactStore(path.resolve(process.env.LOCAL_OUTPUT_DIR ?? 'output', 'image-artifacts')),
+  };
   const structuralRoute = createStructuralAnalysisRoutes();
   const bimMepRoute = createBimMepRoutes();
   const walkthroughBakeRoute = createWalkthroughBakeRoutes();
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void route(request, response, deps, structuralRoute, bimMepRoute, walkthroughBakeRoute);
+    void route(request, response, routeDeps, structuralRoute, bimMepRoute, walkthroughBakeRoute);
   });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   // Geometry generation can occupy the event loop for several seconds. Let clients
@@ -350,7 +353,7 @@ function readBody(request: IncomingMessage, maxBytes = 1 * 1024 * 1024): Promise
 async function route(
   request: IncomingMessage,
   response: ServerResponse,
-  deps: ServerDeps,
+  deps: ServerDeps & { readonly store: ImageArtifactStore },
   structuralRoute: ReturnType<typeof createStructuralAnalysisRoutes>,
   bimMepRoute: ReturnType<typeof createBimMepRoutes>,
   walkthroughBakeRoute: ReturnType<typeof createWalkthroughBakeRoutes>,
@@ -392,7 +395,7 @@ async function route(
         sendJson(response, 400, { error: { code: 'MISSING_KEY', message: 'key query parameter required.' } });
         return;
       }
-      if (key.replace(/\\/g, '/').split('/').some(part => part.toLowerCase() === 'private-cad' || part === '..')) {
+      if (storage.providerName === 's3' || key.replace(/\\/g, '/').split('/').some(part => part.toLowerCase() === 'private-cad' || part === '..')) {
         sendJson(response, 403, { error: { code: 'PRIVATE_OBJECT', message: 'Use the authenticated project endpoint.' } });
         return;
       }
@@ -443,6 +446,68 @@ async function route(
       return;
     }
 
+    if (method === 'POST' && (url.pathname === '/api/projects/find-fixes' || url.pathname === '/api/v1/projects/find-fixes')) {
+      const raw = await readBody(request, 10 * 1024 * 1024);
+      let body: unknown = null;
+      try {
+        body = raw.length > 0 ? JSON.parse(raw) : null;
+      } catch {
+        sendJson(response, 400, { error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } });
+        return;
+      }
+      const abort = new AbortController();
+      request.on('close', () => {
+        if (!response.writableEnded) abort.abort();
+      });
+      const result = await findVerifiedFixes(body, deps, abort.signal);
+      if (!response.writableEnded) sendJson(response, result.status, result.json);
+      return;
+    }
+
+    if (method === 'POST' && (url.pathname === '/api/projects/apply-fix' || url.pathname === '/api/v1/projects/apply-fix')) {
+      const raw = await readBody(request, 10 * 1024 * 1024);
+      let body: unknown = null;
+      try {
+        body = raw.length > 0 ? JSON.parse(raw) : null;
+      } catch {
+        sendJson(response, 400, { error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } });
+        return;
+      }
+      const abort = new AbortController();
+      request.on('close', () => {
+        if (!response.writableEnded) abort.abort();
+      });
+      const result = await applyVerifiedFix(body, deps, abort.signal);
+      if (!response.writableEnded) sendJson(response, result.status, result.json);
+      return;
+    }
+
+    if (method === 'POST' && (url.pathname === '/api/projects/recommend-capacity' || url.pathname === '/api/v1/projects/recommend-capacity')) {
+      const raw = await readBody(request, 2 * 1024 * 1024);
+      let body: unknown = null;
+      try {
+        body = raw.length > 0 ? JSON.parse(raw) : null;
+      } catch {
+        sendJson(response, 400, { error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } });
+        return;
+      }
+      const b = (body && typeof body === 'object' ? body : null) as Record<string, unknown> | null;
+      const baseConfig = (b?.baseConfig ?? b?.config) as Record<string, unknown> | undefined;
+      if (!baseConfig || typeof baseConfig !== 'object') {
+        sendJson(response, 400, { error: { code: 'INVALID_REQUEST', message: 'Provide { baseConfig, seed?, spaceUsePreference?, candidateFlatCounts? }.' } });
+        return;
+      }
+      const result = await generateUtilizationRecommendations({
+        baseConfig: baseConfig as any,
+        seed: typeof b?.seed === 'number' ? b.seed : undefined,
+        spaceUsePreference: typeof b?.spaceUsePreference === 'string' ? (b.spaceUsePreference as any) : undefined,
+        candidateFlatCounts: Array.isArray(b?.candidateFlatCounts) ? (b.candidateFlatCounts as number[]) : undefined,
+        deadlineMs: typeof b?.deadlineMs === 'number' ? b.deadlineMs : undefined,
+      });
+      if (!response.writableEnded) sendJson(response, 200, result);
+      return;
+    }
+
     if (method === 'POST' && url.pathname === '/api/v1/architecture/evaluate') {
       const raw = await readBody(request, 5 * 1024 * 1024);
       let body: unknown = null;
@@ -464,12 +529,15 @@ async function route(
         url.pathname.includes('/structural') || url.pathname.includes('/auto-solve-structure')
           ? 64 * 1024 * 1024
           : url.pathname.includes('/bim/')
-            ? 25 * 1024 * 1024
+            ? MAX_BIM_BODY_BYTES
             : (url.pathname.includes('/pascal-scene') ||
                 url.pathname.includes('/canonical') ||
                 url.pathname.includes('/sync-from-2d') ||
                 url.pathname.includes('/interior/') ||
                 url.pathname.includes('/ai/') ||
+                // Sheet previews include the canonical building and DSL. Keep
+                // the same bounded request limit as the scene/canonical routes.
+                /^\/api\/(?:v1\/)?projects\/[^/]+\/ai-edit\/(?:2d|3d)$/.test(url.pathname) ||
                 url.pathname.includes('/walkthrough') ||
                 url.pathname.includes('/parametric') ||
                 url.pathname.includes('/export') ||
@@ -488,8 +556,7 @@ async function route(
         return;
       }
       const provider = deps.provider ?? null;
-      const store = deps.store ?? new ImageArtifactStore();
-      const res = await handleFloorPlanGeneration(body, { provider, store });
+      const res = await handleFloorPlanGeneration(body, { provider, store: deps.store });
       sendJson(response, res.status, res.json);
       return;
     }
@@ -499,8 +566,7 @@ async function route(
         ? '/api/v1/image/artifacts/'
         : '/api/image/artifacts/';
       const genId = url.pathname.slice(prefix.length);
-      const store = deps.store ?? new ImageArtifactStore();
-      const res = await handleArtifactGet(genId, store);
+      const res = await handleArtifactGet(genId, deps.store);
       sendJson(response, res.status, res.json);
       return;
     }
@@ -692,7 +758,7 @@ export function startBackendServer(port?: number): { server: Server; config: Ser
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 
-  server.listen(port ?? config.port, () => {
+  server.listen({ port: port ?? config.port, host: process.env.BACKEND_HOST || undefined }, () => {
     // Never log credential values — only their presence.
     console.log(`AI floor-planner backend listening on port ${port ?? config.port}`);
     console.log(`Storage: ${storage.providerName} | Database: ${repository.providerName} | Queue: ${jobQueue.mode}`);

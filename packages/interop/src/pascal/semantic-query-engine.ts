@@ -512,8 +512,9 @@ export function evaluateSemanticBuildingQuery(
       const dist = Math.hypot(px - routerPos[0], pz - routerPos[2]);
       let wallLoss = 0;
       for (const w of walls) {
-        if (pointToSegmentDist2D(px, pz, w.start[0], w.start[1], w.end[0], w.end[1]) < 0.14) continue;
+        // Only crossed walls can attenuate a sample. Skip the distance calculation for all others.
         if (segmentsIntersect2D(routerPos[0], routerPos[2], px, pz, w.start[0], w.start[1], w.end[0], w.end[1])) {
+          if (pointToSegmentDist2D(px, pz, w.start[0], w.start[1], w.end[0], w.end[1]) < 0.14) continue;
           const isExternalOrRcc = w.wallType === 'external' || Number(w.thickness ?? 0.2) >= 0.2;
           wallLoss += isExternalOrRcc ? 14 : 8;
         }

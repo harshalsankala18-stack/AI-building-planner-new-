@@ -62,8 +62,11 @@ export function segmentIntersection(a: LineSegment, b: LineSegment): Point | nul
   const x4 = b.end.x, y4 = b.end.y;
 
   const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  const lenASq = (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
+  const lenBSq = (x3 - x4) * (x3 - x4) + (y3 - y4) * (y3 - y4);
+  const parallelTol = Math.max(1e-10, Math.sqrt(lenASq * lenBSq) * 1e-12);
 
-  if (Math.abs(denom) < 1e-10) {
+  if (Math.abs(denom) < parallelTol) {
     // Parallel or collinear
     const eps = TOLERANCES.LINEAR;
     if (pointOnSegmentDirect(a.start, b, eps)) return a.start;

@@ -14,6 +14,7 @@
     { "path": "../planning-engine" },
     { "path": "../renderer" },
     { "path": "../projection-3d" },
-    { "path": "../structural-engine" }
+    { "path": "../structural-engine" },
+    { "path": "../bim-engine" }
   ]
 }

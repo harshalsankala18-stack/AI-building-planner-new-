@@ -16,6 +16,7 @@ import {
 import { frameApartment } from "./wing-frame-floor";
 import { frameWallsAndDoors, type FrameLink } from "./frame-openings";
 import { frontage } from "./living-terrace";
+import { shareBedroomFrontage } from "./bedroom-frontage";
 
 /** Fit apartments within the actual bays of the structural partition. Keep
  * the core, shared galleries and other units in their original positions. */
@@ -168,6 +169,11 @@ export function refitRectangularWingBays(
                 ].includes(r.type)
               )
                 continue;
+              if (
+                r.type === RoomType.Bedroom &&
+                dim.shortDim < 2850
+              )
+                score -= 300;
               score -= Math.max(0, aspect - 1.84) * 20;
               if (
                 r.type === RoomType.Living &&
@@ -185,19 +191,33 @@ export function refitRectangularWingBays(
                   )
                   .map((s) => s.boundary),
               ];
+              // Missing exterior/balcony/shaft frontage on a habitable room is a
+              // hard habitability failure, not a soft sizing preference. It must
+              // outweigh the soft living-area cap (-100) so a landlocked bedroom
+              // never beats a fully daylit alternative.
               if (!open.some((b) => frontage(b, r.boundary) >= 800))
-                score -= 40;
+                score -= 250;
             }
             if (!best || score > best.score) best = { bay, score, landing };
           }
     }
     if (!best) return floor;
+    if (config.areaMode === "auto_built_up" && config.structuralLayoutMode !== "PROVISIONAL_EXISTING_PROFILE" &&
+        (config.buildingShape === "o_shape_donut" || config.buildingShape === "cruciform_plus")) {
+      // Refitting removes the old partitions. A continuous exterior edge
+      // can span several original walls and the former balcony opening.
+      const ring = config.buildingShape === "o_shape_donut";
+      best.bay.rooms = [...shareBedroomFrontage(best.bay.rooms, best.bay.doors,
+        ring ? [...outside, floor.boundary] : outside, ring)];
+    }
     rooms.push(...best.bay.rooms);
+    if (best.bay.prayerLink) links.push(best.bay.prayerLink);
     for (const d of best.bay.doors)
       links.push({
         id: d.id,
         a: d.connectsRooms[0],
         b: d.connectsRooms[1],
+        preferredRun: d.connectsRooms.some(id => id.endsWith("__balcony")) ? best.bay.balconyFront : undefined,
         width: d.width,
         type: d.type,
       });

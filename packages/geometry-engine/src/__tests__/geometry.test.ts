@@ -398,6 +398,18 @@ describe('4. Segment Operations', () => {
     expect(inter).toEqual({ x: 500, y: 0 });
   });
 
+  it('returns null for collinear separated diagonal segments with floating-point slope noise', () => {
+    const a = createSegment(
+      { x: 21660, y: 15859.89217633285 },
+      { x: 7853.780729768276, y: 31235 },
+    );
+    const b = createSegment(
+      { x: 6660, y: 32564.437630878307 },
+      { x: 3590.0608894112484, y: 35983.233458579416 },
+    );
+    expect(segmentIntersection(a, b)).toBeNull();
+  });
+
   it('computes point to segment distance and segment-to-segment distance', () => {
     const seg = createSegment({ x: 0, y: 0 }, { x: 1000, y: 0 });
     expect(pointToSegmentDistance({ x: 500, y: 300 }, seg)).toBe(300);
@@ -530,12 +542,83 @@ describe('6. Polygon Operations', () => {
     expect(() => assertValidPolygon(bowtie)).toThrow(SelfIntersectionError);
   });
 
-  it('computes polygon clipping and intersection area using Sutherland-Hodgman', () => {
+  it('computes polygon intersection area accurately for convex and concave polygons', () => {
     const a = createRect(0, 0, 4000, 4000);
     const b = createRect(2000, 2000, 4000, 4000);
     const interArea = polygonIntersectionArea(a, b);
     expect(interArea).toBeCloseTo(4000000, -2);
     expect(polygonsOverlap(a, b)).toBe(true);
+
+    // Adjacent edge-touching rectangles have zero intersection area
+    const adj = createRect(4000, 0, 2000, 4000);
+    expect(polygonIntersectionArea(a, adj)).toBe(0);
+    expect(polygonsOverlap(a, adj)).toBe(false);
+
+    // Concave L-shape overlapping a rectangle only inside the lower leg and notch edge
+    const concaveL: Polygon = {
+      points: [
+        { x: 0, y: 0 },
+        { x: 6000, y: 0 },
+        { x: 6000, y: 2000 },
+        { x: 2000, y: 2000 },
+        { x: 2000, y: 6000 },
+        { x: 0, y: 6000 },
+      ],
+    };
+    const inNotchOnly = createRect(2500, 2500, 3000, 3000);
+    expect(polygonIntersectionArea(concaveL, inNotchOnly)).toBe(0);
+    expect(polygonsOverlap(concaveL, inNotchOnly)).toBe(false);
+
+    const straddlingLeg = createRect(1000, 3000, 3000, 2000);
+    expect(polygonIntersectionArea(concaveL, straddlingLeg)).toBeCloseTo(2000000, 1);
+    expect(polygonsOverlap(concaveL, straddlingLeg)).toBe(true);
+    expect(polygonIntersectionArea(straddlingLeg, concaveL)).toBeCloseTo(2000000, 1);
+
+    // R05 triangle-gallery-1 notched diagonal strip must be valid
+    const triangleGallery: Polygon = {
+      points: [
+        { x: 2659.9999999999955, y: 35148.076741557066 },
+        { x: 22696.232176092064, y: 12834.999999999993 },
+        { x: 23626.293065503316, y: 13670.156717022342 },
+        { x: 23119.086852217253, y: 14235 },
+        { x: 21660, y: 14235 },
+        { x: 21660, y: 15859.89217633285 },
+        { x: 7853.780729768276, y: 31235 },
+        { x: 6660, y: 31235 },
+        { x: 6660, y: 32564.437630878307 },
+        { x: 3590.0608894112484, y: 35983.233458579416 },
+      ],
+    };
+    expect(isValidPolygon(triangleGallery)).toBe(true);
+
+    // Concave-vs-concave pair with nearly coincident diagonal edge (previously looped polygon-clipping@0.15.7)
+    const concaveA: Polygon = {
+      points: [
+        { x: 21269.244664097918, y: 22512.379660914936 },
+        { x: 21073.3759594895, y: 24021.121079464498 },
+        { x: 20324.886897507706, y: 28549.886897507706 },
+        { x: 19224.886897507706, y: 28549.886897507706 },
+        { x: 19224.886897507706, y: 26049.886897507706 },
+        { x: 20324.88689750771, y: 26049.886897507702 },
+      ],
+    };
+    const concaveB: Polygon = {
+      points: [
+        { x: 27672.247157119313, y: 17303.258350310178 },
+        { x: 23342.34454913681, y: 22125.195345563418 },
+        { x: 23342.344549136815, y: 24271.601100458298 },
+        { x: 22904.756056795726, y: 27642.2665878088 },
+        { x: 20501.955012897954, y: 30318.113204876776 },
+        { x: 20627.44900983489, y: 28027.648899713535 },
+        { x: 20877.507254881075, y: 25529.86249801406 },
+        { x: 21331.56652465514, y: 22032.32557319462 },
+        { x: 21331.566524655143, y: 16639.220627885916 },
+        { x: 23698.389535670158, y: 14003.440456528286 },
+        { x: 23923.86997407529, y: 13937.368634923707 },
+      ],
+    };
+    expect(polygonIntersectionArea(concaveA, concaveB)).toBeLessThan(0.001);
+    expect(polygonsOverlap(concaveA, concaveB, 0.001)).toBe(false);
   });
 
   it('detects polygon adjacency and extracts shared edge', () => {

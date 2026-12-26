@@ -11,13 +11,18 @@ import {
 import {
   measurePlotMargins,
   measureMarkedParking,
+  stiltHeadroom,
   measureRecreationalSpace,
   measureRegulatoryFloors,
   measureEgressTravel,
   measureWindowAdjacency,
+  measureConservativeRoomDepthMm,
   measureUnitCarpetAreas,
+  measureFlatAreaComponents,
   rectangularBounds,
 } from "@ai-floor-planner/geometry-engine";
+import { isMeasuredFamily } from "../apartment/exact-apartment";
+import { unplaceFloorIfRigid } from "../site/parcel-placement";
 import { resolveRegulatoryContext } from "../compliance/jurisdiction-context";
 import {
   REGULATORY_SOURCES,
@@ -27,8 +32,7 @@ import {
 import {
   fsiEntitlements,
   requiredMargins,
-  parkingFactors,
-  requiredParkingCount,
+  apartmentParkingDemand,
 } from "../compliance/rules/entitlements";
 
 /** Pure measured audit. No repairs, invented stalls, requested-as-provided margins or default safety values. */
@@ -119,8 +123,12 @@ export function evaluateUDCPRCompliance(
   for(const floor of building.floors.filter(f=>f.floorUse==='STILT_PARKING')){
     const habitable=floor.rooms.filter(r=>['bedroom','living','dining','kitchen','study','drawing','family_living','servant_quarter'].includes(r.type));
     add(`stilt.${floor.id}.enclosures`,'parking','Stilt has no flats or habitable enclosures',habitable.length+(floor.apartmentUnits?.length??0),0,habitable.length||floor.apartmentUnits?.length?'VIOLATION':floor.rooms.some(r=>r.type==='custom'&&!r.tags?.includes('SECURITY_CABIN'))?'NOT_VERIFIED':'PASS',habitable.map(r=>r.id),undefined,'Remove habitable enclosures from the designated parking-only floor; exemption eligibility requires separate review.',floor.id);
-    const clearance=floor.parkingClearHeightMm??null;
-    add(`stilt.${floor.id}.clearance`,'parking','Explicit stilt clearance below beams',clearance,2400,cmp(clearance,2400),[floor.id],'mm','Provide measured below-beam clearance; floor-to-floor height does not establish parking clearance.',floor.id);
+    const {clearance,beams,depth,required}=stiltHeadroom(building,floor);
+    const provisional=building.metadata.tags?.includes('PROVISIONAL_EXISTING_PROFILE');
+    const status=cmp(clearance,required);
+    add(`stilt.${floor.id}.clearance`,'parking','Stilt clearance below overhead beams',clearance,required,
+      status==='PASS' && provisional?'NOT_VERIFIED':status,[floor.id,...beams.filter(b=>b.depthMm===depth).map(b=>b.id)],
+      'mm','Confirm final soffits and services. Floor-to-floor height alone does not establish clearance.',floor.id);
   }
   const measured = measureRegulatoryFloors(building);
   const physical = measured.filter((m) => m.floor.floorUse !== "ROOF");
@@ -417,27 +425,27 @@ export function evaluateUDCPRCompliance(
     "Designate reviewed ROS polygons, verify independent/common access, original holding and DP/RP deductions. A generic garden or residual driveway is not certified ROS.",
   );
   const parking = measureMarkedParking(building);
-  const factor = c.parkingFactorCategory
-    ? parkingFactors[c.parkingFactorCategory]
-    : undefined;
-  const factorCompatible =
-    c.parkingFactorCategory &&
-    (c.authorityType === "MUNICIPAL_COUNCIL"
-      ? ["A_COUNCIL", "BC_COUNCIL"].includes(c.parkingFactorCategory)
-      : c.authorityType === "MUNICIPAL_CORPORATION"
-        ? !["A_COUNCIL", "BC_COUNCIL"].includes(c.parkingFactorCategory)
-        : false);
-  let baseCars = 0,
-    baseBikes = 0,
-    unitsKnown = rolesKnown && ledgersValid && !!c.congestionZone,
-    unitCount = 0;
+  const areas: number[] = [];
+  let unitsKnown = rolesKnown && ledgersValid, unitCount = 0;
   for (const m of physical.filter((v) => v.floor.floorUse === "RESIDENTIAL")) {
     if (!m.floor.apartmentUnits?.length) unitsKnown = false;
     const carpetKey = unitCarpetKey(m.floor);
-    let carpets = unitCarpetCache.get(carpetKey);
+    const exactPlate = isMeasuredFamily(building.metadata?.generationReport?.selectedFamily);
+    let carpets = exactPlate ? undefined : unitCarpetCache.get(carpetKey);
     if (!carpets) {
-      carpets = measureUnitCarpetAreas(m.floor, m.ledger);
-      unitCarpetCache.set(carpetKey, carpets);
+      if (exactPlate) {
+        // Do not add partition ends that overlap external walls a second
+        // time. Door thresholds also vary between otherwise identical floors.
+        const sweep = measureFlatAreaComponents(unplaceFloorIfRigid(m.floor, building), true);
+        carpets = [...sweep.components].map(([unitId, component]) => ({
+          unitId, areaMm2: component.usable.add(component.partitions).value(),
+          usableAreaMm2: component.usable.value(), internalWallAreaMm2: component.partitions.value(),
+          supported: m.ledger.supported && sweep.orthogonal && !sweep.issues.length && component.usable.value() > 0,
+        }));
+      } else {
+        carpets = measureUnitCarpetAreas(m.floor, m.ledger);
+        unitCarpetCache.set(carpetKey, carpets);
+      }
     }
     add(
       `parking.carpet.${m.floor.id}`,
@@ -454,23 +462,11 @@ export function evaluateUDCPRCompliance(
     for (const u of m.floor.apartmentUnits ?? []) {
       unitCount++;
       const carpet = carpets.find((v) => v.unitId === u.id);
-      const area = (carpet?.areaMm2 ?? 0) / 1e6;
-      // The table leaves exact 30m2 linguistically ambiguous; fail closed at that boundary.
-      if (!carpet?.supported || area <= 0 || area === 30) {
-        unitsKnown = false;
-        continue;
-      }
-      baseCars += area >= 150 ? 2 : area >= 80 ? 1 : area > 30 ? 0.5 : 0;
-      baseBikes +=
-        area > 30 && area < 40 && c.congestionZone === "CONGESTED" ? 0.5 : 1;
+      if (!carpet?.supported) unitsKnown = false;
+      else areas.push(carpet.areaMm2);
     }
   }
-  unitsKnown = unitsKnown && unitCount > 0;
-  const requiredCars =
-      unitsKnown && factor !== undefined && factorCompatible
-        ? requiredParkingCount(baseCars, Math.round(factor * 10))
-        : null,
-    requiredBikes = unitsKnown ? requiredParkingCount(baseBikes) : null;
+  const {requiredCars,requiredBikes} = apartmentParkingDemand(unitsKnown ? areas : [], c);
   const carStatus = cmp(parking.cars, requiredCars),
     bikeStatus = cmp(parking.bikes, requiredBikes);
   if (unitCount > 0 && parking.cars + parking.bikes === 0)
@@ -846,7 +842,9 @@ export function evaluateUDCPRCompliance(
         "Record wet-room subtype for bath/WC minima; verify NBC room sizes. Do not misquote owner-convenience provisions as numerical statutory minima.",
         f.id,
       );
-      const ventilation = measureWindowAdjacency(f, r),
+      const auditFloor = unplaceFloorIfRigid(f, building);
+      const auditRoom = auditFloor.rooms.find((rr) => rr.id === r.id) ?? r;
+      const ventilation = measureWindowAdjacency(auditFloor, auditRoom),
         required = bath
           ? 0.3
           : area === null
@@ -878,7 +876,12 @@ export function evaluateUDCPRCompliance(
           h <= 30
         );
       });
-      const depthOk = clear && Math.max(clear.width, clear.height) <= 7500;
+      const fallbackDepth = clear ? null : measureConservativeRoomDepthMm(auditFloor, auditRoom);
+      const depthOk = clear
+        ? Math.max(clear.width, clear.height) <= 7500
+        : fallbackDepth
+          ? fallbackDepth.clearDepthMm <= 7500
+          : false;
       const ventStatus = ventilation.invalid.length
         ? "NOT_VERIFIED"
         : !shaftOk

@@ -33,19 +33,39 @@ export function inspectArchitecturalGeometry(building: Building) {
       )
         add("PARKING_BAY_ENCLOSED", r.id);
       if (r.architecturalRole === "BALCONY_SLAB") {
-        if (
-          !f.doors.some(
-            (d) =>
-              d.connectsRooms.includes(r.id) &&
-              d.connectsRooms.some(
-                (id) =>
-                  id !== r.id &&
-                  f.rooms.some((q) => q.id === id && q.unitId === r.unitId),
-              ),
+        if (r.tags?.includes("common:refuge")) {
+          if (
+            !f.doors.some(
+              (d) =>
+                d.connectsRooms.includes(r.id) &&
+                d.connectsRooms.some(
+                  (id) =>
+                    id !== r.id &&
+                    f.rooms.some(
+                      (q) =>
+                        q.id === id &&
+                        !q.unitId &&
+                        ["corridor", "foyer", "staircase"].includes(String(q.type)),
+                    ),
+                ),
+            )
           )
-        )
-          add("BALCONY_ACCESS_MISSING", r.id);
-        add("BALCONY_DRAINAGE_AND_PROJECTION_REVIEW", r.id, "REVIEW_REQUIRED");
+            add("REFUGE_COMMON_ACCESS_MISSING", r.id);
+        } else {
+          if (
+            !f.doors.some(
+              (d) =>
+                d.connectsRooms.includes(r.id) &&
+                d.connectsRooms.some(
+                  (id) =>
+                    id !== r.id &&
+                    f.rooms.some((q) => q.id === id && q.unitId === r.unitId),
+                ),
+            )
+          )
+            add("BALCONY_ACCESS_MISSING", r.id);
+          add("BALCONY_DRAINAGE_AND_PROJECTION_REVIEW", r.id, "REVIEW_REQUIRED");
+        }
       }
       if (r.architecturalRole === "OPEN_TO_SKY_VOID" && !r.openToSky)
         add("VOID_FLAG_MISSING", r.id);

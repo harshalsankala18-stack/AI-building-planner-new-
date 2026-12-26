@@ -1,9 +1,12 @@
+import { withAreaAssessment } from '@ai-floor-planner/planning-engine';
+import { ApartmentAreaReport, DraftFloor } from './ApartmentAreaReport';
+import { VerifiedFixRecoveryPanel, type DiagnosticRecoveryContext } from './VerifiedFixRecoveryPanel';
 import { Ai3DFloorPlanModal } from '../plan-2d/Ai3DFloorPlanModal';
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor-store';
 import { ProjectSetupWizard, type ProjectSetupWizardData } from './ProjectSetupWizard';
-import { ReraAreaStatementCard } from './ReraAreaStatementCard';
+import { ReraAreaStatementDialog } from './ReraAreaStatementCard';
 import { ArchitecturalCADWorkspace } from './ArchitecturalCADWorkspace';
 import { ArchLangPresentationSheet } from '../cad/ArchLangPresentationSheet';
 import { PascalStudioFrame } from '../model-3d/PascalStudioFrame';
@@ -22,26 +25,60 @@ import { CommandPaletteModal } from '../common/CommandPaletteModal';
 import { SettingsModal, type StudioSettings } from '../common/SettingsModal';
 import { JobActivityDrawer, activityLogger } from '../common/JobActivityDrawer';
 import { evaluateArchitecturalComplianceScore } from '@ai-floor-planner/planning-engine';
-import { scoreArchitecturalPlan } from '@ai-floor-planner/constraint-engine';
-import { getBuildingArchetype, type ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
+import { scoreArchitecturalPlan, measureFloorVentilationMetrics } from '@ai-floor-planner/constraint-engine';
+import { getBuildingArchetype, canonicalGeometryHash, type ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
+import { evaluateVerticalContinuityGate, polygonArea } from '@ai-floor-planner/geometry-engine';
 import {
   type executeAuditedPlanningPipeline,
   type PipelineStageProgressEvent,
 } from '@ai-floor-planner/planning-engine';
 import { createArgonRequest } from '../../services/argon-request';
+import {
+  computeBuildingVariantDiff,
+  restoreWizardBriefFromBuilding,
+  sanitizeWizardBriefForPersistence,
+} from '../../services/generation-brief-persistence';
+
+const VALID_STUDIO_TABS = new Set<StudioTabId>([
+  '2d-plan',
+  'cad-editor',
+  '2d-sheet',
+  '3d-studio',
+  '3d-building',
+  'split-view',
+  'structural',
+  'bim-mep',
+  'export',
+]);
+
+function readInitialTabFromUrl(): StudioTabId {
+  if (typeof window === 'undefined') return '3d-studio';
+  const raw = new URLSearchParams(window.location.search).get('tab');
+  return raw && VALID_STUDIO_TABS.has(raw as StudioTabId) ? (raw as StudioTabId) : '3d-studio';
+}
 
 export interface ArgonStudioShellProps {
   onBackToProjects?: () => void;
   initialWorkspace?: 'studio' | 'setup';
+  requestedProjectId?: string | null;
+  requestedRevision?: number;
+  onSelectProjectRoute?: (projectId: string) => void;
 }
 
 export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   onBackToProjects,
   initialWorkspace = 'studio',
+  requestedProjectId: requestedProjectIdProp,
+  requestedRevision: requestedRevisionProp,
+  onSelectProjectRoute,
 }) => {
-  const editor = useEditorStore();
+  // Cancelling intake must not create a new, unsaved sample in Project Hub.
+  const editor = useEditorStore({
+    requestedProjectId: requestedProjectIdProp,
+    persistDefault: initialWorkspace !== 'setup',
+  });
   const [workspaceMode, setWorkspaceMode] = useState<'studio' | 'setup'>(initialWorkspace);
-  const [activeTab, setActiveTab] = useState<StudioTabId>('3d-studio');
+  const [activeTab, setActiveTab] = useState<StudioTabId>(readInitialTabFromUrl);
 
   // Interactive drawer and modal states
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -57,7 +94,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
 
   // 2D Plan contextual states
   const [activeDiscipline, setActiveDiscipline] = useState('ARCHITECTURAL');
-  const [showInspector, setShowInspector] = useState(true);
+  const [showInspector, setShowInspector] = useState(() =>
+    typeof window === 'undefined' || !window.matchMedia?.('(max-width: 767px)').matches);
 
   // 2D Sheet contextual states
   const [autoFurnish, setAutoFurnish] = useState(true);
@@ -70,7 +108,53 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [isolateFloor3d, setIsolateFloor3d] = useState(false);
   const [studioEngine, setStudioEngine] = useState<'pascal' | 'standard'>('pascal');
   const [sync3dCount, setSync3dCount] = useState<number>(0);
-  const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
+  const [syncStatus, setSyncStatus] = useState<'synced' | 'local_draft' | 'syncing' | 'conflict' | 'error'>('synced');
+  const [pascalConflict, setPascalConflict] = useState<{
+    expectedBaseRevision: number;
+    currentRevision: number;
+    currentHash?: string;
+    currentBuilding?: typeof editor.building;
+  } | null>(null);
+  const loadedRouteKeyRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const activeRouteKeyRef = useRef<string | null>(null);
+  const [internalRequestedProjectId, setInternalRequestedProjectId] = useState<string | null>(null);
+  const [retryLoadNonce, setRetryLoadNonce] = useState(0);
+  const urlMeta = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { queryPid: null as string | null, pathPid: null as string | null, rev: undefined as number | undefined };
+    }
+    const searchParams = new URLSearchParams(window.location.search);
+    const queryPid = searchParams.get('project') || searchParams.get('projectId');
+    const pathPid = window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new'
+      ? decodeURIComponent(window.location.pathname.slice('/projects/'.length))
+      : null;
+    const revParam = searchParams.get('revision');
+    const parsedRev = revParam ? Number.parseInt(revParam, 10) : NaN;
+    const rev = Number.isInteger(parsedRev) && parsedRev >= 1 ? parsedRev : undefined;
+    return { queryPid, pathPid, rev };
+  }, [requestedProjectIdProp, requestedRevisionProp]);
+  const reqProjectId =
+    requestedProjectIdProp !== undefined
+      ? (requestedProjectIdProp || urlMeta.pathPid || editor.projectRecovery?.projectId || null)
+      : (internalRequestedProjectId || urlMeta.queryPid || urlMeta.pathPid || editor.projectRecovery?.projectId || null);
+  const reqRevision = requestedRevisionProp ?? urlMeta.rev;
+  const [projectLoadState, setProjectLoadState] = useState<'ready' | 'loading' | 'error'>(() => {
+    if (!reqProjectId) return 'ready';
+    if (reqRevision === undefined && editor.building.projectId === reqProjectId && editor.projectRecovery?.projectId !== reqProjectId) {
+      return 'ready';
+    }
+    return 'loading';
+  });
+  const [projectLoadError, setProjectLoadError] = useState<{
+    readonly projectId: string;
+    readonly message: string;
+    readonly status?: number;
+  } | null>(null);
+  const isIdentityBlocked =
+    workspaceMode === 'studio' &&
+    Boolean(reqProjectId) &&
+    (projectLoadState !== 'ready' || editor.building.projectId !== reqProjectId || projectLoadError !== null);
   const [hasActivatedCad, setHasActivatedCad] = useState(false);
   const [hasStructuralCadSheet, setHasStructuralCadSheet] = useState(false);
   const [cadTargetFloorId, setCadTargetFloorId] = useState<string | null>(null);
@@ -78,6 +162,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const buildingFrom3dRef = useRef<unknown>(null);
 
   useEffect(() => {
+    if (workspaceMode === 'studio' && activeTab === 'cad-editor') setHasActivatedCad(true);
     if (workspaceMode === 'studio' && activeTab === '3d-studio') {
       setHasActivated3d(true);
     }
@@ -91,98 +176,529 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
   const [autoSolveStructure, setAutoSolveStructure] = useState(true);
   const [isAutoSolvingStructure, setIsAutoSolvingStructure] = useState(false);
   const [cadSyncNonce, setCadSyncNonce] = useState(0);
-  const lastFlushedBuildingRef = useRef<unknown>(editor.building);
 
   // Planning worker & generation states
   const workerRef = useRef<Worker | null>(null);
+  const retryGeneration = useRef<(() => void) | null>(null);
+  const [generationAttempt, setGenerationAttempt] = useState(0);
+  const [requestTimeoutMs, setRequestTimeoutMs] = useState<number>();
   const lastBrief = useRef<ProjectSetupWizardData | null>(null);
   const rejectedTopologyHashes = useRef<string[]>([]);
   const [generationSeed, setGenerationSeed] = useState(1);
+  const [generationContext, setGenerationContext] = useState(() =>
+    restoreWizardBriefFromBuilding(editor.building),
+  );
   const [isGenerating, setIsGenerating] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<import('@ai-floor-planner/core').Building | null>(null);
+  const [diagnosticContext, setDiagnosticContext] = useState<DiagnosticRecoveryContext | null>(null);
   const [generationError, setGenerationError] = useState('');
   const [, setSaveWarning] = useState('');
   const [generationFindings, setGenerationFindings] = useState<readonly string[]>([]);
   const [pipelineProgress, setPipelineProgress] = useState<PipelineStageProgressEvent | null>(null);
 
-  useEffect(() => () => workerRef.current?.terminate(), []);
+  // Keep per-project generation brief, explicit seed, rejected hashes, and lineage hydrated
+  // whenever the active canonical building changes (e.g., load, reload, switch A -> B, undo).
+  useEffect(() => {
+    const restored = restoreWizardBriefFromBuilding(editor.building);
+    lastBrief.current = restored.brief;
+    rejectedTopologyHashes.current = [...restored.rejectedTopologyHashes];
+    setGenerationSeed(restored.seed);
+    setGenerationContext(restored);
+    const firstResidential = editor.building.floors?.find(
+      (floor: any) =>
+        floor.floorUse === 'RESIDENTIAL' ||
+        Boolean(floor.apartmentUnits?.length) ||
+        (!/stilt|parking|basement|terrace|roof/i.test(floor.name || '') && (floor.level ?? 0) >= 0),
+    );
+    if (
+      firstResidential &&
+      editor.activeFloor &&
+      (/stilt|parking|basement/i.test(editor.activeFloor.name || '') ||
+        editor.activeFloor.floorUse === 'STILT_PARKING')
+    ) {
+      editor.switchFloor(firstResidential.id);
+    }
+  }, [editor.building]);
+
+  const stopGenerationWorker = useCallback(() => {
+    const worker = workerRef.current;
+    workerRef.current = null;
+    worker?.terminate();
+  }, []);
+
+  const cancelGeneration = useCallback(() => {
+    stopGenerationWorker();
+    retryGeneration.current = null;
+    setIsGenerating(false);
+    setDiagnostic(null);
+    setDiagnosticContext(null);
+    setGenerationError('');
+  }, [stopGenerationWorker]);
+
+  // Never apply a late result or retry an obsolete brief after navigation or an edit.
+  useEffect(() => {
+    if (retryGeneration.current) cancelGeneration();
+    return stopGenerationWorker;
+  }, [editor.building, reqProjectId, reqRevision, cancelGeneration, stopGenerationWorker]);
 
   useEffect(() => {
     const unsub = authService.subscribe((s) => setUser(s?.user ?? null));
     return unsub;
   }, []);
 
-  // Support deep-link `/studio?project=<id>` and `/projects/<id>` project switching cleanly
+  // Support `/studio?project=<id>&revision=<N>` and `/projects/<id>` switching cleanly without stale races or silent demo fallback
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const searchParams = new URLSearchParams(window.location.search);
-    const queryPid = searchParams.get('project') || searchParams.get('projectId');
-    const pathMatch = window.location.pathname.startsWith('/projects/') && window.location.pathname !== '/projects/new'
-      ? decodeURIComponent(window.location.pathname.slice('/projects/'.length))
-      : null;
-    const reqProjectId = queryPid || pathMatch || editor.projectRecovery?.projectId;
-    if (!reqProjectId || reqProjectId === editor.building.projectId) return;
-    let cancelled = false;
+    if (!reqProjectId) {
+      activeRouteKeyRef.current = null;
+      setProjectLoadState('ready');
+      setProjectLoadError(null);
+      return;
+    }
+
+    const routeKey = `${reqProjectId}@${reqRevision ?? 'latest'}`;
+    if (
+      loadedRouteKeyRef.current === routeKey &&
+      editor.building.projectId === reqProjectId &&
+      editor.projectRecovery?.projectId !== reqProjectId
+    ) {
+      setProjectLoadState('ready');
+      setProjectLoadError(null);
+      return;
+    }
+
+    if (
+      reqRevision === undefined &&
+      editor.building.projectId === reqProjectId &&
+      editor.projectRecovery?.projectId !== reqProjectId
+    ) {
+      loadedRouteKeyRef.current = routeKey;
+      activeRouteKeyRef.current = routeKey;
+      setProjectLoadState('ready');
+      setProjectLoadError(null);
+      return;
+    }
+
+    const seq = ++loadSeqRef.current;
+    activeRouteKeyRef.current = routeKey;
+    const controller = new AbortController();
+    setProjectLoadState('loading');
+    setProjectLoadError(null);
+
     (async () => {
+      let failureStatus: number | undefined;
       try {
-        projectStorage.setActiveProjectId(reqProjectId);
-        const res = await fetch(`/api/projects/${encodeURIComponent(reqProjectId)}/canonical`);
-        if (cancelled) return;
-        if (!res.ok) throw new Error('Project request failed (HTTP ' + res.status + ')');
+        const qs = reqRevision !== undefined ? `?revision=${reqRevision}` : '';
+        const res = await fetch(`/api/projects/${encodeURIComponent(reqProjectId)}/canonical${qs}`, {
+          credentials: 'include',
+          headers: authService.getAuthHeaders(),
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || loadSeqRef.current !== seq || activeRouteKeyRef.current !== routeKey) {
+          return;
+        }
+        if (!res.ok) {
+          failureStatus = res.status;
+          throw new Error(`Project request failed (HTTP ${res.status})`);
+        }
         const data = await res.json();
-        if (data?.building && !cancelled) {
-          editor.setBuilding(data.building, data.building.name);
-          if (editor.projectRecovery?.projectId === reqProjectId) {
-            showToast('Restored project from the server. Local snapshot validation failed.');
-          }
-          const firstResidential = data.building.floors?.find(
-            (floor: any) =>
-              floor.floorUse === 'RESIDENTIAL' ||
-              Boolean(floor.apartmentUnits?.length) ||
-              (!/stilt|parking|basement/i.test(floor.name || '') && (floor.level ?? 0) >= 0),
-          );
-          if (firstResidential) {
-            editor.switchFloor(firstResidential.id);
-          }
-          setSync3dCount((c) => c + 1);
+        if (controller.signal.aborted || loadSeqRef.current !== seq || activeRouteKeyRef.current !== routeKey) {
+          return;
         }
+        const loadedBuilding = data?.building;
+        if (!loadedBuilding || typeof loadedBuilding.projectId !== 'string') {
+          throw new Error('Server returned an invalid canonical building payload.');
+        }
+        if (loadedBuilding.projectId !== reqProjectId) {
+          throw new Error(`Server returned project "${loadedBuilding.projectId}" instead of "${reqProjectId}".`);
+        }
+
+        loadedRouteKeyRef.current = routeKey;
+        projectStorage.setActiveProjectId(reqProjectId);
+        editor.setBuilding(
+          loadedBuilding,
+          loadedBuilding.name,
+          editor.requiredRoomCounts,
+          editor.projectCategory,
+          {
+            serverRevision: typeof data.revision === 'number' ? data.revision : reqRevision,
+            serverCanonicalHash: data.canonicalHash,
+            syncState: 'synced',
+            sceneSettings: data.sceneSettings,
+          },
+        );
+        if (editor.projectRecovery?.projectId === reqProjectId) {
+          showToast('Restored project from the server. Local snapshot validation failed.');
+        }
+        const firstResidential = loadedBuilding.floors?.find(
+          (floor: any) =>
+            floor.floorUse === 'RESIDENTIAL' ||
+            Boolean(floor.apartmentUnits?.length) ||
+            (!/stilt|parking|basement/i.test(floor.name || '') && (floor.level ?? 0) >= 0),
+        );
+        if (firstResidential) {
+          editor.switchFloor(firstResidential.id);
+        }
+        setSync3dCount((c) => c + 1);
+        setProjectLoadState('ready');
+        setProjectLoadError(null);
       } catch (error) {
-        if (!cancelled && editor.projectRecovery?.projectId === reqProjectId) {
-          showToast('Could not restore project. ' + editor.projectRecovery.reason);
-          console.error('Project recovery failed', error);
+        if (controller.signal.aborted || loadSeqRef.current !== seq || activeRouteKeyRef.current !== routeKey) {
+          return;
         }
+        if (reqRevision === undefined && editor.projectRecovery?.projectId !== reqProjectId) {
+          const local = projectStorage.load(reqProjectId);
+          if (local && local.building.projectId === reqProjectId) {
+            loadedRouteKeyRef.current = routeKey;
+            projectStorage.setActiveProjectId(reqProjectId);
+            editor.loadProject(reqProjectId);
+            setProjectLoadState('ready');
+            setProjectLoadError(null);
+            return;
+          }
+        }
+        const reason = error instanceof Error ? error.message : String(error);
+        const detail = reqRevision !== undefined
+          ? `Requested revision #${reqRevision} for project "${reqProjectId}" could not be loaded (${reason}).`
+          : editor.projectRecovery?.projectId === reqProjectId
+            ? `Could not restore project "${reqProjectId}": ${editor.projectRecovery.reason}`
+            : `Requested project "${reqProjectId}" could not be loaded (${reason}).`;
+        setProjectLoadState('error');
+        setProjectLoadError({
+          projectId: reqProjectId,
+          message: detail,
+          status: failureStatus,
+        });
+        console.error('Project load failed', error);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [editor.building.projectId]);
 
-  // Honest 5-Pillar Architectural Quality Scorecard & Score Badge for top bar
+    return () => {
+      controller.abort();
+    };
+  }, [reqProjectId, reqRevision, retryLoadNonce]);
+
+  // Honest 5-Pillar Architectural Quality Scorecard & Score Badge for top bar (always live-recomputed)
   const qualityScorecard = useMemo<ArchitecturalQualityScorecard | undefined>(() => {
     try {
-      return editor.building.qualityScore ?? scoreArchitecturalPlan(editor.building);
+      return scoreArchitecturalPlan(editor.building);
     } catch {
-      return undefined;
+      return editor.building.qualityScore;
     }
   }, [editor.building]);
 
-  const complianceScore = useMemo(() => {
-    if (qualityScorecard) return qualityScorecard.totalScore;
+  const liveFloorVent = useMemo(() => {
+    try {
+      return measureFloorVentilationMetrics(editor.activeFloor, editor.building);
+    } catch {
+      return undefined;
+    }
+  }, [editor.activeFloor, editor.building]);
+
+  const complianceMeta = useMemo<{ score: number | null; status: 'ASSESSED' | 'STALE' | 'UNASSESSED' }>(() => {
     try {
       const metadata = editor.building.metadata as any;
-      if (metadata?.complianceReport?.score !== undefined) {
-        return metadata.complianceReport.score;
+      const report = metadata?.complianceReport;
+      if (report !== undefined) {
+        if (report === null || report.score === null || report.score === undefined) {
+          return { score: null, status: 'UNASSESSED' };
+        }
+        const rawScore = Number(report.score);
+        if (!Number.isFinite(rawScore)) {
+          return { score: null, status: 'UNASSESSED' };
+        }
+        const currentHash = canonicalGeometryHash(editor.building);
+        const assessedHash =
+          typeof report.assessedCanonicalHash === 'string'
+            ? report.assessedCanonicalHash
+            : typeof report.canonicalHash === 'string'
+              ? report.canonicalHash
+              : undefined;
+        const isStale = Boolean(
+          report.stale === true ||
+          (assessedHash && assessedHash !== currentHash),
+        );
+        return { score: rawScore, status: isStale ? 'STALE' : 'ASSESSED' };
       }
+      if (metadata?.complianceStatus === 'UNASSESSED') {
+        return { score: null, status: 'UNASSESSED' };
+      }
+      // Keep internal compliance check separate from Architectural Quality Scorecard (never substitute qualityScorecard.totalScore).
       const evalReport = evaluateArchitecturalComplianceScore(editor.building);
-      return evalReport.score;
+      if (typeof evalReport?.score === 'number' && Number.isFinite(evalReport.score)) {
+        return { score: evalReport.score, status: 'ASSESSED' };
+      }
+      return { score: null, status: 'UNASSESSED' };
     } catch {
-      return 75;
+      return { score: null, status: 'UNASSESSED' };
     }
-  }, [editor.building, qualityScorecard]);
+  }, [editor.building]);
+
+  const areaReport = useMemo(() => editor.building?.metadata?.generationBrief?.areaRequirements
+    ? withAreaAssessment(editor.building).metadata.areaAssessment : undefined, [editor.building]);
+  const engineeringGate = useMemo(
+    () => evaluateVerticalContinuityGate(editor.building),
+    [editor.building],
+  );
+  const domainSummary = useMemo(() => {
+    const metadata = (editor.building.metadata ?? {}) as Record<string, any>;
+    const currentHash = (() => {
+      try { return canonicalGeometryHash(editor.building); } catch { return undefined; }
+    })();
+    const unmeasuredRooms = (editor.building.floors ?? []).flatMap((f) =>
+      (f.rooms ?? []).filter((r) => {
+        if (r.openToSky || r.type === 'ots' || r.type === 'service_shaft' || r.spaceUse === 'VOID') return false;
+        const pts = r.boundary?.points ?? [];
+        if (pts.length < 3 || pts.some((p) => !Number.isFinite(p?.x) || !Number.isFinite(p?.y))) return true;
+        const polyA = polygonArea(r.boundary);
+        return !(polyA > 0) || !(Number(r.area) > 0);
+      }),
+    );
+    const valReport = metadata.validationReport;
+    const valHash = typeof valReport?.geometryHash === 'string' ? valReport.geometryHash : undefined;
+    const valIssues: Array<{ severity?: string }> = Array.isArray(valReport?.issues)
+      ? valReport.issues
+      : Array.isArray(valReport?.errors)
+        ? valReport.errors
+        : [];
+    const valFailCount = valIssues.filter((i) => !i?.severity || /CRITICAL|ERROR|FAIL/i.test(String(i.severity))).length;
+    const geometryStatus: 'PASS' | 'FAIL' | 'STALE' | 'UNASSESSED' = unmeasuredRooms.length > 0
+      ? 'FAIL'
+      : !valReport
+        ? 'UNASSESSED'
+        : valReport.stale === true || (valHash && currentHash && valHash !== currentHash)
+          ? 'STALE'
+          : valReport.isValid === false || valFailCount > 0
+            ? 'FAIL'
+            : 'PASS';
+
+    const regReport = metadata.udcprReport;
+    const regRaw = typeof metadata.regulatoryStatus === 'string'
+      ? metadata.regulatoryStatus
+      : typeof regReport?.status === 'string'
+        ? regReport.status
+        : undefined;
+    const regHash = typeof regReport?.geometryHash === 'string'
+      ? regReport.geometryHash
+      : typeof regReport?.canonicalGeometryHash === 'string'
+        ? regReport.canonicalGeometryHash
+        : undefined;
+    const regRules: Array<{ status?: string }> = Array.isArray(regReport?.rulesChecked) ? regReport.rulesChecked : [];
+    const regViolations = regRules.filter((r) => r?.status === 'VIOLATION').length;
+    const regulatoryStatus: 'VERIFIED' | 'VIOLATION' | 'NOT_VERIFIED' | 'STALE' | 'UNASSESSED' =
+      regRaw === undefined
+        ? 'UNASSESSED'
+        : regReport?.stale === true || (regHash && currentHash && regHash !== currentHash)
+          ? 'STALE'
+          : regRaw === 'VIOLATION' || regViolations > 0
+            ? 'VIOLATION'
+            : regRaw === 'COMPLIANT' || regRaw === 'VERIFIED' || regRaw === 'PASS'
+              ? 'VERIFIED'
+              : 'NOT_VERIFIED';
+
+    const structReport = metadata.structuralAssessment ?? metadata.structuralReport;
+    const structHash = typeof structReport?.geometryHash === 'string' ? structReport.geometryHash : undefined;
+    const structuralStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED' | 'STALE' = !structReport
+      ? 'NOT_VERIFIED'
+      : structReport.stale === true || (structHash && currentHash && structHash !== currentHash)
+        ? 'STALE'
+        : structReport.overallStatus === 'PASS' || structReport.status === 'PASS'
+          ? 'PASS'
+          : structReport.overallStatus === 'FAIL' || structReport.status === 'FAIL'
+            ? 'FAIL'
+            : 'NOT_VERIFIED';
+
+    const qVentIssues = (qualityScorecard?.issues ?? []).filter((i) => /unventilated|daylight|window|vent/i.test(i)).length;
+    const regVentViolations = regRules.filter(
+      (r: any) => r?.status === 'VIOLATION' && (r?.sourceId === 'ventilation' || /\.ventilation$/i.test(String(r?.id ?? ''))),
+    ).length;
+    const compReportViolations: Array<{ ruleId?: string; category?: string; rule?: string; description?: string }> =
+      Array.isArray(metadata.complianceReport?.violations) ? metadata.complianceReport.violations : [];
+    const compVentViolations = compReportViolations.filter((v) =>
+      /vent|window|daylight|opening/i.test(`${v?.ruleId ?? ''} ${v?.category ?? ''} ${v?.rule ?? ''} ${v?.description ?? ''}`),
+    ).length;
+    const auditVentFailures = (editor.building.floors ?? []).filter(
+      (f) => f.openingAudit && (!f.openingAudit.meetsVentilationTargets || !f.openingAudit.nbc2016Compliant),
+    ).length;
+    const roomVentFailures = (editor.building.floors ?? []).reduce(
+      (sum, f) => sum + (f.rooms ?? []).filter((r) => r.ventilation && r.ventilation.meetsOpeningTargets === false).length,
+      0,
+    );
+    const uncreditedHabitableCount = (editor.building.floors ?? [])
+      .filter((f) => f.floorUse !== 'STILT_PARKING' && f.floorUse !== 'BASEMENT' && f.floorUse !== 'ROOF' && (f.apartmentUnits?.length ?? 0) > 0)
+      .reduce((sum, f) => {
+        const winByRoom = new Map<string, number>();
+        for (const w of f.windows ?? []) {
+          if ((w as { fixedOnly?: boolean }).fixedOnly === true) continue;
+          winByRoom.set(w.roomId, (winByRoom.get(w.roomId) ?? 0) + 1);
+        }
+        const outdoorDoorRooms = new Set<string>();
+        for (const d of f.doors ?? []) {
+          const rA = f.rooms.find((rm) => rm.id === d.connectsRooms[0]);
+          const rB = f.rooms.find((rm) => rm.id === d.connectsRooms[1]);
+          if (rA && rB && (rA.spaceUse === 'OUTDOOR' || rA.type === 'balcony' || rA.type === 'utility')) outdoorDoorRooms.add(rB.id);
+          if (rA && rB && (rB.spaceUse === 'OUTDOOR' || rB.type === 'balcony' || rB.type === 'utility')) outdoorDoorRooms.add(rA.id);
+        }
+        return sum + (f.rooms ?? []).filter((r) =>
+          Boolean(r.unitId) &&
+          ['living', 'bedroom', 'kitchen', 'study'].includes(String(r.type)) &&
+          (winByRoom.get(r.id) ?? 0) === 0 &&
+          !outdoorDoorRooms.has(r.id),
+        ).length;
+      }, 0);
+    const ventIssues = Math.max(qVentIssues, regVentViolations, compVentViolations, auditVentFailures, roomVentFailures, uncreditedHabitableCount);
+    const hasAnyOpeningAudit = (editor.building.floors ?? []).some((f) => Boolean(f.openingAudit));
+    const bldgVentStatus = (metadata as { projectStatus?: { assessments?: { ventilationAndDaylight?: { status?: string } } } })?.projectStatus?.assessments?.ventilationAndDaylight?.status;
+    const hasUnverifiedRegVent = regRules.some(
+      (r: any) => /ventilation|opening|window|daylight/i.test(String(r?.description ?? r?.id ?? '')) && r?.status === 'NOT_VERIFIED',
+    );
+    const ventilationStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED' =
+      ventIssues > 0 || bldgVentStatus === 'FAIL'
+        ? 'FAIL'
+        : bldgVentStatus === 'NOT_VERIFIED' || hasUnverifiedRegVent || (!qualityScorecard && regRules.length === 0 && !hasAnyOpeningAudit)
+          ? 'NOT_VERIFIED'
+          : 'PASS';
+
+    const areaParking = areaReport?.parking ?? metadata.areaAssessment?.parking;
+    const invalidParkingCount = Array.isArray(areaParking?.invalidIds) ? areaParking.invalidIds.length : 0;
+    const markedParkingCount = Array.isArray(areaParking?.markedIds) ? areaParking.markedIds.length : 0;
+    const connectedParkingCount = Array.isArray(areaParking?.connectedIds) ? areaParking.connectedIds.length : 0;
+    const parkingShortfall = (areaParking?.cars?.shortfall ?? 0) > 0 || (areaParking?.twoWheelers?.shortfall ?? 0) > 0;
+    const parkingStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED' = !areaParking
+      ? 'NOT_VERIFIED'
+      : invalidParkingCount > 0 || parkingShortfall
+        ? 'FAIL'
+        : markedParkingCount > 0 && connectedParkingCount < markedParkingCount
+          ? 'NOT_VERIFIED'
+          : 'PASS';
+
+    const refugeFloors = (editor.building.floors ?? []).filter(
+      (f) => String(f.floorUse) === 'REFUGE' || f.name === 'REFUGE_FLOOR_PLAN' || /refuge/i.test(f.id ?? ''),
+    );
+    const refugeRoomsWithFloor = (editor.building.floors ?? []).flatMap((f) =>
+      (f.rooms ?? [])
+        .filter((r) =>
+          r.tags?.includes('refuge:terrace') ||
+          r.tags?.includes('refuge:requires_dedicated_common_access') ||
+          /refuge/i.test(r.name ?? ''),
+        )
+        .map((r) => ({ room: r, floor: f })),
+    );
+    const privateRefuge = refugeRoomsWithFloor.some(
+      ({ room: r }) => Boolean(r.unitId) || r.tags?.includes('refuge:requires_dedicated_common_access'),
+    );
+    const inaccessibleRefuge = refugeRoomsWithFloor.some(({ room: r, floor: f }) => {
+      if (r.unitId) return false;
+      const commonIds = new Set(
+        (f.rooms ?? [])
+          .filter((o) => !o.unitId && ['corridor', 'foyer', 'staircase'].includes(String(o.type)))
+          .map((o) => o.id),
+      );
+      return !(f.doors ?? []).some(
+        (d) => d.connectsRooms.includes(r.id) && d.connectsRooms.some((cid) => commonIds.has(cid)),
+      );
+    });
+    const undersizedRefuge = refugeRoomsWithFloor.some(({ room: r }) => (r.area ?? 0) < 15_000_000);
+    const staleWallRefuge = refugeFloors.some((f) =>
+      (f.walls ?? []).some((w) => w.id.startsWith('floor_typical_')) ||
+      (f.doors ?? []).some((d) => d.wallId.startsWith('floor_typical_')),
+    );
+    const fireRefugeStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED' =
+      privateRefuge ||
+      (refugeFloors.length > 0 && refugeRoomsWithFloor.length === 0) ||
+      inaccessibleRefuge ||
+      undersizedRefuge ||
+      staleWallRefuge
+        ? 'FAIL'
+        : 'NOT_VERIFIED';
+
+    const qScoreRaw = editor.building.qualityScore ?? metadata.qualityScore;
+    const archHash = typeof metadata.scoreProvenance?.geometryHash === 'string'
+      ? metadata.scoreProvenance.geometryHash
+      : typeof qScoreRaw?.breakdown?.geometryHash === 'string'
+        ? qScoreRaw.breakdown.geometryHash
+        : undefined;
+    const archStale = Boolean(
+      qScoreRaw?.stale === true ||
+      metadata.scoreProvenance?.stale === true ||
+      (archHash && currentHash && archHash !== currentHash),
+    );
+    const qPillars: Array<{ score?: number }> = Array.isArray(qScoreRaw?.pillars) ? qScoreRaw.pillars : [];
+    const pillarSum = qPillars.length > 0 && qPillars.every((p) => typeof p.score === 'number' && Number.isFinite(p.score))
+      ? qPillars.reduce((sum, p) => sum + Number(p.score), 0)
+      : null;
+    const reportedArchTotal = qScoreRaw && typeof qScoreRaw.totalScore === 'number' && Number.isFinite(qScoreRaw.totalScore)
+      ? qScoreRaw.totalScore
+      : null;
+    const archMatchesComponents = pillarSum === null || reportedArchTotal === null || pillarSum === reportedArchTotal;
+
+    const blockers: string[] = [];
+    if (geometryStatus === 'FAIL') blockers.push('Geometry validation failed');
+    if (geometryStatus === 'STALE') blockers.push('Geometry validation is stale');
+    if (engineeringGate.overallStatus === 'FAILED') blockers.push(`Vertical continuity failed (${engineeringGate.failingCrossings.length})`);
+    if (regulatoryStatus === 'VIOLATION') blockers.push(`Regulatory violation (${Math.max(1, regViolations)})`);
+    if (regulatoryStatus === 'STALE') blockers.push('Regulatory assessment is stale');
+    if (structuralStatus === 'FAIL') blockers.push('Structural adequacy failed');
+    if (structuralStatus === 'STALE') blockers.push('Structural assessment is stale');
+    if (ventilationStatus === 'FAIL') blockers.push(`Ventilation / daylight check failed (${ventIssues})`);
+    if (parkingStatus === 'FAIL') blockers.push('Parking validity failed (invalid stalls or shortfall)');
+    if (fireRefugeStatus === 'FAIL') blockers.push('Dedicated common fire refuge missing or uses private balcony');
+    if (complianceMeta.status === 'STALE') blockers.push('Internal compliance report is stale');
+    if (archStale) blockers.push('Architectural quality assessment is stale');
+    if (!archMatchesComponents && !(qualityScorecard as { formulaAdjusted?: boolean } | undefined)?.formulaAdjusted) {
+      // Only block when not reconciled by the canonical scorecard formula (matches backend project-status.ts)
+      if (qScoreRaw?.breakdown?.deductions === undefined && !qScoreRaw?.formulaAdjusted) {
+        blockers.push('Architectural score total does not match component sum');
+      }
+    }
+    if ((areaReport?.status ?? metadata.areaAssessment?.status) === 'BLOCKED') blockers.push('Area requirements unmet or unverified');
+
+    const deliveryEligibility: 'ELIGIBLE_FOR_REVIEW' | 'BLOCKED' | 'NOT_VERIFIED' =
+      blockers.length > 0
+        ? 'BLOCKED'
+        : regulatoryStatus !== 'VERIFIED' || structuralStatus !== 'PASS' || geometryStatus === 'UNASSESSED' || engineeringGate.overallStatus === 'UNVERIFIED'
+          ? 'NOT_VERIFIED'
+          : 'ELIGIBLE_FOR_REVIEW';
+
+    return {
+      geometryStatus,
+      regulatoryStatus,
+      structuralStatus,
+      ventilationStatus,
+      parkingStatus,
+      fireRefugeStatus,
+      professionalReviewStatus: 'PROFESSIONAL_REVIEW_REQUIRED' as const,
+      deliveryEligibility,
+      deliveryBlockers: blockers,
+    };
+  }, [editor.building, areaReport, complianceMeta.status, engineeringGate, qualityScorecard]);
+
+  const effectiveSyncStatus = useMemo<'synced' | 'local_draft' | 'syncing' | 'conflict' | 'error'>(() => {
+    if (editor.syncState === 'syncing' || syncStatus === 'syncing') return 'syncing';
+    if (editor.conflict || pascalConflict || editor.syncState === 'conflict' || syncStatus === 'conflict') return 'conflict';
+    if (editor.syncState === 'error' || syncStatus === 'error') return 'error';
+    return editor.syncState;
+  }, [editor.syncState, editor.conflict, pascalConflict, syncStatus]);
+
+  const activeConflict = editor.conflict ?? pascalConflict;
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleSaveProject = async () => {
+    setPascalConflict(null);
+    const result = await editor.commitToServer({ source: 'manual_save' });
+    if (result.ok) {
+      setSyncStatus('synced');
+      showToast(`Saved revision #${result.revision}`);
+    } else if (result.status === 409) {
+      setSyncStatus('conflict');
+      showToast(`Save conflict: server is at revision #${result.conflict?.currentRevision ?? '?'}`);
+    } else {
+      setSyncStatus('error');
+      showToast(result.error || 'Failed to save revision to server');
+    }
   };
 
   const handleRefreshWorkspace = async () => {
@@ -195,7 +711,15 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           if (res.ok) {
             const data = await res.json();
             if (data?.building) {
-              editor.setBuilding(data.building);
+              setPascalConflict(null);
+              editor.applyExternalBuildingChange(data.building, {
+                source: 'refresh',
+                description: 'Refresh workspace from server',
+                serverRevision: data.revision,
+                canonicalHash: data.canonicalHash,
+                syncState: 'synced',
+                sceneSettings: data.sceneSettings,
+              });
             }
           }
         } catch {
@@ -229,10 +753,15 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     const demoId = 'proj-demo-canonical';
     const demoBuilding = createCanonical30x50_2BHK('Demo Architectural Project (30x50 2BHK)', demoId);
     buildingFrom3dRef.current = null;
+    loadedRouteKeyRef.current = `${demoId}@latest`;
+    setProjectLoadState('ready');
+    setProjectLoadError(null);
     editor.setBuilding(demoBuilding, 'Demo Architectural Project (30x50 2BHK)');
     projectStorage.setActiveProjectId(demoId);
-    if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
-      window.history.replaceState(null, '', `/projects/${encodeURIComponent(demoId)}`);
+    if (onSelectProjectRoute) {
+      onSelectProjectRoute(demoId);
+    } else if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
+      window.history.replaceState(null, '', `/studio?project=${encodeURIComponent(demoId)}`);
     }
     void fetch(`/api/projects/${demoId}/canonical`, {
       method: 'PUT',
@@ -257,35 +786,75 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     data: ProjectSetupWizardData,
     seed: number,
     rejectedHashes: readonly string[],
+    mode: 'initial' | 'branch' | 'revision' | 'same_seed' = 'initial',
+    previousRequest?: ReturnType<typeof createArgonRequest>,
   ) => {
-    workerRef.current?.terminate();
-    lastBrief.current = data;
+    stopGenerationWorker();
+    // Keep the current project's brief and seed intact until the new building is accepted.
+    retryGeneration.current = null;
+    setGenerationAttempt(attempt => attempt + 1);
+    setRequestTimeoutMs(undefined);
     setIsGenerating(true);
     setPipelineProgress(null);
+    setDiagnostic(null);
+    setDiagnosticContext(null);
     setGenerationError('');
-    setGenerationFindings([]);
+
+    const sourceBuilding = mode === 'initial' ? null : editor.building;
+    const sourceProjectId = sourceBuilding?.projectId;
+    const keepProjectIdentity = mode === 'revision' || mode === 'same_seed';
+    const sourceRevision = editor.serverRevision ?? sourceBuilding?.version ?? 1;
+    const sourceSeed = generationSeed;
+    const sourceLineage = sourceBuilding?.metadata?.generationBrief?.variantLineage;
 
     try {
-      const request = {
+      // createArgonRequest assigns a fresh project ID. Reuse the complete request
+      // on retry so the brief, project, seed and topology exclusions cannot drift.
+      const request = previousRequest ?? {
         ...createArgonRequest(data),
+        ...(keepProjectIdentity && sourceProjectId ? { projectId: sourceProjectId } : {}),
         generationSeed: seed,
         rejectedTopologyHashes: [...rejectedHashes],
       };
+      retryGeneration.current = () => runGeneration(data, seed, rejectedHashes, mode, request);
       const worker = new Worker(new URL('../../services/argon-planning.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
       worker.onmessage = (event: MessageEvent<{
-        type: 'progress' | 'complete' | 'error';
+        type: 'request' | 'progress' | 'complete' | 'error';
+        timeoutMs?: number;
         progress?: PipelineStageProgressEvent;
         result?: Awaited<ReturnType<typeof executeAuditedPlanningPipeline>> & { warnings?: string[] };
         message?: string;
+        diagnostic?: import('@ai-floor-planner/core').Building;
       }>) => {
         if (workerRef.current !== worker) return;
-        if (event.data.progress) setPipelineProgress(event.data.progress);
+        if (event.data.type === 'request') {
+          setRequestTimeoutMs(event.data.timeoutMs);
+          return;
+        }
+        if (event.data.type === 'progress') {
+          if (event.data.progress) setPipelineProgress(event.data.progress);
+          return;
+        }
+        stopGenerationWorker();
         if (event.data.type === 'error') {
           // Keep the progress modal open so the failed stage, exact error detail,
           // and Retry Generation remain visible until the user retries or closes.
+          setDiagnostic(event.data.diagnostic ?? null);
+          setDiagnosticContext(
+            event.data.diagnostic
+              ? {
+                  errorCode: (event.data as { errorCode?: string }).errorCode,
+                  errorMessage: event.data.message,
+                  udcprReport: (event.data as { udcprReport?: unknown }).udcprReport,
+                  validationReport: (event.data as { validationReport?: unknown }).validationReport,
+                  projectStatus: (event.data as { projectStatus?: unknown }).projectStatus,
+                  requestConfig: (event.data as { requestConfig?: import('@ai-floor-planner/core').MultiSheetApartmentConfig }).requestConfig,
+                }
+              : null,
+          );
           setGenerationError(event.data.message ?? 'Generation failed. Review the plot and program.');
-          worker.terminate();
+          return;
         }
         if (event.data.type === 'complete' && event.data.result) {
           try {
@@ -297,14 +866,70 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                 : []),
             ]);
             const archSpec = getBuildingArchetype(data.archetypeId);
-            const enrichedBuilding = {
-              ...event.data.result.building,
+            const rawGenerated = event.data.result.building;
+            const resolvedProjectId = keepProjectIdentity && sourceProjectId
+              ? sourceProjectId
+              : rawGenerated.projectId;
+            const resolvedName = keepProjectIdentity && sourceBuilding?.name
+              ? sourceBuilding.name
+              : data.projectName;
+            const requestedShape =
+              data.buildingShape ??
+              rawGenerated.metadata?.generationBrief?.requestedBuildingShape ??
+              rawGenerated.metadata?.generationBrief?.buildingShape;
+            const effectiveShape =
+              rawGenerated.metadata?.generationBrief?.effectiveBuildingShape ??
+              rawGenerated.metadata?.generationBrief?.buildingShape;
+            const variantDiff =
+              mode === 'initial' ? undefined : computeBuildingVariantDiff(sourceBuilding, rawGenerated);
+            const variantLineage =
+              mode === 'branch' && sourceProjectId
+                ? {
+                    branchKind: 'branch' as const,
+                    parentProjectId: sourceProjectId,
+                    parentRevision: sourceRevision,
+                    parentSeed: sourceSeed,
+                    rootProjectId: sourceLineage?.rootProjectId ?? sourceProjectId,
+                  }
+                : mode === 'revision' && sourceProjectId
+                  ? {
+                      branchKind: 'revision_regen' as const,
+                      parentProjectId: sourceProjectId,
+                      parentRevision: sourceRevision,
+                      parentSeed: sourceSeed,
+                      rootProjectId: sourceLineage?.rootProjectId ?? sourceProjectId,
+                    }
+                  : sourceLineage;
+            const persistedBrief = sanitizeWizardBriefForPersistence(data);
+            const nextVersion = keepProjectIdentity ? (sourceBuilding?.version ?? 1) + 1 : 1;
+
+            const enrichedBuilding: typeof rawGenerated = withAreaAssessment({
+              ...rawGenerated,
+              projectId: resolvedProjectId,
+              name: resolvedName,
+              version: nextVersion,
+              floors: rawGenerated.floors.map((floor) => ({
+                ...floor,
+                buildingId: rawGenerated.id,
+              })),
               metadata: {
-                ...event.data.result.building.metadata,
-                archetypeId: data.archetypeId ?? archSpec.id,
-                staircaseStyleId: data.staircaseStyleId ?? archSpec.defaultStaircaseStyle,
-                exteriorEditSpec: archSpec.exteriorPreset,
-                structuralPreferences: {
+                ...rawGenerated.metadata,
+                generationBrief: {
+                  source: rawGenerated.metadata.spaceStrategy?.aiGuided ? 'HYBRID' : 'DETERMINISTIC',
+                  units: request.units ?? [],
+                  ...rawGenerated.metadata?.generationBrief,
+                  generationSeed: seed,
+                  requestedBuildingShape: requestedShape,
+                  effectiveBuildingShape: effectiveShape,
+                  rejectedTopologyHashes: [...rejectedHashes],
+                  wizardBrief: persistedBrief,
+                  ...(variantLineage ? { variantLineage } : {}),
+                  ...(variantDiff ? { variantDiff } : {}),
+                },
+                archetypeId: rawGenerated.metadata?.archetypeId ?? data.archetypeId ?? archSpec.id,
+                staircaseStyleId: rawGenerated.metadata?.staircaseStyleId ?? data.staircaseStyleId ?? archSpec.defaultStaircaseStyle,
+                exteriorEditSpec: rawGenerated.metadata?.exteriorEditSpec ?? archSpec.exteriorPreset,
+                structuralPreferences: rawGenerated.metadata?.structuralPreferences ?? {
                   columnType: archSpec.defaultColumnType,
                   framingSystem: archSpec.recommendedFraming,
                   concreteGrade: archSpec.defaultConcreteGrade,
@@ -313,97 +938,137 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                   ...(data.structuralPreferences ?? {}),
                 },
               },
-            };
+            });
             buildingFrom3dRef.current = null;
-            const createdProjectId = enrichedBuilding.projectId;
-            const outcome = editor.setBuilding(enrichedBuilding, data.projectName, {}, 'residential');
-            projectStorage.setActiveProjectId(createdProjectId);
-            if (typeof window !== 'undefined' && window.location.pathname === '/projects/new') {
-              window.history.replaceState(null, '', `/projects/${encodeURIComponent(createdProjectId)}`);
+            loadedRouteKeyRef.current = `${resolvedProjectId}@latest`;
+            setProjectLoadState('ready');
+            setProjectLoadError(null);
+            if (keepProjectIdentity && sourceProjectId) {
+              editor.applyExternalBuildingChange(enrichedBuilding, {
+                source: mode === 'same_seed' ? 'same_seed_rerun' : 'revision_regeneration',
+                description:
+                  mode === 'same_seed'
+                    ? `Re-ran Seed #${seed} deterministically`
+                    : `Regenerated revision with Seed #${seed}`,
+              });
+              projectStorage.setActiveProjectId(resolvedProjectId);
+              void editor.commitToServer({
+                source: mode === 'same_seed' ? 'same_seed_rerun' : 'revision_regeneration',
+                buildingOverride: enrichedBuilding,
+              });
+            } else {
+              const outcome = editor.setBuilding(enrichedBuilding, resolvedName, {}, 'residential');
+              projectStorage.setActiveProjectId(resolvedProjectId);
+              if (onSelectProjectRoute) {
+                onSelectProjectRoute(resolvedProjectId);
+              } else if (typeof window !== 'undefined') {
+                window.history.replaceState(
+                  null,
+                  '',
+                  `/studio?project=${encodeURIComponent(resolvedProjectId)}&tab=2d-plan`,
+                );
+              }
+              void editor.commitToServer({
+                source: 'generation',
+                buildingOverride: enrichedBuilding,
+              });
+              void outcome.durable.then(result => {
+                if (result.state === 'SAVED') return;
+                setSaveWarning(
+                  result.state === 'UNAVAILABLE'
+                    ? 'This plan is open and complete, but durable storage is unavailable.'
+                    : `This plan is open and complete, but durable write had status: ${result.reason ?? result.state}.`,
+                );
+              });
             }
-            const firstResidential = enrichedBuilding.floors.find(floor => floor.apartmentUnits?.length);
+            const firstResidential = enrichedBuilding.floors.find(
+              floor => floor.floorUse === 'RESIDENTIAL' || Boolean(floor.apartmentUnits?.length),
+            );
             if (firstResidential) editor.switchFloor(firstResidential.id);
+            retryGeneration.current = null;
             setIsGenerating(false);
             setWorkspaceMode('studio');
             setActiveTab('2d-plan');
             setSaveWarning('');
 
-            // Immediately register generated building in backend registry
-            void fetch(`/api/projects/${encodeURIComponent(createdProjectId)}/canonical`, {
-              method: 'PUT',
-              credentials: 'include',
-              headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
-              body: JSON.stringify({ building: enrichedBuilding }),
-            }).catch(err => console.warn('Failed to sync canonical building to backend:', err));
-
             activityLogger.add({
               type: 'save',
-              title: `Generated "${data.projectName}"`,
-              detail: `${enrichedBuilding.floors.length} floors (${archSpec.name}) synthesized with full geometry`,
+              title:
+                mode === 'revision'
+                  ? `New Revision (Seed #${seed}) for "${resolvedName}"`
+                  : mode === 'same_seed'
+                    ? `Verified Seed #${seed} for "${resolvedName}"`
+                    : `Generated "${resolvedName}" (Seed #${seed})`,
+              detail: `${enrichedBuilding.floors.length} floors (${archSpec.name}) synthesized${variantDiff ? ` · ${variantDiff.summary}` : ''}`,
               status: 'completed',
             });
-
-            void outcome.durable.then(result => {
-              if (result.state === 'SAVED') return;
-              setSaveWarning(
-                result.state === 'UNAVAILABLE'
-                  ? 'This plan is open and complete, but durable storage is unavailable.'
-                  : `This plan is open and complete, but durable write had status: ${result.reason ?? result.state}.`,
-              );
-            });
           } catch (error) {
+            setRequestTimeoutMs(undefined);
             setGenerationError(error instanceof Error ? error.message : 'Could not open the generated project.');
           }
-          worker.terminate();
+        } else {
+          setGenerationError('The planning worker returned no project.');
         }
       };
       worker.onerror = event => {
+        if (workerRef.current !== worker) return;
+        stopGenerationWorker();
+        setRequestTimeoutMs(undefined);
         setGenerationError(event.message || 'The planning worker could not start.');
-        worker.terminate();
+      };
+      worker.onmessageerror = () => {
+        if (workerRef.current !== worker) return;
+        stopGenerationWorker();
+        setRequestTimeoutMs(undefined);
+        setGenerationError('The planning worker response could not be read.');
       };
       worker.postMessage(request);
     } catch (error) {
+      stopGenerationWorker();
       setGenerationError(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleGenerate = (data: ProjectSetupWizardData) => {
-    rejectedTopologyHashes.current = [];
-    setGenerationSeed(1);
-    runGeneration(data, 1, []);
+    runGeneration(data, 1, [], 'initial');
   };
 
-  const handleRegenerateVariant = () => {
-    if (!lastBrief.current) return;
+  const regenerate = (mode: 'branch' | 'revision') => {
+    const brief = lastBrief.current ?? generationContext.brief;
+    if (!brief) return;
     const currentHash = editor.building.metadata.generationBrief?.topologyHash;
-    if (currentHash && !rejectedTopologyHashes.current.includes(currentHash)) {
-      rejectedTopologyHashes.current = [...rejectedTopologyHashes.current, currentHash];
-    }
-    const nextSeed = generationSeed + 1;
-    setGenerationSeed(nextSeed);
-    runGeneration(lastBrief.current, nextSeed, rejectedTopologyHashes.current);
+    const hashes = rejectedTopologyHashes.current;
+    const exclusions = currentHash && !hashes.includes(currentHash) ? [...hashes, currentHash] : hashes;
+    runGeneration(brief, generationSeed + 1, exclusions, mode);
   };
 
-  const cancelGeneration = () => {
-    workerRef.current?.terminate();
-    workerRef.current = null;
-    setIsGenerating(false);
-    setGenerationError('');
+  const handleRegenerateVariant = () => regenerate('branch');
+  const handleRegenerateRevision = () => regenerate('revision');
+
+  const handleRerunSameSeed = () => {
+    const brief = lastBrief.current ?? generationContext.brief;
+    if (!brief) return;
+    runGeneration(brief, generationSeed, [], 'same_seed');
   };
 
-  const flushCanonicalToBackend = async (buildingToSave = editor.building) => {
-    const targetPid = buildingToSave?.projectId || editor.projectId;
-    if (!targetPid || lastFlushedBuildingRef.current === buildingToSave) return;
-    lastFlushedBuildingRef.current = buildingToSave;
-    try {
-      await fetch(`/api/projects/${encodeURIComponent(targetPid)}/canonical`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ building: buildingToSave }),
-      });
-    } catch (err) {
-      console.warn('Canonical flush to backend failed:', err);
+  const handleOpenParentVariant = () => {
+    const parentId = generationContext.lineage?.parentProjectId;
+    if (!parentId) return;
+    const parentRev = generationContext.lineage?.parentRevision;
+    loadedRouteKeyRef.current = null;
+    setWorkspaceMode('studio');
+    if (onSelectProjectRoute) {
+      onSelectProjectRoute(parentId);
+    } else {
+      setInternalRequestedProjectId(parentId);
+      if (typeof window !== 'undefined') {
+        const revQs = parentRev && parentId !== editor.projectId ? `&revision=${parentRev}` : '';
+        window.history.pushState(
+          {},
+          '',
+          `/studio?project=${encodeURIComponent(parentId)}${revQs}&tab=${encodeURIComponent(activeTab)}`,
+        );
+      }
     }
   };
 
@@ -416,13 +1081,31 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         method: 'POST',
         credentials: 'include',
         headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ building: editor.building }),
+        body: JSON.stringify({
+          building: editor.building,
+          expectedBaseRevision: editor.serverRevision ?? editor.building?.version,
+        }),
       });
+      if (res.status === 409) {
+        const errData = await res.json().catch(() => ({}));
+        setSyncStatus('conflict');
+        setPascalConflict({
+          expectedBaseRevision: typeof errData.expectedBaseRevision === 'number'
+            ? errData.expectedBaseRevision
+            : (editor.serverRevision ?? 0),
+          currentRevision: typeof errData.currentRevision === 'number' ? errData.currentRevision : 0,
+          currentHash: errData.currentHash,
+          currentBuilding: errData.currentBuilding,
+        });
+        throw new Error(errData?.error?.message || 'Revision conflict during Auto-Solve');
+      }
       if (!res.ok) {
         throw new Error(`Auto-Solve failed (HTTP ${res.status})`);
       }
       const data = await res.json() as {
         building?: typeof editor.building;
+        revision?: number;
+        canonicalHash?: string;
         summary?: string;
         columnCount?: number;
         beamCount?: number;
@@ -430,8 +1113,13 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       };
       if (data.building) {
         buildingFrom3dRef.current = null;
-        lastFlushedBuildingRef.current = data.building;
-        editor.setBuilding(data.building, editor.projectName);
+        editor.applyExternalBuildingChange(data.building, {
+          source: 'auto_solve_structure',
+          description: 'Auto-solve structure',
+          serverRevision: data.revision,
+          canonicalHash: data.canonicalHash,
+          syncState: data.revision !== undefined ? 'synced' : undefined,
+        });
         setAutoSolveStructure(true);
         setActiveDiscipline('STRUCTURAL');
         setSync3dCount((c) => c + 1);
@@ -456,12 +1144,32 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         method: 'POST',
         credentials: 'include',
         headers: authService.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          expectedBaseRevision: editor.serverRevision ?? editor.building?.version,
+        }),
       });
-      if (res.ok) {
+      if (res.status === 409) {
+        const errData = await res.json().catch(() => ({}));
+        setSyncStatus('conflict');
+        setPascalConflict({
+          expectedBaseRevision: typeof errData.expectedBaseRevision === 'number'
+            ? errData.expectedBaseRevision
+            : (editor.serverRevision ?? 0),
+          currentRevision: typeof errData.currentRevision === 'number' ? errData.currentRevision : 0,
+          currentHash: errData.currentHash,
+          currentBuilding: errData.currentBuilding,
+        });
+        showToast(errData?.error?.message || 'Revision conflict during undo.');
+      } else if (res.ok) {
         const data = await res.json() as any;
         if (data.building) {
-          lastFlushedBuildingRef.current = data.building;
-          editor.setBuilding(data.building);
+          editor.applyExternalBuildingChange(data.building, {
+            source: 'parametric_undo',
+            description: 'Parametric undo',
+            serverRevision: data.revision,
+            canonicalHash: data.canonicalHash,
+            syncState: data.revision !== undefined ? 'synced' : undefined,
+          });
           showToast('Undone: reverted to previous structural revision.');
           setSync3dCount(c => c + 1);
           setCadSyncNonce((n) => n + 1);
@@ -474,21 +1182,38 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
     }
   };
 
-  // Keyboard shortcut listener for Command Palette (⌘K / Ctrl+K) & Undo (Ctrl+Z)
+  // Keyboard shortcut listener for Command Palette (⌘K / Ctrl+K), Save (Ctrl+S), Undo (Ctrl+Z), Redo (Ctrl+Shift+Z / Ctrl+Y)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTextField = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable),
+      );
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSaveProject();
+        return;
+      }
+      if (isTextField) return;
+      if ((e.metaKey || e.ctrlKey) && ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y')) {
+        e.preventDefault();
+        if (editor.canRedo) editor.redo();
+        return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
-        handleParametricUndo();
+        if (editor.canUndo) editor.undo();
+        else void handleParametricUndo();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [editor.building?.id]);
+  }, [editor.building?.id, editor.canUndo, editor.canRedo]);
 
   return (
     <div className="argon-shell flex flex-col h-screen w-screen bg-[#F7F5F0] text-[#181D23] overflow-hidden font-sans relative">
@@ -506,13 +1231,21 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
 
       {/* ── ROW 1: GLOBAL STUDIO TOP BAR (52px FIXED, STRICTLY SINGLE ROW) ── */}
       <StudioTopBar
-        projectName={editor.projectName || 'Untitled Project'}
-        projectId={editor.projectId}
+        projectName={isIdentityBlocked ? (projectLoadError ? `Unavailable (${projectLoadError.projectId})` : `Loading ${reqProjectId}...`) : (editor.projectName || 'Untitled Project')}
+        projectId={reqProjectId || editor.projectId}
         projectList={projectList}
         onSelectProject={(pid) => {
-          editor.loadProject(pid);
+          setPascalConflict(null);
+          loadedRouteKeyRef.current = null;
           setWorkspaceMode('studio');
-          showToast(`Opened project`);
+          if (onSelectProjectRoute) {
+            onSelectProjectRoute(pid);
+          } else {
+            setInternalRequestedProjectId(pid);
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', `/studio?project=${encodeURIComponent(pid)}`);
+            }
+          }
         }}
         onBackToHub={() => {
           if (onBackToProjects) onBackToProjects();
@@ -522,20 +1255,22 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         showTabs={workspaceMode === 'studio'}
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if (tab === 'cad-editor') {
-            setHasActivatedCad(true);
-            if (lastFlushedBuildingRef.current !== editor.building) {
-              void flushCanonicalToBackend(editor.building).then(() => {
-                setCadSyncNonce((n) => n + 1);
-              });
-            }
-          }
           setWorkspaceMode('studio');
           setActiveTab(tab);
+          if (typeof window !== 'undefined' && window.location.pathname === '/studio') {
+            const sp = new URLSearchParams(window.location.search);
+            sp.set('tab', tab);
+            window.history.replaceState(null, '', `/studio?${sp.toString()}`);
+          }
         }}
-        complianceScore={complianceScore}
-        qualityScorecard={qualityScorecard}
-        syncStatus={syncStatus}
+        complianceScore={isIdentityBlocked ? null : complianceMeta.score}
+        complianceStatus={isIdentityBlocked ? 'UNASSESSED' : complianceMeta.status}
+        isLoadingProject={isIdentityBlocked && projectLoadState === 'loading'}
+        engineeringGate={isIdentityBlocked ? undefined : engineeringGate}
+        qualityScorecard={isIdentityBlocked ? undefined : qualityScorecard}
+        domainSummary={isIdentityBlocked ? undefined : domainSummary}
+        syncStatus={effectiveSyncStatus}
+        serverRevision={editor.serverRevision}
         isRefreshing={isRefreshing}
         onRefresh={handleRefreshWorkspace}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -546,7 +1281,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       />
 
       {/* ── ROW 2: CONTEXTUAL FLOOR & ACTION BAR (40px FIXED) ── */}
-      {workspaceMode === 'studio' && activeTab !== 'cad-editor' && (
+      {workspaceMode === 'studio' && !isIdentityBlocked && activeTab !== 'cad-editor' && (
         <StudioContextBar
           activeTab={activeTab}
           floors={editor.building.floors}
@@ -558,9 +1293,13 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           onSelectDiscipline={setActiveDiscipline}
           onOpenEditPlan={() => setActiveTab('2d-plan')}
           onRegeneratePlan={handleRegenerateVariant}
+          onRegenerateRevision={handleRegenerateRevision}
+          onRerunSameSeed={handleRerunSameSeed}
+          onOpenParentVariant={generationContext.lineage?.parentProjectId ? handleOpenParentVariant : undefined}
           generationSeed={generationSeed}
           isGenerating={isGenerating}
-          canRegenerate={Boolean(lastBrief.current)}
+          canRegenerate={Boolean(generationContext.brief || lastBrief.current)}
+          generationContext={generationContext}
           showInspector={showInspector}
           onToggleInspector={() => setShowInspector((prev) => !prev)}
           onOpenAiFloorPlan={()=>setAiFloorPlanOpen(true)}
@@ -573,6 +1312,8 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           onToggleCirculation={() => setCirculationOverlay((prev) => !prev)}
           showDimensions={showDimensions}
           onToggleDimensions={() => setShowDimensions((prev) => !prev)}
+          validationIssuesCount={engineeringGate.failingCrossings.length}
+          engineeringGate={engineeringGate}
           showRoomPadlocks={showRoomPadlocks}
           onToggleRoomPadlocks={() => setShowRoomPadlocks((prev) => !prev)}
 
@@ -593,7 +1334,69 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           onToggleAutoSolveStructure={() => void handleAutoSolveStructure()}
           onUndoParametric={handleParametricUndo}
           canUndoParametric={true}
+
+          // Unified Revision Save / Undo / Redo
+          onSaveProject={() => void handleSaveProject()}
+          isSavingProject={editor.syncState === 'syncing'}
+          onUndo={() => editor.undo()}
+          canUndo={editor.canUndo}
+          onRedo={() => editor.redo()}
+          canRedo={editor.canRedo}
         />
+      )}
+
+      {activeConflict && (
+        <div
+          data-testid="revision-conflict-banner"
+          role="alert"
+          className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between text-xs text-red-900 relative z-50 shrink-0"
+        >
+          <span>
+            Revision conflict: your draft is based on Rev #{activeConflict.expectedBaseRevision}, while server is at Rev #{activeConflict.currentRevision}. Your local edits are preserved.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="conflict-reload-btn"
+              onClick={async () => {
+                setPascalConflict(null);
+                const reloaded = await editor.reloadLatestFromServer();
+                if (reloaded) {
+                  setSyncStatus('synced');
+                  setSync3dCount((c) => c + 1);
+                  showToast(`Loaded latest server revision #${activeConflict.currentRevision}`);
+                }
+              }}
+              className="px-2.5 py-1 rounded border border-red-300 bg-white hover:bg-red-100 font-semibold text-red-900 cursor-pointer"
+            >
+              Reload Latest
+            </button>
+            <button
+              type="button"
+              data-testid="conflict-reapply-btn"
+              onClick={async () => {
+                const targetRev = activeConflict.currentRevision;
+                setPascalConflict(null);
+                if (editor.conflict) {
+                  editor.reapplyDraftOnLatest();
+                }
+                const res = await editor.commitToServer({
+                  expectedBaseRevision: targetRev,
+                  source: 'conflict_reapply',
+                });
+                if (res.ok) {
+                  setSyncStatus('synced');
+                  showToast(`Reapplied draft onto Rev #${targetRev} -> committed Rev #${res.revision}`);
+                } else if (res.status === 409 && res.conflict) {
+                  showToast(`Another edit landed (Rev #${res.conflict.currentRevision})`);
+                }
+              }}
+              className="px-2.5 py-1 rounded bg-red-700 hover:bg-red-800 text-white font-semibold cursor-pointer"
+            >
+              Reapply My Edits
+            </button>
+          </div>
+        </div>
       )}
 
       {/* ── MAIN WORKSPACE VIEWPORT (REMAINING 85%+ HEIGHT) ── */}
@@ -613,6 +1416,71 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
           />
         )}
 
+        {/* IDENTITY LOADING / RECOVERY GATE */}
+        {workspaceMode === 'studio' && projectLoadState === 'error' && projectLoadError && (
+          <section
+            role="alert"
+            data-testid="project-recovery-panel"
+            aria-label="Project recovery state"
+            className="flex flex-1 items-center justify-center p-6 bg-slate-950 text-slate-100"
+          >
+            <div className="max-w-lg w-full rounded-xl border border-rose-500/40 bg-slate-900 p-6 shadow-2xl">
+              <h2 className="text-base font-bold text-rose-300">Requested Project Unavailable</h2>
+              <p className="mt-2 text-xs text-slate-300" data-testid="project-recovery-message">
+                {projectLoadError.message}
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-slate-400">
+                Requested Project ID: {projectLoadError.projectId}
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  data-testid="project-recovery-retry-btn"
+                  onClick={() => {
+                    loadedRouteKeyRef.current = null;
+                    setRetryLoadNonce((n) => n + 1);
+                  }}
+                  className="rounded bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  Retry Loading
+                </button>
+                <button
+                  type="button"
+                  data-testid="project-recovery-hub-btn"
+                  onClick={() => {
+                    if (onBackToProjects) onBackToProjects();
+                    else if (typeof window !== 'undefined') window.location.href = '/projects';
+                  }}
+                  className="rounded border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+                >
+                  Back to Project Hub
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {workspaceMode === 'studio' && isIdentityBlocked && projectLoadState !== 'error' && (
+          <section
+            role="status"
+            data-testid="project-loading-panel"
+            aria-label="Loading requested project"
+            className="flex flex-1 items-center justify-center p-6 bg-slate-950 text-slate-100"
+          >
+            <div className="max-w-md w-full rounded-xl border border-slate-700 bg-slate-900 p-6 text-center shadow-xl">
+              <h2 className="text-sm font-bold text-slate-100">Loading Project</h2>
+              <p className="mt-2 font-mono text-xs text-amber-300">
+                {reqProjectId}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Syncing canonical geometry and revision metadata before unlocking Studio and Export Center...
+              </p>
+            </div>
+          </section>
+        )}
+
+        {workspaceMode === 'studio' && !isIdentityBlocked && (
+          <>
         {/* 1. 2D ENGINEERING PLAN */}
         {workspaceMode === 'studio' && activeTab === '2d-plan' && (
           <>
@@ -621,27 +1489,58 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             onRegeneratePlan={handleRegenerateVariant}
             generationSeed={generationSeed}
             isGenerating={isGenerating}
-            canRegenerate={Boolean(lastBrief.current)}
+            canRegenerate={Boolean(generationContext.brief || lastBrief.current)}
             mode="engineering"
             hideToolbars={true}
             showInspector={showInspector}
+            onCloseInspector={() => setShowInspector(false)}
             activeDiscipline={activeDiscipline}
             onDisciplineChange={setActiveDiscipline}
           />
-            {editor.activeFloor.openingAudit && <output data-testid="plan-ventilation-summary"
-              className="pointer-events-none absolute bottom-14 left-3 z-20 rounded-md border border-argon-border bg-argon-card px-2 py-1 text-xs text-argon-text">
-              {editor.building?.metadata.spaceStrategy && <span data-testid="plan-ai-status">
-                {editor.building.metadata.spaceStrategy.aiGuided
-                  ? `✨ AI-Designed · ${editor.building.metadata.spaceStrategy.model} (${((editor.building.metadata.spaceStrategy.latencyMs ?? 0) / 1000).toFixed(1)}s)`
-                  : `⚡ Deterministic Engine (${editor.building.metadata.spaceStrategy.aiFallbackReason === 'quota_429' ? 'Gemini 429 Quota' : editor.building.metadata.spaceStrategy.aiFallbackReason ?? 'stored plan'})`} · </span>}
-              NBC 2016 ventilation {editor.activeFloor.openingAudit.meetsVentilationTargets ? 'PASS' : 'REVIEW'}
-              {' · Living WFR '}{editor.activeFloor.openingAudit.livingWfrPct.toFixed(1)}%
-              {' · Operable '}{editor.activeFloor.openingAudit.livingOperablePct.toFixed(1)}%
-              {' · Passage '}{(editor.activeFloor.openingAudit.passageAreaRatio * 100).toFixed(1)}%
-              {' · Corner doors '}{editor.activeFloor.openingAudit.cornerBackedDoorsPct.toFixed(0)}%
-            </output>}
+            {editor.activeFloor.openingAudit && (() => {
+              const oa = editor.activeFloor.openingAudit!;
+              const storedVentOk = Boolean(oa.meetsVentilationTargets && oa.nbc2016Compliant);
+              const liveVentOk = liveFloorVent ? liveFloorVent.habitableOperableWfrPct >= 4 && liveFloorVent.floorIssues.length === 0 : true;
+              const failingVentRooms = (editor.activeFloor.rooms ?? []).filter(
+                (r) => r.ventilation && r.ventilation.meetsOpeningTargets === false,
+              );
+              const ventOk = storedVentOk && liveVentOk && failingVentRooms.length === 0;
+              const ventDetail = !ventOk
+                ? failingVentRooms.length > 0
+                  ? ` (${failingVentRooms.length} room${failingVentRooms.length === 1 ? '' : 's'} below target)`
+                  : liveFloorVent && liveFloorVent.floorIssues.length > 0
+                    ? ` (${liveFloorVent.floorIssues.length} issue${liveFloorVent.floorIssues.length === 1 ? '' : 's'})`
+                    : ' (stored opening audit failed)'
+                : '';
+              const bldgVentStatus =
+                domainSummary?.ventilationStatus ??
+                (editor.building?.metadata as { projectStatus?: { assessments?: { ventilationAndDaylight?: { status?: string } } } } | undefined)
+                  ?.projectStatus?.assessments?.ventilationAndDaylight?.status;
+              const ventFooterLabel = !ventOk
+                ? `REVIEW${ventDetail}`
+                : bldgVentStatus === 'FAIL'
+                  ? 'REVIEW (building ventilation failed)'
+                  : bldgVentStatus === 'NOT_VERIFIED'
+                    ? 'FLOOR OPENINGS PASS · building ventilation NOT_VERIFIED'
+                    : 'PASS';
+              return (
+                <output data-testid="plan-ventilation-summary"
+                  className="shrink-0 max-h-20 overflow-auto border-t border-argon-border bg-argon-card px-2 py-1 text-xs text-argon-text">
+                  {editor.building?.metadata.spaceStrategy && <span data-testid="plan-ai-status">
+                    {editor.building.metadata.spaceStrategy.aiGuided
+                      ? `✨ Rev #${editor.building.version ?? 1} Provenance: AI-Guided (${editor.building.metadata.spaceStrategy.model}, ${((editor.building.metadata.spaceStrategy.latencyMs ?? 0) / 1000).toFixed(1)}s)`
+                      : `⚡ Rev #${editor.building.version ?? 1} Provenance: Deterministic fallback (${editor.building.metadata.spaceStrategy.aiFallbackReason === 'quota_429' ? 'Gemini 429 Quota' : editor.building.metadata.spaceStrategy.aiFallbackReason ?? 'stored plan'} · independent of live health)`} · </span>}
+                  NBC 2016 ventilation {ventFooterLabel}
+                  {' · WFR '}{(liveFloorVent ? liveFloorVent.habitableWfrPct : oa.livingWfrPct).toFixed(1)}%
+                  {' · Operable '}{(liveFloorVent ? liveFloorVent.habitableOperableWfrPct : oa.livingOperablePct).toFixed(1)}%
+                  {' · Living min '}{oa.livingWfrPct.toFixed(1)}%/{oa.livingOperablePct.toFixed(1)}% op
+                  {' · Passage '}{(oa.passageAreaRatio * 100).toFixed(1)}%
+                  {' · Corner doors '}{oa.cornerBackedDoorsPct.toFixed(0)}%
+                </output>
+              );
+            })()}
             {generationFindings.length > 0 && <details data-testid="plan-generation-warnings"
-              className="absolute bottom-24 left-3 z-20 max-w-md rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+              className="shrink-0 max-h-[25%] overflow-auto border-t border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
               <summary className="cursor-pointer select-none">
                 {generationFindings.length} design advisor{generationFindings.length === 1 ? 'y' : 'ies'} · professional review required
               </summary>
@@ -659,7 +1558,12 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               ? 'absolute inset-0'
               : 'invisible pointer-events-none absolute inset-x-0 -top-10 bottom-0 -z-10'}
           >
-            <CadStudioFrame
+            {effectiveSyncStatus !== 'synced' || editor.serverRevision !== editor.building.version ? (
+              <div role="status" className="p-6 text-sm">
+                {effectiveSyncStatus === 'syncing' ? 'Saving revision…' :
+                  'CAD requires a saved revision. Save your changes or resolve the sync issue first.'}
+              </div>
+            ) : <CadStudioFrame
               key={editor.projectId}
               projectId={editor.projectId}
               floors={
@@ -681,7 +1585,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                   editor.switchFloor(fid);
                 }
               }}
-            />
+            />}
           </div>
         )}
 
@@ -710,15 +1614,42 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
               projectId={editor.building.projectId}
               building={editor.building}
               syncSource={editor.building === buildingFrom3dRef.current ? '3d' : '2d'}
-              onBuildingUpdate={(updatedBuilding, source) => {
+              expectedBaseRevision={editor.serverRevision}
+              lockedRoomIds={editor.generationControl.lockedEntityIds}
+              onBuildingUpdate={(updatedBuilding, source, meta) => {
                 if (source === '3d') {
                   buildingFrom3dRef.current = updatedBuilding;
                 } else {
                   buildingFrom3dRef.current = null;
                 }
-                editor.setBuilding(updatedBuilding);
+                setPascalConflict(null);
+                editor.applyExternalBuildingChange(updatedBuilding, {
+                  source: source ?? '3d',
+                  description: source === '3d' ? '3D Pascal edit' : 'External building update',
+                  serverRevision: meta?.revision,
+                  canonicalHash: meta?.canonicalHash,
+                  syncState: meta?.revision !== undefined ? 'synced' : undefined,
+                  sceneSettings: meta?.sceneSettings,
+                });
               }}
               onSyncStatusChange={setSyncStatus}
+              onRevisionConflict={(c) => {
+                setSyncStatus('conflict');
+                setPascalConflict({
+                  expectedBaseRevision: typeof c.expectedBaseRevision === 'number'
+                    ? c.expectedBaseRevision
+                    : (editor.serverRevision ?? 0),
+                  currentRevision: typeof c.currentRevision === 'number' ? c.currentRevision : 0,
+                  currentHash: c.currentHash,
+                  currentBuilding: c.currentBuilding,
+                });
+              }}
+              onUndoRequest={() => editor.undo()}
+              onSceneSettingsSaved={(settings) => {
+                setPascalConflict(null);
+                setSyncStatus('synced');
+                editor.updateSceneSettings(settings, { syncState: 'synced' });
+              }}
               activeFloorId={editor.activeFloor.id}
               onActiveFloorChange={editor.switchFloor}
               reloadKey={sync3dCount}
@@ -748,7 +1679,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             {/* Left Pane (2D) */}
             <div
               data-testid="split-pane-left"
-              className="split-pane-left min-w-0 flex flex-col border-b lg:border-b-0 lg:border-r border-[#E2DDD5]"
+              className="split-pane-left min-w-0 min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-[#E2DDD5]"
               style={{ flex: `${splitRatio} 1 0%` }}
             >
               <div className="px-3 py-1.5 bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between text-xs">
@@ -787,7 +1718,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             {/* Right Pane (3D Pascal Studio) */}
             <div
               data-testid="split-pane-right"
-              className="split-pane-right min-w-0 flex flex-col"
+              className="split-pane-right min-w-0 min-h-0 flex flex-col"
               style={{ flex: `${100 - splitRatio} 1 0%` }}
             >
               <div className="px-3 py-1.5 bg-[#FFFFFF] border-b border-[#E2DDD5] flex items-center justify-between text-xs">
@@ -807,15 +1738,42 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
                   projectId={editor.building.projectId}
                   building={editor.building}
                   syncSource={editor.building === buildingFrom3dRef.current ? '3d' : '2d'}
-                  onBuildingUpdate={(updatedBuilding, source) => {
+                  expectedBaseRevision={editor.serverRevision}
+                  lockedRoomIds={editor.generationControl.lockedEntityIds}
+                  onBuildingUpdate={(updatedBuilding, source, meta) => {
                     if (source === '3d') {
                       buildingFrom3dRef.current = updatedBuilding;
                     } else {
                       buildingFrom3dRef.current = null;
                     }
-                    editor.setBuilding(updatedBuilding);
+                    setPascalConflict(null);
+                    editor.applyExternalBuildingChange(updatedBuilding, {
+                      source: source ?? '3d',
+                      description: source === '3d' ? '3D Pascal edit' : 'External building update',
+                      serverRevision: meta?.revision,
+                      canonicalHash: meta?.canonicalHash,
+                      syncState: meta?.revision !== undefined ? 'synced' : undefined,
+                      sceneSettings: meta?.sceneSettings,
+                    });
                   }}
                   onSyncStatusChange={setSyncStatus}
+                  onRevisionConflict={(c) => {
+                    setSyncStatus('conflict');
+                    setPascalConflict({
+                      expectedBaseRevision: typeof c.expectedBaseRevision === 'number'
+                        ? c.expectedBaseRevision
+                        : (editor.serverRevision ?? 0),
+                      currentRevision: typeof c.currentRevision === 'number' ? c.currentRevision : 0,
+                      currentHash: c.currentHash,
+                      currentBuilding: c.currentBuilding,
+                    });
+                  }}
+                  onUndoRequest={() => editor.undo()}
+                  onSceneSettingsSaved={(settings) => {
+                    setPascalConflict(null);
+                    setSyncStatus('synced');
+                    editor.updateSceneSettings(settings, { syncState: 'synced' });
+                  }}
                   activeFloorId={editor.activeFloor.id}
                   reloadKey={sync3dCount}
                   onFallbackToStandard={() => setStudioEngine('standard')}
@@ -831,9 +1789,29 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
             key={editor.building.projectId || editor.projectId}
             projectId={editor.building.projectId || editor.projectId}
             building={editor.building}
-            onBuildingUpdate={(updated) => {
+            activeFloorId={editor.activeFloor.id}
+            onActiveFloorChange={editor.switchFloor}
+            expectedBaseRevision={editor.serverRevision}
+            onRevisionConflict={(c) => {
+              setSyncStatus('conflict');
+              setPascalConflict({
+                expectedBaseRevision: typeof c.expectedBaseRevision === 'number'
+                  ? c.expectedBaseRevision
+                  : (editor.serverRevision ?? 0),
+                currentRevision: typeof c.currentRevision === 'number' ? c.currentRevision : 0,
+                currentHash: c.currentHash,
+                currentBuilding: c.currentBuilding,
+              });
+            }}
+            onBuildingUpdate={(updated, meta) => {
               buildingFrom3dRef.current = null;
-              editor.setBuilding(updated);
+              editor.applyExternalBuildingChange(updated, {
+                source: 'structural',
+                description: 'Structural workspace update',
+                serverRevision: meta?.revision,
+                canonicalHash: meta?.canonicalHash,
+                syncState: meta?.revision !== undefined ? 'synced' : undefined,
+              });
             }}
             onOpenDetailingInCad={() => {
               setHasStructuralCadSheet(true);
@@ -847,29 +1825,150 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
         {workspaceMode === 'studio' && activeTab === '3d-building' && (
           <Building3DWorkspace
             building={editor.building}
-            onBuildingUpdate={(updated) => {
+            expectedBaseRevision={editor.serverRevision}
+            onRevisionConflict={(c) => {
+              setSyncStatus('conflict');
+              setPascalConflict({
+                expectedBaseRevision: typeof c.expectedBaseRevision === 'number'
+                  ? c.expectedBaseRevision
+                  : (editor.serverRevision ?? 0),
+                currentRevision: typeof c.currentRevision === 'number' ? c.currentRevision : 0,
+                currentHash: c.currentHash,
+                currentBuilding: c.currentBuilding,
+              });
+            }}
+            onBuildingUpdate={(updated, meta) => {
               buildingFrom3dRef.current = null;
-              editor.setBuilding(updated);
+              editor.applyExternalBuildingChange(updated, {
+                source: '3d_building',
+                description: '3D building workspace update',
+                serverRevision: meta?.revision,
+                canonicalHash: meta?.canonicalHash,
+                syncState: meta?.revision !== undefined ? 'synced' : undefined,
+              });
             }}
           />
         )}
 
         {workspaceMode === 'studio' && activeTab === 'bim-mep' && (
-          <BimMepWorkspace building={editor.building} />
+          <BimMepWorkspace
+            building={editor.building}
+            activeFloorId={editor.activeFloor.id}
+            onActiveFloorChange={editor.switchFloor}
+          />
         )}
 
         {workspaceMode === 'studio' && activeTab === 'export' && (
-          <ExportCenterWorkspace editor={editor} />
+          areaReport?.status === 'BLOCKED'
+            ? <div className="overflow-auto bg-slate-900 p-4 text-white">Export blocked until area issues are resolved.<ApartmentAreaReport report={areaReport}/></div>
+            : <ExportCenterWorkspace editor={editor} expectedProjectId={reqProjectId ?? undefined} />
+        )}
+          </>
         )}
 
+        {diagnostic?.metadata.areaAssessment && (
+          <div className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/80 p-4">
+            <div role="dialog" aria-modal="true" aria-label="Review apartment targets" className="max-h-[94vh] w-full max-w-4xl overflow-auto rounded-2xl border border-slate-700 bg-slate-900 p-3 text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-2">
+                <strong className="text-amber-200">Diagnostic draft · not saved</strong>
+                <div className="flex flex-wrap items-center gap-2">
+                  {retryGeneration.current && !diagnostic.metadata.heightAudit?.errors?.length && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiagnostic(null);
+                        setDiagnosticContext(null);
+                        setGenerationError('');
+                        retryGeneration.current?.();
+                      }}
+                      className="rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-500"
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopGenerationWorker();
+                      retryGeneration.current = null;
+                      setIsGenerating(false);
+                      setDiagnostic(null);
+                      setDiagnosticContext(null);
+                      setGenerationError('');
+                      setWorkspaceMode('setup');
+                    }}
+                    className="rounded-md bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500"
+                  >
+                    Edit brief
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelGeneration}
+                    className="rounded-md border border-slate-600 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700"
+                  >
+                    {workspaceMode === 'setup' ? 'Close' : 'Back to project'}
+                  </button>
+                </div>
+              </div>
+              <p className="px-4 pt-2 text-sm text-amber-200">
+                {diagnostic.metadata.heightAudit?.errors?.length ? 'This layout needs a clearance adjustment before it can be saved.' : generationError}
+              </p>
+              <p className="px-4 pt-1 text-xs text-slate-300">
+                Your saved project is unchanged. Use <strong className="text-white">Find verified fixes</strong> to check alternatives or <strong className="text-white">Edit brief</strong> to adjust the requirements.
+              </p>
+              <p className="px-4 pt-1 text-xs text-slate-400">{diagnostic.metadata.spaceStrategy?.aiGuided ? 'AI-assisted' :
+                'Deterministic planning · ' + (diagnostic.metadata.spaceStrategy?.aiFallbackReason === 'no_key' ? 'Gemini is not configured' : (diagnostic.metadata.spaceStrategy?.aiFallbackReason ?? 'offline').replaceAll('_', ' '))}</p>
+              <DraftFloor building={diagnostic}/>
+              <VerifiedFixRecoveryPanel
+                key={diagnostic.id}
+                diagnostic={diagnostic}
+                context={diagnosticContext}
+                onApplyAlternative={(alt) => {
+                  const chosen = alt.building;
+                  const resolvedProjectId = chosen.projectId;
+                  const resolvedName = chosen.name || 'Recovered Project';
+                  stopGenerationWorker();
+                  retryGeneration.current = null;
+                  setIsGenerating(false);
+                  setDiagnostic(null);
+                  setDiagnosticContext(null);
+                  setGenerationError('');
+                  editor.setBuilding(chosen, resolvedName, {}, 'residential');
+                  projectStorage.setActiveProjectId(resolvedProjectId);
+                  if (onSelectProjectRoute) {
+                    onSelectProjectRoute(resolvedProjectId);
+                  } else if (typeof window !== 'undefined') {
+                    window.history.replaceState(
+                      null,
+                      '',
+                      `/studio?project=${encodeURIComponent(resolvedProjectId)}&tab=2d-plan`,
+                    );
+                  }
+                  void editor.commitToServer({
+                    source: 'verified_recovery_apply',
+                    buildingOverride: chosen,
+                  });
+                  const firstResidential = chosen.floors.find(
+                    (floor) => floor.floorUse === 'RESIDENTIAL' || Boolean(floor.apartmentUnits?.length),
+                  );
+                  if (firstResidential) editor.switchFloor(firstResidential.id);
+                  setWorkspaceMode('studio');
+                  setActiveTab('2d-plan');
+                  showToast(`Applied verified alternative: ${alt.label}`);
+                }}
+              />
+              <ApartmentAreaReport report={diagnostic.metadata.areaAssessment}/>
+            </div>
+          </div>
+        )}
         {/* Generation Progress Modal */}
         <GenerationProgressModal
-          isOpen={isGenerating}
+          key={generationAttempt}
+          isOpen={isGenerating && !diagnostic}
+          requestTimeoutMs={requestTimeoutMs}
           progress={pipelineProgress}
           error={generationError}
-          onRetry={() => {
-            if (lastBrief.current) handleGenerate(lastBrief.current);
-          }}
+          onRetry={retryGeneration.current ?? undefined}
           onCancel={cancelGeneration}
         />
       </main>
@@ -877,14 +1976,7 @@ export const ArgonStudioShell: React.FC<ArgonStudioShellProps> = ({
       {/* ── INTERACTIVE MODALS & DRAWERS ── */}
       {aiFloorPlanOpen && <Ai3DFloorPlanModal key={editor.projectId+editor.activeFloor.id} building={editor.building} floor={editor.activeFloor} projectId={editor.projectId} onClose={()=>setAiFloorPlanOpen(false)}/>}
       {isReraModalOpen && (
-        <div className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-3xl">
-            <ReraAreaStatementCard
-              building={editor.building}
-              onClose={() => setIsReraModalOpen(false)}
-            />
-          </div>
-        </div>
+        <ReraAreaStatementDialog building={editor.building} onClose={() => setIsReraModalOpen(false)} />
       )}
       {/* Command Palette Modal (⌘K) */}
       <CommandPaletteModal

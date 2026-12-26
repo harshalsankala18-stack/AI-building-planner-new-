@@ -25,12 +25,76 @@ export interface Part2SeismicResult {
   failing: { beams: string[]; columns: string[]; walls: string[]; footings: string[] };
   failingMemberCount: number; hingeCount: number; maxDriftRatio: number; feasible: boolean; verdict: string;
 }
+export interface FootingProfileComparisonRow {
+  profile: 'stepped' | 'uniform' | 'sloped';
+  label: string;
+  feasible: boolean;
+  blockingReasons: string[];
+  maxBearingRatio: number;
+  maxOneWayShearRatio: number;
+  maxPunchingRatio: number;
+  maxStepTransitionPunchingRatio: number;
+  anchorageOk: boolean;
+  boundaryClearanceOk: boolean;
+  padOverlapCount: number;
+  pccThicknessMm: number;
+  concreteM3: number;
+  pccM3: number;
+  excavationM3: number;
+  steelKg: number;
+  formworkM2: number;
+  concreteSavedVsUniformPct: number;
+  totalCrewHours: number;
+  materialCostInr: number;
+  labourCostInr: number;
+  installedCostInr: number;
+  costComplete: boolean;
+  missingCostInputs: Array<{ field: string; label: string; unit: string; reason: string; fallbackApplied: boolean; fallbackRateInr: number }>;
+  locality: string;
+  effectiveDate: string;
+}
+
 export interface Part2Foundation {
   selectedType: string; autoSelectedType: string; manualOverride: boolean; selectionReason: string; sbcKnM2: number; footprintCoveragePct: number;
-  footings: Array<{ tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number; sigmaMaxKpa: number; sigmaMinKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number; oneWayShearTauVMpa: number; oneWayShearTauCMpa: number; settlementMm: number | null; bottomMesh: { label: string }; pedestalDropMm?: number; piles?: unknown[]; status: string }>;
+  footingProfile?: 'stepped' | 'uniform' | 'sloped';
+  settlementVerified?: boolean;
+  padOverlapCount?: number;
+  footings: Array<{
+    tag: string; kind: string; lengthMm: number; widthMm: number; depthMm: number;
+    sigmaMaxKpa: number; sigmaMinKpa: number; punchingTauVMpa: number; punchingCapacityMpa: number;
+    oneWayShearTauVMpa: number; oneWayShearTauCMpa: number; settlementMm: number | null;
+    bottomMesh: { label: string }; pedestalDropMm?: number; footingProfile?: 'stepped' | 'uniform' | 'sloped';
+    piles?: unknown[]; status: string;
+  }>;
   tieBeams: unknown[]; totalPileCount: number; maxBearingRatio: number; maxPunchingRatio: number; maxSettlementMm: number | null; allPass: boolean;
   raft?: { thicknessMm: number; bottomMesh: { label: string }; topMesh: { label: string } };
   shearWallTermination: Array<{ wallTag: string; terminatesOn: string }>;
+  isolatedProfileComparison?: FootingProfileComparisonRow[];
+  economics?: {
+    costComplete: boolean;
+    totalCrewHours?: number;
+    materialCostInr: number;
+    labourCostInr: number;
+    installedCostInr: number;
+    excavationM3?: number;
+    pccM3?: number;
+    concreteM3?: number;
+    formworkM2?: number;
+    steelKg?: number;
+    quantities?: {
+      excavationM3: number;
+      pccM3: number;
+      concreteM3: number;
+      formworkM2: number;
+      steelKg: number;
+    };
+    crewHours?: {
+      total: number;
+    };
+    locality: string;
+    effectiveDate: string;
+    missingInputs: Array<{ field: string; label: string; unit: string; reason: string; fallbackApplied: boolean; fallbackRateInr: number }>;
+  };
 }
 export interface Part2Outputs {
   sync: { architectureGeometryHash: string; activeBuildingStructuralLevelCount: number; structuralStoryCount: number; storyCountDelta: number; synced: boolean; basementCount: number; stiltCount: number; typicalCount: number; refugeCount: number; terraceCount: number };
@@ -45,11 +109,24 @@ export interface Part2Outputs {
   zonePresets: Array<{ zone: SimZone; z: number; places: string; designMagnitude: number }>;
   canonical: { foundations: { type: string; sbcKnM2: number; anchorElevationMm: number; items: Array<{ tag: string; kind: string; centreMm: [number, number]; lengthMm: number; widthMm: number; depthMm: number; status: string }>; raft?: { footprintMm?: [number, number][][][]; tag: string; minX: number; maxX: number; minY: number; maxY: number; thicknessMm: number }; piles: Array<{ tag: string; xMm: number; yMm: number; diameterMm: number; lengthMm: number }>; tieBeams: Array<{ tag: string; startMm: [number, number]; endMm: [number, number]; widthMm: number; depthMm: number }> } };
 }
+export interface Part2LeastMaterialTotals {
+  concreteM3: number;
+  steelMt: number;
+  shutteringM2?: number;
+  materialCostInr?: number;
+  labourCostInr?: number;
+  installedCostInr?: number;
+  costInr: number;
+  carbonTCo2e: number;
+}
 export interface Part2LeastMaterial {
   comparisonPill: string; feasible: boolean;
-  optimized: { score: number; maxMemberDc: number; minMemberDc: number; membersBelowMinDc: number; membersAtPrescriptiveMinimum: number; maxDriftRatio: number; scwbPassPct: number; softStoreyChecked: boolean; concreteGrade: string; steelGrade: string; shearWallThicknessMm: number; totals: { concreteM3: number; steelMt: number; costInr: number; carbonTCo2e: number } };
-  baseline: { score: number; totals: { concreteM3: number; steelMt: number; costInr: number; carbonTCo2e: number } };
-  deltas: { concretePct: number; steelPct: number; costPct: number; carbonPct: number };
+  optimized: { score: number; maxMemberDc: number; minMemberDc: number; membersBelowMinDc: number; membersAtPrescriptiveMinimum: number; maxDriftRatio: number; scwbPassPct: number; softStoreyChecked: boolean; concreteGrade: string; steelGrade: string; shearWallThicknessMm: number; totals: Part2LeastMaterialTotals };
+  baseline: { score: number; totals: Part2LeastMaterialTotals };
+  deltas: { concretePct: number; steelPct: number; costPct: number; materialCostPct?: number; labourCostPct?: number; installedCostPct?: number; carbonPct: number };
+  rateLocality?: string;
+  rateEffectiveDate?: string;
+  missingCostInputs?: Array<{ field: string; label: string; unit: string; reason: string; fallbackApplied: boolean; fallbackRateInr: number }>;
 }
 
 const fmt = (v: number, dp = 1) => (Number.isFinite(v) ? v.toFixed(dp) : '—');
@@ -288,10 +365,17 @@ export function SeismicSimulatorPanel({
 }
 
 export function FoundationSummary({ foundation, sync }: { foundation: Part2Foundation; sync: Part2Outputs['sync'] }) {
+  const econ = foundation.economics;
+  const cmp = foundation.isolatedProfileComparison;
   return (
     <div data-testid="structural-foundation-summary" className="space-y-2">
       <div className="flex flex-wrap gap-2 text-[11px]">
         <span data-testid="foundation-type-chip" className="rounded-full bg-[#8B6F47] px-2.5 py-1 font-bold text-white">{foundation.selectedType.replace(/_/g, ' ').toUpperCase()}</span>
+        {foundation.footingProfile && (
+          <span data-testid="foundation-profile-chip" className="rounded-full border border-[#8B6F47] px-2.5 py-1 font-semibold text-[#8B6F47]">
+            Profile: {foundation.footingProfile.toUpperCase()}
+          </span>
+        )}
         <span className="rounded-full border border-[#DDD6CC] px-2.5 py-1">SBC {foundation.sbcKnM2} kN/m²</span>
         <span className="rounded-full border border-[#DDD6CC] px-2.5 py-1">Bearing {foundation.maxBearingRatio.toFixed(2)} · Punching {foundation.maxPunchingRatio.toFixed(2)} · Settlement {foundation.maxSettlementMm == null ? 'unverified' : fmt(foundation.maxSettlementMm) + ' mm (limit 50 mm)'}</span>
         <span data-testid="structural-sync-chip" className={`rounded-full px-2.5 py-1 font-semibold ${sync.synced ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
@@ -299,6 +383,50 @@ export function FoundationSummary({ foundation, sync }: { foundation: Part2Found
         </span>
       </div>
       <p className="text-[11px] text-slate-600">{foundation.selectionReason}</p>
+      {econ && (() => {
+        const exc = econ.quantities?.excavationM3 ?? econ.excavationM3 ?? 0;
+        const pcc = econ.quantities?.pccM3 ?? econ.pccM3 ?? 0;
+        const rcc = econ.quantities?.concreteM3 ?? econ.concreteM3 ?? 0;
+        const form = econ.quantities?.formworkM2 ?? econ.formworkM2 ?? 0;
+        const stl = econ.quantities?.steelKg ?? econ.steelKg ?? 0;
+        const hrs = econ.crewHours?.total ?? econ.totalCrewHours ?? 0;
+        return (
+          <div data-testid="foundation-economics-summary" className="rounded border border-[#EAE4DB] bg-[#FAF8F4] px-2.5 py-1.5 text-[10.5px] text-slate-700">
+            {econ.costComplete ? (
+              <>
+                <b>Foundation Economics ({econ.locality} · {econ.effectiveDate}):</b> Exc {fmt(exc)} m³ · PCC {fmt(pcc)} m³ · RCC {fmt(rcc)} m³ · Formwork {fmt(form)} m² · Rebar {Math.round(stl)} kg · Crew {fmt(hrs)} hrs · Material ₹{Math.round(econ.materialCostInr).toLocaleString('en-IN')} + Labour ₹{Math.round(econ.labourCostInr).toLocaleString('en-IN')} = <b>Installed ₹{Math.round(econ.installedCostInr).toLocaleString('en-IN')}</b>
+              </>
+            ) : (
+              <span className="text-amber-800">
+                <b>Foundation Economics Incomplete ({econ.locality} · {econ.effectiveDate}):</b> Exc {fmt(exc)} m³ · PCC {fmt(pcc)} m³ · RCC {fmt(rcc)} m³ · Formwork {fmt(form)} m² · Missing rates: {econ.missingInputs.map(m => m.label).join(', ')}.
+              </span>
+            )}
+          </div>
+        );
+      })()}
+      {cmp && cmp.length > 0 && (
+        <div data-testid="foundation-profile-comparison" className="overflow-x-auto rounded border border-[#EAE4DB] p-2">
+          <div className="mb-1 text-[10.5px] font-semibold text-slate-700">Isolated Spread Profile Comparison (Uniform vs Stepped vs Sloped · Same Demands &amp; Rates)</div>
+          <table className="w-full text-left text-[10.5px] border-collapse">
+            <thead><tr className="border-b border-[#EAE4DB] text-slate-500"><th>Profile</th><th>Checks</th><th>RCC m³</th><th>Steel kg</th><th>Form m²</th><th>Crew hrs</th><th>Material ₹</th><th>Labour ₹</th><th>Installed ₹</th></tr></thead>
+            <tbody>
+              {cmp.map(row => (
+                <tr key={row.profile} className={`border-b border-[#F1ECE4] ${row.profile === foundation.footingProfile ? 'bg-amber-50/70 font-semibold' : ''}`}>
+                  <td className="capitalize">{row.profile}{row.concreteSavedVsUniformPct > 0 ? ` (-${row.concreteSavedVsUniformPct}%)` : ''}</td>
+                  <td className={row.feasible ? 'text-emerald-700' : 'text-red-700'}>{row.feasible ? 'FEASIBLE' : `BLOCKED (${row.blockingReasons[0] ?? 'check'})`}</td>
+                  <td>{fmt(row.concreteM3, 2)}</td>
+                  <td>{Math.round(row.steelKg)}</td>
+                  <td>{fmt(row.formworkM2, 1)}</td>
+                  <td>{fmt(row.totalCrewHours, 1)}</td>
+                  <td>{row.costComplete ? `₹${Math.round(row.materialCostInr).toLocaleString('en-IN')}` : 'Missing rate'}</td>
+                  <td>{row.costComplete ? `₹${Math.round(row.labourCostInr).toLocaleString('en-IN')}` : 'Missing rate'}</td>
+                  <td>{row.costComplete ? `₹${Math.round(row.installedCostInr).toLocaleString('en-IN')}` : 'Incomplete'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {foundation.raft ? <p className="text-[11px]">RAFT-1 {foundation.raft.thicknessMm} mm · bottom {foundation.raft.bottomMesh.label} · top {foundation.raft.topMesh.label}</p> : null}
       <table data-testid="foundation-schedule-table" className="w-full text-left text-[11px] border-collapse">
         <thead><tr className="border-b border-[#EAE4DB]"><th>Tag</th><th>Kind</th><th>L × B × D (mm)</th><th>σmax / σmin</th><th>τv / ks·τc</th><th>Settle</th><th>Mesh</th><th>Status</th></tr></thead>
@@ -319,10 +447,15 @@ export function FoundationSummary({ foundation, sync }: { foundation: Part2Found
 }
 
 export function LeastMaterialPill({ lm }: { lm: Part2LeastMaterial }) {
+  const optInstalled = lm.optimized.totals.installedCostInr ?? lm.optimized.totals.costInr;
+  const matInr = lm.optimized.totals.materialCostInr;
+  const labInr = lm.optimized.totals.labourCostInr;
   return (
     <div data-testid="least-material-comparison-pill" data-score={lm.optimized.score} data-feasible={String(lm.feasible)}
       className="pointer-events-auto rounded-full border border-emerald-400/60 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-200 shadow-lg backdrop-blur-md">
       ⚡ {lm.comparisonPill} · {lm.optimized.concreteGrade}/{lm.optimized.steelGrade}D · SCWB {lm.optimized.scwbPassPct}% · max D/C {lm.optimized.maxMemberDc.toFixed(2)}
+      {' · '}Installed ₹{Math.round(optInstalled).toLocaleString('en-IN')}
+      {matInr != null && labInr != null ? ` (Mat ₹${Math.round(matInr).toLocaleString('en-IN')} + Lab ₹${Math.round(labInr).toLocaleString('en-IN')})` : ''}
     </div>
   );
 }

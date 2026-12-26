@@ -1,0 +1,29 @@
+{
+  "browser": "158.0.8127.18",
+  "bars": 21491,
+  "maps": [
+    200
+  ],
+  "textures": {
+    "concrete": 1,
+    "steel": 7,
+    "ribShaders": 7
+  },
+  "external": [],
+  "errors": [],
+  "legend": "Material finishes M35 · Fe500\nSlab\nTrowelled concrete\n#BDBBB3\nColumn\nForm-cast concrete\n#B1AFA7\nBeam\nForm-cast concrete\n#A9A69E\nShear wall\nForm-cast concrete\n#A3A199\nFoundation\nCast concrete\n#928F87\nRebar\nRibbed mill steel\n#71777B",
+  "screenshots": [
+    "material-concrete-laptop",
+    "material-concrete-desktop",
+    "material-reinforcement",
+    "material-cage",
+    "material-steel-detail",
+    "material-rebar-families",
+    "material-utilization"
+  ],
+  "frameStatus": "Frame Disconnected · STILT PARKING · 7 groups",
+  "structuralStatus": "FAILED\nScore 91/100\nF",
+  "foundationMeshes": 94,
+  "safeWalls": 72,
+  "redSafeWalls": 0
+}

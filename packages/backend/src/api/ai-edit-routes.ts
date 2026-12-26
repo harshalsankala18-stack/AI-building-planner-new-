@@ -14,8 +14,31 @@ import {
   PascalAIEditor,
 } from '@ai-floor-planner/ai-orchestration';
 import { createMockCanonicalBuilding } from '../__fixtures__/canonical-building.js';
-import { getProjectBuilding, registerProjectBuilding, getSceneFilePath } from './pascal-scene-routes.js';
+import { getStoredProjectBuilding, registerProjectBuilding, getSceneFilePath } from './pascal-scene-routes.js';
+import { RevisionConflictError } from '../persistence/project-repository.js';
+import { extractTruthfulProjectStatus, markComplianceStaleIfAssessed } from '../services/project-status.js';
 import type { ServerDeps } from '../server.js';
+
+function parseExpectedBaseRevision(body: any): number | undefined {
+  const raw = body?.expectedBaseRevision ?? body?.baseRevision;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+function sendAiConflict(
+  response: ServerResponse,
+  sendJson: (res: ServerResponse, status: number, json: unknown) => void,
+  err: RevisionConflictError,
+): void {
+  sendJson(response, 409, {
+    error: { code: err.code, message: err.message },
+    expectedBaseRevision: err.expectedBaseRevision,
+    currentRevision: err.currentRevision,
+    currentHash: err.currentHash,
+    currentBuilding: err.currentBuilding,
+  });
+}
 
 function ensureDirectoryExistence(filePath: string): void {
   const dirname = path.dirname(filePath);
@@ -28,7 +51,12 @@ function resolveBuildingForProject(projectId: string, explicitBuilding?: Buildin
   if (explicitBuilding && Array.isArray(explicitBuilding.floors) && explicitBuilding.floors.length > 0) {
     return explicitBuilding;
   }
-  return getProjectBuilding(projectId, true) ?? createMockCanonicalBuilding();
+  const stored = getStoredProjectBuilding(projectId);
+  if (stored) return stored;
+  if (projectId.includes('test') || projectId === 'proj-demo-canonical' || projectId === 'proj-1') {
+    return { ...createMockCanonicalBuilding(), projectId };
+  }
+  return { ...createMockCanonicalBuilding(), projectId };
 }
 
 /**
@@ -78,10 +106,55 @@ export async function handleAiEditRoute(
       return true;
     }
 
-    const building = resolveBuildingForProject(projectId, body.building);
-    const floorId = body.floorId || building.floors[0]?.id || 'floor-0';
+    // A reversible sheet preview must never advance the saved project revision.
+    const previewOnly = body.previewOnly === true;
+    const head = !previewOnly && deps?.repository ? await deps.repository.getProjectSnapshot(projectId, undefined, true) : null;
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    if (head) {
+      if (expectedBaseRevision === undefined) {
+        sendAiConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== head.versionNumber) {
+        sendAiConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+    }
 
-    let currentDsl = body.currentDsl;
+    const building: Building | null = head?.building ?? body.building ?? getStoredProjectBuilding(projectId);
+    if (!building || !Array.isArray(building.floors) || !building.floors.length) {
+      sendJson(response, 400, { error: { code: 'MISSING_BUILDING', message: 'A project building is required for editing.' } });
+      return true;
+    }
+    const floorId = body.floorId || building.floors[0]?.id || 'floor-0';
+    if (!building.floors.some(floor => floor.id === floorId)) {
+      sendJson(response, 404, { error: { code: 'FLOOR_NOT_FOUND', message: 'The requested floor does not exist.' } });
+      return true;
+    }
+
+    // Apply against the canonical base. Only a preview can build on an unsaved DSL.
+    let currentDsl = previewOnly ? body.currentDsl : undefined;
     if (!currentDsl || typeof currentDsl !== 'string') {
       try {
         currentDsl = canonicalToArchLang(building, floorId, {
@@ -106,19 +179,45 @@ export async function handleAiEditRoute(
         maxRetries: body.maxRetries ?? 3,
       });
 
-      if (result.status === 'success' && result.dsl) {
+      if (result.status === 'applied' && !previewOnly) {
         try {
-          const updatedBuilding = archLangToCanonicalPatch(result.dsl, building, floorId);
-          updatedBuilding.version = (building.version || 1) + 1;
-          updatedBuilding.updatedAt = new Date().toISOString();
-          registerProjectBuilding(projectId, updatedBuilding);
+          const patched = archLangToCanonicalPatch(result.dslSource, floorId, building);
+          const updatedBuilding = markComplianceStaleIfAssessed(patched);
           const { scene: updatedPascalScene } = canonicalToPascal(updatedBuilding);
-          (result as any).building = updatedBuilding;
-          (result as any).revision = updatedBuilding.version;
-          (result as any).complianceScore = (updatedBuilding.metadata as any)?.complianceReport?.score ?? 94;
-          (result as any).pascalScene = updatedPascalScene;
+          if (deps?.repository) {
+            const commitRes = await deps.repository.commitProjectRevision(projectId, {
+              building: updatedBuilding,
+              expectedBaseRevision,
+              source: 'ai_edit',
+              idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+              lockedRoomIds: Array.isArray(body.lockedRoomIds) ? body.lockedRoomIds : undefined,
+              scene: updatedPascalScene,
+              lastModifiedBy: 'ai_edit',
+            });
+            registerProjectBuilding(projectId, commitRes.building);
+            const truth = extractTruthfulProjectStatus(commitRes.building);
+            sendJson(response, 200, {
+              ...result, building: commitRes.building, revision: commitRes.versionNumber,
+              canonicalHash: commitRes.canonicalHash, geometryHash: commitRes.geometryHash,
+              complianceScore: truth.complianceScore, complianceStatus: truth.complianceStatus,
+              pascalScene: updatedPascalScene, sceneBaseRevision: commitRes.versionNumber,
+            });
+          } else {
+            registerProjectBuilding(projectId, updatedBuilding);
+            const truth = extractTruthfulProjectStatus(updatedBuilding);
+            sendJson(response, 200, {
+              ...result, building: updatedBuilding, revision: updatedBuilding.version,
+              complianceScore: truth.complianceScore, complianceStatus: truth.complianceStatus,
+              pascalScene: updatedPascalScene, sceneBaseRevision: updatedBuilding.version,
+            });
+          }
+          return true;
         } catch (syncErr) {
-          console.warn('Could not back-patch 2D AI edit to canonical building:', syncErr);
+          if (syncErr instanceof RevisionConflictError) {
+            sendAiConflict(response, sendJson, syncErr);
+            return true;
+          }
+          throw syncErr;
         }
       }
 
@@ -161,13 +260,53 @@ export async function handleAiEditRoute(
       return true;
     }
 
-    const building = resolveBuildingForProject(projectId, body.building);
+    const head = deps?.repository ? await deps.repository.getProjectSnapshot(projectId, undefined, true) : null;
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    if (head) {
+      if (expectedBaseRevision === undefined) {
+        sendAiConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== head.versionNumber) {
+        sendAiConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+    }
+
+    const building = resolveBuildingForProject(projectId, body.building ?? head?.building);
     let scene: PascalScene = body.scene;
     const sceneFilePath = getSceneFilePath(projectId);
 
     if (!scene) {
+      if (deps?.repository) {
+        const storedScene = await deps.repository.getPascalScene(projectId);
+        if (storedScene?.scene?.nodes) {
+          scene = storedScene.scene as PascalScene;
+        }
+      }
       // Check saved scene first
-      if (fs.existsSync(sceneFilePath)) {
+      if (!scene && fs.existsSync(sceneFilePath)) {
         try {
           const raw = fs.readFileSync(sceneFilePath, 'utf8');
           const parsed = JSON.parse(raw);
@@ -195,39 +334,61 @@ export async function handleAiEditRoute(
         maxAttempts: body.maxAttempts ?? 2,
       });
 
-      // Persist the modified scene if mutations were applied
-      if (result.status === 'applied') {
-        try {
-          ensureDirectoryExistence(sceneFilePath);
-          fs.writeFileSync(
-            sceneFilePath,
-            JSON.stringify(
-              {
-                projectId,
-                scene: result.scene,
-                savedAt: new Date().toISOString(),
-                lastModifiedBy: 'ai-editor',
-              },
-              null,
-              2
-            ),
-            'utf8'
-          );
-        } catch (err) {
-          console.warn(`Could not persist AI-modified 3D scene for project ${projectId}:`, err);
-        }
-      }
-
       if (result.status === 'applied' && result.scene) {
         try {
-          const updatedBuilding = pascalToCanonicalPatch(result.scene, building);
-          updatedBuilding.version = (building.version || 1) + 1;
-          updatedBuilding.updatedAt = new Date().toISOString();
-          registerProjectBuilding(projectId, updatedBuilding);
-          (result as any).building = updatedBuilding;
-          (result as any).revision = updatedBuilding.version;
-          (result as any).complianceScore = (updatedBuilding.metadata as any)?.complianceReport?.score ?? 94;
+          const patched = pascalToCanonicalPatch(result.scene, building);
+          const updatedBuilding = markComplianceStaleIfAssessed(patched);
+          if (deps?.repository) {
+            const commitRes = await deps.repository.commitProjectRevision(projectId, {
+              building: updatedBuilding,
+              expectedBaseRevision,
+              source: 'ai_edit',
+              idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+              scene: result.scene as any,
+              lastModifiedBy: 'ai-editor',
+            });
+            registerProjectBuilding(projectId, commitRes.building);
+            const truth = extractTruthfulProjectStatus(commitRes.building);
+            (result as any).building = commitRes.building;
+            (result as any).revision = commitRes.versionNumber;
+            (result as any).canonicalHash = commitRes.canonicalHash;
+            (result as any).geometryHash = commitRes.geometryHash;
+            (result as any).sceneBaseRevision = commitRes.versionNumber;
+            (result as any).complianceScore = truth.complianceScore;
+            (result as any).complianceStatus = truth.complianceStatus;
+          } else {
+            ensureDirectoryExistence(sceneFilePath);
+            fs.writeFileSync(
+              sceneFilePath,
+              JSON.stringify(
+                {
+                  projectId,
+                  scene: result.scene,
+                  savedAt: new Date().toISOString(),
+                  lastModifiedBy: 'ai-editor',
+                },
+                null,
+                2
+              ),
+              'utf8'
+            );
+            const nextBuilding: Building = {
+              ...updatedBuilding,
+              version: (building.version || 1) + 1,
+              updatedAt: new Date().toISOString(),
+            };
+            registerProjectBuilding(projectId, nextBuilding);
+            const truth = extractTruthfulProjectStatus(nextBuilding);
+            (result as any).building = nextBuilding;
+            (result as any).revision = nextBuilding.version;
+            (result as any).complianceScore = truth.complianceScore;
+            (result as any).complianceStatus = truth.complianceStatus;
+          }
         } catch (syncErr) {
+          if (syncErr instanceof RevisionConflictError) {
+            sendAiConflict(response, sendJson, syncErr);
+            return true;
+          }
           console.warn('Could not back-patch 3D AI edit to canonical building:', syncErr);
         }
       }

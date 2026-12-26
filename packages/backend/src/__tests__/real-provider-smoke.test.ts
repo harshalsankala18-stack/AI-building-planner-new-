@@ -6,9 +6,11 @@
  * NEVER prints or asserts against secret key values.
  */
 
+import { AITaskType } from '@ai-floor-planner/core';
 import { describe, expect, it } from 'vitest';
 import { resolveImageServiceConfig } from '../env.js';
-import { CloudflareImageProvider, GeminiProvider, HttpProviderError } from '@ai-floor-planner/ai-orchestration';
+import { GeminiProvider } from '@ai-floor-planner/ai-orchestration';
+import { CloudflareImageProvider } from '../../../ai-orchestration/src/providers/image-generation';
 import { checkProviderHealth } from '../server.js';
 
 describe('Real Provider Smoke Tests (Live Verification)', () => {
@@ -18,8 +20,8 @@ describe('Real Provider Smoke Tests (Live Verification)', () => {
 
   it.runIf(hasCloudflare)('Cloudflare Workers AI: configured, reachable, and responds with model', async () => {
     const provider = new CloudflareImageProvider({
-      accountId: config.cloudflareAccountId,
-      apiToken: config.cloudflareApiToken,
+      accountId: config.cloudflareAccountId!,
+      apiToken: config.cloudflareApiToken!,
       model: config.fluxModel,
       steps: config.fluxSteps,
       timeoutMs: 30000,
@@ -46,8 +48,8 @@ describe('Real Provider Smoke Tests (Live Verification)', () => {
       // proves the DEFAULT provider construction (as used in production via
       // createImageProvider) sends only prompt/seed/width/height (P7).
       const provider = new CloudflareImageProvider({
-        accountId: config.cloudflareAccountId,
-        apiToken: config.cloudflareApiToken,
+        accountId: config.cloudflareAccountId!,
+        apiToken: config.cloudflareApiToken!,
         model: config.fluxModel,
         timeoutMs: config.providerTimeoutMs || 110000,
       });
@@ -104,35 +106,23 @@ describe('Real Provider Smoke Tests (Live Verification)', () => {
 
     expect(await provider.isAvailable()).toBe(true);
 
-    try {
-      const res = await provider.complete({
-        userPrompt: 'Output a valid JSON object: {"status": "ok", "architecture": "residential"}',
-        systemPrompt: 'You are an architectural assistant. Respond in valid JSON.',
-        taskType: 'image_interpretation' as any,
-        responseFormat: 'json',
-      });
-
-      expect(res.content).toBeDefined();
-      expect(res.model).toBeDefined();
-    } catch (err) {
-      if (err instanceof HttpProviderError) {
-        expect(err.isTransient).toBe(true);
-        expect([503, 429, 500]).toContain(err.status);
-      } else if (err instanceof Error && err.message.includes('timed out')) {
-        // Network timeout from Google API under heavy traffic is a transient condition
-        expect(err.message).toContain('timed out');
-      } else {
-        throw err;
-      }
-    }
+    const res = await provider.complete({
+      userPrompt: 'Return {"status":"ok","architecture":"residential"} as JSON.',
+      systemPrompt: 'Respond in valid JSON.',
+      taskType: AITaskType.RequirementExtraction,
+      responseFormat: 'json',
+    });
+    expect(res.parsed).toMatchObject({ status: 'ok', architecture: 'residential' });
+    expect(res.model).toBe(config.geminiModel);
+    expect(provider.getGenerationHealth()?.status).toBe('REACHABLE');
   }, 40000);
 
   it('Server health diagnostics correctly reflect provider connectivity without leaking secrets', async () => {
     const deps = {
       provider: hasCloudflare
         ? new CloudflareImageProvider({
-            accountId: config.cloudflareAccountId,
-            apiToken: config.cloudflareApiToken,
+            accountId: config.cloudflareAccountId!,
+            apiToken: config.cloudflareApiToken!,
             model: config.fluxModel,
           })
         : null,
@@ -142,22 +132,25 @@ describe('Real Provider Smoke Tests (Live Verification)', () => {
             model: config.geminiModel,
           })
         : null,
-      interpreterKind: (hasGemini ? 'gemini' : 'local-stub') as 'gemini' | 'local-stub',
+      interpreterKind: 'gemini' as const,
     };
 
     const health = await checkProviderHealth(config, deps);
 
-    expect(health.status).toBeDefined();
+    expect(health.status).toBe(hasGemini ? 'degraded' : 'ok');
+    expect(health.gemini.reachable).toBe(false);
+    expect(health.cloudflare.reachable).toBe(false);
+    expect(health.effectivePlanGeneration).toBe('deterministic');
     expect(health.cloudflare.model).toBe(config.fluxModel);
     expect(health.gemini.model).toBe(config.geminiModel);
 
     if (hasCloudflare) {
       expect(health.cloudflare.configured).toBe(true);
-      expect(health.cloudflare.status).toBe('REACHABLE');
+      expect(health.cloudflare.status).toBe('NOT_VERIFIED');
     }
     if (hasGemini) {
       expect(health.gemini.configured).toBe(true);
-      expect(health.gemini.status).toBe('REACHABLE');
+      expect(health.gemini.status).toBe('NOT_VERIFIED');
     }
 
     // Crucial security assertion: response JSON must NOT contain secret keys

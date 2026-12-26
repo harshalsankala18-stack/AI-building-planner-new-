@@ -25,6 +25,7 @@ import {
 import { validateApartmentClosure } from '@ai-floor-planner/constraint-engine';
 import { evaluateInstanceGraph } from '../graph/scorer';
 import { evaluateMultiFloorPlanning } from '../multi-floor/planner';
+import { validateFloorFurnitureContainment } from '../plancraft/auto-furnish-apartment';
 
 export interface DesignEvaluationOptions {
   readonly program?: RoomProgram;
@@ -46,6 +47,45 @@ export function evaluateDesign(
     const closure = validateApartmentClosure(building);
     geometryHealthy = closure.hardErrors === 0;
     warnings.push(...closure.issues);
+  }
+  for (const floor of building.floors) {
+    for (const fi of validateFloorFurnitureContainment(floor)) {
+      if (fi.severity === 'error') geometryHealthy = false;
+      warnings.push({
+        code: fi.code,
+        message: fi.message,
+        severity: fi.severity,
+        affectedEntityIds: [fi.itemId, fi.roomId],
+      });
+    }
+    // Phase 01.13-A/K1: A residential floor with apartment units must NEVER
+    // silently pass as healthy if it has only lights (e.g. legacy level>=10
+    // terrace bug) or missing essential fixtures.
+    if (floor.floorUse === 'RESIDENTIAL' && (floor.apartmentUnits?.length ?? 0) > 0) {
+      const floorFurn = floor.furniture ?? [];
+      const coreItems = floorFurn.filter(i => i.mountType !== 'ceiling' && !['floor_lamp', 'wall_lamp', 'ceiling_fan', 'chandelier'].includes(i.type));
+      if (floorFurn.length > 0 && coreItems.length === 0) {
+        geometryHealthy = false;
+        warnings.push({
+          code: 'RESIDENTIAL_FURNITURE_LIGHTS_ONLY',
+          message: `Residential floor "${floor.name}" (level ${floor.level}) contains only lighting fixtures with zero beds, toilets, sofas, counters, or wardrobes.`,
+          severity: 'error',
+          affectedEntityIds: [floor.id],
+        });
+      }
+      for (const rm of floor.rooms) {
+        if (!rm.unitId) continue;
+        const rmItems = floorFurn.filter(i => i.roomId === rm.id);
+        if (rm.type === RoomType.Bathroom && !rmItems.some(i => i.type === 'toilet')) {
+          warnings.push({
+            code: 'BATHROOM_WC_MISSING',
+            message: `Bathroom "${rm.name}" on level ${floor.level} is missing a physical WC fixture.`,
+            severity: 'warning',
+            affectedEntityIds: [rm.id],
+          });
+        }
+      }
+    }
   }
   const allRooms = building.floors.flatMap(floor => floor.rooms);
   const carpetArea = allRooms.reduce((sum, r) => sum + r.area, 0);
@@ -71,8 +111,12 @@ export function evaluateDesign(
         });
       }
 
-      // Boundary containment
-      if (hasBoundary && !containsPolygon(floor.boundary, room.boundary)) {
+      // Perimeter courts are subtracted from the occupied outline. Only explicit
+      // open-air voids may use the original envelope for containment.
+      const limit = room.spaceUse === 'VOID' && room.architecturalRole === 'OPEN_TO_SKY_VOID'
+        ? floor.envelopeBoundary ?? floor.boundary
+        : floor.boundary;
+      if (hasBoundary && !containsPolygon(limit, room.boundary)) {
         geometryHealthy = false;
         warnings.push({
           code: 'GEOMETRY_OUT_OF_BOUNDS',
@@ -82,8 +126,21 @@ export function evaluateDesign(
         });
       }
 
-      // Area and dimension minimums
-      const minArea = (MINIMUM_ROOM_AREAS as any)[room.type];
+      // Area and dimension minimums — skip non-habitable parking clearance/remainder strips on service floors
+      // while keeping every habitable, bathroom, kitchen, utility, and amenity room strictly enforced.
+      const isNonHabitableServiceStrip =
+        !room.unitId &&
+        (floor.floorUse === 'STILT_PARKING' || floor.floorUse === 'BASEMENT' || floor.floorUse === 'ROOF') &&
+        (room.id.includes('stilt__clear_') ||
+          room.id.includes('stilt__frontage_') ||
+          room.id.includes('stilt__open_remainder_') ||
+          room.name.toLowerCase().includes('not a vehicle bay') ||
+          room.name === 'Parking access' ||
+          room.name === 'Terrace access' ||
+          room.name === 'Stilt circulation' ||
+          room.name === 'Stilt wall clearance strip' ||
+          room.name === 'Stilt shaft clearance strip');
+      const minArea = isNonHabitableServiceStrip ? undefined : (MINIMUM_ROOM_AREAS as any)[room.type];
       if (minArea !== undefined && room.area < minArea) {
         geometryHealthy = false;
         warnings.push({
@@ -93,7 +150,7 @@ export function evaluateDesign(
           affectedEntityIds: [room.id],
         });
       }
-      const minDim = (MINIMUM_DIMENSIONS as any)[room.type];
+      const minDim = isNonHabitableServiceStrip ? undefined : (MINIMUM_DIMENSIONS as any)[room.type];
       if (minDim !== undefined && Math.min(room.width, room.height) < minDim) {
         geometryHealthy = false;
         warnings.push({

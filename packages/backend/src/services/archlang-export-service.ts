@@ -225,7 +225,7 @@ export class ArchLangExportService {
       revisionHash,
       generatedAt: new Date().toISOString(),
       files: [descriptor],
-      overallStatus: compileResult.validation.valid ? 'SUCCESS' : 'FAILURE',
+      overallStatus: compileResult.validation.valid ? 'SUCCESS' : 'FAILED',
     };
 
     const manifestPath = `${destination}.manifest.json`;

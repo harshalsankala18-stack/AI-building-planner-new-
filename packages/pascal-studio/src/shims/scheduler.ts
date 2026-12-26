@@ -59,7 +59,7 @@ export function unstable_next<T>(fn: () => T): T {
   return fn();
 }
 export function unstable_requestPaint() {}
-export function unstable_runWithPriority<T>(priorityLevel: number, fn: () => T): T {
+export function unstable_runWithPriority<T>(_priorityLevel: number, fn: () => T): T {
   return fn();
 }
 export function unstable_shouldYield() {

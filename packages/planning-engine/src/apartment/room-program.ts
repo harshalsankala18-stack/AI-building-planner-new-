@@ -21,20 +21,27 @@ import {
 function mergedRoom(a: Room, b: Room): Room {
   const walls = generateApartmentWalls([a, b], a.floorId, a.boundary);
   const { boundary, voids } = apartmentFloorRegions(walls);
+  const areaA = polygonArea(a.boundary);
+  const areaB = polygonArea(b.boundary);
+  const areaUnion = polygonArea(boundary);
   if (
     voids.length ||
-    Math.abs(
-      polygonArea(boundary) - polygonArea(a.boundary) - polygonArea(b.boundary),
-    ) > 1
+    Math.abs(areaUnion - areaA - areaB) > 1
   ) {
-    throw new Error('Room merge would change the occupied area.');
+    throw new Error(
+      `Room merge would change the occupied area. (${a.id}[${a.x},${a.y},${a.width}x${a.height}=${Math.round(areaA)}] + ${b.id}[${b.x},${b.y},${b.width}x${b.height}=${Math.round(areaB)}] -> union=${Math.round(areaUnion)}, voids=${voids.length})`,
+    );
   }
   return {
     ...a,
     ...polygonBoundingBox(boundary),
     boundary,
-    area: polygonArea(boundary),
+    area: areaUnion,
   };
+}
+
+export function usesExtendedLivingTerrace(config: MultiSheetApartmentConfig): boolean {
+  return config.areaMode === 'auto_built_up' && Math.max(config.plotWidthMm, config.plotDepthMm) > 50000;
 }
 
 export function applyRoomProgram(
@@ -428,10 +435,10 @@ export function applyRoomProgram(
         const b = adjacent && rooms.get(resolve(adjacent));
         if (!b || a.id===b.id || b.unitId!==unit.id || !circulation.some(r=>r.id===b.id)) continue;
         const current=rooms.get(a.id);
-        if (current) absorb(current,b,current.name.replace(/(?:Internal Passage|Bedroom Landing|Bedroom Passage|Passage|Foyer).*$/i, 'Entrance Foyer'));
+        if (current) absorb(current,b,current.name.replace(/(?:Entrance\s+)?(?:Internal Passage|Bedroom Landing|Bedroom Passage|Passage|Foyer).*$/i, 'Entrance Foyer'));
       }
     }
-    if (living && config.areaMode === 'auto_built_up' && Math.max(config.plotWidthMm,config.plotDepthMm)>50000) {
+    if (living && usesExtendedLivingTerrace(config)) {
       const hall = rooms.get(living.id)!;
       const neighbours = floor.doors.flatMap(d => {
         const ids=d.connectsRooms.map(resolve);
@@ -449,7 +456,22 @@ export function applyRoomProgram(
   }
   if (!replacement.size && !addedDoors.length && !changedBoundaries)
     return floor;
-  const updatedRooms = [...rooms.values()];
+  // A gallery assembled from several rectangles can retain a vertex at
+  // an old seam. Do not split a straight bedroom frontage at that seam.
+  // The wall generator still splits at real junctions with other rooms.
+  const updatedRooms = [...rooms.values()].map(r => {
+    if (config.areaMode !== 'auto_built_up' || config.structuralLayoutMode === 'PROVISIONAL_EXISTING_PROFILE' ||
+        !r.unitId || r.type !== RoomType.Corridor) return r;
+    const points = r.boundary.points.filter((p, i, ring) => {
+      const a = ring[(i + ring.length - 1) % ring.length]!;
+      const b = ring[(i + 1) % ring.length]!;
+      return !(a.x === p.x && b.x === p.x && (p.y - a.y) * (b.y - p.y) > 0 ||
+        a.y === p.y && b.y === p.y && (p.x - a.x) * (b.x - p.x) > 0);
+    });
+    if (points.length === r.boundary.points.length || points.length < 3 ||
+        polygonArea({ points }) !== polygonArea(r.boundary)) return r;
+    return { ...r, boundary: { points } };
+  });
   const walls = generateApartmentWalls(
     updatedRooms,
     floor.id,

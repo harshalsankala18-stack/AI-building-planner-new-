@@ -58,19 +58,30 @@ class StudioErrorBoundary extends React.Component<{ children: React.ReactNode },
   }
 }
 
+interface AppLocation {
+  readonly pathname: string;
+  readonly search: string;
+}
+
+function readWindowLocation(): AppLocation {
+  if (typeof window === 'undefined') {
+    return { pathname: '/', search: '' };
+  }
+  return {
+    pathname: window.location.pathname,
+    search: window.location.search,
+  };
+}
+
 export const App: React.FC = () => {
   const [session, setSession] = useState<AuthSession | null>(authService.getSession());
-  const [currentPath, setCurrentPath] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      return window.location.pathname;
-    }
-    return '/';
-  });
+  const [location, setLocation] = useState<AppLocation>(() => readWindowLocation());
+  const currentPath = location.pathname;
 
-  const navigate = (path: string) => {
+  const navigate = (target: string) => {
     if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', path);
-      setCurrentPath(path);
+      window.history.pushState({}, '', target);
+      setLocation(readWindowLocation());
     }
   };
 
@@ -78,7 +89,7 @@ export const App: React.FC = () => {
     const unsub = authService.subscribe((s) => setSession(s));
 
     const handlePopState = () => {
-      setCurrentPath(window.location.pathname);
+      setLocation(readWindowLocation());
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -115,7 +126,7 @@ export const App: React.FC = () => {
         <ProjectHubPage
           onOpenProject={(projectId) => {
             projectStorage.setActiveProjectId(projectId);
-            navigate('/studio');
+            navigate(`/studio?project=${encodeURIComponent(projectId)}`);
           }}
           onNewProject={() => {
             navigate('/projects/new');
@@ -136,10 +147,17 @@ export const App: React.FC = () => {
         <ArgonStudioShell
           initialWorkspace="setup"
           onBackToProjects={() => navigate('/projects')}
+          onSelectProjectRoute={(projectId) => navigate(`/studio?project=${encodeURIComponent(projectId)}`)}
         />
       </StudioErrorBoundary>
     );
   }
+
+  const searchParams = new URLSearchParams(location.search);
+  const queryProjectId = searchParams.get('project') || searchParams.get('projectId');
+  const revParam = searchParams.get('revision');
+  const parsedRev = revParam ? Number.parseInt(revParam, 10) : NaN;
+  const requestedRevision = Number.isInteger(parsedRev) && parsedRev >= 1 ? parsedRev : undefined;
 
   // Handle /projects/:projectId deep link directly in Studio
   if (currentPath.startsWith('/projects/') && currentPath !== '/projects/') {
@@ -151,7 +169,10 @@ export const App: React.FC = () => {
       <StudioErrorBoundary>
         <ArgonStudioShell
           initialWorkspace="studio"
+          requestedProjectId={deepProjectId || queryProjectId}
+          requestedRevision={requestedRevision}
           onBackToProjects={() => navigate('/projects')}
+          onSelectProjectRoute={(projectId) => navigate(`/studio?project=${encodeURIComponent(projectId)}`)}
         />
       </StudioErrorBoundary>
     );
@@ -162,7 +183,10 @@ export const App: React.FC = () => {
     <StudioErrorBoundary>
       <ArgonStudioShell
         initialWorkspace="studio"
+        requestedProjectId={queryProjectId}
+        requestedRevision={requestedRevision}
         onBackToProjects={() => navigate('/projects')}
+        onSelectProjectRoute={(projectId) => navigate(`/studio?project=${encodeURIComponent(projectId)}`)}
       />
     </StudioErrorBoundary>
   );

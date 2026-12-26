@@ -347,7 +347,7 @@ export const Structural3DRebarViewer = forwardRef<
       );
       camera.position.set(smx + sSpan * 1.15, smz + sSpan * 0.72, smy + sSpan * 1.15);
     } else {
-      camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
+      camera.position.set(cx + span * 1.24, model.boundsMm.maxZ / 2000 + span * 0.62, cy + span * 1.24);
     }
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -376,7 +376,7 @@ export const Structural3DRebarViewer = forwardRef<
         if (view === 'top') {
           camera.position.set(cx, model.boundsMm.maxZ / 1000 + span * 1.6, cy + span * 0.0001);
         } else {
-          camera.position.set(cx + span * 1.12, model.boundsMm.maxZ / 2000 + span * 0.68, cy + span * 1.12);
+          camera.position.set(cx + span * 1.24, model.boundsMm.maxZ / 2000 + span * 0.62, cy + span * 1.24);
         }
       }
       controls.update();
@@ -386,10 +386,12 @@ export const Structural3DRebarViewer = forwardRef<
     scene.add(new THREE.HemisphereLight(0xf6f8ff, 0xc5bfb5, isDarkBg ? 1.35 : 1.10));
     const sun = new THREE.DirectionalLight(0xfff7e9, 1.52);
     sun.position.set(cx + span * 1.4, span * 2.2, cy + span * 0.9);
-    scene.add(sun);
+    sun.target.position.set(cx, 0, cy);
+    scene.add(sun, sun.target);
     const fill = new THREE.DirectionalLight(0xcbd5e1, 0.45);
     fill.position.set(cx - span, span * 0.8, cy - span);
-    scene.add(fill);
+    fill.target.position.set(cx, 0, cy);
+    scene.add(fill, fill.target);
 
     const gridHelper = new THREE.GridHelper(
       Math.ceil(span * 2.2),
@@ -476,7 +478,7 @@ export const Structural3DRebarViewer = forwardRef<
             ? finishes.CFST.color
             : concreteBaseColor(el.memberType);
 
-      let opacity = isXray ? (isIsolatedView ? (isSelected ? 0.11 : 0.05) : (isSlab ? 0.08 : 0.10)) : 1;
+      let opacity = isXray ? (isIsolatedView ? (isSelected ? 0.09 : 0.025) : (isSlab ? 0.035 : 0.065)) : 1;
       let transparent = isXray;
 
       if (pourTimeline && el.storyIndex === pourTimeline.activeFloorIndex) {
@@ -531,7 +533,7 @@ export const Structural3DRebarViewer = forwardRef<
       }
       const grp = getStoryGroup(el.storyIndex);
       grp.add(mesh);
-      selectableMeshes.push(mesh);
+      if (!isIsolatedView || isSelected) selectableMeshes.push(mesh);
 
       if (el.memberType === 'SHEAR_WALL' || !isSlab || isSelected) {
         const edges = new THREE.EdgesGeometry(geo);
@@ -547,7 +549,7 @@ export const Structural3DRebarViewer = forwardRef<
                   ? 0x475569
                   : 0x334155,
           transparent: true,
-          opacity: isSelected ? 0.98 : isIsolatedView ? 0.04 : isXray ? 0.11 : materialView ? 0.16 : 0.45,
+          opacity: isSelected ? (isIsolatedView ? 0.20 : 0.98) : isIsolatedView ? 0.04 : isXray ? 0.11 : materialView ? 0.16 : 0.45,
         });
         disposables.push(lineMat);
         const wire = new THREE.LineSegments(edges, lineMat);
@@ -608,9 +610,9 @@ export const Structural3DRebarViewer = forwardRef<
       const uniformPccTopZ = baseZ + (fdn.uniformPccTopElevationMm ?? -1500);
       const uniformPccBotZ = baseZ + (fdn.uniformPccBottomElevationMm ?? (fdn.uniformPccTopElevationMm ?? -1500) - 125);
       const grp = getStoryGroup(-1);
-      const pccMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.98, transparent: isDarkBg, opacity: isDarkBg ? 0.09 : 0.96, depthWrite: !isDarkBg });
+      const pccMat = new THREE.MeshStandardMaterial({ color: 0xa8a69f, map: scan, roughness: 0.98, transparent: isDarkBg, opacity: isDarkBg ? 0.09 : 0.96, depthWrite: !isDarkBg });
       const earth = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.94, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.05 : 0.12) : 1, depthWrite: !isDarkBg });
-      const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x788392, map: scan, roughness: 0.90, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.06 : 0.14) : 1, depthWrite: !isDarkBg });
+      const pedestalMat = new THREE.MeshStandardMaterial({ color: finishes.FOOTING.color, map: scan, roughness: 0.90, transparent: isDarkBg, opacity: isDarkBg ? (isIsolatedView ? 0.06 : 0.14) : 1, depthWrite: !isDarkBg });
       const neckMat = new THREE.MeshStandardMaterial({ color: finishes.COLUMN.color, map: scan, roughness: 0.92, transparent: isDarkBg, opacity: isDarkBg ? 0.12 : 1, depthWrite: !isDarkBg });
       const plinthMat = new THREE.MeshStandardMaterial({ color: finishes.BEAM.color, map: scan, roughness: 0.92, transparent: isDarkBg, opacity: isDarkBg ? 0.12 : 1, depthWrite: !isDarkBg });
       const failMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
@@ -835,7 +837,7 @@ export const Structural3DRebarViewer = forwardRef<
           const len = Math.max(1e-4, dir.length());
           mid.addVectors(a, b).multiplyScalar(0.5);
           q.setFromUnitVectors(up, dir.normalize());
-          const rad = (flat[o + 6]! / 2000) * (isIsolatedView ? 1.35 : 1.25);
+          const rad = flat[o + 6]! / 2000;
           sc.set(rad, len, rad);
           m.compose(mid, q, sc);
           inst.setMatrixAt(outIdx, m);
@@ -1106,10 +1108,12 @@ export const Structural3DRebarViewer = forwardRef<
           <div className="px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <strong>Reinforcement</strong><span>{steelGrade}</span>
-              <button type="button" data-testid="structural-bar-colors" aria-pressed={showBarFamilies}
-                className="rounded border border-slate-500 px-2 py-0.5 hover:bg-slate-700" onClick={() => setShowBarFamilies(v => !v)}>
-                {showBarFamilies ? 'Bar family colours on' : 'Colour by bar family'}
-              </button>
+              <div role="group" aria-label="Reinforcement finish" className="inline-flex overflow-hidden rounded border border-slate-500 text-xs">
+                <button type="button" data-testid="structural-bar-steel" aria-pressed={!showBarFamilies}
+                  className="px-2 py-1 hover:bg-slate-700 aria-pressed:bg-sky-800 aria-pressed:text-white" onClick={() => setShowBarFamilies(false)}>Mill steel</button>
+                <button type="button" data-testid="structural-bar-colors" aria-pressed={showBarFamilies}
+                  className="border-l border-slate-500 px-2 py-1 hover:bg-slate-700 aria-pressed:bg-sky-800 aria-pressed:text-white" onClick={() => setShowBarFamilies(true)}>Bar families</button>
+              </div>
               {selectedMemberId && (
                 <button type="button" data-testid="structural-isolate-cage" aria-pressed={effectiveIsolate}
                   className={`rounded border px-2 py-0.5 font-semibold transition ${
@@ -1138,12 +1142,15 @@ export const Structural3DRebarViewer = forwardRef<
                   ))}
                 </ul>
               </details>
-            ) : <span className="text-slate-300">{finishes.REBAR.finish} · {colorHex(finishes.REBAR.color)}</span>}
+            ) : <div className="mt-1 flex items-center gap-2 text-slate-200">
+              <i className="h-3 w-3 rounded-sm border border-white/25" style={{ backgroundColor: colorHex(finishes.REBAR.color) }} />
+              {finishes.REBAR.finish} <code>{colorHex(finishes.REBAR.color)}</code>
+            </div>}
           </div>
         ) : (
-          <details data-testid="structural-material-key" className="px-3 py-2">
-            <summary className="cursor-pointer font-semibold">Material finishes <span className="ml-2 font-normal text-slate-300">{concreteGrade}</span></summary>
-            <dl className="mt-2 space-y-1">
+          <details data-testid="structural-material-key" className="px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-semibold">Material finishes <span className="ml-2 font-normal text-slate-300">{[concreteGrade, steelGrade].filter(Boolean).join(' · ')}</span></summary>
+            <dl className="mt-2 space-y-1.5 border-t border-slate-700 pt-2">
               {Object.entries(finishes).filter(([key]) => key !== 'CFST' || filteredConcrete.some(e => e.columnShapeProfile === 'CFST')).map(([key, f]) => (
                 <div key={key} className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm border border-white/25" style={{ backgroundColor: colorHex(f.color) }} /><dt className="w-16">{f.label}</dt>
                   <dd className="flex flex-1 justify-between gap-3 text-slate-300"><span>{f.finish}</span><code>{colorHex(f.color)}</code></dd>

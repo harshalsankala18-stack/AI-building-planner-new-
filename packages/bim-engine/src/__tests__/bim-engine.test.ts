@@ -314,6 +314,11 @@ describe('@ai-floor-planner/bim-engine', () => {
     const h3 = computeCanonicalRevisionHash({ building: b2, rerouteClashes: false });
     expect(h1).toBe(h2);
     expect(h1).not.toBe(h3);
+    const withService = { ...b1, mepEngineering: { schemaVersion: 'RH-MEP-3.0',
+      status: 'COORDINATION_PROPOSAL_NOT_CERTIFIED', floors: [], summary: {},
+      verticalStacks: [{ id: 'pipe', widthMm: 600, depthMm: 900, floorIds: b1.floors.map(f => f.id),
+        position: { x: 1500, y: 2000 }, terminatesAtStiltCollector: true }] } } as const;
+    expect(computeCanonicalRevisionHash({ building: withService })).not.toBe(h1);
   });
 
   it('03. routes true 3D Plumbing risers, sloped SWR branches (1:60), and UGWT/OHT/Booster Pump', async () => {
@@ -481,9 +486,17 @@ describe('@ai-floor-planner/bim-engine', () => {
 
   it('13. autoRerouteClashes inserts 90-degree vertical drop/rise riser stubs when dropping under beams', async () => {
     const b = createSampleBuilding(3, 3200);
-    const { derived, structural } = await analyzeBuilding(b);
+    const { derived, structural: base } = await analyzeBuilding(b);
     const mep = buildMepSystem3D(b, derived);
-    const sampleBeam = structural.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!;
+    // The outer edge beam can be bypassed sideways. An interior beam
+    // spanning the route forces the pipe itself to drop and rise.
+    const sampleBeam = {
+      ...base.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!,
+      id: 'INTERIOR_BEAM', minMm: [1800, 1000, 2800] as const, maxMm: [2050, 4000, 3200] as const,
+      footprintMm: undefined,
+    };
+    const structural = { ...base, structural3dModel: { ...base.structural3dModel,
+      concreteElements: [...base.structural3dModel.concreteElements, sampleBeam] } };
     const midZ = Math.round((sampleBeam.minMm[2] + sampleBeam.maxMm[2]) * 0.5);
     const beamCrossingSeg = {
       ...mep.segments[0]!,
@@ -502,7 +515,12 @@ describe('@ai-floor-planner/bim-engine', () => {
       diameterMm: 40,
     };
     const pass1 = autoRerouteClashes([...mep.segments, beamCrossingSeg], structural);
-    expect(pass1.segments.some(s => s.id.includes('_DROP_'))).toBe(true);
+    const pipe = pass1.segments.find(s => s.id === beamCrossingSeg.id)!;
+    expect(pipe.endMm[2] + pipe.heightMm / 2).toBeLessThan(sampleBeam.minMm[2]);
+    expect(pass1.segments.find(s => s.id === beamCrossingSeg.id + '_DROP_START'))
+      .toMatchObject({ startMm: beamCrossingSeg.startMm, endMm: pipe.startMm });
+    expect(pass1.segments.find(s => s.id === beamCrossingSeg.id + '_DROP_END'))
+      .toMatchObject({ startMm: pipe.endMm, endMm: beamCrossingSeg.endMm });
     expect(pass1.summary.reroutedLog.length).toBeGreaterThan(0);
   });
 
@@ -600,6 +618,24 @@ describe('@ai-floor-planner/bim-engine', () => {
     expect(model.ifcVerification.completeness).toBe('complete');
     expect(model.ifcVerification.schema).toBe('IFC4');
     expect(model.ifcVerification.storeyCount).toBe(3);
+    expect(model.mep.segments.length).toBeGreaterThan(0);
+    expect(model.ifcStepContent.match(/'Pset_VantoMepCommon'/g)).toHaveLength(model.mep.segments.length);
+    const lines = model.ifcStepContent.split('\n');
+    expect(lines.find(line => line.includes('=IFCCOSTSCHEDULE('))).toContain('.ESTIMATE.,$,$,$');
+    const spaceRefs = lines.filter(line => line.includes('=IFCSPACE(')).map(line => line.split('=')[0]);
+    expect(spaceRefs.length).toBeGreaterThan(0);
+    const related = (type: string) => lines.filter(line => line.includes('=' + type + '('))
+      .flatMap(line => line.match(/#\d+/g) ?? []);
+    const contained = new Set(related('IFCRELCONTAINEDINSPATIALSTRUCTURE'));
+    const aggregated = related('IFCRELAGGREGATES');
+    for (const ref of spaceRefs) {
+      expect(contained.has(ref!)).toBe(false);
+      expect(aggregated.filter(child => child === ref)).toHaveLength(1);
+    }
+    for (const seg of model.mep.segments) {
+      expect(model.elements.find(el => el.id === seg.id)?.psets.Pset_VantoMepCommon)
+        .toMatchObject({ ElementId: seg.id, Discipline: seg.discipline, System: seg.systemName });
+    }
   });
 
   it('21. increases IDS bimScore after auto-reroute to >= 85 Emerald badge', async () => {
@@ -611,6 +647,9 @@ describe('@ai-floor-planner/bim-engine', () => {
     expect(after.idsAudit.badgeColor).toBe('emerald');
     expect(after.rerouteSummary.hardClashesAfter).toBe(0);
     expect(after.idsAudit.checks).toHaveLength(5);
+    expect(after.metrics.routingIntegrity).toMatchObject({
+      lostConnectionIds: [], gravitySlopeDeficitIds: [],
+    });
   });
 
   it('22. auditIdsCompliance penalizes clashes and rewards coordinated 0-clash states accurately', async () => {
@@ -735,9 +774,17 @@ describe('@ai-floor-planner/bim-engine', () => {
   it('30. produces valid BCF 2.1 Zip with per-clash CameraViewPoint & Component AuthoringToolId', async () => {
     const b = createSampleBuilding(3, 3200);
     const model = await buildFederatedBimModel({ building: b, rerouteClashes: false, useIfcOpenShell: false });
-    const firstClash = model.clashes[0]!;
+    // A clean model has no viewpoint. Inject an explicit service crossing so
+    // the BCF test never depends on an unrelated routing defect.
+    const frame = model.structuralEvaluation!;
+    const beam = frame.structural3dModel.concreteElements.find(e => e.memberType === 'BEAM')!;
+    const [x, y, z] = beam.minMm;
+    const clashes = detectBimClashes([{ ...model.mep.segments[0]!, id: 'BCF_TEST_RUN',
+      storyIndex: beam.storyIndex, startMm: [x, y, z + 50], endMm: [beam.maxMm[0], beam.maxMm[1], z + 50],
+    }], frame);
+    const firstClash = clashes.find(c => c.elementBId === beam.id)!;
     expect(firstClash).toBeDefined();
-    const bcf = exportClashesToBcfZip(model.clashes, b.name).toString('utf8');
+    const bcf = exportClashesToBcfZip(clashes, b.name).toString('utf8');
     expect(bcf).toContain(firstClash.elementAId);
     expect(bcf).toContain(firstClash.elementBId);
     expect(bcf).toContain('<CameraViewPoint>');

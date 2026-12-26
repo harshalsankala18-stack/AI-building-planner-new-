@@ -28,9 +28,9 @@ export function generateApartmentWalls(rooms: readonly Room[], floorId: string, 
       if (!dx && !dy) continue;
       let key: string, start: number, end: number;
       let startPoint: Point = { x: ax, y: ay }, endPoint: Point = { x: bx, y: by };
-      if (Math.abs(dy) <= 1 && dx) {
+      if (Math.abs(b.y - a.y) <= 0.1 && Math.abs(a.y - ay) <= 0.5 && Math.abs(b.y - ay) <= 0.5 && dx) {
         key = `x:${ay}`; start = ax; end = bx; endPoint = { x: bx, y: ay };
-      } else if (Math.abs(dx) <= 1 && dy) {
+      } else if (Math.abs(b.x - a.x) <= 0.1 && Math.abs(a.x - ax) <= 0.5 && Math.abs(b.x - ax) <= 0.5 && dy) {
         key = `y:${ax}`; start = ay; end = by; endPoint = { x: ax, y: by };
       } else {
         // Preserve transformed endpoints: rounding x/y independently rotates an
@@ -79,7 +79,10 @@ export function generateApartmentWalls(rooms: readonly Room[], floorId: string, 
       const ventilates = owners.some(e => isInternalShaftRoom(e.room));
       const effectiveUses = hasPerimeterRecess ? nonVoidOwners.map(r => r.spaceUse) : uses;
       const use:NonNullable<Wall['wallUse']> = isUnitSeparation ? 'UNIT_SEPARATION' : ventilates ? 'SHAFT' : effectiveUses.includes('OUTDOOR') ? 'BALCONY' : effectiveUses.includes('CORE') ? 'CORE' : effectiveUses.includes('COMMON')&&unitIds.length ? 'COMMON_CORRIDOR' : external ? 'EXTERNAL' : 'INTERNAL_PARTITION';
-      const boundaryRole = semantic ? architecturalBoundaryRole(uniqueRooms, external) : undefined;
+      // A dwelling's private passage can face a recessed court. Its weather
+      // edge stays enclosed even though common circulation may be open.
+      const privatePassage = external && uniqueRooms.some(r=>r.type==='corridor' && r.unitId && r.spaceUse==='UNIT');
+      const boundaryRole = semantic ? privatePassage ? 'FULL_HEIGHT_WALL' : architecturalBoundaryRole(uniqueRooms, external) : undefined;
       const thickness =
         use === 'EXTERNAL' || use === 'UNIT_SEPARATION' ? 230 :
         use === 'COMMON_CORRIDOR' || use === 'CORE' ? 150 :

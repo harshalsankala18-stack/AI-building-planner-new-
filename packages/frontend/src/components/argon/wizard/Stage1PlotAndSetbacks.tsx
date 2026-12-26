@@ -2,7 +2,7 @@ import { ShapeFeasibilityPanel, wizardFeasibility } from './ShapeFeasibilityPane
 import { lengthMm, resolveIntakePlot } from '../../../services/intake-plot';
 import React, { useState } from 'react';
 import { Ruler, Compass, Layers, ShieldCheck, AlertTriangle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
-import { BUILDING_ARCHETYPES, type AuthorityType, type CongestionZone } from '@ai-floor-planner/core';
+import { BUILDING_ARCHETYPES, validateAndNormalizeParcel, type AuthorityType, type CongestionZone } from '@ai-floor-planner/core';
 import {
   clampLoadingPct,
   convertReraMetricsFromBuiltUp,
@@ -10,7 +10,7 @@ import {
   convertReraMetricsFromSuperBuiltUp,
   deriveCustomAreaProgram,
 } from '@ai-floor-planner/planning-engine';
-import { useStudioStore } from '../../../stores/useStudioStore';
+import { useStudioStore, wizardRoofRiseM } from '../../../stores/useStudioStore';
 import {
   ArgonCard,
   ArgonInput,
@@ -19,6 +19,7 @@ import {
 } from '../ui';
 import { BuildingShapeSelector } from './BuildingShapeSelector';
 import { BuildingStyleGallery } from '../../intake/BuildingStyleGallery';
+import { PlotEditorModal } from './PlotEditorModal';
 
 export const Stage1PlotAndSetbacks: React.FC = () => {
   const {
@@ -33,6 +34,9 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
     groundCoveragePct,
   } = useStudioStore();
   const [showRegionalStyles, setShowRegionalStyles] = useState(false);
+  const [showPlotEditor, setShowPlotEditor] = useState(false);
+  const activeParcelInfo = wizard.parcel ? validateAndNormalizeParcel(wizard.parcel) : undefined;
+  const activeParcelAreaM2 = activeParcelInfo?.parcel?.netParcelAreaM2;
 
   const unit = wizard.plotLengthUnit ?? 'm';
   const displayLength = (mm: number) => Number((mm / (unit === 'ft' ? 304.8 : 1000)).toFixed(4));
@@ -43,7 +47,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
   const openArea = plotAreaM2 - buildableFootprintM2;
   const openPct = plotAreaM2 > 0 ? 100 * openArea / plotAreaM2 : 0;
   const sides = ['front', 'rear', 'left', 'right'] as const;
-  const heightM = (wizard.floorsCount + Number(wizard.hasStiltParking)) * 3.15;
+  const heightM = wizardRoofRiseM(wizard);
   const minMargin = Math.min(...Object.values(setbacksMm));
   const warning = envelope.w <= 0 || envelope.h <= 0 ? 'Setbacks leave no buildable footprint.'
     : sides.some(side => setbacksMm[side] > 0.4 * (side === 'left' || side === 'right' ? plotWidthMm : plotDepthMm))
@@ -210,12 +214,38 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           </div>
 
           {/* Area Metrics Callout */}
-          <div className="p-3 bg-argon-surface/70 rounded-xl border border-argon-border flex items-center justify-between font-mono text-xs text-argon-text">
-            <span>Gross Lot Area:</span>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-argon-btn">{plotAreaM2} m²</span>
-              <span className="text-argon-muted">({plotAreaSqFt.toLocaleString()} sq ft)</span>
+          <div className="p-3 bg-argon-surface/70 rounded-xl border border-argon-border flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-argon-text">
+            <span>{activeParcelAreaM2 !== undefined ? 'Net Parcel Area (Irregular):' : 'Gross Lot Area:'}</span>
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <span className="font-bold text-argon-btn">{activeParcelAreaM2 !== undefined ? activeParcelAreaM2.toFixed(1) : plotAreaM2} m²</span>
+              <span className="text-argon-muted">({activeParcelAreaM2 !== undefined ? Math.round(activeParcelAreaM2 * 10.7639104167).toLocaleString() : plotAreaSqFt.toLocaleString()} sq ft)</span>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              data-testid="open-plot-editor"
+              onClick={() => setShowPlotEditor(true)}
+              className="px-3 py-1.5 rounded-lg border border-argon-btn/60 bg-argon-btn/10 hover:bg-argon-btn/20 text-xs font-semibold text-argon-text transition"
+            >
+              {wizard.parcel ? 'Edit Irregular Plot Boundary' : 'Edit / Draw Irregular Plot'}
+            </button>
+            {wizard.parcel && (
+              <div className="flex items-center gap-2">
+                <ArgonBadge variant="pass" size="sm">
+                  Irregular ({activeParcelInfo?.parcel?.outerMm.length ?? wizard.parcel.outerMm.length} vertices)
+                </ArgonBadge>
+                <button
+                  type="button"
+                  data-testid="clear-irregular-plot"
+                  onClick={() => updateWizard({ parcel: undefined })}
+                  className="text-[11px] text-argon-muted hover:text-argon-text underline"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
         </ArgonCard>
 
@@ -365,16 +395,16 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
               RERA Area &amp; Building Sizing Mode
             </h3>
             <p className="text-[11px] text-argon-muted">
-              Fill permissible plot envelope automatically, or specify target RERA Carpet / Built-Up / Super Built-Up.
+              Choose automatic sizing, a common carpet area or exact individual targets in step 3.
             </p>
           </div>
-          <div className="inline-flex rounded-lg border border-argon-border bg-argon-surface p-0.5 text-xs">
+          <div className="inline-flex flex-wrap rounded-lg border border-argon-border bg-argon-surface p-0.5 text-xs">
             <button
               type="button"
               data-testid="area-mode-auto"
               onClick={() => updateWizard({ areaMode: 'auto_built_up' })}
               className={`px-3 py-1 rounded-md font-semibold transition ${
-                wizard.areaMode !== 'custom_rera'
+                (wizard.areaMode ?? 'auto_built_up') === 'auto_built_up'
                   ? 'bg-argon-btn text-white shadow-xs'
                   : 'text-argon-muted hover:text-argon-text'
               }`}
@@ -391,7 +421,13 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
                   : 'text-argon-muted hover:text-argon-text'
               }`}
             >
-              Custom RERA Areas
+              Common carpet
+            </button>
+            <button type="button" data-testid="area-mode-individual"
+              aria-pressed={wizard.areaMode === 'specified_unit_areas'}
+              onClick={() => updateWizard({ areaMode: 'specified_unit_areas' })}
+              className={`px-3 py-1 rounded-md font-semibold ${wizard.areaMode === 'specified_unit_areas' ? 'bg-argon-btn text-white' : 'text-argon-muted'}`}>
+              Individual flats
             </button>
           </div>
         </div>
@@ -420,16 +456,12 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
                   label="Target RERA Carpet / Flat"
                   data-testid="custom-rera-carpet-input"
                   type="number"
-                  min={350}
-                  max={4500}
-                  step={25}
+                  min={0}
+                  step="any"
                   suffix="sq ft"
-                  value={linked.targetCarpetAreaSqft}
-                  onChange={(e) => {
-                    const next = convertReraMetricsFromCarpet(Number(e.target.value) || 850, cfg.loadingFactorPct);
-                    updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
-                  }}
-                  helperText="Usable wall-to-wall interior area"
+                  value={cfg.targetCarpetAreaSqft || ''}
+                  onChange={(e) => updateCfg({ targetCarpetAreaSqft: Number(e.target.value) })}
+                  helperText="Exact requirement for every flat. Linked areas are estimates."
                 />
                 <ArgonInput
                   label="Derived Built-Up / Flat"
@@ -444,7 +476,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
                     const next = convertReraMetricsFromBuiltUp(Number(e.target.value) || 950, cfg.loadingFactorPct);
                     updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
                   }}
-                  helperText="Carpet + walls + exclusive balcony"
+                  helperText="Planning estimate. Use individual mode to require a specific value."
                 />
                 <ArgonInput
                   label="Super Built-Up / Flat"
@@ -459,7 +491,7 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
                     const next = convertReraMetricsFromSuperBuiltUp(Number(e.target.value) || 1200, cfg.loadingFactorPct);
                     updateCfg({ targetCarpetAreaSqft: next.targetCarpetAreaSqft });
                   }}
-                  helperText={`Saleable w/ ${linked.loadingFactorPct}% loading`}
+                  helperText={`Estimate at ${linked.loadingFactorPct}% loading`}
                 />
               </div>
 
@@ -533,6 +565,26 @@ export const Stage1PlotAndSetbacks: React.FC = () => {
           );
         })()}
       </ArgonCard>
+
+      <PlotEditorModal
+        isOpen={showPlotEditor}
+        initialParcel={wizard.parcel}
+        initialWidthM={wizard.plotWidthM}
+        initialDepthM={wizard.plotDepthM}
+        initialSetbacksM={{
+          front: setbacksMm.front / 1000,
+          rear: setbacksMm.rear / 1000,
+          left: setbacksMm.left / 1000,
+          right: setbacksMm.right / 1000,
+        }}
+        onClose={() => setShowPlotEditor(false)}
+        onApply={(parcel, derived) => {
+          updateWizard({
+            parcel,
+            ...(parcel ? { plotWidthM: Number(derived.widthM.toFixed(3)), plotDepthM: Number(derived.depthM.toFixed(3)) } : {}),
+          });
+        }}
+      />
     </div>
   );
 };

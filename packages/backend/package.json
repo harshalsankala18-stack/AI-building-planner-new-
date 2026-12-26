@@ -15,6 +15,7 @@
     "prepublishOnly": "pnpm bundle",
     "dev": "node ../../scripts/bundle-backend.mjs --run",
     "start": "node ../../scripts/bundle-backend.mjs --run",
+    "start:staging": "node ../../scripts/bundle-backend.mjs && node --env-file-if-exists=../../.env --env-file=.env.staging --env-file-if-exists=.env.staging.s3 dist-server/server.cjs",
     "worker:windows": "node ../../scripts/bundle-backend.mjs --worker-windows",
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run --passWithNoTests",

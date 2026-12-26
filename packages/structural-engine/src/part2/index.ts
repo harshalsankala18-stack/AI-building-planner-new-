@@ -38,7 +38,28 @@ export function buildPart2Outputs(
   options: Part2FoundationOptions & { readonly scenario?: SeismicScenario; readonly beamId?: string } = {},
 ): Part2StructuralOutputs {
   const sync = architectureSyncReport(building, derived);
-  const foundation = designFoundationSystem(derived, analysis, options);
+  const canReuseEvaluationFoundation =
+    evaluation.part2Foundation != null &&
+    !options.foundationType &&
+    !options.footingProfile &&
+    !options.settlementProfile &&
+    options.sbcKnM2 === undefined &&
+    options.eqScale === undefined &&
+    options.direction === undefined &&
+    !options.installedCostRateInput;
+  const effectiveSbcKnM2 =
+    derived.waterTableDepthM < 2.5
+      ? Math.max(80, Math.round(derived.sbcKnM2 * 0.85 * 10) / 10)
+      : derived.sbcKnM2;
+  const foundation = canReuseEvaluationFoundation
+    ? evaluation.part2Foundation!
+    : designFoundationSystem(derived, analysis, {
+        ...options,
+        sbcKnM2: options.sbcKnM2 ?? effectiveSbcKnM2,
+        footingProfile: options.footingProfile ?? derived.footingProfile,
+        settlementProfile: options.settlementProfile ?? derived.settlementProfile,
+        installedCostRateInput: options.installedCostRateInput ?? derived.costScheduleInput,
+      });
   const joints = jointCatalogue(derived, evaluation);
   const scenario: SeismicScenario = options.scenario ?? { zone: derived.seismicZone as SeismicScenario['zone'], magnitude: MAHARASHTRA_ZONE_PRESETS.find(p => p.zone === derived.seismicZone)?.designMagnitude ?? 6, direction: 'EQX+0.3EQY' };
   const seismic = simulateSeismicScenario(derived, analysis, evaluation, scenario, foundation);
@@ -58,6 +79,7 @@ export function buildPart2Outputs(
     shearWalls: derived.shearWalls.map(w => ({ id: w.id, storyIndex: w.floorIndex, startMm: w.startMm, endMm: w.endMm, thicknessMm: w.thicknessMm, baseElevationMm: w.baseElevationMm, heightMm: w.heightMm })),
     foundations: {
       type: foundation.selectedType,
+      footingProfile: foundation.footingProfile,
       sbcKnM2: foundation.sbcKnM2,
       anchorElevationMm: foundation.anchorElevationMm,
       uniformPccBottomElevationMm: foundation.uniformPccBottomElevationMm,
@@ -67,6 +89,7 @@ export function buildPart2Outputs(
       items: foundation.footings.map(f => ({
         tag: f.tag,
         kind: f.kind,
+        footingProfile: f.footingProfile,
         centreMm: f.centreMm,
         lengthMm: f.lengthMm,
         widthMm: f.widthMm,

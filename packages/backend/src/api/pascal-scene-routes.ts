@@ -2,20 +2,40 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  analyzeAndPatchPascalScene,
   canonicalToPascal,
   optimizeInteriorLayout,
-  pascalToCanonicalPatch,
   type PascalScenePayload,
 } from '@ai-floor-planner/interop';
-import type { Building } from '@ai-floor-planner/core';
-import { createMockCanonicalBuilding } from '../__fixtures__/canonical-building.js';
-import type { ProjectRepository } from '../persistence/project-repository.js';
+import {
+  canonicalGeometryHash,
+  type Building,
+} from '@ai-floor-planner/core';
+import {
+  evaluateArchitecturalComplianceScore,
+  evaluateDesign,
+  evaluateUDCPRCompliance,
+  scoreArchitecturalPlan,
+  withAreaAssessment,
+} from '@ai-floor-planner/planning-engine';
+import {
+  LocalProjectRepository,
+  RevisionConflictError,
+  type ProjectRepository,
+} from '../persistence/project-repository.js';
+import {
+  extractTruthfulProjectStatus,
+  markComplianceStaleIfAssessed,
+} from '../services/project-status.js';
 import type { ObjectStorageAdapter } from '../storage/object-storage.js';
 
 export interface SavedPascalSceneRecord {
   readonly projectId: string;
   readonly scene: PascalScenePayload;
   readonly savedAt: string;
+  readonly baseRevision?: number;
+  readonly canonicalHash?: string;
+  readonly sceneSettings?: Record<string, unknown>;
 }
 
 export interface PascalSceneResponse {
@@ -23,22 +43,20 @@ export interface PascalSceneResponse {
   readonly scene: PascalScenePayload;
   readonly warnings?: readonly string[];
   readonly savedAt?: string;
+  readonly revision?: number;
+  readonly sceneBaseRevision?: number;
+  readonly canonicalHash?: string;
+  readonly sceneSettings?: Record<string, unknown>;
 }
 
 const SCENE_STORAGE_DIR = path.resolve('output/pascal-scenes');
-
-function ensureStorageDir(): void {
-  if (!fs.existsSync(SCENE_STORAGE_DIR)) {
-    fs.mkdirSync(SCENE_STORAGE_DIR, { recursive: true });
-  }
-}
 
 export function getSceneFilePath(projectId: string): string {
   const sanitized = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
   return path.join(SCENE_STORAGE_DIR, `${sanitized}.json`);
 }
 
-// In-memory registry to associate projects with Canonical Buildings
+// In-memory registry to associate projects with Canonical Buildings when no repository is passed
 const projectBuildingRegistry = new Map<string, Building>();
 
 export function registerProjectBuilding(projectId: string, building: Building): void {
@@ -49,21 +67,38 @@ export function clearProjectBuildingRegistry(): void {
   projectBuildingRegistry.clear();
 }
 
-/**
- * Retrieves the canonical building for a project.
- * Does NOT silently fall back to fixture unless explicitly permitted or for known test fixtures.
- */
 export function getStoredProjectBuilding(projectId: string): Building | null {
   const registered = projectBuildingRegistry.get(projectId);
   if (registered) return registered;
 
-  const diskPath = path.resolve(`output/canonical-buildings/${projectId}.json`);
+  const sanitized = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const headPath = path.resolve(`output/canonical-buildings/${sanitized}/head.json`);
+  if (fs.existsSync(headPath)) {
+    try {
+      const head = JSON.parse(fs.readFileSync(headPath, 'utf8')) as { headVersion?: number };
+      if (typeof head.headVersion === 'number') {
+        const revPath = path.resolve(`output/canonical-buildings/${sanitized}/revisions/v${head.headVersion}.json`);
+        if (fs.existsSync(revPath)) {
+          const rev = JSON.parse(fs.readFileSync(revPath, 'utf8')) as { building?: Building };
+          if (rev?.building?.floors) {
+            projectBuildingRegistry.set(projectId, rev.building);
+            return rev.building;
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const diskPath = path.resolve(`output/canonical-buildings/${sanitized}.json`);
   if (fs.existsSync(diskPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
-      if (parsed?.id && parsed?.floors) {
-        projectBuildingRegistry.set(projectId, parsed);
-        return parsed;
+      const b = parsed?.building && Array.isArray(parsed.building.floors) ? parsed.building : parsed;
+      if (b?.id && Array.isArray(b?.floors)) {
+        projectBuildingRegistry.set(projectId, b);
+        return b;
       }
     } catch {
       // ignore
@@ -73,23 +108,72 @@ export function getStoredProjectBuilding(projectId: string): Building | null {
   return null;
 }
 
-export function getProjectBuilding(projectId: string, allowFallback = false): Building | null {
-  const stored = getStoredProjectBuilding(projectId);
-  if (stored) return stored;
-  if (
-    allowFallback ||
-    projectId === 'proj-canonical-30x50-2bhk' ||
-    projectId === 'proj-1' ||
-    projectId.includes('test') ||
-    projectId.startsWith('proj-uat')
-  ) {
-    const mock = createMockCanonicalBuilding();
-    return {
-      ...mock,
-      projectId,
+/**
+ * Retrieves an existing stored canonical building for a project.
+ * Unknown real projects never silently fall back to demo/mock geometry.
+ */
+export function getProjectBuilding(projectId: string, _allowFallback = false): Building | null {
+  return getStoredProjectBuilding(projectId);
+}
+
+function getFallbackRepo(deps?: { repository?: ProjectRepository }): ProjectRepository {
+  return deps?.repository ?? new LocalProjectRepository('output');
+}
+
+function parseExpectedBaseRevision(body: any): number | undefined {
+  const raw = body?.expectedBaseRevision ?? body?.baseRevision;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+function sendRevisionConflict(
+  response: ServerResponse,
+  sendJson: (res: ServerResponse, status: number, json: unknown) => void,
+  err: RevisionConflictError,
+): void {
+  sendJson(response, 409, {
+    error: {
+      code: err.code,
+      message: err.message,
+    },
+    expectedBaseRevision: err.expectedBaseRevision,
+    currentRevision: err.currentRevision,
+    currentHash: err.currentHash,
+    currentBuilding: err.currentBuilding,
+    currentScene: err.currentScene?.scene ?? null,
+    sceneBaseRevision: err.currentScene?.baseRevision ?? err.currentRevision,
+  });
+}
+
+function attachSceneSettingsToScene(
+  scene: PascalScenePayload,
+  sceneSettings?: Record<string, unknown>,
+): PascalScenePayload {
+  if (!sceneSettings || Object.keys(sceneSettings).length === 0) {
+    return scene;
+  }
+  const clonedNodes = { ...(scene.nodes ?? {}) };
+  const buildingEntry = Object.entries(clonedNodes).find(
+    ([id, node]: [string, any]) => node?.type === 'building' || id.startsWith('building_'),
+  );
+  if (buildingEntry) {
+    const [bId, bNode] = buildingEntry as [string, any];
+    clonedNodes[bId] = {
+      ...bNode,
+      metadata: {
+        ...(bNode.metadata ?? {}),
+        sceneSettings: {
+          ...((bNode.metadata?.sceneSettings as Record<string, unknown>) ?? {}),
+          ...sceneSettings,
+        },
+      },
     };
   }
-  return null;
+  return {
+    ...scene,
+    nodes: clonedNodes,
+  };
 }
 
 export async function handlePascalSceneRoute(
@@ -103,24 +187,124 @@ export async function handlePascalSceneRoute(
 ): Promise<boolean> {
   const method = request.method ?? 'GET';
   const pathname = url.pathname;
+  const repo = getFallbackRepo(deps);
+
+  // Match: GET /api/projects/:projectId/revisions
+  const listRevsMatch = pathname.match(/^\/api\/projects\/([^/]+)\/revisions$/);
+  if (listRevsMatch) {
+    if (method !== 'GET') {
+      sendJson(response, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET for project revisions.' } });
+      return true;
+    }
+    const projectId = decodeURIComponent(listRevsMatch[1]!);
+    const revisions = await repo.listProjectRevisions(projectId);
+    if (revisions.length === 0) {
+      sendJson(response, 404, {
+        error: { code: 'PROJECT_NOT_FOUND', message: `Project '${projectId}' was not found.` },
+      });
+      return true;
+    }
+    const head = revisions[revisions.length - 1]!;
+    sendJson(response, 200, {
+      projectId,
+      headRevision: head.revision,
+      revisions,
+    });
+    return true;
+  }
+
+  // Match: GET /api/projects/:projectId/revisions/:revision
+  const singleRevMatch = pathname.match(/^\/api\/projects\/([^/]+)\/revisions\/([^/]+)$/);
+  if (singleRevMatch) {
+    if (method !== 'GET') {
+      sendJson(response, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET for project revision.' } });
+      return true;
+    }
+    const projectId = decodeURIComponent(singleRevMatch[1]!);
+    const revNum = Number(decodeURIComponent(singleRevMatch[2]!));
+    if (!Number.isInteger(revNum) || revNum <= 0) {
+      sendJson(response, 400, { error: { code: 'INVALID_REVISION', message: 'Revision must be a positive integer.' } });
+      return true;
+    }
+    const snap = await repo.getProjectSnapshot(projectId, revNum, true);
+    if (!snap) {
+      sendJson(response, 404, {
+        error: {
+          code: 'REVISION_NOT_FOUND',
+          message: `Revision ${revNum} for project '${projectId}' was not found.`,
+        },
+      });
+      return true;
+    }
+    const sceneRec = await repo.getPascalScene(projectId, revNum);
+    const truth = extractTruthfulProjectStatus(snap.building);
+    sendJson(response, 200, {
+      projectId,
+      revision: snap.versionNumber,
+      baseRevision: snap.baseVersionNumber,
+      canonicalHash: snap.canonicalHash,
+      geometryHash: snap.geometryHash,
+      source: snap.source ?? 'manual',
+      createdAt: snap.createdAt,
+      isLegacy: snap.isLegacy ?? false,
+      building: snap.building,
+      scene: sceneRec?.scene ?? null,
+      sceneBaseRevision: sceneRec?.baseRevision ?? null,
+      ...truth,
+    });
+    return true;
+  }
 
   // Match: GET or PUT /api/projects/:projectId/canonical
   const canonicalMatch = pathname.match(/^\/api\/projects\/([^/]+)\/canonical$/);
   if (canonicalMatch) {
     const projectId = decodeURIComponent(canonicalMatch[1]!);
     if (method === 'GET') {
-      const building = getProjectBuilding(projectId, false);
-      if (!building) {
-        sendJson(response, 404, { error: { code: 'NOT_FOUND', message: `Project '${projectId}' canonical building not found.` } });
-      } else {
-        sendJson(response, 200, { projectId, building });
+      const revParam = url.searchParams.get('revision');
+      let versionNumber: number | undefined;
+      if (revParam !== null && revParam !== '' && revParam !== 'latest') {
+        const parsedRev = Number(revParam);
+        if (!Number.isInteger(parsedRev) || parsedRev <= 0) {
+          sendJson(response, 400, {
+            error: { code: 'INVALID_REVISION', message: 'Query parameter revision must be a positive integer.' },
+          });
+          return true;
+        }
+        versionNumber = parsedRev;
       }
+
+      const snap = await repo.getProjectSnapshot(projectId, versionNumber, true);
+      if (!snap) {
+        sendJson(response, 404, {
+          error: {
+            code: versionNumber !== undefined ? 'REVISION_NOT_FOUND' : 'NOT_FOUND',
+            message:
+              versionNumber !== undefined
+                ? `Revision ${versionNumber} for project '${projectId}' not found.`
+                : `Project '${projectId}' canonical building not found.`,
+          },
+        });
+        return true;
+      }
+      const truth = extractTruthfulProjectStatus(snap.building);
+      sendJson(response, 200, {
+        projectId,
+        building: snap.building,
+        revision: snap.versionNumber,
+        baseRevision: snap.baseVersionNumber,
+        canonicalHash: snap.canonicalHash,
+        geometryHash: snap.geometryHash,
+        isLegacy: snap.isLegacy ?? false,
+        ...truth,
+      });
       return true;
     }
+
     if (method !== 'PUT') {
       sendJson(response, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET or PUT for canonical building.' } });
       return true;
     }
+
     let body: any;
     try {
       const raw = await readBody(request, 20 * 1024 * 1024);
@@ -140,35 +324,153 @@ export async function handlePascalSceneRoute(
       return true;
     }
 
-    registerProjectBuilding(projectId, building);
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+    const source = typeof body?.source === 'string' ? body.source : 'manual';
+    const lockedRoomIds = Array.isArray(body?.lockedRoomIds) ? body.lockedRoomIds : undefined;
+    const existingSceneRec = await repo.getPascalScene(projectId);
+    const existingSnap = await repo.getProjectSnapshot(projectId, undefined, true);
+    const mergedSceneSettings =
+      (body?.sceneSettings && typeof body.sceneSettings === 'object' ? body.sceneSettings : undefined) ??
+      existingSceneRec?.sceneSettings ??
+      ((building.metadata as any)?.sceneSettings as Record<string, unknown> | undefined);
 
-    if (deps?.repository) {
-      await deps.repository.saveProjectSnapshot(projectId, { building, versionNumber: building.version ?? 1 });
+    let buildingToCommit: Building = building;
+    if (
+      existingSnap &&
+      canonicalGeometryHash(building) !== canonicalGeometryHash(existingSnap.building)
+    ) {
+      buildingToCommit = markComplianceStaleIfAssessed(building);
     }
 
-    const { scene, warnings } = canonicalToPascal(building);
+    // Never trust client-supplied quality/regulatory/validation/structural PASS claims on save:
+    // strip client assessment blobs, retain server-verified structural report only when geometry
+    // matches the previous server snapshot, and recompute 2D/regulatory assessments deterministically.
+    const preGeoHash = canonicalGeometryHash(buildingToCommit);
+    const rawMeta = ((buildingToCommit.metadata ?? {}) as unknown) as Record<string, unknown>;
+    const existingServerMeta = ((existingSnap?.building?.metadata ?? {}) as unknown) as Record<string, unknown>;
+    const existingStruct = (existingServerMeta.structuralAssessment ?? existingServerMeta.structuralReport) as
+      | { geometryHash?: string }
+      | undefined;
+    const retainedServerStruct =
+      existingStruct && existingStruct.geometryHash === preGeoHash ? existingStruct : undefined;
+    const {
+      udcprReport: _cUdcpr,
+      regulatoryStatus: _cReg,
+      validationReport: _cVal,
+      complianceReport: _cComp,
+      scoreProvenance: _cProv,
+      qualityScore: _cQual,
+      structuralAssessment: _cStructA,
+      structuralReport: _cStructR,
+      ...cleanedMeta
+    } = rawMeta;
 
-    if (deps?.repository) {
-      await deps.repository.savePascalScene(projectId, scene);
-    } else {
-      ensureStorageDir();
-      const filePath = getSceneFilePath(projectId);
-      try {
-        fs.writeFileSync(filePath, JSON.stringify({ projectId, scene, savedAt: new Date().toISOString() }, null, 2), 'utf8');
-      } catch (err) {
-        console.warn('Failed to save scene file:', err);
+    const strippedBuilding: Building = {
+      ...buildingToCommit,
+      metadata: {
+        ...cleanedMeta,
+        ...(retainedServerStruct ? { structuralAssessment: retainedServerStruct } : {}),
+      } as Building['metadata'],
+    };
+    const nextVersionHint = (existingSnap?.versionNumber ?? 0) + 1;
+    const areaRequirements = (cleanedMeta.generationBrief as { areaRequirements?: unknown } | undefined)?.areaRequirements as any;
+    const withAreaBuilding = withAreaAssessment(
+      { ...strippedBuilding, projectId },
+      areaRequirements,
+    );
+    const commitGeoHash = canonicalGeometryHash(withAreaBuilding);
+    const serverQuality = scoreArchitecturalPlan(withAreaBuilding);
+    const evalConfig = (cleanedMeta.generationBrief as { config?: unknown } | undefined)?.config as any;
+    const serverComplianceRaw = evaluateArchitecturalComplianceScore(
+      withAreaBuilding,
+      evalConfig ? { config: evalConfig } : undefined,
+    );
+    const serverCompliance = {
+      ...serverComplianceRaw,
+      canonicalHash: commitGeoHash,
+      assessedCanonicalHash: commitGeoHash,
+      stale: false,
+    };
+    const serverValidationRaw = evaluateDesign(withAreaBuilding);
+    const serverValidation = {
+      ...serverValidationRaw,
+      issues: serverValidationRaw.warnings,
+      geometryHash: commitGeoHash,
+    };
+    const serverUdcpr = {
+      ...evaluateUDCPRCompliance(withAreaBuilding),
+      geometryHash: commitGeoHash,
+    };
+
+    buildingToCommit = {
+      ...withAreaBuilding,
+      qualityScore: serverQuality,
+      metadata: {
+        ...withAreaBuilding.metadata,
+        qualityScore: serverQuality,
+        scoreProvenance: {
+          buildingScoreStage: 'SERVER_SAVE_RECOMPUTED',
+          metadataScoreStage: 'SERVER_SAVE_RECOMPUTED',
+          ruleVersion: 1,
+          revision: nextVersionHint,
+          geometryHash: commitGeoHash,
+          synced: true,
+        },
+        complianceReport: serverCompliance,
+        validationReport: serverValidation,
+        udcprReport: serverUdcpr,
+        regulatoryStatus: serverUdcpr.status,
+      } as unknown as Building['metadata'],
+    };
+
+    const { scene: compiledScene, warnings } = canonicalToPascal(buildingToCommit);
+    const sceneWithSettings = attachSceneSettingsToScene(compiledScene, mergedSceneSettings);
+
+    try {
+      const commitResult = await repo.commitProjectRevision(projectId, {
+        building: buildingToCommit,
+        expectedBaseRevision,
+        source,
+        lockedRoomIds,
+        idempotencyKey,
+        scene: sceneWithSettings,
+        sceneWarnings: [...warnings],
+        sceneSettings: mergedSceneSettings,
+        lastModifiedBy: source,
+        projectStatus: typeof body?.status === 'string' ? body.status : undefined,
+      });
+
+      registerProjectBuilding(projectId, commitResult.building);
+      const truth = extractTruthfulProjectStatus(commitResult.building);
+
+      sendJson(response, 200, {
+        success: true,
+        projectId,
+        building: commitResult.building,
+        revision: commitResult.versionNumber,
+        baseRevision: commitResult.baseVersionNumber,
+        canonicalHash: commitResult.canonicalHash,
+        geometryHash: commitResult.geometryHash,
+        idempotentReplay: commitResult.idempotentReplay,
+        scene: sceneWithSettings,
+        sceneBaseRevision: commitResult.versionNumber,
+        warnings,
+        nodeCount: Object.keys(sceneWithSettings.nodes).length,
+        ...truth,
+      });
+    } catch (err) {
+      if (err instanceof RevisionConflictError) {
+        sendRevisionConflict(response, sendJson, err);
+        return true;
       }
+      sendJson(response, 500, {
+        error: {
+          code: 'PERSISTENCE_FAILED',
+          message: err instanceof Error ? err.message : 'Failed to commit project revision.',
+        },
+      });
     }
-
-    sendJson(response, 200, {
-      success: true,
-      projectId,
-      building,
-      revision: building.version ?? 1,
-      scene,
-      warnings,
-      nodeCount: Object.keys(scene.nodes).length,
-    });
     return true;
   }
 
@@ -188,31 +490,31 @@ export async function handlePascalSceneRoute(
       // optional body
     }
 
-    const building: Building | null = body?.canonicalBuilding || body?.building || getProjectBuilding(projectId, true);
+    const snap = await repo.getProjectSnapshot(projectId, undefined, true);
+    const building: Building | null = body?.canonicalBuilding || body?.building || snap?.building || null;
     if (!building) {
       sendJson(response, 404, { error: { code: 'PROJECT_NOT_FOUND', message: `Building for project ${projectId} not found.` } });
       return true;
     }
 
-    registerProjectBuilding(projectId, building);
-    const { scene, warnings } = canonicalToPascal(building);
-
-    if (deps?.repository) {
-      await deps.repository.savePascalScene(projectId, scene);
-    } else {
-      ensureStorageDir();
-      const filePath = getSceneFilePath(projectId);
-      try {
-        fs.writeFileSync(filePath, JSON.stringify({ projectId, scene, savedAt: new Date().toISOString() }, null, 2), 'utf8');
-      } catch (err) {
-        console.warn('Failed to save scene file:', err);
-      }
+    const baseRev = snap?.versionNumber ?? building.version ?? 1;
+    const { scene: rawCompiledScene, warnings } = canonicalToPascal(building);
+    const existingScene = await repo.getPascalScene(projectId);
+    const scene = attachSceneSettingsToScene(rawCompiledScene, existingScene?.sceneSettings);
+    if (!body?.previewOnly) {
+      await repo.savePascalScene(projectId, scene, [...warnings], 'compile', {
+        baseRevision: baseRev,
+        canonicalHash: canonicalGeometryHash(building),
+        sceneSettings: existingScene?.sceneSettings,
+      });
     }
 
     sendJson(response, 200, {
       success: true,
       projectId,
       building,
+      revision: baseRev,
+      sceneBaseRevision: baseRev,
       scene,
       warnings,
       nodeCount: Object.keys(scene.nodes).length,
@@ -236,32 +538,72 @@ export async function handlePascalSceneRoute(
       // optional body
     }
 
-    const building: Building | null = body?.building || getProjectBuilding(projectId, true);
+    const snap = await repo.getProjectSnapshot(projectId, undefined, true);
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    if (snap) {
+      if (expectedBaseRevision === undefined) {
+        const existingScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: snap.versionNumber,
+            currentHash: snap.canonicalHash,
+            currentBuilding: snap.building,
+            currentScene: existingScene,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== snap.versionNumber) {
+        const existingScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: snap.versionNumber,
+            currentHash: snap.canonicalHash,
+            currentBuilding: snap.building,
+            currentScene: existingScene,
+          }),
+        );
+        return true;
+      }
+    }
+
+    const building: Building | null = body?.building ?? snap?.building ?? null;
     if (!building) {
       sendJson(response, 404, { error: { code: 'PROJECT_NOT_FOUND', message: `Building for project ${projectId} not found.` } });
       return true;
     }
 
-    const { scene, warnings } = canonicalToPascal(building);
+    const existingScene = await repo.getPascalScene(projectId);
+    const rev = snap?.versionNumber ?? building.version ?? 1;
+    const { scene: compiledScene, warnings } = canonicalToPascal(building);
+    const scene = attachSceneSettingsToScene(compiledScene, existingScene?.sceneSettings);
 
-    if (deps?.repository) {
-      await deps.repository.savePascalScene(projectId, scene);
-    } else {
-      ensureStorageDir();
-      const filePath = getSceneFilePath(projectId);
-      try {
-        fs.writeFileSync(filePath, JSON.stringify({ projectId, scene, savedAt: new Date().toISOString() }, null, 2), 'utf8');
-      } catch (err) {
-        console.warn('Failed to save synced scene to disk:', err);
-      }
+    if (snap) {
+      await repo.savePascalScene(projectId, scene, [...warnings], '2d_sync', {
+        baseRevision: snap.versionNumber,
+        canonicalHash: snap.canonicalHash,
+        sceneSettings: existingScene?.sceneSettings,
+      });
     }
 
-    registerProjectBuilding(projectId, building);
+    const truth = extractTruthfulProjectStatus(building);
     sendJson(response, 200, {
       success: true,
       building,
-      revision: building.version ?? 1,
-      complianceScore: (building.metadata as any)?.complianceReport?.score ?? 94,
+      revision: rev,
+      sceneBaseRevision: rev,
+      canonicalHash: snap?.canonicalHash ?? canonicalGeometryHash(building),
+      sceneSettings: existingScene?.sceneSettings ?? {},
+      ...truth,
       scene,
       warnings,
     });
@@ -284,29 +626,60 @@ export async function handlePascalSceneRoute(
       // optional body
     }
 
-    if (deps?.repository) {
-      await deps.repository.deletePascalScene(projectId);
-    }
-    const filePath = getSceneFilePath(projectId);
-    if (fs.existsSync(filePath)) {
-      try {
-        fs.unlinkSync(filePath);
-      } catch (err) {
-        console.warn(`Could not delete saved scene file for project ${projectId}:`, err);
+    const snap = await repo.getProjectSnapshot(projectId, undefined, true);
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    if (snap) {
+      if (expectedBaseRevision === undefined) {
+        const existingScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: snap.versionNumber,
+            currentHash: snap.canonicalHash,
+            currentBuilding: snap.building,
+            currentScene: existingScene,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== snap.versionNumber) {
+        const existingScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: snap.versionNumber,
+            currentHash: snap.canonicalHash,
+            currentBuilding: snap.building,
+            currentScene: existingScene,
+          }),
+        );
+        return true;
       }
     }
 
-    const building: Building | null = body?.building || getProjectBuilding(projectId, true);
+    await repo.deletePascalScene(projectId);
+    const building: Building | null = snap?.building ?? body?.building ?? null;
     if (!building) {
       sendJson(response, 404, { error: { code: 'PROJECT_NOT_FOUND', message: `Building for project ${projectId} not found.` } });
       return true;
     }
 
+    const rev = snap?.versionNumber ?? building.version ?? 1;
     const { scene, warnings } = canonicalToPascal(building);
     const result: PascalSceneResponse = {
       source: 'generated',
       scene,
       warnings,
+      revision: rev,
+      sceneBaseRevision: rev,
+      canonicalHash: snap?.canonicalHash,
     };
     sendJson(response, 200, result);
     return true;
@@ -316,55 +689,60 @@ export async function handlePascalSceneRoute(
   const sceneMatch = pathname.match(/^\/api\/projects\/([^/]+)\/pascal-scene$/);
   if (sceneMatch) {
     const projectId = decodeURIComponent(sceneMatch[1]!);
-    const filePath = getSceneFilePath(projectId);
 
     if (method === 'GET') {
-      if (deps?.repository) {
-        const record = await deps.repository.getPascalScene(projectId);
-        if (record) {
-          sendJson(response, 200, {
-            source: 'saved',
-            scene: record.scene,
-            warnings: record.warnings,
-            savedAt: record.savedAt,
-          });
+      const revParam = url.searchParams.get('revision');
+      let requestedRev: number | undefined;
+      if (revParam !== null && revParam !== '' && revParam !== 'latest') {
+        const parsed = Number(revParam);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          sendJson(response, 400, { error: { code: 'INVALID_REVISION', message: 'Revision must be a positive integer.' } });
           return true;
         }
-      } else if (fs.existsSync(filePath)) {
-        try {
-          const raw = fs.readFileSync(filePath, 'utf8');
-          const parsed = JSON.parse(raw) as SavedPascalSceneRecord;
-          const result: PascalSceneResponse = {
-            source: 'saved',
-            scene: parsed.scene,
-            savedAt: parsed.savedAt,
-          };
-          sendJson(response, 200, result);
-          return true;
-        } catch (err) {
-          console.warn(`Failed to read saved scene for project ${projectId}, falling back to generation:`, err);
-        }
+        requestedRev = parsed;
       }
 
-      // Generate fresh from Canonical Building Model
-      const building = getProjectBuilding(projectId, false);
-      if (!building) {
+      const snap = await repo.getProjectSnapshot(projectId, requestedRev, true);
+      if (!snap) {
         sendJson(response, 404, {
           error: {
             code: 'PROJECT_NOT_FOUND',
-            message: `Building for project '${projectId}' not found. Please sync canonical building first via PUT /api/projects/${projectId}/canonical.`,
+            message: `Project '${projectId}' was not found.`,
           },
         });
         return true;
       }
 
-      const { scene, warnings } = canonicalToPascal(building);
-      const result: PascalSceneResponse = {
+      const record = await repo.getPascalScene(projectId, requestedRev);
+      if (record && record.baseRevision === snap.versionNumber) {
+        const truth = extractTruthfulProjectStatus(snap.building);
+        sendJson(response, 200, {
+          source: 'saved',
+          scene: record.scene,
+          sceneSettings: record.sceneSettings ?? {},
+          warnings: record.warnings ?? [],
+          savedAt: record.savedAt,
+          revision: snap.versionNumber,
+          sceneBaseRevision: record.baseRevision,
+          canonicalHash: snap.canonicalHash,
+          ...truth,
+        });
+        return true;
+      }
+
+      const { scene: compiledScene, warnings } = canonicalToPascal(snap.building);
+      const scene = attachSceneSettingsToScene(compiledScene, record?.sceneSettings);
+      const truth = extractTruthfulProjectStatus(snap.building);
+      sendJson(response, 200, {
         source: 'generated',
         scene,
+        sceneSettings: record?.sceneSettings ?? {},
         warnings,
-      };
-      sendJson(response, 200, result);
+        revision: snap.versionNumber,
+        sceneBaseRevision: snap.versionNumber,
+        canonicalHash: snap.canonicalHash,
+        ...truth,
+      });
       return true;
     }
 
@@ -393,57 +771,196 @@ export async function handlePascalSceneRoute(
         return true;
       }
 
-      let savedAt = new Date().toISOString();
-      if (deps?.repository) {
-        const res = await deps.repository.savePascalScene(projectId, scene);
-        savedAt = res.savedAt;
-      } else {
-        ensureStorageDir();
-        const record: SavedPascalSceneRecord = {
-          projectId,
-          scene,
-          savedAt,
-        };
+      const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+      if (idempotencyKey) {
+        const revisions = await repo.listProjectRevisions(projectId);
+        const existingRev = revisions.find((r) => r.idempotencyKey === idempotencyKey);
+        if (existingRev) {
+          const snap = await repo.getProjectSnapshot(projectId, existingRev.revision, true);
+          const sceneRec = await repo.getPascalScene(projectId, existingRev.revision);
+          if (snap) {
+            const truth = extractTruthfulProjectStatus(snap.building);
+            sendJson(response, 200, {
+              success: true,
+              kind: 'architectural',
+              source: 'saved',
+              savedAt: sceneRec?.savedAt ?? existingRev.createdAt,
+              nodeCount: Object.keys(sceneRec?.scene?.nodes ?? scene.nodes).length,
+              building: snap.building,
+              revision: snap.versionNumber,
+              baseRevision: snap.baseVersionNumber,
+              sceneBaseRevision: snap.versionNumber,
+              canonicalHash: snap.canonicalHash,
+              geometryHash: snap.geometryHash,
+              sceneSettings: sceneRec?.sceneSettings ?? {},
+              idempotentReplay: true,
+              ...truth,
+            });
+            return true;
+          }
+        }
+      }
 
+      const head = await repo.getProjectSnapshot(projectId, undefined, true);
+      if (!head) {
+        sendJson(response, 404, {
+          error: {
+            code: 'PROJECT_NOT_FOUND',
+            message: `Project '${projectId}' was not found.`,
+          },
+        });
+        return true;
+      }
+
+      const expectedBaseRevision = parseExpectedBaseRevision(body);
+      if (expectedBaseRevision === undefined) {
+        const currentScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+            currentScene,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== head.versionNumber) {
+        const currentScene = await repo.getPascalScene(projectId);
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+            currentScene,
+          }),
+        );
+        return true;
+      }
+
+      const analysis = analyzeAndPatchPascalScene(scene, head.building, {
+        lockedRoomIds: Array.isArray(body?.lockedRoomIds) ? body.lockedRoomIds : head.lockedRoomIds,
+        lockedFloorIds: Array.isArray(body?.lockedFloorIds) ? body.lockedFloorIds : undefined,
+        sceneSettings: body?.sceneSettings && typeof body.sceneSettings === 'object' ? body.sceneSettings : undefined,
+      });
+
+      if (analysis.unsupportedReasons.length > 0) {
+        sendJson(response, 422, {
+          error: {
+            code: 'UNSUPPORTED_3D_EDIT',
+            message: analysis.unsupportedReasons.join(' '),
+            reasons: analysis.unsupportedReasons,
+          },
+        });
+        return true;
+      }
+
+      const requestedMode = body?.saveMode === 'scene_settings'
+        ? 'scene_settings'
+        : body?.saveMode === 'autosave'
+          ? '3d_autosave'
+          : '3d_edit';
+
+      if (requestedMode === 'scene_settings' || !analysis.geometryChanged) {
         try {
-          fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf8');
+          const settingsRes = await repo.saveSceneSettingsOnly(projectId, {
+            scene: attachSceneSettingsToScene(scene, analysis.sceneSettings),
+            expectedBaseRevision,
+            sceneSettings: analysis.sceneSettings,
+            lastModifiedBy: body?.lastModifiedBy ?? 'scene_settings',
+          });
+          const truth = extractTruthfulProjectStatus(head.building);
+          sendJson(response, 200, {
+            success: true,
+            kind: 'scene_settings',
+            source: 'saved',
+            savedAt: settingsRes.savedAt,
+            nodeCount: Object.keys(scene.nodes).length,
+            building: head.building,
+            revision: head.versionNumber,
+            sceneBaseRevision: settingsRes.baseRevision,
+            canonicalHash: head.canonicalHash,
+            geometryHash: head.geometryHash,
+            sceneSettings: analysis.sceneSettings,
+            idempotentReplay: false,
+            ...truth,
+          });
         } catch (err) {
+          if (err instanceof RevisionConflictError) {
+            sendRevisionConflict(response, sendJson, err);
+            return true;
+          }
           sendJson(response, 500, {
             error: {
-              code: 'STORAGE_ERROR',
-              message: err instanceof Error ? err.message : 'Failed to persist Pascal scene to disk.',
+              code: 'PERSISTENCE_FAILED',
+              message: err instanceof Error ? err.message : 'Failed to persist Pascal scene settings.',
             },
           });
+        }
+        return true;
+      }
+
+      // Geometric change: mark compliance stale and commit canonical + scene atomically
+      const buildingForCommit = markComplianceStaleIfAssessed({
+        ...analysis.building,
+        metadata: {
+          ...analysis.building.metadata,
+          sceneSettings: analysis.sceneSettings,
+        } as any,
+      });
+
+      try {
+        const commitRes = await repo.commitProjectRevision(projectId, {
+          building: buildingForCommit,
+          expectedBaseRevision,
+          source: requestedMode,
+          idempotencyKey,
+          lockedRoomIds: head.lockedRoomIds,
+          scene: attachSceneSettingsToScene(scene, analysis.sceneSettings),
+          sceneWarnings: [],
+          sceneSettings: analysis.sceneSettings,
+          lastModifiedBy: body?.lastModifiedBy ?? '3d',
+        });
+
+        registerProjectBuilding(projectId, commitRes.building);
+        const truth = extractTruthfulProjectStatus(commitRes.building);
+        sendJson(response, 200, {
+          success: true,
+          kind: 'architectural',
+          source: 'saved',
+          savedAt: commitRes.sceneSavedAt ?? commitRes.building.updatedAt,
+          nodeCount: Object.keys(scene.nodes).length,
+          building: commitRes.building,
+          revision: commitRes.versionNumber,
+          baseRevision: commitRes.baseVersionNumber,
+          sceneBaseRevision: commitRes.versionNumber,
+          canonicalHash: commitRes.canonicalHash,
+          geometryHash: commitRes.geometryHash,
+          sceneSettings: analysis.sceneSettings,
+          idempotentReplay: commitRes.idempotentReplay,
+          ...truth,
+        });
+      } catch (err) {
+        if (err instanceof RevisionConflictError) {
+          sendRevisionConflict(response, sendJson, err);
           return true;
         }
+        sendJson(response, 500, {
+          error: {
+            code: 'PERSISTENCE_FAILED',
+            message: err instanceof Error ? err.message : 'Failed to persist canonical 3D edit.',
+          },
+        });
       }
-
-      // Apply bidirectional sync: back-patch Pascal 3D changes into Canonical Building
-      const currentBuilding = getProjectBuilding(projectId, true);
-      let updatedBuilding: any = currentBuilding;
-      if (currentBuilding) {
-        try {
-          updatedBuilding = pascalToCanonicalPatch(scene, currentBuilding);
-          updatedBuilding.version = (currentBuilding.version || 1) + 1;
-          updatedBuilding.updatedAt = new Date().toISOString();
-          registerProjectBuilding(projectId, updatedBuilding);
-          if (deps?.repository) {
-            await deps.repository.saveProjectSnapshot(projectId, { building: updatedBuilding, versionNumber: updatedBuilding.version });
-          }
-        } catch (err) {
-          console.warn(`Failed to back-patch 3D scene to canonical building for ${projectId}:`, err);
-        }
-      }
-
-      sendJson(response, 200, {
-        success: true,
-        source: 'saved',
-        savedAt,
-        nodeCount: Object.keys(scene.nodes).length,
-        building: updatedBuilding,
-        revision: updatedBuilding?.version ?? 1,
-        complianceScore: updatedBuilding?.metadata?.complianceReport?.score ?? 94,
-      });
       return true;
     }
 
@@ -468,7 +985,41 @@ export async function handlePascalSceneRoute(
       body = {};
     }
 
-    const baseBuilding = body?.building || getProjectBuilding(projectId, true);
+    const head = await repo.getProjectSnapshot(projectId, undefined, true);
+    const expectedBaseRevision = parseExpectedBaseRevision(body);
+    if (head) {
+      if (expectedBaseRevision === undefined) {
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            code: 'MISSING_BASE_REVISION',
+            projectId,
+            expectedBaseRevision: -1,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+      if (expectedBaseRevision !== head.versionNumber) {
+        sendRevisionConflict(
+          response,
+          sendJson,
+          new RevisionConflictError({
+            projectId,
+            expectedBaseRevision,
+            currentRevision: head.versionNumber,
+            currentHash: head.canonicalHash,
+            currentBuilding: head.building,
+          }),
+        );
+        return true;
+      }
+    }
+
+    const baseBuilding = body?.building || head?.building || null;
     if (!baseBuilding) {
       sendJson(response, 404, { error: { code: 'PROJECT_NOT_FOUND', message: `No building found for project ${projectId}` } });
       return true;
@@ -479,45 +1030,49 @@ export async function handlePascalSceneRoute(
       roomId: typeof body?.roomId === 'string' ? body.roomId : undefined,
       harmonizeMaterials: body?.harmonizeMaterials !== false,
     });
-    const updatedBuilding = {
-      ...opt.building,
-      version: (baseBuilding.version || 1) + 1,
-      updatedAt: new Date().toISOString(),
-    };
+    const updatedBuilding = markComplianceStaleIfAssessed(opt.building);
     const { scene, warnings } = canonicalToPascal(updatedBuilding);
 
-    registerProjectBuilding(projectId, updatedBuilding);
-    if (deps?.repository) {
-      try {
-        await deps.repository.saveProjectSnapshot(projectId, {
-          building: updatedBuilding,
-          versionNumber: updatedBuilding.version,
-        });
-        await deps.repository.savePascalScene(projectId, scene);
-      } catch (err) {
-        console.warn(`Failed to persist optimized interior snapshot for ${projectId}:`, err);
-      }
-    }
-
-    const filePath = getSceneFilePath(projectId);
-    ensureStorageDir();
     try {
-      fs.writeFileSync(filePath, JSON.stringify({ projectId, scene, savedAt: updatedBuilding.updatedAt }, null, 2), 'utf8');
-    } catch {
-      // non-fatal disk cache failure
-    }
+      const commitRes = await repo.commitProjectRevision(projectId, {
+        building: updatedBuilding,
+        expectedBaseRevision,
+        source: 'interior_optimize',
+        idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+        scene,
+        sceneWarnings: [...warnings],
+        lastModifiedBy: 'interior_optimize',
+      });
+      registerProjectBuilding(projectId, commitRes.building);
+      const truth = extractTruthfulProjectStatus(commitRes.building);
 
-    sendJson(response, 200, {
-      success: true,
-      building: updatedBuilding,
-      scene,
-      warnings,
-      metricsBefore: opt.metricsBefore,
-      metricsAfter: opt.metricsAfter,
-      itemsAligned: opt.itemsAligned,
-      roomsOptimized: opt.roomsOptimized,
-      summary: opt.summary,
-    });
+      sendJson(response, 200, {
+        success: true,
+        building: commitRes.building,
+        revision: commitRes.versionNumber,
+        canonicalHash: commitRes.canonicalHash,
+        scene,
+        sceneBaseRevision: commitRes.versionNumber,
+        warnings,
+        metricsBefore: opt.metricsBefore,
+        metricsAfter: opt.metricsAfter,
+        itemsAligned: opt.itemsAligned,
+        roomsOptimized: opt.roomsOptimized,
+        summary: opt.summary,
+        ...truth,
+      });
+    } catch (err) {
+      if (err instanceof RevisionConflictError) {
+        sendRevisionConflict(response, sendJson, err);
+        return true;
+      }
+      sendJson(response, 500, {
+        error: {
+          code: 'PERSISTENCE_FAILED',
+          message: err instanceof Error ? err.message : 'Failed to persist interior optimization.',
+        },
+      });
+    }
     return true;
   }
 

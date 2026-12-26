@@ -1,3 +1,4 @@
+import { hardeningOverlapArea } from '@ai-floor-planner/geometry-engine';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SITE_AMENITIES,
@@ -187,7 +188,9 @@ describe('Stage Q: Core-Placement Prompt Scoping, Shape-First Precedence & 28 Sh
           for (let j = i + 1; j < rooms.length; j++) {
             const b = rooms[j]!;
             if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
-              overlaps++;
+              // The bathroom bounds include a rectangular service-duct notch.
+              // AABB overlap is a broad-phase check. Count actual occupied cells.
+              if (hardeningOverlapArea(a.boundary, b.boundary) > 0) overlaps++;
             }
           }
         }
@@ -209,4 +212,11 @@ describe('Stage Q: Core-Placement Prompt Scoping, Shape-First Precedence & 28 Sh
     },
     30_000,
   );
+});
+
+it('distinguishes a recessed duct from an intrusion into occupied space', () => {
+  const polygon = (...points: number[][]) => ({ points: points.map(([x,y]) => ({ x: x!, y: y! })) });
+  const room = polygon([0,0],[3000,0],[3000,2000],[600,2000],[600,1550],[0,1550]);
+  expect(hardeningOverlapArea(room, polygon([0,1550],[600,1550],[600,2000],[0,2000]))).toBe(0);
+  expect(hardeningOverlapArea(room, polygon([1,1550],[601,1550],[601,2000],[1,2000]))).toBe(450);
 });

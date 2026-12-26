@@ -12,6 +12,7 @@ import {
   type PhotorealMoodId,
 } from '@ai-floor-planner/ai-orchestration';
 import { resolveServiceConfig, type ServiceConfig } from '../env.js';
+import { textGenerationEvidence } from '../provider-evidence.js';
 import { sessionForRequest } from './auth-routes.js';
 import { getProjectBuilding, getStoredProjectBuilding, registerProjectBuilding } from './pascal-scene-routes.js';
 
@@ -28,8 +29,6 @@ const VALID_MOODS = new Set<PhotorealMoodId>([
   'luxury_dusk',
   'ue5_ultra',
 ]);
-
-let cachedLiveProbe: { checkedAt: number; verified: boolean } | null = null;
 
 function resolveActiveGeminiProvider(deps?: StageXAiRouteDeps): {
   provider: GeminiProvider | null;
@@ -103,28 +102,19 @@ export async function handleStageXAiRoutes(
       return true;
     }
     const { provider, config } = resolveActiveGeminiProvider(deps);
-    const configured = Boolean(provider || (deps?.gemini && await deps.gemini.isAvailable().catch(() => false)));
-    let liveVerified: boolean | undefined = cachedLiveProbe?.verified;
-
-    if (url.searchParams.get('probe') === '1' && provider) {
-      const fresh = cachedLiveProbe && Date.now() - cachedLiveProbe.checkedAt < 5 * 60_000;
-      if (!fresh) {
-        try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}?key=${encodeURIComponent(config.geminiApiKey)}`;
-          const r = await fetch(endpoint, { method: 'GET' });
-          liveVerified = r.ok;
-          cachedLiveProbe = { checkedAt: Date.now(), verified: r.ok };
-        } catch {
-          liveVerified = false;
-        }
-      }
-    }
-
+    const configured = Boolean(provider);
+    const image = provider?.getImageHealth();
+    // The legacy ?probe=1 alias also reads process-local generation evidence.
+    const evidence = textGenerationEvidence(provider ?? undefined, config.geminiModel);
     sendJson(response, 200, {
       configured,
       textModel: config.geminiModel,
       imageModel: config.geminiImageModel,
-      ...(liveVerified !== undefined ? { liveVerified } : {}),
+      liveVerified: configured && evidence.reachable,
+      textStatus: configured ? evidence.status : 'NOT_CONFIGURED',
+      imageStatus: !configured ? 'NOT_CONFIGURED'
+        : image?.model === config.geminiImageModel && Date.now() - image.checkedAt < 300_000
+          ? image.status : 'NOT_VERIFIED',
     });
     return true;
   }
@@ -149,7 +139,7 @@ export async function handleStageXAiRoutes(
   const body = await parseJsonBody(request, readBody, sendJson, response);
   if (!body) return true;
 
-  const { provider } = resolveActiveGeminiProvider(deps);
+  const { provider, config } = resolveActiveGeminiProvider(deps);
 
   try {
     if (action === 'edit-exterior-instructions') {
@@ -246,8 +236,8 @@ export async function handleStageXAiRoutes(
         'Omit all text, labels, arrows, dimensions, badges and watermarks. Room schedule and polygon coordinates in millimetres follow as data.',
         JSON.stringify(roomPlan),
       ].join('\n');
-      const {imageBase64,mimeType,latencyMs} = await provider.generateImage({imageModel:'gemini-nano-banana-2.1',
-        images:[{mimeType:'image/png',data:croppedPlanPngBase64}],prompt,timeoutMs:150000});
+      const {imageBase64,mimeType,latencyMs} = await provider.generateImage({imageModel:config.geminiImageModel,
+        images:[{mimeType:'image/png',data:croppedPlanPngBase64}],prompt,timeoutMs:config.imageTimeoutMs ?? 180_000});
       sendJson(response,200,{imageBase64,mimeType,latencyMs,renderScope,unitId:single ? unitId : null,unitLabel,anglePreset,backdrop,interiorStyle,floorName:floor.name});
       return true;
     }
@@ -303,6 +293,8 @@ export async function handleStageXAiRoutes(
         : 'archviz_daylight';
       const viewType = body.viewType === 'exterior' || body.viewType === 'walkthrough' ? body.viewType : 'interior';
       const result = await runAiPhotorealRender(provider, {
+        imageModel: config.geminiImageModel,
+        timeoutMs: config.imageTimeoutMs ?? 180_000,
         imageBase64,
         mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'image/png',
         viewType,
@@ -335,6 +327,10 @@ export async function handleStageXAiRoutes(
       return true;
     }
   } catch (err) {
+    if (err instanceof Error && /timed out|timeout/i.test(err.message)) {
+      sendJson(response, 504, { error: { code: 'AI_PROVIDER_TIMEOUT', message: 'The AI provider exceeded the request time limit.' } });
+      return true;
+    }
     const httpStatus = extractHttpStatus(err);
     const outStatus = httpStatus === 401 || httpStatus === 403 ? 502 : httpStatus === 429 ? 429 : 502;
     sendJson(response, outStatus, {

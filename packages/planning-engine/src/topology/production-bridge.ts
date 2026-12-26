@@ -99,6 +99,7 @@ export interface SelectTopologyInput {
   readonly envelope: Box2D;
   readonly flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   readonly unitTypes: readonly ApartmentBhkType[];
+  readonly targetWeights?: readonly number[];
   readonly aiPrompt?: string;
   readonly seed?: number;
   readonly conceptLimit?: number;
@@ -134,6 +135,7 @@ export function selectProductionTopology(input: SelectTopologyInput): SelectedTo
     envelope: input.envelope,
     flatsPerFloor: input.flatsPerFloor,
     unitTypes,
+    targetWeights: input.targetWeights,
     aiPrompt: input.aiPrompt,
     seed: input.seed,
     conceptLimit: input.conceptLimit ?? 3,

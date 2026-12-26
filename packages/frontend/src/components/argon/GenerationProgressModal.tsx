@@ -13,6 +13,7 @@ import { ArgonButton } from './ui';
 interface GenerationProgressModalProps {
   readonly isOpen: boolean;
   readonly error?: string;
+  readonly requestTimeoutMs?: number;
   readonly progress?: PipelineStageProgressEvent | null;
   readonly onCancel?: () => void;
   readonly onRetry?: () => void;
@@ -33,12 +34,13 @@ const ORDERED_STAGES = Object.keys(STAGE_LABELS) as PipelineStageId[];
 export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = ({
   isOpen,
   error,
+  requestTimeoutMs,
   progress,
   onCancel,
   onRetry,
 }) => {
   const [elapsedMs, setElapsedMs] = useState(0);
-  const startedAtRef = useRef<number>(0);
+  const startedAtRef = useRef<number | null>(null);
 
   const hasError = Boolean(error) || progress?.status === 'FAILED';
   const isCompleted = progress?.stage === 'COMPLETE' && progress?.status === 'COMPLETED';
@@ -46,47 +48,29 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
 
   useEffect(() => {
     if (!isOpen) {
-      startedAtRef.current = 0;
+      startedAtRef.current = null;
       setElapsedMs(0);
       return;
     }
-    if (startedAtRef.current === 0) {
-      startedAtRef.current = performance.now();
-    }
+    const startedAt = startedAtRef.current ?? performance.now();
+    startedAtRef.current = startedAt;
+    const tick = () => setElapsedMs(Math.round(performance.now() - startedAt));
     if (isTerminal) {
-      setElapsedMs(Math.round(performance.now() - startedAtRef.current));
+      tick();
       return;
     }
-    const timer = setInterval(() => {
-      setElapsedMs(Math.round(performance.now() - startedAtRef.current));
-    }, 100);
+    const timer = setInterval(tick, 100);
     return () => clearInterval(timer);
   }, [isOpen, isTerminal]);
 
   if (!isOpen) return null;
-  const simulatedIdx = Math.min(ORDERED_STAGES.length - 2, Math.floor(elapsedMs / 550));
-  const currentStage = progress?.stage ?? ORDERED_STAGES[simulatedIdx] ?? 'PLOT_BOUNDARY_SOLVE';
-  const currentStageIdx = ORDERED_STAGES.indexOf(currentStage);
-
-  const getStageState = (stage: PipelineStageId, idx: number): 'completed' | 'active' | 'pending' | 'error' => {
-    if (hasError && stage === currentStage) return 'error';
-    const status = progress?.stageStatuses[stage];
-    if (status === 'COMPLETED') return 'completed';
-    if (status === 'RUNNING') return 'active';
-    if (!progress) {
-      if (idx < currentStageIdx) return 'completed';
-      if (idx === currentStageIdx) return 'active';
-    }
-    return 'pending';
-  };
-
-  const displayPercent = progress?.progressPercent
-    ? Math.max(progress.progressPercent, Math.min(95, Math.round((elapsedMs / 3500) * 90)))
-    : Math.min(92, Math.max(8, Math.round(((currentStageIdx + 0.5) / ORDERED_STAGES.length) * 100)));
-  const totalElapsedSec = ((progress?.currentStageDurationMs ? Math.max(elapsedMs, progress.currentStageDurationMs) : elapsedMs) / 1000).toFixed(1);
+  const failureLabel = progress?.status === 'FAILED'
+    ? `Failed at ${STAGE_LABELS[progress.stage]}`
+    : requestTimeoutMs ? 'Project generation request failed' : 'Could not generate the project';
+  const totalElapsedSec = (elapsedMs / 1000).toFixed(1);
 
   return (
-    <div data-testid="generation-progress-modal" className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-argon-text/40 backdrop-blur-sm animate-fadeIn">
+    <div data-testid="generation-progress-modal" role="dialog" aria-modal="true" aria-labelledby="generation-title" className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-argon-text/40 backdrop-blur-sm animate-fadeIn">
       <div className="w-full max-w-2xl bg-argon-card border border-argon-border rounded-2xl shadow-xl overflow-hidden text-argon-text flex flex-col">
         {/* Header Bar */}
         <div className="flex items-center justify-between px-6 py-4.5 border-b border-argon-border bg-argon-surface/90">
@@ -98,7 +82,7 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
               <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-argon-muted">
                 ARGON 4 SOLVER ENGINE
               </div>
-              <h2 className="text-base font-bold text-argon-text mt-0.5 tracking-tight">
+              <h2 id="generation-title" className="text-base font-bold text-argon-text mt-0.5 tracking-tight">
                 Synthesizing Architectural Building Model
               </h2>
             </div>
@@ -112,7 +96,7 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
               <button
                 onClick={onCancel}
                 className="p-1.5 rounded-lg hover:bg-argon-surface text-argon-muted hover:text-argon-text transition-colors"
-                title="Close Modal"
+                title={hasError ? 'Close' : 'Cancel generation'}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -120,28 +104,37 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="w-full bg-argon-surface h-2 relative overflow-hidden">
-          <div
-            className="h-full bg-argon-btn transition-all duration-300 ease-out"
-            style={{ width: `${displayPercent}%` }}
-          />
-        </div>
+        {progress && (
+          <div className="w-full bg-argon-surface h-2 relative overflow-hidden">
+            <div
+              className="h-full bg-argon-btn transition-all duration-300 ease-out"
+              style={{ width: `${progress.progressPercent}%` }}
+            />
+          </div>
+        )}
 
-        {/* Main Content Body */}
         <div className="p-6 space-y-3.5 max-h-[60vh] overflow-y-auto argon-scrollbar">
-          <div className="space-y-2">
+          {!progress && !hasError && (
+            <div role="status" className="flex items-center gap-3 rounded-xl border border-argon-accent bg-argon-accent/15 p-4">
+              <div className="w-4 h-4 shrink-0 border-2 border-argon-btn border-t-transparent rounded-full animate-spin" />
+              <div>
+                <div className="text-sm font-semibold">
+                  {requestTimeoutMs ? 'Waiting for the project generation service' : 'Preparing the project request'}
+                </div>
+                {requestTimeoutMs && (
+                  <p className="mt-1 text-xs text-argon-muted">
+                    Checks will be available when the server responds. The request can take up to {requestTimeoutMs / 1000} seconds.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+          {progress && <div className="space-y-2">
             {ORDERED_STAGES.map((stage, idx) => {
-              const state = getStageState(stage, idx);
-              const recordedMs = Math.round(progress?.stageTimingsMs[stage] ?? 0);
-              const stageMs =
-                recordedMs > 0
-                  ? recordedMs
-                  : state === 'completed'
-                  ? 550
-                  : state === 'active'
-                  ? Math.max(100, elapsedMs % 550)
-                  : 0;
+              const status = progress.stageStatuses[stage];
+              const state = status === 'COMPLETED' ? 'completed'
+                : status === 'RUNNING' ? 'active' : status === 'FAILED' ? 'error' : 'pending';
+              const stageMs = Math.round(progress.stageTimingsMs[stage]);
               return (
                 <div
                   key={stage}
@@ -179,20 +172,19 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
                         0{idx + 1}. {STAGE_LABELS[stage]}
                       </span>
                       <small className="font-mono text-xs text-argon-muted font-normal">
-                        {state === 'completed' ? 'COMPLETED' : state === 'active' ? 'RUNNING' : state === 'error' ? 'FAILED' : 'PENDING'} ·{' '}
-                        {stageMs} ms
+                        {status}{stageMs > 0 ? ` · ${stageMs} ms` : ''}
                       </small>
                     </span>
                   </div>
                 </div>
               );
             })}
-          </div>
+          </div>}
 
           {hasError && (
-            <div data-testid="generation-error-banner" className="p-4 rounded-xl bg-argon-error/15 border border-argon-error/30 text-argon-error text-xs font-medium">
+            <div data-testid="generation-error-banner" role="alert" className="p-4 rounded-xl bg-argon-error/15 border border-argon-error/30 text-argon-error text-xs font-medium">
               <div className="font-bold uppercase tracking-wider text-[11px] mb-1">
-                Failed at: {STAGE_LABELS[currentStage]}
+                {failureLabel}
               </div>
               <div>
                 {error || progress?.errors?.at(-1)?.description || 'Generation failed. Review the plot and room program.'}
@@ -204,7 +196,7 @@ export const GenerationProgressModal: React.FC<GenerationProgressModalProps> = (
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-argon-border bg-argon-surface/90 flex items-center justify-between">
           <div className="text-xs text-argon-muted font-mono">
-            <span>Canonical Building Contract &middot; Zero-Error Geometry Audit</span>
+            <span>Automated checks require professional review.</span>
           </div>
           <div className="flex items-center gap-3">
             {hasError && onRetry && (

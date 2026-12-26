@@ -77,16 +77,49 @@ function envelopeFor(building: Building, name = 'Test project'): ProjectEnvelope
 /** Builds a project whose serialized size is dominated by room count. */
 function largeBuilding(projectId: string, floors: number): Building {
   const base = createCanonical30x50_2BHK('Large project', projectId);
-  const extra = Array.from({ length: floors - 1 }, (_, i) => ({
-    ...base.floors[0]!,
-    id: `floor_extra_${i}`,
-    level: i + 1,
-    name: `Level ${i + 1}`,
-    rooms: base.floors[0]!.rooms.map(room => ({ ...room, id: `${room.id}_l${i}`, floorId: `floor_extra_${i}` })),
-    walls: base.floors[0]!.walls.map(wall => ({ ...wall, id: `${wall.id}_l${i}`, floorId: `floor_extra_${i}` })),
-    doors: base.floors[0]!.doors.map(door => ({ ...door, id: `${door.id}_l${i}`, floorId: `floor_extra_${i}` })),
-    windows: base.floors[0]!.windows.map(w => ({ ...w, id: `${w.id}_l${i}`, floorId: `floor_extra_${i}` })),
-  }));
+  const f0 = base.floors[0]!;
+  const extra = Array.from({ length: floors - 1 }, (_, i) => {
+    const floorId = `floor_extra_${i}`;
+    const suffix = `_l${i}`;
+    return {
+      ...f0,
+      id: floorId,
+      level: i + 1,
+      name: `Level ${i + 1}`,
+      rooms: f0.rooms.map(room => ({ ...room, id: `${room.id}${suffix}`, floorId })),
+      walls: f0.walls.map(wall => ({
+        ...wall,
+        id: `${wall.id}${suffix}`,
+        floorId,
+        roomIds: wall.roomIds?.map(rid => `${rid}${suffix}`),
+      })),
+      doors: f0.doors.map(door => ({
+        ...door,
+        id: `${door.id}${suffix}`,
+        floorId,
+        wallId: `${door.wallId}${suffix}`,
+        connectsRooms: [
+          door.connectsRooms[0] === '__outside__' ? '__outside__' : `${door.connectsRooms[0]}${suffix}`,
+          door.connectsRooms[1] === '__outside__' ? '__outside__' : `${door.connectsRooms[1]}${suffix}`,
+        ] as [string, string],
+      })),
+      windows: f0.windows.map(w => ({
+        ...w,
+        id: `${w.id}${suffix}`,
+        floorId,
+        wallId: `${w.wallId}${suffix}`,
+        roomId: w.roomId ? `${w.roomId}${suffix}` : w.roomId,
+      })),
+      columns: f0.columns.map(col => ({ ...col, id: `${col.id}${suffix}`, floorId })),
+      stairs: f0.stairs.map(stair => ({ ...stair, id: `${stair.id}${suffix}`, floorId })),
+      furniture: (f0.furniture ?? []).map(item => ({
+        ...item,
+        id: `${item.id}${suffix}`,
+        floorId,
+        roomId: item.roomId ? `${item.roomId}${suffix}` : item.roomId,
+      })),
+    };
+  });
   return { ...base, floors: [...base.floors, ...extra] };
 }
 

@@ -21,6 +21,8 @@ import {
   LogOut,
 } from 'lucide-react';
 import type { ArchitecturalQualityScorecard } from '@ai-floor-planner/core';
+import { reconcileArchitecturalScorecard } from '@ai-floor-planner/constraint-engine';
+import type { EngineeringGateAssessment } from '@ai-floor-planner/geometry-engine';
 import { type AuthUser } from '../../services/auth-service';
 
 export type StudioTabId =
@@ -34,6 +36,18 @@ export type StudioTabId =
   | 'bim-mep'
   | 'export';
 
+export interface StudioDomainSummary {
+  readonly geometryStatus: 'PASS' | 'FAIL' | 'STALE' | 'UNASSESSED';
+  readonly regulatoryStatus: 'VERIFIED' | 'VIOLATION' | 'NOT_VERIFIED' | 'STALE' | 'UNASSESSED';
+  readonly structuralStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED' | 'STALE';
+  readonly ventilationStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
+  readonly parkingStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
+  readonly fireRefugeStatus: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
+  readonly professionalReviewStatus: 'PROFESSIONAL_REVIEW_REQUIRED' | 'REVIEWED';
+  readonly deliveryEligibility: 'ELIGIBLE_FOR_REVIEW' | 'BLOCKED' | 'NOT_VERIFIED';
+  readonly deliveryBlockers: readonly string[];
+}
+
 export interface StudioTopBarProps {
   projectName: string;
   projectId: string;
@@ -44,9 +58,14 @@ export interface StudioTopBarProps {
   activeTab: StudioTabId;
   onTabChange: (tab: StudioTabId) => void;
   showTabs?: boolean;
-  complianceScore: number;
+  complianceScore: number | null;
+  complianceStatus?: 'ASSESSED' | 'STALE' | 'UNASSESSED';
+  isLoadingProject?: boolean;
+  engineeringGate?: EngineeringGateAssessment;
   qualityScorecard?: ArchitecturalQualityScorecard;
-  syncStatus?: 'synced' | 'syncing' | 'unsaved' | 'error';
+  domainSummary?: StudioDomainSummary;
+  syncStatus?: 'synced' | 'local_draft' | 'syncing' | 'unsaved' | 'conflict' | 'error';
+  serverRevision?: number;
   isRefreshing?: boolean;
   onRefresh: () => void;
   onOpenCommandPalette: () => void;
@@ -67,8 +86,13 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   onTabChange,
   showTabs = true,
   complianceScore,
+  complianceStatus,
+  isLoadingProject = false,
+  engineeringGate,
   qualityScorecard,
+  domainSummary,
   syncStatus = 'synced',
+  serverRevision,
   isRefreshing = false,
   onRefresh,
   onOpenCommandPalette,
@@ -93,12 +117,73 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
     return Array.from(map.values());
   }, [projectList]);
 
-  const badgeToneClass =
-    complianceScore >= 85
-      ? 'border-emerald-500/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
-      : complianceScore >= 65
-      ? 'border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100/80'
-      : 'border-red-500/50 bg-red-50 text-red-700 hover:bg-red-100/80';
+  // Reconcile Architectural Quality total using the explicit formula breakdown when present.
+  // Genuine penalties/caps (e.g. O-shape subtotal 99 -> final 49 Grade F) retain the authoritative
+  // final score and Grade F; only unreconciled arithmetic mismatches fall back to pillarSum.
+  const reconciliation = React.useMemo(() => {
+    if (!qualityScorecard) return null;
+    try {
+      return reconcileArchitecturalScorecard(qualityScorecard);
+    } catch {
+      return null;
+    }
+  }, [qualityScorecard]);
+  const pillarSum = reconciliation ? reconciliation.pillarSubtotal : null;
+  const archScore = reconciliation ? reconciliation.authoritativeScore : (qualityScorecard ? qualityScorecard.totalScore : null);
+  const archGrade = reconciliation ? reconciliation.grade : qualityScorecard?.grade;
+  const hasArchScore = archScore !== null && Number.isFinite(archScore);
+  const archScoreMismatch = Boolean(reconciliation && !reconciliation.reconciled);
+  const formulaAdjusted = Boolean(reconciliation?.formulaAdjusted);
+  const primaryDisplayScore = hasArchScore ? archScore : complianceScore;
+  const isUnassessed = primaryDisplayScore === null || primaryDisplayScore === undefined;
+  const isStale = !hasArchScore && !isUnassessed && complianceStatus === 'STALE';
+  const isAssessingSave = !isLoadingProject && syncStatus === 'syncing' && domainSummary?.deliveryBlockers?.length === 1 && domainSummary.deliveryBlockers[0] === 'Architectural quality assessment is stale';
+  const gateFailed = !isLoadingProject && !isAssessingSave && engineeringGate?.overallStatus === 'FAILED';
+  const gateUnverified = !isLoadingProject && !isAssessingSave && engineeringGate?.overallStatus === 'UNVERIFIED';
+  const deliveryBlocked = !isLoadingProject && !isAssessingSave && domainSummary?.deliveryEligibility === 'BLOCKED';
+  const deliveryNotVerified = !isLoadingProject && !isAssessingSave && domainSummary?.deliveryEligibility === 'NOT_VERIFIED';
+  const badgeToneClass = isLoadingProject || isAssessingSave
+    ? 'border-slate-300 bg-slate-100 text-slate-600'
+    : gateFailed || deliveryBlocked
+      ? 'border-red-500/60 bg-red-50 text-red-700 hover:bg-red-100/80'
+      : gateUnverified || deliveryNotVerified
+        ? 'border-amber-500/60 bg-amber-50 text-amber-800 hover:bg-amber-100/80'
+        : isUnassessed
+          ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+          : isStale
+            ? 'border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100/80'
+            : primaryDisplayScore >= 85
+              ? 'border-emerald-500/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
+              : primaryDisplayScore >= 65
+                ? 'border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100/80'
+                : 'border-red-500/50 bg-red-50 text-red-700 hover:bg-red-100/80';
+  const archScoreLabel = hasArchScore ? `${archScore}/100` : 'Unassessed';
+  const scoreDisplayLabel = isLoadingProject
+    ? 'Loading...'
+    : isAssessingSave
+      ? `${primaryDisplayScore ?? '—'}/100 · Assessing...`
+      : `${
+          isUnassessed
+            ? 'Unassessed'
+            : isStale
+              ? `${primaryDisplayScore}/100 (Stale)`
+              : `${primaryDisplayScore}/100`
+        }${gateFailed ? ' · Gate Failed' : deliveryBlocked ? ' · Blocked' : gateUnverified || deliveryNotVerified ? ' · Unverified' : ''}`;
+  const scoreTier = isLoadingProject || isAssessingSave
+    ? 'loading'
+    : gateFailed || deliveryBlocked
+      ? 'crimson'
+      : gateUnverified || deliveryNotVerified
+        ? 'amber'
+        : isUnassessed
+          ? 'unassessed'
+          : isStale
+            ? 'stale'
+            : primaryDisplayScore >= 85
+              ? 'emerald'
+              : primaryDisplayScore >= 65
+                ? 'amber'
+                : 'crimson';
 
   return (
     <>
@@ -363,19 +448,21 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         <button
           type="button"
           data-testid="topbar-compliance-pill"
-          data-score-tier={complianceScore >= 85 ? 'emerald' : complianceScore >= 65 ? 'amber' : 'crimson'}
+          data-score-tier={scoreTier}
           onClick={() => setIsScorePopoverOpen((o) => !o)}
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold shadow-2xs transition cursor-pointer ${badgeToneClass}`}
-          title="Click for 5-Pillar Architectural Quality Scorecard"
+          title="Click for Architectural Quality & Engineering Gate Status"
         >
-          {complianceScore >= 85 ? (
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          ) : complianceScore >= 65 ? (
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-          ) : (
+          {scoreTier === 'crimson' ? (
             <AlertTriangle className="h-3.5 w-3.5 text-red-600" />
+          ) : scoreTier === 'amber' || scoreTier === 'stale' ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+          ) : scoreTier === 'unassessed' || scoreTier === 'loading' ? (
+            <ShieldCheck className="h-3.5 w-3.5 text-slate-500" />
+          ) : (
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
           )}
-          <span>{complianceScore}/100</span>
+          <span>{scoreDisplayLabel}</span>
         </button>
 
         {/* 2D ⇄ 3D Live Sync Status */}
@@ -383,12 +470,14 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           data-testid="topbar-sync-status"
           title={
             syncStatus === 'synced'
-              ? '2D and 3D synced'
+              ? (serverRevision ? `Synced to server revision #${serverRevision}` : '2D and 3D synced')
               : syncStatus === 'syncing'
-                ? 'Syncing 2D and 3D'
-                : syncStatus === 'error'
-                  ? '2D-3D Sync Error'
-                  : 'Modified'
+                ? 'Syncing changes to server'
+                : syncStatus === 'conflict'
+                  ? 'Revision conflict detected'
+                  : syncStatus === 'error'
+                    ? 'Sync Error'
+                    : 'Local Draft (uncommitted)'
           }
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#E2DDD5] bg-[#F7F5F0] text-[11px] font-mono text-[#5C6672]"
         >
@@ -398,19 +487,21 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 ? 'bg-emerald-500'
                 : syncStatus === 'syncing'
                   ? 'bg-amber-500 animate-pulse'
-                  : syncStatus === 'error'
+                  : syncStatus === 'conflict' || syncStatus === 'error'
                     ? 'bg-red-500'
                     : 'bg-sky-500'
             }`}
           />
           <span className="max-[1499px]:sr-only">
             {syncStatus === 'synced'
-              ? '2D ⇄ 3D Synced'
+              ? (serverRevision ? `Synced · Rev #${serverRevision}` : '2D ⇄ 3D Synced')
               : syncStatus === 'syncing'
                 ? 'Syncing...'
-                : syncStatus === 'error'
-                  ? 'Sync Error'
-                  : 'Modified'}
+                : syncStatus === 'conflict'
+                  ? 'Conflict'
+                  : syncStatus === 'error'
+                    ? 'Sync Error'
+                    : 'Local Draft'}
           </span>
         </div>
 
@@ -528,20 +619,39 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
               Architectural Quality Scorecard
             </div>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-lg font-black font-mono">{complianceScore}/100</span>
-              {qualityScorecard && (
+              <span className="text-lg font-black font-mono" data-testid="scorecard-arch-total">
+                {hasArchScore ? archScoreLabel : scoreDisplayLabel}
+              </span>
+              {qualityScorecard && hasArchScore && (
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                    complianceScore >= 85
+                    archScore >= 85
                       ? 'bg-emerald-100 text-emerald-800'
-                      : complianceScore >= 65
+                      : archScore >= 65
                       ? 'bg-amber-100 text-amber-800'
                       : 'bg-red-100 text-red-700'
                   }`}
                 >
-                  Grade {qualityScorecard.grade}
+                  Grade {archGrade ?? qualityScorecard.grade}
                 </span>
               )}
+            </div>
+            {formulaAdjusted && pillarSum !== null && (
+              <div className="text-[10px] font-mono text-[#5C6672] mt-0.5" data-testid="scorecard-subtotal">
+                Pillar Subtotal: {pillarSum}/100 (after deductions/caps → {archScore}/100)
+              </div>
+            )}
+            {archScoreMismatch && (
+              <div className="text-[10px] font-semibold text-red-700 mt-0.5">
+                {reconciliation?.discrepancyReason ?? `Reported total (${qualityScorecard?.totalScore}) differed from pillar sum (${pillarSum}); showing pillar sum.`}
+              </div>
+            )}
+            <div className="text-[10px] font-mono text-[#5C6672] mt-0.5" data-testid="scorecard-separate-compliance">
+              Internal Compliance Check: {complianceScore === null || complianceScore === undefined
+                ? 'Unassessed'
+                : complianceStatus === 'STALE'
+                  ? `${complianceScore}/100 (Stale)`
+                  : `${complianceScore}/100`}
             </div>
           </div>
           <button
@@ -553,6 +663,69 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {engineeringGate && (
+          <div className="mb-3 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] p-2.5 text-[11px]" data-testid="topbar-engineering-gate">
+            <div className="flex items-center justify-between font-bold">
+              <span>Vertical Continuity Gate</span>
+              <span className={gateFailed ? 'text-red-700' : gateUnverified ? 'text-amber-700' : 'text-emerald-700'}>
+                {engineeringGate.overallStatus}
+              </span>
+            </div>
+            <div className="text-[10px] font-mono text-[#5C6672] mt-0.5">
+              Scope: SLAB_OPENING_CONTINUITY_ONLY · Does not certify structural adequacy
+            </div>
+            <div className="text-[10px] font-mono text-[#5C6672] mt-0.5">
+              {engineeringGate.projectId} · Rev #{engineeringGate.revision} · {engineeringGate.revisionHash.slice(0, 12)}
+            </div>
+            {engineeringGate.failingCrossings.length > 0 && (
+              <ul className="mt-1.5 space-y-1 text-[10px] text-red-800 max-h-28 overflow-y-auto">
+                {engineeringGate.failingCrossings.slice(0, 5).map((c, idx) => (
+                  <li key={`${c.id}-${idx}`} className="font-mono">
+                    {c.id} (L{c.lowerLevel}→L{c.upperLevel}) req {c.requiredAreaMm2?.toLocaleString() ?? '?'} mm² / prov {c.providedAreaMm2?.toLocaleString() ?? '?'} mm²
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {domainSummary && (
+          <div className="mb-3 rounded-lg border border-[#E2DDD5] bg-[#F7F5F0] p-2.5 text-[10px] space-y-1" data-testid="scorecard-domain-statuses">
+            <div className="font-bold uppercase tracking-wider text-[#5C6672] mb-1">Independent Domain Assessments</div>
+            {([
+              ['Geometry Validation', domainSummary.geometryStatus],
+              ['Measured Regulatory', domainSummary.regulatoryStatus],
+              ['Structural Adequacy', domainSummary.structuralStatus],
+              ['Ventilation & Daylight', domainSummary.ventilationStatus],
+              ['Parking Validity', domainSummary.parkingStatus],
+              ['Fire Safety & Refuge', domainSummary.fireRefugeStatus],
+              ['Professional Review', domainSummary.professionalReviewStatus],
+              ['Delivery Eligibility', domainSummary.deliveryEligibility],
+            ] as const).map(([label, st]) => (
+              <div key={label} className="flex items-center justify-between font-mono">
+                <span className="text-[#5C6672]">{label}</span>
+                <span className={
+                  st === 'PASS' || st === 'VERIFIED' || st === 'ELIGIBLE_FOR_REVIEW' || st === 'REVIEWED'
+                    ? 'font-bold text-emerald-700'
+                    : st === 'FAIL' || st === 'VIOLATION' || st === 'BLOCKED'
+                      ? 'font-bold text-red-700'
+                      : 'font-bold text-amber-700'
+                }>
+                  {st}
+                </span>
+              </div>
+            ))}
+            {domainSummary.deliveryBlockers.length > 0 && (
+              <ul className="mt-1 pt-1 border-t border-[#E2DDD5] list-disc pl-3.5 text-red-700 space-y-0.5">
+                {domainSummary.deliveryBlockers.map((b, i) => <li key={i}>{b}</li>)}
+              </ul>
+            )}
+            <div className="pt-1 border-t border-[#E2DDD5] text-[9px] text-[#5C6672] leading-snug">
+              Automated checks provide engineering design assistance and require verification by a licensed Architect/Engineer before municipal submission.
+            </div>
+          </div>
+        )}
 
         {qualityScorecard && (
           <div className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
@@ -579,6 +752,22 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 </div>
               );
             })}
+
+            {qualityScorecard.breakdown && (qualityScorecard.breakdown.deductions.length > 0 || qualityScorecard.breakdown.capsApplied.some(c => c.applied)) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5" data-testid="scorecard-breakdown">
+                <div className="text-[11px] font-bold uppercase text-amber-800 mb-1">
+                  Score Adjustments (Subtotal {qualityScorecard.breakdown.pillarSubtotal}/100 → {qualityScorecard.breakdown.finalScore}/100)
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                  {qualityScorecard.breakdown.deductions.map((d) => (
+                    <li key={d.id}>-{d.points} pts · {d.label}</li>
+                  ))}
+                  {qualityScorecard.breakdown.capsApplied.filter(c => c.applied).map((c) => (
+                    <li key={c.id}>{c.label} ({c.beforeScore} → {c.afterScore})</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {qualityScorecard.issues.length > 0 && (
               <div className="rounded-lg border border-red-200 bg-red-50 p-2.5">

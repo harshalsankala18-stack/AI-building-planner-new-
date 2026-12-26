@@ -1,3 +1,5 @@
+import { isPhysicalBoundary } from "@ai-floor-planner/core";
+import { verifyPolygonInParcel } from "./irregular-envelope";
 import type {
   Building,
   Floor,
@@ -14,6 +16,7 @@ import {
   isValidPolygon,
 } from "./polygon";
 import { wallToPolygon } from "./walls";
+import { columnFootprint } from "./structural-plate";
 import { measureApartmentAreaLedger } from "./apartment-ledger";
 import { visitPlanarCells } from "./planar-cells";
 
@@ -74,16 +77,52 @@ export function measurePlotMargins(building: Building) {
       return null;
   }
 }
+// A T-junction on the opposite side can split a straight wall into
+// several hosts. Require continuous coverage and the identical pair of
+// faces. A gap or a change of thickness is not a rectangular subtraction.
+type WallBox = NonNullable<ReturnType<typeof rectangularBounds>>;
+function continuousFace(
+  walls: WallBox[], part: WallBox, room: WallBox, vertical: boolean,
+) {
+  const [lo, hi, start, end] = vertical
+    ? (["minX", "maxX", "minY", "maxY"] as const)
+    : (["minY", "maxY", "minX", "maxX"] as const);
+  const pieces = walls
+    .filter(w => w[lo] === part[lo] && w[hi] === part[hi])
+    .sort((a, b) => a[start] - b[start]);
+  let covered = room[start];
+  for (const w of pieces) {
+    if (w[start] > covered) return false;
+    covered = Math.max(covered, w[end]);
+    if (covered >= room[end]) return true;
+  }
+  return false;
+}
+
 /** Rectangular clear interior after actual adjacent wall solids, never nominal room.width. */
 export function measureClearRoom(floor: Floor, room: Room) {
+  return clearRoomMeasurer(floor)(room);
+}
+
+/** Wall solids are identical for all rooms in this measurement pass.
+ * Keep their ordered bounds local and lazy so an unsupported polygon
+ * still stops the scan at exactly the same wall. */
+function clearRoomMeasurer(floor: Floor) {
+  const bounds: (WallBox | null)[] = [];
+  return (room: Room) => clearRoomWithBounds(floor, room, bounds);
+}
+
+function clearRoomWithBounds(floor: Floor, room: Room, bounds: (WallBox | null)[]) {
   const b = rectangularBounds(room.boundary);
   if (!b) return null;
   let x0 = b.minX,
     y0 = b.minY,
     x1 = b.maxX,
     y1 = b.maxY;
-  for (const wall of floor.walls) {
-    const wb = rectangularBounds(wallToPolygon(wall));
+  const walls: WallBox[] = [];
+  for (let i = 0; i < floor.walls.length; i++) {
+    if (i === bounds.length) bounds.push(rectangularBounds(wallToPolygon(floor.walls[i]!)));
+    const wb = bounds[i];
     if (!wb) return null;
     if (
       wb.maxX <= b.minX ||
@@ -92,6 +131,9 @@ export function measureClearRoom(floor: Floor, room: Room) {
       wb.minY >= b.maxY
     )
       continue;
+    walls.push(wb);
+  }
+  for (const wb of walls) {
     if (wb.minX <= b.minX && wb.maxY >= b.maxY && wb.minY <= b.minY)
       x0 = Math.max(x0, wb.maxX);
     else if (wb.maxX >= b.maxX && wb.maxY >= b.maxY && wb.minY <= b.minY)
@@ -100,10 +142,18 @@ export function measureClearRoom(floor: Floor, room: Room) {
       y0 = Math.max(y0, wb.maxY);
     else if (wb.maxY >= b.maxY && wb.maxX >= b.maxX && wb.minX <= b.minX)
       y1 = Math.min(y1, wb.minY);
-    else return null; // non-rectangular subtraction
+    else if ((wb.minX <= b.minX || wb.maxX >= b.maxX) && continuousFace(walls, wb, b, true)) {
+      if (wb.minX <= b.minX) x0 = Math.max(x0, wb.maxX);
+      else x1 = Math.min(x1, wb.minX);
+    } else if ((wb.minY <= b.minY || wb.maxY >= b.maxY) && continuousFace(walls, wb, b, false)) {
+      if (wb.minY <= b.minY) y0 = Math.max(y0, wb.maxY);
+      else y1 = Math.min(y1, wb.minY);
+    } else return null; // non-rectangular subtraction
   }
   if (x1 <= x0 || y1 <= y0) return null;
   return {
+    x: x0,
+    y: y0,
     minX: x0,
     minY: y0,
     maxX: x1,
@@ -112,123 +162,599 @@ export function measureClearRoom(floor: Floor, room: Room) {
     height: y1 - y0,
   };
 }
-export function measureMarkedParking(building: Building) {
+
+/**
+ * Conservative clear depth assessment for orthogonal (including L-shaped /
+ * recessed) habitable rooms whose `measureClearRoom` returns null due to
+ * irregular perimeter or internal wall nibs. Never uses a loose bounding box
+ * without checking every room point lies inside the orthogonal polygon and
+ * never guesses depth for angled/diagonal or degenerate rooms.
+ */
+export function measureConservativeRoomDepthMm(floor: Floor, room: Room): {
+  readonly clearDepthMm: number;
+  readonly method: 'ORTHOGONAL_WINDOW_NORMAL' | 'ORTHOGONAL_MAX_SPAN';
+} | null {
+  const pts = room.boundary?.points ?? [];
+  if (pts.length < 4) return null;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) return null;
+    if (Math.abs(a.x - b.x) > 0.05 && Math.abs(a.y - b.y) > 0.05) return null;
+  }
+  const wins = (floor.windows ?? []).filter((w) => w.roomId === room.id && !w.fixedOnly);
+  if (wins.length > 0) {
+    // Measure max perpendicular distance from every room vertex to the nearest
+    // operable window face — strictly >= true room depth from its window wall.
+    const wallMap = new Map(floor.walls.map((w) => [w.id, w]));
+    let maxDistToNearestWin = 0;
+    let validWinCount = 0;
+    for (const p of pts) {
+      let best = Infinity;
+      for (const win of wins) {
+        const wall = wallMap.get(win.wallId);
+        if (!wall) continue;
+        const dx = wall.endPoint.x - wall.startPoint.x;
+        const dy = wall.endPoint.y - wall.startPoint.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) continue;
+        validWinCount += 1;
+        // Perpendicular distance to the infinite host wall line (exact along axis)
+        const perp = Math.abs((p.x - wall.startPoint.x) * dy - (p.y - wall.startPoint.y) * dx) / len;
+        if (perp < best) best = perp;
+      }
+      if (Number.isFinite(best) && best > maxDistToNearestWin) maxDistToNearestWin = best;
+    }
+    if (validWinCount > 0 && Number.isFinite(maxDistToNearestWin) && maxDistToNearestWin > 0) {
+      return { clearDepthMm: Math.round(maxDistToNearestWin), method: 'ORTHOGONAL_WINDOW_NORMAL' };
+    }
+  }
+  return null;
+}
+export interface OrientedRectangle {
+  readonly corners: readonly Point[];
+  readonly center: Point;
+  readonly width: number;
+  readonly height: number;
+  readonly small: number;
+  readonly large: number;
+  readonly u: Point;
+  readonly v: Point;
+  readonly rotated: boolean;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/**
+ * Orientation-independent rectangle test for parking stalls.
+ * Accepts rotated 4-corner rectangles with perpendicular equal opposite sides
+ * while strictly rejecting clipped triangles, trapezoids, and slivers.
+ */
+export function orientedRectangle(
+  p: Polygon,
+  lenTol = 0.05,
+  cosTol = 1e-4,
+): OrientedRectangle | null {
+  if (!p?.points || p.points.length !== 4) return null;
+  if (p.points.some((v) => !Number.isFinite(v.x) || !Number.isFinite(v.y))) return null;
+  if (!isValidPolygon(p)) return null;
+  const pts = p.points;
+  const edges = [0, 1, 2, 3].map((i) => {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % 4]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    return { dx, dy, len: Math.hypot(dx, dy) };
+  });
+  if (edges.some((e) => e.len <= 1e-3)) return null;
+  if (Math.abs(edges[0]!.len - edges[2]!.len) > lenTol) return null;
+  if (Math.abs(edges[1]!.len - edges[3]!.len) > lenTol) return null;
+  for (let i = 0; i < 4; i++) {
+    const a = edges[i]!;
+    const b = edges[(i + 1) % 4]!;
+    const cos = Math.abs((a.dx * b.dx + a.dy * b.dy) / (a.len * b.len));
+    if (cos > cosTol) return null;
+  }
+  const width = (edges[0]!.len + edges[2]!.len) / 2;
+  const height = (edges[1]!.len + edges[3]!.len) / 2;
+  const area = Math.abs(polygonArea(p));
+  if (Math.abs(area - width * height) > Math.max(1, width * height * 1e-4)) return null;
+  const u = { x: edges[0]!.dx / edges[0]!.len, y: edges[0]!.dy / edges[0]!.len };
+  const v = { x: edges[1]!.dx / edges[1]!.len, y: edges[1]!.dy / edges[1]!.len };
+  const rotated = Math.abs(u.x) > 1e-4 && Math.abs(u.y) > 1e-4;
+  const b = polygonBoundingBox(p);
+  return {
+    corners: pts,
+    center: {
+      x: (pts[0]!.x + pts[1]!.x + pts[2]!.x + pts[3]!.x) / 4,
+      y: (pts[0]!.y + pts[1]!.y + pts[2]!.y + pts[3]!.y) / 4,
+    },
+    width,
+    height,
+    small: Math.min(width, height),
+    large: Math.max(width, height),
+    u,
+    v,
+    rotated,
+    minX: b.x,
+    minY: b.y,
+    maxX: b.x + b.width,
+    maxY: b.y + b.height,
+  };
+}
+
+export interface ParkingBayConflict {
+  readonly type:
+    | "NOT_RECTANGLE"
+    | "DUPLICATE_ID"
+    | "UNKNOWN_KIND"
+    | "UNDERSIZED"
+    | "OUTSIDE_PLOT"
+    | "OUTSIDE_FLOOR"
+    | "VOID_OVERLAP"
+    | "BAY_OVERLAP"
+    | "DRIVEWAY_OVERLAP"
+    | "WALL"
+    | "COLUMN"
+    | "ROOM_OCCUPIED";
+  readonly otherId?: string;
+  readonly intersectionMm2?: number;
+}
+
+export interface ParkingBayDiagnostic {
+  readonly id: string;
+  readonly floorId: string;
+  readonly kind: "CAR_STALL" | "BIKE_STALL" | "UNKNOWN";
+  readonly widthMm: number | null;
+  readonly depthMm: number | null;
+  readonly rotated: boolean;
+  readonly valid: boolean;
+  readonly connected: boolean;
+  readonly conflicts: readonly ParkingBayConflict[];
+}
+
+export function classifyParkingRoom(r: Room): "CAR_STALL" | "BIKE_STALL" | "UNKNOWN" {
+  const tags = r.tags ?? [];
+  const hasExplicitCar = tags.includes("parking:kind:CAR_STALL");
+  const hasExplicitBike = tags.includes("parking:kind:BIKE_STALL");
+  // Conflicting explicit vehicle-kind tags are ambiguous and must stay UNKNOWN.
+  if (hasExplicitCar && hasExplicitBike) return "UNKNOWN";
+  if (hasExplicitCar) return "CAR_STALL";
+  if (hasExplicitBike) return "BIKE_STALL";
+
+  const hasLegacyCarTag = tags.some((t) => /^parking:C[- ]?\d+$/i.test(t));
+  // Never treat basement level identifiers (e.g. parking:B1-P01, parking:B2-P03)
+  // as legacy bike-stall prefixes. Only unambiguous B<digits> / B-<digits> tags match.
+  const isBasementTag = tags.some((t) => /^parking:B\d+[- ]P\d+/i.test(t) || /^basement:B\d+/i.test(t));
+  const hasLegacyBikeTag = !isBasementTag && tags.some((t) => /^parking:B[- ]?\d+$/i.test(t));
+  if (hasLegacyCarTag && hasLegacyBikeTag) return "UNKNOWN";
+  if (hasLegacyCarTag) return "CAR_STALL";
+  if (hasLegacyBikeTag) return "BIKE_STALL";
+
+  // Legacy name prefix fallback only (never match substring "Car Bay" or basement IDs like "B1-P01" / "B2").
+  if (/^C[- ]?\d+(?!\w)/i.test(r.name)) return "CAR_STALL";
+  if (/^B[- ]?\d+(?!\w)/i.test(r.name) && !/^B\d+[- ]P\d+/i.test(r.name) && !isBasementTag) return "BIKE_STALL";
+  return "UNKNOWN";
+}
+
+function ensureCCW(poly: Polygon): Polygon {
+  return polygonSignedArea(poly) < 0
+    ? { points: [...poly.points].reverse() }
+    : poly;
+}
+
+export function measureMarkedParking(
+  building: Building,
+  mode = building.metadata?.generationBrief?.areaRequirements?.parkingMode,
+) {
+  const modeStr = String(mode ?? "");
+  const includeBasement =
+    modeStr === "BASEMENT_ONLY" ||
+    modeStr === "STILT_AND_BASEMENT" ||
+    modeStr === "BASEMENT_AND_STILT" ||
+    modeStr === "BASEMENT_STILT";
+  const includeStilt = modeStr !== "BASEMENT_ONLY";
+  const surface = (building.site.siteZones ?? []).filter(
+    (z): z is typeof z & { regulatoryUse: "CAR_STALL" | "BIKE_STALL" } =>
+      z.regulatoryUse === "CAR_STALL" || z.regulatoryUse === "BIKE_STALL",
+  );
+  const toFloorBays = (f: Floor) =>
+    f.rooms
+      .filter((r) => r.type === "parking" && !r.tags.includes("STILT_CIRCULATION"))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        boundary: r.boundary,
+        kind: classifyParkingRoom(r),
+        floorId: f.id,
+        levelKind:
+          f.floorUse === "BASEMENT" || f.level < 0
+            ? ("BASEMENT" as const)
+            : ("STILT" as const),
+      }));
+  const stiltFloors = building.floors.filter(
+    (f) => f.floorUse === "STILT_PARKING" || (f.level === 0 && f.floorUse !== "BASEMENT"),
+  );
+  const basementFloors = building.floors.filter(
+    (f) => f.floorUse === "BASEMENT" || f.level < 0,
+  );
+  const basementBaysAll = basementFloors.flatMap(toFloorBays);
   const bays = [
-    ...building.floors
-      .filter((f) => f.floorUse === "STILT_PARKING" || f.level === 0)
-      .flatMap((f) =>
-        f.rooms
-          .filter(
-            (r) =>
-              r.type === "parking" && !r.tags.includes("STILT_CIRCULATION"),
-          )
-          .map((r) => ({
-            id: r.id,
-            name: r.name,
-            boundary: r.boundary,
-            kind: /^C[- ]?\d+/i.test(r.name)
-              ? "CAR_STALL"
-              : /^B[- ]?\d+/i.test(r.name)
-                ? "BIKE_STALL"
-                : "UNKNOWN",
-            floorId: f.id,
-          })),
-      ),
-    ...(building.site.siteZones ?? [])
-      .filter(
-        (z) =>
-          z.regulatoryUse === "CAR_STALL" || z.regulatoryUse === "BIKE_STALL",
-      )
-      .map((z) => ({
-        id: z.id,
-        name: z.name,
-        boundary: z.boundary,
-        kind: z.regulatoryUse!,
-        floorId: "site",
-      })),
+    ...(includeStilt ? stiltFloors.flatMap(toFloorBays) : []),
+    ...(includeBasement ? basementBaysAll : []),
+    ...(modeStr === "STILT_ONLY" || modeStr === "BASEMENT_ONLY" ? [] : surface).map((z) => ({
+      id: z.id,
+      name: z.name,
+      boundary: z.boundary,
+      kind: z.regulatoryUse,
+      floorId: "site",
+      levelKind: "SURFACE" as const,
+    })),
   ];
   const invalid: string[] = [];
+  const diagnostics: ParkingBayDiagnostic[] = [];
+  const drives = (building.site.siteZones ?? []).filter((z) => z.regulatoryUse === "DRIVEWAY");
+  const plotCCW = isValidPolygon(building.site.plotBoundary)
+    ? ensureCCW(building.site.plotBoundary)
+    : null;
+  const plotIsConvex = plotCCW ? isConvex(plotCCW) : false;
+
   const valid = bays.filter((b, i) => {
-    const rect = rectangularBounds(b.boundary),
-      small = rect ? Math.min(rect.width, rect.height) : 0,
-      large = rect ? Math.max(rect.width, rect.height) : 0;
-    const inside =
-      isValidPolygon(building.site.plotBoundary) &&
-      isConvex(building.site.plotBoundary) &&
-      polygonIntersectionArea(
-        b.boundary,
-        polygonSignedArea(building.site.plotBoundary) < 0
-          ? { points: [...building.site.plotBoundary.points].reverse() }
-          : building.site.plotBoundary,
-      ) >=
-        polygonArea(b.boundary) - 0.001;
-    const overlap = bays.some(
-      (o, j) =>
-        j !== i &&
-        (o.floorId === b.floorId ||
-          o.floorId === "site" ||
-          b.floorId === "site") &&
-        polygonIntersectionArea(b.boundary, o.boundary) >= 0.001,
-    );
+    const conflicts: ParkingBayConflict[] = [];
+    const rect = orientedRectangle(b.boundary);
+    const small = rect ? rect.small : 0;
+    const large = rect ? rect.large : 0;
+    if (!rect) conflicts.push({ type: "NOT_RECTANGLE" });
+    if (!b.id || bays.some((o, j) => i !== j && b.id === o.id)) {
+      conflicts.push({ type: "DUPLICATE_ID" });
+    }
+    if (b.kind === "UNKNOWN") {
+      conflicts.push({ type: "UNKNOWN_KIND" });
+    } else if (rect) {
+      const okSize =
+        b.kind === "CAR_STALL"
+          ? small >= 2500 - 1e-4 && large >= 5000 - 1e-4
+          : small >= 1000 - 1e-4 && large >= 2000 - 1e-4;
+      if (!okSize) conflicts.push({ type: "UNDERSIZED" });
+    }
+
+    const bayCCW = ensureCCW(b.boundary);
+    const bayArea = polygonArea(b.boundary);
+    if (plotCCW && plotIsConvex) {
+      const inPlot = polygonIntersectionArea(bayCCW, plotCCW);
+      if (inPlot < bayArea - 0.001) {
+        conflicts.push({ type: "OUTSIDE_PLOT", intersectionMm2: Math.max(0, bayArea - inPlot) });
+      }
+    } else if (building.site.parcel) {
+      const pChk = verifyPolygonInParcel(bayCCW, building.site.parcel);
+      if (pChk.outsideAreaMm2 > 1.0 || pChk.holeViolation || pChk.exclusionViolation || pChk.notchCrossed) {
+        conflicts.push({ type: "OUTSIDE_PLOT", intersectionMm2: Math.max(0, pChk.outsideAreaMm2) });
+      }
+    } else {
+      conflicts.push({ type: "OUTSIDE_PLOT" });
+    }
+
+    for (let j = 0; j < bays.length; j++) {
+      if (j === i) continue;
+      const o = bays[j]!;
+      if (o.floorId !== b.floorId && o.floorId !== "site" && b.floorId !== "site") continue;
+      const ov = polygonIntersectionArea(b.boundary, o.boundary);
+      if (ov >= 0.001) conflicts.push({ type: "BAY_OVERLAP", otherId: o.id, intersectionMm2: ov });
+    }
+    for (const d of drives) {
+      const ov = polygonIntersectionArea(d.boundary, b.boundary);
+      if (ov >= 0.001) conflicts.push({ type: "DRIVEWAY_OVERLAP", otherId: d.id, intersectionMm2: ov });
+    }
+
     const physicalFloor = building.floors.find((f) => f.id === b.floorId);
-    const obstructed =
-      physicalFloor?.walls.some((w) => {
-        const solid = wallToPolygon(w);
-        const clip =
-          polygonSignedArea(solid) < 0
-            ? { points: [...solid.points].reverse() }
-            : solid;
-        return polygonIntersectionArea(b.boundary, clip) >= 0.001;
-      }) ||
-      physicalFloor?.columns.some((c) => {
-        const p = {
-          points: [
-            { x: c.position.x - c.width / 2, y: c.position.y - c.depth / 2 },
-            { x: c.position.x + c.width / 2, y: c.position.y - c.depth / 2 },
-            { x: c.position.x + c.width / 2, y: c.position.y + c.depth / 2 },
-            { x: c.position.x - c.width / 2, y: c.position.y + c.depth / 2 },
-          ],
-        };
-        return polygonIntersectionArea(b.boundary, p) >= 0.001;
-      });
-    const insideFloor =
-      !physicalFloor ||
-      polygonIntersectionArea(b.boundary, physicalFloor.boundary) >=
-        polygonArea(b.boundary) - 0.001;
-    const occupied = physicalFloor?.rooms.some(
-      (r) =>
-        r.type !== "parking" &&
-        r.spaceUse !== "VOID" &&
-        polygonIntersectionArea(b.boundary, r.boundary) >= 0.001,
-    );
-    const okay =
-      !!inside &&
-      insideFloor &&
-      !occupied &&
-      !overlap &&
-      !obstructed &&
-      (b.kind === "CAR_STALL"
-        ? small >= 2500 && large >= 5000
-        : b.kind === "BIKE_STALL"
-          ? small >= 1000 && large >= 2000
-          : false);
+    if (physicalFloor) {
+      if (rect) {
+        const inFloor = polygonIntersectionArea(physicalFloor.boundary, bayCCW);
+        if (inFloor < bayArea - 0.001) {
+          conflicts.push({
+            type: "OUTSIDE_FLOOR",
+            otherId: physicalFloor.id,
+            intersectionMm2: Math.max(0, bayArea - inFloor),
+          });
+        }
+      }
+      for (const v of physicalFloor.voidBoundaries ?? []) {
+        const ov = polygonIntersectionArea(v, bayCCW);
+        if (ov >= 0.001) conflicts.push({ type: "VOID_OVERLAP", intersectionMm2: ov });
+      }
+      for (const w of physicalFloor.walls) {
+        if (!isPhysicalBoundary(w)) continue;
+        const ov = polygonIntersectionArea(b.boundary, ensureCCW(wallToPolygon(w)));
+        if (ov >= 0.001) conflicts.push({ type: "WALL", otherId: w.id, intersectionMm2: ov });
+      }
+      for (const c of physicalFloor.columns) {
+        const ov = polygonIntersectionArea(b.boundary, ensureCCW(columnFootprint(c)));
+        if (ov >= 0.001) conflicts.push({ type: "COLUMN", otherId: c.id, intersectionMm2: ov });
+      }
+      for (const r of physicalFloor.rooms) {
+        if (r.type === "parking" || r.spaceUse === "VOID") continue;
+        const ov = polygonIntersectionArea(b.boundary, r.boundary);
+        if (ov >= 0.001) conflicts.push({ type: "ROOM_OCCUPIED", otherId: r.id, intersectionMm2: ov });
+      }
+    }
+
+    const okay = conflicts.length === 0;
     if (!okay) invalid.push(b.id);
+    diagnostics.push({
+      id: b.id,
+      floorId: b.floorId,
+      kind: b.kind,
+      widthMm: rect ? rect.small : null,
+      depthMm: rect ? rect.large : null,
+      rotated: rect?.rotated ?? false,
+      valid: okay,
+      connected: false,
+      conflicts,
+    });
     return okay;
   });
-  const drives = (building.site.siteZones ?? []).filter(
-    (z) => z.regulatoryUse === "DRIVEWAY",
-  );
+
   const widths = drives.map((z) => {
-    const r = rectangularBounds(z.boundary);
-    return r ? Math.min(r.width, r.height) : null;
+    const r = orientedRectangle(z.boundary);
+    return r ? r.small : null;
   });
   const driveConflicts = drives.some((d) =>
     bays.some((b) => polygonIntersectionArea(d.boundary, b.boundary) >= 0.001),
   );
+  // A straight bay approach to a gate-connected aisle is necessary but
+  // cannot verify turning radii, headroom or a vehicle swept path.
+  const plot = rectangularBounds(building.site.plotBoundary);
+  const parcel = building.site.parcel;
+  const polyInsidePlot = (poly: Polygon) => {
+    const ccw = ensureCCW(poly);
+    if (plot) {
+      const bb = polygonBoundingBox(ccw);
+      return bb.x >= plot.x - 1 && bb.y >= plot.y - 1 && bb.x + bb.width <= plot.maxX + 1 && bb.y + bb.height <= plot.maxY + 1;
+    }
+    if (parcel) {
+      const chk = verifyPolygonInParcel(ccw, parcel);
+      return chk.outsideAreaMm2 <= 1.0 && !chk.holeViolation && !chk.exclusionViolation && !chk.notchCrossed;
+    }
+    if (plotCCW && plotIsConvex) {
+      return polygonIntersectionArea(ccw, plotCCW) >= polygonArea(ccw) - 1.0;
+    }
+    return false;
+  };
+  const pointOnSeg = (pt: Point, a: Point, b: Point): { dist: number; along: number; len: number } => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) return { dist: Math.hypot(pt.x - a.x, pt.y - a.y), along: 0, len: 0 };
+    const along = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / len;
+    const clamped = Math.max(0, Math.min(len, along));
+    return { dist: Math.hypot(pt.x - (a.x + (dx * clamped) / len), pt.y - (a.y + (dy * clamped) / len)), along, len };
+  };
+  const plotOuterPts = parcel ? parcel.outerMm : building.site.plotBoundary.points;
+  const pointOnPlotEdge = (pt: Point, tol = 2) => {
+    for (let i = 0; i < plotOuterPts.length; i++) {
+      const s = pointOnSeg(pt, plotOuterPts[i]!, plotOuterPts[(i + 1) % plotOuterPts.length]!);
+      if (s.dist <= tol) return true;
+    }
+    return false;
+  };
+  interface OrientedLane {
+    readonly rect: OrientedRectangle;
+    readonly poly: Polygon;
+  }
+  const lanes: OrientedLane[] = drives.flatMap((d) => {
+    const r = orientedRectangle(d.boundary);
+    if (!r || r.small < 3000 - 1e-4 || r.large < 3000 - 1e-4) return [];
+    const poly = ensureCCW(d.boundary);
+    return polyInsidePlot(poly) ? [{ rect: r, poly }] : [];
+  });
+  const gateConnectsLane = (lane: OrientedLane) =>
+    (building.site.accessPoints ?? []).some((g) => {
+      if (g.width < 3000) return false;
+      if (!pointOnPlotEdge(g.position, 2)) return false;
+      const pts = lane.rect.corners;
+      for (let i = 0; i < 4; i++) {
+        const s = pointOnSeg(g.position, pts[i]!, pts[(i + 1) % 4]!);
+        if (s.dist <= 2 && s.along >= 1500 - 2 && s.along <= s.len - 1500 + 2) return true;
+      }
+      return false;
+    });
+  const sharedEdgeOverlapMm = (a: Polygon, b: Polygon): number => {
+    let best = 0;
+    const pa = a.points, pb = b.points;
+    for (let i = 0; i < pa.length; i++) {
+      const a0 = pa[i]!, a1 = pa[(i + 1) % pa.length]!;
+      const dx = a1.x - a0.x, dy = a1.y - a0.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) continue;
+      const ux = dx / len, uy = dy / len;
+      for (let j = 0; j < pb.length; j++) {
+        const b0 = pb[j]!, b1 = pb[(j + 1) % pb.length]!;
+        const d0 = Math.abs((b0.x - a0.x) * uy - (b0.y - a0.y) * ux);
+        const d1 = Math.abs((b1.x - a0.x) * uy - (b1.y - a0.y) * ux);
+        if (d0 > 2 || d1 > 2) continue;
+        const t0 = (b0.x - a0.x) * ux + (b0.y - a0.y) * uy;
+        const t1 = (b1.x - a0.x) * ux + (b1.y - a0.y) * uy;
+        const ov = Math.min(len, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
+        if (ov > best) best = ov;
+      }
+    }
+    return best;
+  };
+  const lanesTouchOrOverlap = (a: OrientedLane, b: OrientedLane): boolean => {
+    if (!a.rect.rotated && !b.rect.rotated) {
+      const x = Math.min(a.rect.maxX, b.rect.maxX) - Math.max(a.rect.minX, b.rect.minX);
+      const y = Math.min(a.rect.maxY, b.rect.maxY) - Math.max(a.rect.minY, b.rect.minY);
+      if (Math.min(x, y) >= -1 && Math.max(x, y) >= 3000 - 1) return true;
+    }
+    if (polygonIntersectionArea(a.poly, b.poly) >= 1) return true;
+    return sharedEdgeOverlapMm(a.poly, b.poly) >= 3000 - 2;
+  };
+  const reachable = new Set(lanes.filter(gateConnectsLane));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const a of [...reachable]) {
+      for (const b of lanes) {
+        if (!reachable.has(b) && lanesTouchOrOverlap(a, b)) {
+          reachable.add(b);
+          grew = true;
+        }
+      }
+    }
+  }
+  const approaches: {
+    id: string;
+    path: Polygon;
+    lane: WallBox;
+  }[] = [];
+  const laneToWallBox = (lane: OrientedLane): WallBox => ({
+    x: lane.rect.minX,
+    y: lane.rect.minY,
+    minX: lane.rect.minX,
+    minY: lane.rect.minY,
+    maxX: lane.rect.maxX,
+    maxY: lane.rect.maxY,
+    width: lane.rect.maxX - lane.rect.minX,
+    height: lane.rect.maxY - lane.rect.minY,
+  });
+  const connects = (b: (typeof bays)[number]) => {
+    const r = orientedRectangle(b.boundary);
+    if (!r) return false;
+    const f = building.floors.find((v) => v.id === b.floorId);
+    if (!f) return false;
+    const pathClear = (path: Polygon) => {
+      const pathCCW = ensureCCW(path);
+      const hit = (p: Polygon) => polygonIntersectionArea(ensureCCW(p), pathCCW) >= 0.001;
+      return !(
+        f.columns.some((c) => hit(columnFootprint(c))) ||
+        f.walls.some((w) => isPhysicalBoundary(w) && hit(wallToPolygon(w))) ||
+        f.rooms.some(
+          (o) =>
+            o.id !== b.id &&
+            o.architecturalRole !== "OPEN_CIRCULATION" &&
+            o.architecturalRole !== "VEHICLE_AISLE" &&
+            hit(o.boundary),
+        ) ||
+        (building.site.siteZones ?? []).some(
+          (z) =>
+            z.kind !== "vehicle_circulation" &&
+            z.kind !== "future_expansion" &&
+            hit(z.boundary),
+        )
+      );
+    };
+    if (!r.rotated) {
+      for (const lane of reachable) {
+        if (!lane.rect.rotated) {
+          const lr = laneToWallBox(lane);
+          const across = r.maxX - r.minX > r.maxY - r.minY;
+          if (across ? r.minY < lr.y - 2 || r.maxY > lr.maxY + 2 : r.minX < lr.x - 2 || r.maxX > lr.maxX + 2)
+            continue;
+          const start = across ? Math.min(r.maxX, lr.maxX) : Math.min(r.maxY, lr.maxY);
+          const end = across ? Math.max(r.minX, lr.x) : Math.max(r.minY, lr.y);
+          if (end < start) continue;
+          const x = across ? start : r.minX,
+            y = across ? r.minY : start,
+            x2 = across ? end : r.maxX,
+            y2 = across ? r.maxY : end;
+          const path = { points: [{ x, y }, { x: x2, y }, { x: x2, y: y2 }, { x, y: y2 }] };
+          if (!pathClear(path)) continue;
+          approaches.push({ id: b.id, path, lane: lr });
+          return true;
+        }
+      }
+    }
+    // General oriented bay → oriented lane straight-corridor approach along bay's long axis.
+    const longVec = r.width >= r.height ? r.u : r.v;
+    const shortVec = r.width >= r.height ? r.v : r.u;
+    const halfLong = r.large / 2;
+    const halfShort = r.small / 2;
+    for (const sign of [-1, 1]) {
+      const endCenter = {
+        x: r.center.x + sign * halfLong * longVec.x,
+        y: r.center.y + sign * halfLong * longVec.y,
+      };
+      const dir = { x: sign * longVec.x, y: sign * longVec.y };
+      for (const lane of reachable) {
+        const lpts = lane.rect.corners;
+        // Project ray from endCenter along bay's outward long axis onto lane's edges.
+        let hitT = Infinity;
+        let hitPt: Point | null = null;
+        for (let i = 0; i < 4; i++) {
+          const a = lpts[i]!, c = lpts[(i + 1) % 4]!;
+          const ex = c.x - a.x, ey = c.y - a.y;
+          const denom = dir.x * ey - dir.y * ex;
+          if (Math.abs(denom) < 1e-9) continue;
+          const t = ((a.x - endCenter.x) * ey - (a.y - endCenter.y) * ex) / denom;
+          const u = ((a.x - endCenter.x) * dir.y - (a.y - endCenter.y) * dir.x) / denom;
+          if (t >= -2 && u >= -1e-4 && u <= 1 + 1e-4 && t < hitT) {
+            hitT = Math.max(0, t);
+            hitPt = { x: endCenter.x + hitT * dir.x, y: endCenter.y + hitT * dir.y };
+          }
+        }
+        // Fallback: closest point on lane edges for slightly skewed lanes.
+        if (!hitPt) {
+          let bestDist = Infinity;
+          for (let i = 0; i < 4; i++) {
+            const a = lpts[i]!, c = lpts[(i + 1) % 4]!;
+            const dx = c.x - a.x, dy = c.y - a.y, l2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((endCenter.x - a.x) * dx + (endCenter.y - a.y) * dy) / l2));
+            const q = { x: a.x + t * dx, y: a.y + t * dy };
+            const d = Math.hypot(q.x - endCenter.x, q.y - endCenter.y);
+            if (d < bestDist) { bestDist = d; hitPt = q; }
+          }
+        }
+        if (!hitPt) continue;
+        const dx = hitPt.x - endCenter.x;
+        const dy = hitPt.y - endCenter.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 2) {
+          approaches.push({ id: b.id, path: b.boundary, lane: laneToWallBox(lane) });
+          return true;
+        }
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const hw = Math.min(halfShort, 1250);
+        const path: Polygon = {
+          points: [
+            { x: endCenter.x + nx * hw, y: endCenter.y + ny * hw },
+            { x: hitPt.x + nx * hw, y: hitPt.y + ny * hw },
+            { x: hitPt.x - nx * hw, y: hitPt.y - ny * hw },
+            { x: endCenter.x - nx * hw, y: endCenter.y - ny * hw },
+          ],
+        };
+        if (Math.abs(shortVec.x * nx + shortVec.y * ny) > 0.2 && pathClear(path)) {
+          approaches.push({ id: b.id, path, lane: laneToWallBox(lane) });
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const connectedIds = valid.filter(connects).map((b) => b.id);
+  const connectedSet = new Set(connectedIds);
+  const finalDiagnostics = diagnostics.map((d) => ({ ...d, connected: connectedSet.has(d.id) }));
   return {
+    connectedIds,
+    approaches,
+    approachVerification: "STRAIGHT_LINE_TO_AISLE_ONLY" as const,
+    excludedIds: [
+      ...(modeStr === "STILT_ONLY" || modeStr === "BASEMENT_ONLY" ? surface.map((z) => z.id) : []),
+      ...(!includeBasement ? basementBaysAll.map((b) => b.id) : []),
+    ],
+    markedIds: valid.map((b) => b.id),
+    surfaceCars: valid.filter((b) => b.levelKind === "SURFACE" && b.kind === "CAR_STALL").length,
+    stiltCars: valid.filter((b) => b.levelKind === "STILT" && b.kind === "CAR_STALL").length,
+    stiltBikes: valid.filter((b) => b.levelKind === "STILT" && b.kind === "BIKE_STALL").length,
+    basementCars: valid.filter((b) => b.levelKind === "BASEMENT" && b.kind === "CAR_STALL").length,
+    basementBikes: valid.filter((b) => b.levelKind === "BASEMENT" && b.kind === "BIKE_STALL").length,
+    basementExcludedCount: !includeBasement ? basementBaysAll.length : 0,
     cars: valid.filter((b) => b.kind === "CAR_STALL").length,
     bikes: valid.filter((b) => b.kind === "BIKE_STALL").length,
     invalid,
+    diagnostics: finalDiagnostics,
     bayIds: bays.map((b) => b.id),
     driveIds: drives.map((d) => d.id),
     driveConflicts,
@@ -328,11 +854,14 @@ export function measureRecreationalSpace(building: Building) {
 }
 /** Measured clear room dimensions plus exact centreline-cell area ledger. */
 export function measureRegulatoryFloors(building: Building) {
-  return building.floors.map((f) => ({
-    floor: f,
-    ledger: measureApartmentAreaLedger(f),
-    rooms: f.rooms.map((room) => ({ room, clear: measureClearRoom(f, room) })),
-  }));
+  return building.floors.map((floor) => {
+    const clear = clearRoomMeasurer(floor);
+    return {
+      floor,
+      ledger: measureApartmentAreaLedger(floor),
+      rooms: floor.rooms.map((room) => ({ room, clear: clear(room) })),
+    };
+  });
 }
 
 /** Visibility graph within rectangular clear rooms, actual door portals and OPEN_PASSAGE.
@@ -368,7 +897,7 @@ export function measureEgressTravel(floor: Floor): {
           "parking",
         ].includes(r.type),
     );
-  const rects = rooms.map((r) => measureClearRoom(floor, r));
+  const rects = rooms.map(clearRoomMeasurer(floor));
   if (
     !rooms.length ||
     rects.some((r) => !r) ||
@@ -590,13 +1119,26 @@ export function measureWindowAdjacency(floor: Floor, room: Room) {
     const adjacent = floor.rooms.filter(
       (r) =>
         r.id !== room.id &&
-        ["balcony", "ots", "service_shaft"].includes(r.type) &&
+        (r.type === "balcony" ||
+          (r.type === "utility" && r.spaceUse === "OUTDOOR") ||
+          r.type === "ots" ||
+          r.type === "service_shaft" ||
+          r.openToSky === true ||
+          r.architecturalRole === "OPEN_TO_SKY_VOID" ||
+          (r.type === "corridor" &&
+            r.architecturalRole === "OPEN_CIRCULATION" &&
+            (r.tags ?? []).includes("circulation:open-gallery"))) &&
         samples.some((p) => inside(p, r.boundary)),
     );
     if (outdoor || adjacent.length) {
       areaMm2 += w.width * w.height;
       adjacent
-        .filter((r) => r.type === "service_shaft" || r.type === "ots")
+        .filter(
+          (r) =>
+            r.type === "service_shaft" ||
+            r.type === "ots" ||
+            r.architecturalRole === "OPEN_TO_SKY_VOID",
+        )
         .forEach((r) => shaftIds.add(r.id));
     } else invalid.push(w.id);
   }

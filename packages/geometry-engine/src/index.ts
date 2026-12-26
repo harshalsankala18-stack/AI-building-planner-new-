@@ -221,10 +221,19 @@ export {
 
 // Snapping & alignment
 export {
+  SNAP_TOLERANCE_PX_2D,
+  SNAP_TOLERANCE_PX_3D,
+  extractUniqueParcelCorners,
+  resolveEditablePointSnap,
+  resolveProjectedPointSnap,
   snapToGrid,
   snapToWallEndpoint,
   alignToNearest,
   findAlignmentGuides,
+  type EditablePointSnapResult,
+  type EditableSnapKind,
+  type ParcelCornerTarget,
+  type ProjectedSnapCandidateResult,
 } from './snapping';
 
 // Area calculations
@@ -299,12 +308,14 @@ export type { DebugItem, DebugSnapshot } from './debug';
 export * from './annotation-layout';
 
 export * from './regulatory-measurements';
+export * from './stilt-coordination';
 
 export * from './nine-zone';
 
 export * from './planar-cells';
 
 export * from './hardening-geometry';
+export * from './apartment-livability';
 
 export * from './residential-envelope';
 export * from './mep';
@@ -325,3 +336,8 @@ export * from './occupied-floor-plate';
 
 export * from './structural-plate';
 export * from './gallery-projection';
+export { computeSiteSetbackPolygons } from './site-setback-geometry';
+export * from './irregular-envelope';
+export * from './vertical-continuity';
+
+export { createFlatAreaMeasurer, measureFlatAreaComponents } from './flat-area-components';

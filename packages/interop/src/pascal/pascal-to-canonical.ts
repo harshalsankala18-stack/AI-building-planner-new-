@@ -1,5 +1,14 @@
 import type { Building, Room, Wall, Door, Window, Stair, CanonicalFurnitureItem } from '@ai-floor-planner/core';
-import { WallType, DoorType, WindowType, RoomType, SwingDirection, StairType, Direction } from '@ai-floor-planner/core';
+import {
+  WallType,
+  DoorType,
+  WindowType,
+  RoomType,
+  SwingDirection,
+  StairType,
+  Direction,
+  canonicalGeometryHash,
+} from '@ai-floor-planner/core';
 import type { PascalScene } from './canonical-to-pascal';
 
 function safeNum(val: unknown, fallback = 0): number {
@@ -105,7 +114,10 @@ export function pascalToCanonicalPatch(
         const endX = Math.round((wn.end?.[0] ?? 0) * 1000);
         const endY = Math.round((wn.end?.[1] ?? 0) * 1000);
         const thickness = Math.round((wn.thickness ?? 0.23) * 1000);
-        const heightMm = Math.round((wn.height ?? 3.0) * 1000);
+        const effectiveHeightM = wn.metadata?.heightEdited === true
+          ? wn.height
+          : (wn.metadata?.fullHeightM ?? wn.height ?? 3.0);
+        const heightMm = Math.round((effectiveHeightM ?? 3.0) * 1000);
 
         const wallType =
           existingWall?.type ??
@@ -522,4 +534,145 @@ export function pascalToCanonicalPatch(
   }
 
   return cloned as Building;
+}
+
+export interface PascalPatchAnalysis {
+  readonly building: Building;
+  readonly geometryChanged: boolean;
+  readonly sceneSettingsChanged: boolean;
+  readonly patchedWallIds: readonly string[];
+  readonly unsupportedReasons: readonly string[];
+  readonly sceneSettings: Record<string, unknown>;
+}
+
+/**
+ * Validates and back-patches a Pascal 3D scene onto an existing canonical Building,
+ * distinguishing geometric mutations from scene-only settings and rejecting invalid/locked edits.
+ */
+export function analyzeAndPatchPascalScene(
+  pascalScene: PascalScene,
+  baseBuilding: Building,
+  options?: {
+    readonly lockedRoomIds?: readonly string[];
+    readonly lockedFloorIds?: readonly string[];
+    readonly sceneSettings?: Record<string, unknown>;
+  },
+): PascalPatchAnalysis {
+  const nodes = pascalScene?.nodes ?? {};
+  const unsupportedReasons: string[] = [];
+  const lockedRoomSet = new Set(options?.lockedRoomIds ?? []);
+  const lockedFloorSet = new Set(options?.lockedFloorIds ?? []);
+
+  // Validate raw scene nodes before patching
+  for (const node of Object.values(nodes) as any[]) {
+    if (!node || typeof node !== 'object') continue;
+    if (node.metadata?.unsupportedMutation === true) {
+      unsupportedReasons.push(
+        typeof node.metadata?.unsupportedReason === 'string'
+          ? node.metadata.unsupportedReason
+          : `Unsupported 3D mutation on node ${node.id ?? 'unknown'}`,
+      );
+    }
+    if (node.type === 'wall' || node.id?.startsWith('wall_')) {
+      const s0 = Number(node.start?.[0]);
+      const s1 = Number(node.start?.[1]);
+      const e0 = Number(node.end?.[0]);
+      const e1 = Number(node.end?.[1]);
+      if (!Number.isFinite(s0) || !Number.isFinite(s1) || !Number.isFinite(e0) || !Number.isFinite(e1)) {
+        unsupportedReasons.push(`Wall ${node.id} has non-finite coordinates.`);
+        continue;
+      }
+      const lengthMm = Math.hypot((e0 - s0) * 1000, (e1 - s1) * 1000);
+      if (lengthMm < 100) {
+        unsupportedReasons.push(`Wall ${node.id} length (${Math.round(lengthMm)}mm) is below 100mm minimum.`);
+      }
+      if (node.thickness !== undefined) {
+        const thickMm = Number(node.thickness) * 1000;
+        if (!Number.isFinite(thickMm) || thickMm < 50 || thickMm > 1000) {
+          unsupportedReasons.push(`Wall ${node.id} thickness (${node.thickness}m) is outside valid range.`);
+        }
+      }
+    }
+    if ((node.type === 'zone' || node.id?.startsWith('zone_')) && Array.isArray(node.polygon)) {
+      const invalidPt = node.polygon.some(
+        (pt: unknown) => !Array.isArray(pt) || pt.length < 2 || !Number.isFinite(Number(pt[0])) || !Number.isFinite(Number(pt[1])),
+      );
+      if (invalidPt || node.polygon.length < 3) {
+        unsupportedReasons.push(`Zone ${node.id} has an invalid polygon.`);
+      }
+    }
+  }
+
+  const buildingNode = Object.values(nodes).find(
+    (n: any) => n?.type === 'building' || n?.id?.startsWith('building_'),
+  ) as any;
+  const extractedSettings: Record<string, unknown> = {
+    ...(typeof (baseBuilding.metadata as any)?.sceneSettings === 'object' && (baseBuilding.metadata as any)?.sceneSettings
+      ? (baseBuilding.metadata as any).sceneSettings
+      : {}),
+    ...(typeof buildingNode?.metadata?.sceneSettings === 'object' && buildingNode?.metadata?.sceneSettings
+      ? buildingNode.metadata.sceneSettings
+      : {}),
+    ...(options?.sceneSettings ?? {}),
+  };
+
+  if (unsupportedReasons.length > 0) {
+    return {
+      building: baseBuilding,
+      geometryChanged: false,
+      sceneSettingsChanged: false,
+      patchedWallIds: [],
+      unsupportedReasons,
+      sceneSettings: extractedSettings,
+    };
+  }
+
+  const patched = pascalToCanonicalPatch(pascalScene, baseBuilding);
+  const patchedWallIds: string[] = [];
+
+  for (let fi = 0; fi < patched.floors.length; fi++) {
+    const baseFloor = baseBuilding.floors[fi];
+    const nextFloor = patched.floors[fi];
+    if (!baseFloor || !nextFloor) continue;
+
+    const baseWalls = new Map(baseFloor.walls.map((w) => [w.id, w]));
+    for (const nw of nextFloor.walls) {
+      const bw = baseWalls.get(nw.id);
+      if (!bw) {
+        patchedWallIds.push(nw.id);
+        continue;
+      }
+      const wallChanged =
+        bw.startPoint.x !== nw.startPoint.x ||
+        bw.startPoint.y !== nw.startPoint.y ||
+        bw.endPoint.x !== nw.endPoint.x ||
+        bw.endPoint.y !== nw.endPoint.y ||
+        bw.thickness !== nw.thickness ||
+        (bw.heightMm ?? 3000) !== (nw.heightMm ?? 3000);
+      if (wallChanged) {
+        patchedWallIds.push(nw.id);
+        if (lockedFloorSet.has(nextFloor.id)) {
+          unsupportedReasons.push(`Wall ${nw.id} belongs to locked floor ${nextFloor.id}.`);
+        }
+        const attachedLockedRoom = (nw.roomIds ?? []).find((rid) => lockedRoomSet.has(rid));
+        if (attachedLockedRoom) {
+          unsupportedReasons.push(`Wall ${nw.id} bounds locked room ${attachedLockedRoom}.`);
+        }
+      }
+    }
+  }
+
+  const geometryChanged = canonicalGeometryHash(patched) !== canonicalGeometryHash(baseBuilding);
+  const prevSettingsJson = JSON.stringify((baseBuilding.metadata as any)?.sceneSettings ?? {});
+  const nextSettingsJson = JSON.stringify(extractedSettings);
+  const sceneSettingsChanged = prevSettingsJson !== nextSettingsJson;
+
+  return {
+    building: patched,
+    geometryChanged,
+    sceneSettingsChanged,
+    patchedWallIds,
+    unsupportedReasons,
+    sceneSettings: extractedSettings,
+  };
 }

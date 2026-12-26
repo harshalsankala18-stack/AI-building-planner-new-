@@ -1,4 +1,4 @@
-import type { Point, Polygon } from "@ai-floor-planner/core";
+import { TOLERANCES, type Point, type Polygon } from "@ai-floor-planner/core";
 import { isValidPolygon } from "./polygon";
 
 export interface PlanarCell {
@@ -13,18 +13,32 @@ interface CrossingEdge {
   readonly polygon: number;
 }
 
+// A split wall can contribute a 1 mm strip even on a skewed plate.
+// The general intersection test treats parallel sides within the drawing
+// tolerance as coincident. Prove a rectangle from its ordered corners
+// instead, so its full area participates in the disjoint integration.
+function exactRectangle({ points }: Polygon): boolean {
+  if (points.length !== 4) return false;
+  const a = points[0]!, b = points[1]!, c = points[2]!, d = points[3]!;
+  const area = Math.abs((c.x - a.x) * (c.y - a.y));
+  if (!Number.isFinite(area) || area <= TOLERANCES.AREA) return false;
+  return (a.x === b.x && b.y === c.y && c.x === d.x && d.y === a.y)
+    || (a.y === b.y && b.x === c.x && c.y === d.y && d.x === a.x);
+}
+
 /** Integrate a straight-edge arrangement one vertical slab at a time. Polygon
  * membership toggles when a ray crosses a boundary. This avoids an independent
  * all-rooms/all-walls point-in-polygon search for every cell in a floor. */
 export function visitPlanarCells(
   polygons: readonly Polygon[],
-  visit: (x: number, y: number, area: number, inside: ReadonlySet<number>) => void,
+  visit: (x: number, y: number, area: number, inside: ReadonlySet<number>, left: number, right: number, bottom: number, top: number) => void,
   orthogonal = false,
 ): boolean {
   const events = new Set<number>();
   const edges: CrossingEdge[] = [];
   for (const [index, polygon] of polygons.entries()) {
-    if (!orthogonal && (!isValidPolygon(polygon) || polygon.points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y)))) return false;
+    if (!orthogonal && (polygon.points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))
+      || (!exactRectangle(polygon) && !isValidPolygon(polygon)))) return false;
     polygon.points.forEach((a,i) => {
       const b = polygon.points[(i+1)%polygon.points.length]!;
       events.add(a.x);
@@ -65,7 +79,7 @@ export function visitPlanarCells(
       if (inside.has(edge.polygon)) inside.delete(edge.polygon);
       else inside.add(edge.polygon);
       const height=crossing[j+1]!.y-edge.y;
-      if (height>0) visit(mid,edge.y+height/2,(right-left)*height,inside);
+      if (height>0) visit(mid,edge.y+height/2,(right-left)*height,inside,left,right,edge.y,crossing[j+1]!.y);
     }
   }
   return true;

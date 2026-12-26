@@ -67,7 +67,7 @@ it("authenticates the selected floor and saves only a matching same-frame snapsh
     expect(fetchMock).not.toHaveBeenCalled();
     await send({ type: "CAD_READY" });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/projects/p/cad-dxf/floor-1",
+      "/api/projects/p/cad-dxf/floor-1?expectedVersion=1",
       expect.objectContaining({
         credentials: "include",
         headers: { Authorization: "Bearer session-for-test" },
@@ -109,7 +109,7 @@ it("authenticates the selected floor and saves only a matching same-frame snapsh
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await send(reply);
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/projects/p/cad-dxf/floor-1",
+      "/api/projects/p/cad-dxf/floor-1?expectedVersion=1",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({ dxfText: "edited", baseRevision: "r1" }),

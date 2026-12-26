@@ -127,6 +127,14 @@ describe('Vanto Consultant Construction Drawing Pack PDF (Sheets S-01 to S-04)',
       }
 
       const txt = await extractPdfAsciiText(bytes);
+      const { staircaseZBeam: beam, foldedStaircase: stair } = pack.slabAndStaircaseSheet;
+      expect(txt).toContain(`Z-Beam ${beam.widthMm} x ${beam.waistDepthMm} mm`);
+      expect(txt).toContain(`Knee anchorage ${beam.kneeLoopAnchorageMm} mm`);
+      expect(txt).toContain(beam.stirrupAtKneeSpec);
+      expect(txt).toContain(beam.stirrupMidspanSpec);
+      expect(txt).toContain(`Folded stair waist: ${stair.waistThicknessMm} mm`);
+      expect(txt).toContain(stair.foldedStepStirrupSpec);
+      expect(txt).not.toMatch(/undefined|NaN/);
       expect(txt).toContain('VANTO STRUCTURAL CONSULTING DRAWINGS');
       expect(txt).toContain('SHEET S-01 OF S-04');
       expect(txt).toContain('SHEET S-02 OF S-04');
@@ -199,6 +207,183 @@ describe('Vanto Consultant Construction Drawing Pack PDF (Sheets S-01 to S-04)',
       const postBytes = new Uint8Array(await postRes.arrayBuffer());
       const loaded = await PDFDocument.load(postBytes);
       expect(loaded.getPageCount()).toBe(4);
+    }, 20_000);
+  });
+
+  it('S-02 draws beams and supporting columns for the declared level (reopened PDF vectors match Floor 1, reject Floor-0-only columns)', async () => {
+    const projectId = 'proj-s02-setback-parity';
+    const base = createBuilding({
+      projectId,
+      name: 'Two-Storey Stepped Offset Parity',
+      site: { plotWidth: 22_000, plotDepth: 16_000, roadFacing: Direction.South },
+      floors: [
+        {
+          buildingId: projectId,
+          level: 0,
+          floorHeight: 3000,
+          name: 'Stilt Ground',
+          floorUse: 'STILT_PARKING',
+          boundary: { points: [{ x: 0, y: 0 }, { x: 18_000, y: 0 }, { x: 18_000, y: 12_000 }, { x: 0, y: 12_000 }] },
+        },
+        {
+          buildingId: projectId,
+          level: 1,
+          floorHeight: 3000,
+          name: 'First Upper',
+          floorUse: 'RESIDENTIAL',
+          // Stepped back at x=12000 so (18000,0), (18000,6000), (18000,12000) exist ONLY on Floor 0!
+          boundary: { points: [{ x: 0, y: 0 }, { x: 12_000, y: 0 }, { x: 12_000, y: 12_000 }, { x: 0, y: 12_000 }] },
+        },
+      ],
     });
+
+    const bld = {
+      ...base,
+      floors: [
+        {
+          ...base.floors[0]!,
+          rooms: [createRoom({ floorId: base.floors[0]!.id, type: RoomType.Parking, name: 'Stilt Podium', x: 0, y: 0, width: 18_000, height: 12_000 })],
+          columns: [0, 6000, 12_000, 18_000].flatMap((x, ix) =>
+            [0, 6000, 12_000].map((y, iy) => ({
+              id: `c0_${ix}_${iy}`,
+              floorId: base.floors[0]!.id,
+              position: { x, y },
+              width: 350,
+              depth: 350,
+              shape: ColumnShape.Rectangular,
+              isStructural: true,
+            })),
+          ),
+        },
+        {
+          ...base.floors[1]!,
+          rooms: [createRoom({ floorId: base.floors[1]!.id, type: RoomType.Living, name: 'Upper Residence', x: 0, y: 0, width: 12_000, height: 12_000 })],
+          columns: [0, 6000, 12_000].flatMap((x, ix) =>
+            [0, 6000, 12_000].map((y, iy) => ({
+              id: `c1_${ix}_${iy}`,
+              floorId: base.floors[1]!.id,
+              position: { x, y },
+              width: 350,
+              depth: 350,
+              shape: ColumnShape.Rectangular,
+              isStructural: true,
+            })),
+          ),
+        },
+      ],
+    };
+
+    const derived = buildingToFrame(bld, {
+      designCode: 'IS_456_2000',
+      seismicZone: 'III',
+      concreteGrade: 'M30',
+      steelGrade: 'Fe500',
+    });
+    const analysis = await analyzeFrame(derived.frame, 'builtin-fea');
+    const evaluation = evaluateStructuralDesign(derived, analysis);
+    const pack = evaluation.consultantDrawingPack!;
+
+    // Precondition: Floor 0 has 12 columns (up to x=18000) while Floor 1 has 9 columns (up to x=12000)
+    const floor0Cols = evaluation.columns.filter(c => c.floorIndex === 0);
+    const floor1Cols = evaluation.columns.filter(c => c.floorIndex === 1);
+    const floor1Beams = evaluation.beams.filter(b => b.floorIndex === 1);
+    expect(floor0Cols).toHaveLength(12);
+    expect(floor1Cols).toHaveLength(9);
+    expect(pack.plinthAndFloorBeamSheet.declaredFloorIndex).toBe(1);
+    expect(pack.plinthAndFloorBeamSheet.declaredStoryName).toBe('First Upper');
+
+    const pdfBytes = await renderConsultantConstructionPdf({
+      ...analysis, ...evaluation, revision: 'rev-test',
+      columnsAnalyzed: evaluation.columns.length, beamsAnalyzed: evaluation.beams.length,
+      shearWallsAnalyzed: evaluation.shearWalls.length, designStatus: 'PRELIMINARY_CODE_CHECKED',
+    }, bld.name, pack);
+    const reopened = await PDFDocument.load(pdfBytes);
+    expect(reopened.getPageCount()).toBe(4);
+
+    // Extract decoded PDF operator stream specifically for Sheet S-02 (Page 2, index 1)
+    const s02Page = reopened.getPages()[1]!;
+    const contents = s02Page.node.Contents();
+    const refs = contents && 'asArray' in contents ? contents.asArray() : contents ? [contents] : [];
+    let s02Ops = '';
+    for (const ref of refs) {
+      const obj = reopened.context.lookup(ref);
+      if (obj instanceof PDFRawStream) {
+        let rawBuf = Buffer.from(obj.contents);
+        try {
+          rawBuf = Buffer.from(inflateSync(rawBuf));
+        } catch {
+          // uncompressed stream
+        }
+        s02Ops += rawBuf.toString('latin1') + '\n';
+      }
+    }
+    const decodedText =
+      s02Ops +
+      '\n' +
+      s02Ops.replace(/<([0-9A-Fa-f]{2,})>/g, (_, hex: string) =>
+        hex.length % 2 === 0 ? Buffer.from(hex, 'hex').toString('latin1') : hex,
+      );
+    expect(decodedText).toContain('FIRST UPPER (L2)');
+
+    // Box 1 in renderSheetS02 covers x in [34, 524], y in [298, 808].
+    // pdf-lib emits drawRectangle as a translation `1 0 0 1 x y cm` followed by `0 0 m 0 8 l 8 8 l 8 0 l h f`.
+    const colCentersPdf: Array<{ cx: number; cy: number }> = [];
+    const rectRegex = /0\.08 0\.11 0\.16 rg[\s\S]{0,120}?1 0 0 1 (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) cm[\s\S]{0,120}?0 0 m\s+0 8 l\s+8 8 l\s+8 0 l\s+h\s+f/g;
+    for (const match of s02Ops.matchAll(rectRegex)) {
+      const rx = Number(match[1]);
+      const ry = Number(match[2]);
+      if (rx >= 34 && rx <= 524 && ry >= 298 && ry <= 808) {
+        colCentersPdf.push({ cx: rx + 4, cy: ry + 4 });
+      }
+    }
+    expect(colCentersPdf).toHaveLength(floor1Cols.length);
+
+    // Invert PDF coordinates back to model mm directly from drawn beam span extents (Floor 1 beams cover [0..12000] x [0..12000])
+    const colXsPdf = colCentersPdf.map(p => p.cx);
+    const colYsPdf = colCentersPdf.map(p => p.cy);
+    const pdfMinX = Math.min(...colXsPdf);
+    const pdfMaxX = Math.max(...colXsPdf);
+    const pdfMinY = Math.min(...colYsPdf);
+    const pdfMaxY = Math.max(...colYsPdf);
+    // Floor 1 columns span 12000 x 12000 (aspect 1:1); if Floor 0 columns (18000 x 12000) were wrongly drawn, count would be 12 & aspect 1.5!
+    const pdfSpanX = pdfMaxX - pdfMinX;
+    const pdfSpanY = pdfMaxY - pdfMinY;
+    expect(pdfSpanX / pdfSpanY).toBeCloseTo(1.0, 2);
+
+    // Compute exact scale from Floor 1 beam segments inside Box 1 (`2.2 w ... x1 y1 m (x1 y1 m )? x2 y2 l S`)
+    const beamPtsPdf: Array<{ x: number; y: number }> = [];
+    const lineRegex = /2\.2 w[\s\S]{0,60}?(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+m\s+(?:-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+m\s+)?(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+l\s+S/g;
+    for (const m of s02Ops.matchAll(lineRegex)) {
+      const x1 = Number(m[1]), y1 = Number(m[2]), x2 = Number(m[3]), y2 = Number(m[4]);
+      if (x1 > 40 && x1 < 518 && x2 > 40 && x2 < 518 && y1 > 304 && y1 < 785 && y2 > 304 && y2 < 785) {
+        beamPtsPdf.push({ x: x1, y: y1 }, { x: x2, y: y2 });
+      }
+    }
+    const bMinX = Math.min(...beamPtsPdf.map(p => p.x));
+    const bMaxX = Math.max(...beamPtsPdf.map(p => p.x));
+    const bMinY = Math.min(...beamPtsPdf.map(p => p.y));
+    const bMaxY = Math.max(...beamPtsPdf.map(p => p.y));
+    const solverBMinX = Math.min(...floor1Beams.flatMap(b => [b.startMm[0], b.endMm[0]]));
+    const solverBMaxX = Math.max(...floor1Beams.flatMap(b => [b.startMm[0], b.endMm[0]]));
+    const solverBMinY = Math.min(...floor1Beams.flatMap(b => [b.startMm[1], b.endMm[1]]));
+    const solverBMaxY = Math.max(...floor1Beams.flatMap(b => [b.startMm[1], b.endMm[1]]));
+    const scaleX = (bMaxX - bMinX) / (solverBMaxX - solverBMinX);
+    const scaleY = (bMaxY - bMinY) / (solverBMaxY - solverBMinY);
+
+    const recoveredModelCols = colCentersPdf.map(p => ({
+      xMm: Math.round(solverBMinX + (p.cx - bMinX) / scaleX),
+      yMm: Math.round(solverBMinY + (p.cy - bMinY) / scaleY),
+    }));
+
+    for (const expectedCol of floor1Cols) {
+      const match = recoveredModelCols.find(
+        rc => Math.abs(rc.xMm - expectedCol.xMm) <= 5 && Math.abs(rc.yMm - expectedCol.yMm) <= 5,
+      );
+      expect(match).toBeDefined();
+    }
+    // Verify Floor-0-only column positions (x = 18000) are NOT drawn on Floor 1 sheet S-02
+    for (const rc of recoveredModelCols) {
+      expect(rc.xMm).toBeLessThanOrEqual(12_005);
+    }
   });
 });

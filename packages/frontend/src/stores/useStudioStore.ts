@@ -1,3 +1,4 @@
+import { apartmentInputs } from '../services/flat-areas';
 import type { InterFlatOtsMode, FlatOrientationMode, BalconyGeometry } from '@ai-floor-planner/core';
 import { resolveIntakePlot } from '../services/intake-plot';
 import { useSyncExternalStore } from 'react';
@@ -37,12 +38,20 @@ export type ArgonWorkspaceId =
 
 export type BhkType = '1BHK' | '2BHK' | '3BHK' | '4BHK';
 
+export function wizardRoofRiseM(wizard: WizardState) {
+  const stilt = wizard.coordinateStilt && wizard.areaMode !== 'auto_built_up'
+    ? wizard.structuralStiltHeightMm ?? 3150
+    : wizard.parkingConfig?.clearParkingHeightMm ?? 3150;
+  return (wizard.floorsCount * (wizard.typicalFloorHeightMm ?? 3150) + (wizard.hasStiltParking ? stilt : 0)) / 1000;
+}
+
 export interface WizardState {
   authorityType?: AuthorityType | '';
   congestionZone?: CongestionZone | '';
   projectName: string;
   plotWidthM: number;
   plotDepthM: number;
+  parcel?: import('@ai-floor-planner/core').CanonicalParcelInput;
   roadWidthM: number;
   roadFacing: 'North' | 'East' | 'South' | 'West';
   frontSetbackM: number;
@@ -58,7 +67,7 @@ export interface WizardState {
   plotLengthUnit?: 'm' | 'ft';
   floorsCount: number;
   hasStiltParking: boolean;
-  flatsPerFloor: 2 | 3 | 4 | 6;
+  flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6;
   buildingShape: BuildingShape;
   buildingShapeExplicit?: boolean;
   bhkCounts: Record<BhkType, number>;
@@ -66,6 +75,16 @@ export interface WizardState {
   includeWindowChajjas: boolean;
   staggeredBalconies: boolean;
   areaMode?: ReraAreaMode;
+  sizingStrategy?: import('@ai-floor-planner/core').SizingStrategy;
+  sizingTolerancePct?: number;
+  spaceUsePreference?: import('@ai-floor-planner/core').SpaceUsePreference;
+  efficiency?: import('@ai-floor-planner/core').MultiSheetApartmentConfig['efficiency'];
+  coordinateStilt?: boolean;
+  structuralStiltHeightMm?: number;
+  typicalFloorHeightMm?: number;
+  includeUtilityBalcony?: boolean;
+  parkingFactorCategory?: import('@ai-floor-planner/core').RegulatoryContextInput['parkingFactorCategory'];
+  targetsByFlat?: Record<string, import('@ai-floor-planner/core').UnitAreaInput>;
   customAreaConfig?: CustomReraAreaConfig;
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
@@ -370,7 +389,7 @@ export const studioStoreActions = {
     emitChange();
   },
 
-  setFlatsPerFloor(flatsPerFloor: 2 | 3 | 4 | 6) {
+  setFlatsPerFloor(flatsPerFloor: 1 | 2 | 3 | 4 | 5 | 6) {
     storeState = {
       ...storeState,
       wizard: syncWizardPrompt({ ...storeState.wizard, flatsPerFloor }),
@@ -452,8 +471,12 @@ export const studioStoreActions = {
     studioStoreActions.resetWizard();
   },
 
-  getProjectSetupWizardData(): ProjectSetupWizardData {
-    const { wizard } = storeState;
+  getProjectSetupWizardData(preview?: Partial<WizardState>): ProjectSetupWizardData {
+    // Preview a candidate without saving it or overwriting the active brief.
+    const merged = {...storeState.wizard,...preview};
+    const wizard = preview ? syncWizardPrompt(preview.buildingShape
+      ? applyBuildingShapeToWizard(merged,preview.buildingShape) : merged) : storeState.wizard;
+    const summary = composeArchitecturalBriefFromWizard({ ...wizard, selectedClauses: [] });
     const bhkMixArray: ProjectSetupWizardData['bhkMix'] = [];
 
     (['1BHK', '2BHK', '3BHK', '4BHK'] as const).forEach((type) => {
@@ -473,6 +496,7 @@ export const studioStoreActions = {
       projectName: wizard.projectName,
       plotWidthM: wizard.plotWidthM,
       plotDepthM: wizard.plotDepthM,
+      ...(wizard.parcel ? { parcel: wizard.parcel } : {}),
       roadWidthM: wizard.roadWidthM,
       roadFacing: wizard.roadFacing,
       frontSetbackM: wizard.frontSetbackM,
@@ -493,6 +517,18 @@ export const studioStoreActions = {
       includeStudyRoom: wizard.includeStudyRoom ?? false,
       includeSeparateDining: wizard.includeSeparateDining,
       areaMode: wizard.areaMode ?? 'auto_built_up',
+      ...(wizard.sizingStrategy ? { sizingStrategy: wizard.sizingStrategy } : {}),
+      ...(wizard.sizingTolerancePct !== undefined ? { sizingTolerancePct: wizard.sizingTolerancePct } : {}),
+      ...(wizard.spaceUsePreference ? { spaceUsePreference: wizard.spaceUsePreference } : {}),
+      areaContractVersion: 1,
+      efficiency: wizard.areaMode === 'auto_built_up' ? undefined : wizard.efficiency,
+      coordinateStilt: wizard.areaMode!=='auto_built_up' && wizard.coordinateStilt,
+      structuralStiltHeightMm: wizard.structuralStiltHeightMm,
+      typicalFloorHeightMm: wizard.typicalFloorHeightMm,
+      includeUtilityBalcony: wizard.includeUtilityBalcony,
+      parkingFactorCategory: wizard.parkingFactorCategory,
+      ...(wizard.areaMode === 'specified_unit_areas'
+        ? { apartmentTargets: apartmentInputs(wizard).map(row => row.input) } : {}),
       customAreaConfig: wizard.customAreaConfig ?? DEFAULT_WIZARD_STATE.customAreaConfig,
       cornerWindowStyle: wizard.cornerWindowStyle ?? 'none',
       cornerWindowRoomPriority: wizard.cornerWindowRoomPriority ?? 'bedrooms_first',
@@ -510,6 +546,7 @@ export const studioStoreActions = {
           }
         : undefined,
       aiPrompt: wizard.aiPrompt,
+      ...(wizard.aiPrompt.startsWith(summary) ? { generatedSummary: summary } : {}),
       referenceSketchName: wizard.referenceSketchName,
       referenceImage: wizard.referenceImage,
     };
@@ -539,7 +576,7 @@ export function useStudioStore() {
   const buildableFootprintM2 = Math.round(buildableWidthM * buildableDepthM * 100) / 100;
   const buildableFootprintSqFt = Math.round(buildableFootprintM2 * 10.7639);
   const groundCoveragePct = plotAreaM2 > 0 ? Math.round((buildableFootprintM2 / plotAreaM2) * 100) : 0;
-  const estimatedBuildingHeightM = Math.round((wizard.floorsCount + (wizard.hasStiltParking ? 1 : 0)) * 3.15 * 10) / 10;
+  const estimatedBuildingHeightM = wizardRoofRiseM(wizard);
   const totalSelectedFlats = Object.values(wizard.bhkCounts).reduce((a, b) => a + b, 0);
   const isBhkMixValid = totalSelectedFlats === wizard.flatsPerFloor;
   const remainingFlatsToAssign = wizard.flatsPerFloor - totalSelectedFlats;

@@ -62,6 +62,8 @@ export {
   DeleteEntityCommand,
   BatchCommand,
   ReplaceBuildingCommand,
+  UpdateWallGeometryCommand,
+  type WallGeometryPatch,
   UpdateSiteCommand,
   UpdateRegulatoryContextCommand,
   type UpdateSiteParams,

@@ -357,6 +357,35 @@ function computeRoomMapAndStats(
   return { roomMap, stats };
 }
 
+type SheetScene = NonNullable<ReturnType<typeof compile>['scene']>;
+
+// ArchLang's fluid SVG scales text with the longest wall span. On a wide apartment
+// floor its labels can exceed entire rooms. Estimate text bounds in drawing units
+// to compare layouts, including wrapped room names and vertical dimension chains.
+function inspectLabels(scene: SheetScene) {
+  const counts = new Map<string, number>();
+  const boxes = scene.nodes.flatMap(({ layer, prim }) => {
+    if (prim.t !== 'text' || (layer !== 'labels' && layer !== 'dims')) return [];
+    const key = layer + '/' + prim.value;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const lines = prim.block?.lines ?? [prim.value];
+    const width = Math.max(...lines.map(line => line.length)) * prim.size * 0.6;
+    const height = prim.size + (lines.length - 1) * (prim.block?.pitch ?? 0);
+    const angle = (prim.rotate ?? 0) * Math.PI / 180;
+    const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+    const dx = (width * cos + height * sin) / 2;
+    const dy = (height * cos + width * sin) / 2;
+    return [{ left: prim.at.x - dx, right: prim.at.x + dx, top: prim.at.y - dy, bottom: prim.at.y + dy }];
+  }).sort((a,b) => a.left - b.left);
+  let overlaps = 0;
+  boxes.forEach((box, i) => {
+    for (let j = i + 1; j < boxes.length && boxes[j]!.left < box.right; j++) {
+      if (boxes[j]!.top < box.bottom && box.top < boxes[j]!.bottom) overlaps++;
+    }
+  });
+  return { counts, overlaps };
+}
+
 /**
  * Compiles a selected canonical floor with ArchLang synchronously entirely in-process (zero subprocesses),
  * supporting optional auto-furnishing, circulation overlay, auto-dimensions, and DXF generation.
@@ -391,7 +420,34 @@ export function compileCanonicalFloorWithArchLang(
     compileOptions.overlays = ['circulation'];
   }
 
-  const compileRes = compile(source, compileOptions);
+  let compileRes = compile(source, compileOptions);
+  if (compileRes.scene && !compileRes.scene.sheet) {
+    const original = inspectLabels(compileRes.scene);
+    if (original.overlaps) {
+      // Try at most two adjacent scales. Recheck the paper fit and every label.
+      // Leave margins for the dimension bands and let ArchLang confirm the fit.
+      const { minX, minY, maxX, maxY } = compileRes.scene.bounds;
+      const w = maxX - minX, h = maxY - minY;
+      const paper = w >= h ? 'landscape' : 'portrait';
+      const denom = Math.ceil(Math.max(10, Math.max(w, h) / 1100, Math.min(w, h) / 730));
+      const unscaled = source;
+      let remaining = original.overlaps;
+      for (const scale of [denom, denom - 1]) {
+        if (scale < 10 || remaining === 0) break;
+        const scaledSource = unscaled.replace(/^(\s*units mm)$/m, `$1\n  paper A0 ${paper}\n  scale 1:${scale}`);
+        const scaled = compile(scaledSource, compileOptions);
+        if (!scaled.scene?.sheet?.fits || !scaled.scene.sheet.drawingFits || scaled.errors.length) continue;
+        const candidate = inspectLabels(scaled.scene);
+        if (candidate.overlaps < remaining &&
+            Array.from(original.counts).every(([key, count]) => (candidate.counts.get(key) ?? 0) >= count)) {
+          source = scaledSource;
+          compileRes = scaled;
+          remaining = candidate.overlaps;
+        }
+      }
+      if (remaining) warnings.push(`Review annotation spacing. ${remaining} text ${remaining === 1 ? 'pair' : 'pairs'} may overlap on this sheet.`);
+    }
+  }
   const validation = validateArchLang(source);
 
   let dxf: string | undefined;

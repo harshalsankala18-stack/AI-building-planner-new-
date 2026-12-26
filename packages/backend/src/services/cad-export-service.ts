@@ -16,8 +16,22 @@ import {
   RoomType,
   DoorType,
 } from '@ai-floor-planner/core';
-import { AnnotationLayout, roomAnnotation, polygonCentroid, canonicalStairSolids } from '@ai-floor-planner/geometry-engine';
+import {
+  AnnotationLayout,
+  roomAnnotation,
+  polygonBoundingBox,
+  polygonCentroid,
+  canonicalStairSolids,
+  deriveUnifiedStructuralFrame,
+  orientedColumnCorners,
+} from '@ai-floor-planner/geometry-engine';
 import { selectExportFloors, resolveExportScope, ExportError } from './export-selection.js';
+import { computeSiteSetbackPolygons } from './site-setback-geometry.js';
+import {
+  assessStatutorySetbacks,
+  summarizeStatutorySetbacksForCad,
+  type StatutorySetbackAssessment,
+} from './statutory-setback-service.js';
 import { verifyCadArtifact } from './artifact-verifier.js';
 import { createHash } from 'node:crypto';
 
@@ -123,6 +137,7 @@ const ARCHITECTURAL_LAYERS: readonly LayerSpec[] = [
   { name: 'A-ANNO', colorIndex: 7, lineWeight: acad.LineWeightType.W25, description: 'Drawing annotations, border, and title block' },
   { name: 'A-HATCH', colorIndex: 8, lineWeight: acad.LineWeightType.W9, description: 'Material hatch patterns and fills' },
   { name: 'SITE', colorIndex: 3, lineWeight: acad.LineWeightType.W35, description: 'Site plot boundary, setbacks, and landscape' },
+  { name: 'A-SITE-STATUTORY', colorIndex: 1, lineWeight: acad.LineWeightType.W25, description: 'Calculated statutory setback envelope (separate from declared SITE setbacks)' },
   { name: 'A-SITE-BLDG', colorIndex: 3, lineWeight: acad.LineWeightType.W35, description: 'Site building footprint' },
   { name: 'A-SITE-ROAD', colorIndex: 8, lineWeight: acad.LineWeightType.W25, description: 'Roadways, driveways, and circulation' },
   { name: 'A-SITE-PARK', colorIndex: 4, lineWeight: acad.LineWeightType.W20, description: 'Vehicle parking bays and aisles' },
@@ -375,11 +390,17 @@ export class CadExportService {
 
     // 6. Export Site Plan if requested or in complete project scope
     const shouldRenderSite = (isSiteOnly || includeSite || scope === 'complete_project') && !!building.site;
+    const statutorySetbackAssessment =
+      shouldRenderSite && building.site ? assessStatutorySetbacks(building) : null;
     if (shouldRenderSite && building.site) {
-      const siteWidth = building.site.plotWidth || 30000;
+      const boundaryPts = building.site.plotBoundary?.points ?? [];
+      const boundaryBox = boundaryPts.length >= 3 ? polygonBoundingBox({ points: boundaryPts }) : null;
+      const declaredWidth = building.site.plotWidth || 30000;
+      const siteSheetWidth = Math.max(declaredWidth, boundaryBox ? boundaryBox.x + boundaryBox.width : 0, 20000);
       this.renderSitePlan(
         getLayer,
         building.site,
+        statutorySetbackAssessment,
         currentOffsetX,
         0,
         addSanitizedPolyline,
@@ -388,17 +409,30 @@ export class CadExportService {
       );
 
       // Sheet 01 Label underneath site plan
-      const labelX = currentOffsetX + (siteWidth / 2);
+      const labelX = currentOffsetX + (declaredWidth / 2);
       const labelY = -1200;
       addSanitizedText('SHEET 01: SITE & PLOT ALLOTMENT PLAN', labelX, labelY, 350, getLayer('A-TEXT'));
 
-      currentOffsetX += Math.max(siteWidth, 20000) + floorSpacing;
+      currentOffsetX += siteSheetWidth + floorSpacing;
     }
 
-    // 7. Project only the selected canonical floors; never reconstruct missing entities.
+    // 7. Project only the selected canonical floors; sync structural views to unified structural framing.
+    const useUnifiedStructural =
+      options.drawingKind === 'STRUCTURAL' &&
+      building.floors.some(
+        (f) => (f.columns?.length ?? 0) >= 4 || (f.beams?.length ?? 0) >= 4 || (f.rooms?.length ?? 0) >= 2,
+      );
+    const unifiedStructural = useUnifiedStructural ? deriveUnifiedStructuralFrame(building) : undefined;
     for (let fIdx = 0; fIdx < floorsToExport.length; fIdx++) {
       const rawFloor = floorsToExport[fIdx]!;
-      const floor = rawFloor;
+      const resolvedFrame = unifiedStructural?.byFloorId.get(rawFloor.id);
+      const floor = resolvedFrame
+        ? {
+            ...rawFloor,
+            columns: resolvedFrame.columns,
+            beams: resolvedFrame.beams,
+          }
+        : rawFloor;
 
       const safeFloorName = floor.name ? floor.name : `Floor_${String(floor.level ?? fIdx + 1).padStart(2, '0')}`;
       exportedFloorNames.push(safeFloorName);
@@ -537,7 +571,12 @@ export class CadExportService {
     }
 
     const validation: CadExportValidation = {
-      sourceChecks: verified.checks,
+      sourceChecks: statutorySetbackAssessment
+        ? {
+            ...verified.checks,
+            statutorySetbacks: summarizeStatutorySetbacksForCad(statutorySetbackAssessment),
+          }
+        : verified.checks,
       isValid: verified.isValid,
       format: format === 'dwg' ? 'DWG' : 'DXF',
       magic,
@@ -1065,21 +1104,34 @@ export class CadExportService {
       if (col.shape === 'circular') {
         addSanitizedCircle(cx, cy, halfW, colLayer);
       } else {
-        addSanitizedPolyline([
-          { x: cx - halfW, y: cy - halfD },
-          { x: cx + halfW, y: cy - halfD },
-          { x: cx + halfW, y: cy + halfD },
-          { x: cx - halfW, y: cy + halfD },
-        ], colLayer, true);
+        const colPts = col.orientationDeg
+          ? orientedColumnCorners(col.position.x, col.position.y, cw, cd, col.orientationDeg).map((pt) => ({
+              x: toCadX(pt.x),
+              y: toCadY(pt.y),
+            }))
+          : [
+              { x: cx - halfW, y: cy - halfD },
+              { x: cx + halfW, y: cy - halfD },
+              { x: cx + halfW, y: cy + halfD },
+              { x: cx - halfW, y: cy + halfD },
+            ];
+        for (const p of colPts) trackPoint(p.x, p.y);
+        addSanitizedPolyline(colPts, colLayer, true);
       }
 
       if (options.includeHatches !== false) {
-        this.addPolylineHatch(doc, getLayer('A-HATCH'), [
-          { x: cx - halfW, y: cy - halfD },
-          { x: cx + halfW, y: cy - halfD },
-          { x: cx + halfW, y: cy + halfD },
-          { x: cx - halfW, y: cy + halfD },
-        ]);
+        const hatchPts = col.orientationDeg
+          ? orientedColumnCorners(col.position.x, col.position.y, cw, cd, col.orientationDeg).map((pt) => ({
+              x: toCadX(pt.x),
+              y: toCadY(pt.y),
+            }))
+          : [
+              { x: cx - halfW, y: cy - halfD },
+              { x: cx + halfW, y: cy - halfD },
+              { x: cx + halfW, y: cy + halfD },
+              { x: cx - halfW, y: cy + halfD },
+            ];
+        this.addPolylineHatch(doc, getLayer('A-HATCH'), hatchPts);
       }
 
       // Task 8: On Sheet 03 (Architectural floor plan), HIDE C1..CN tags!
@@ -1319,6 +1371,7 @@ export class CadExportService {
   private renderSitePlan(
     getLayer: (name: string) => acad.Layer,
     site: Site,
+    statutorySetbackAssessment: StatutorySetbackAssessment | null,
     offsetX: number,
     offsetY: number,
     addSanitizedPolyline: (points: Array<{ x: number; y: number }>, layer: acad.Layer, isClosed?: boolean) => void,
@@ -1326,34 +1379,57 @@ export class CadExportService {
     addSanitizedText: (value: string, x: number, y: number, height: number, layer: acad.Layer, alignCenter?: boolean) => void,
   ): void {
     const siteLayer = getLayer('SITE');
-    const siteWidth = site.plotWidth || 30000;
-    const siteDepth = site.plotDepth || 25000;
+    const boundaryPts = site.plotBoundary?.points ?? [];
+    const boundaryBox = boundaryPts.length >= 3 ? polygonBoundingBox({ points: boundaryPts }) : null;
+    const siteWidth = site.plotWidth || (boundaryBox?.width || 30000);
+    const siteDepth = site.plotDepth || (boundaryBox ? boundaryBox.y + boundaryBox.height : 25000);
 
     const toSiteCadX = (x: number) => x + offsetX;
     const toSiteCadY = (y: number) => (siteDepth - y) + offsetY;
 
-    // 1. Plot boundary on SITE and A-SITE-BLDG
-    if (site.plotBoundary?.points && site.plotBoundary.points.length > 2) {
-      const cadPts = site.plotBoundary.points.map(pt => ({
+    // 1. Plot boundary on SITE
+    if (boundaryPts.length > 2) {
+      const cadPts = boundaryPts.map(pt => ({
         x: toSiteCadX(pt.x),
         y: toSiteCadY(pt.y),
       }));
       addSanitizedPolyline(cadPts, siteLayer, true);
     }
 
-    // Setback offset polyline on SITE
-    if (site.setbacks) {
-      const sbX1 = toSiteCadX(site.setbacks.left || 0);
-      const sbY1 = toSiteCadY(siteDepth - (site.setbacks.rear || 0)); // bottom in CAD
-      const sbX2 = toSiteCadX(siteWidth - (site.setbacks.right || 0));
-      const sbY2 = toSiteCadY(site.setbacks.front || 0); // top in CAD
-      if (sbX2 > sbX1 && sbY2 > sbY1) {
-        addSanitizedPolyline([
-          { x: sbX1, y: sbY1 },
-          { x: sbX2, y: sbY1 },
-          { x: sbX2, y: sbY2 },
-          { x: sbX1, y: sbY2 },
-        ], siteLayer, true);
+    // Setback offset polyline(s) on SITE derived from canonical parcel vertices & road-facing margins
+    if (site.setbacks && boundaryPts.length > 2) {
+      const setbackRings = computeSiteSetbackPolygons(
+        { points: boundaryPts },
+        site.setbacks,
+        site.roadFacing ?? ('north' as Site['roadFacing']),
+      );
+      for (const ring of setbackRings) {
+        addSanitizedPolyline(
+          ring.map(pt => ({
+            x: toSiteCadX(pt.x),
+            y: toSiteCadY(pt.y),
+          })),
+          siteLayer,
+          true,
+        );
+      }
+    }
+
+    // Statutory setback envelope on dedicated A-SITE-STATUTORY layer (separate from user-declared SITE offsets)
+    if (
+      statutorySetbackAssessment?.status === 'ASSESSED' &&
+      statutorySetbackAssessment.outlines.statutorySetbackPolygons.length > 0
+    ) {
+      const statutoryLayer = getLayer('A-SITE-STATUTORY');
+      for (const ring of statutorySetbackAssessment.outlines.statutorySetbackPolygons) {
+        addSanitizedPolyline(
+          ring.map(pt => ({
+            x: toSiteCadX(pt.x),
+            y: toSiteCadY(pt.y),
+          })),
+          statutoryLayer,
+          true,
+        );
       }
     }
 

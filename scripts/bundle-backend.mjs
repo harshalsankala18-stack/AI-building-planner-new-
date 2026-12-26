@@ -14,7 +14,7 @@
  *   node scripts/bundle-backend.mjs --run  # build, then start the server
  */
 import { createRequire } from 'node:module';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -101,11 +101,34 @@ for (const qSrc of quickjsWasmCandidates) {
   }
 }
 
+// Colocate PBR furniture GLBs alongside dist-server/server.cjs for packaged headless Blender export
+const furnitureSrcCandidates = [
+  path.join(root, 'packages', 'pascal-studio', 'public', 'assets', 'furniture'),
+  path.join(root, 'packages', 'frontend', 'dist', 'pascal-studio', 'assets', 'furniture'),
+];
+for (const fDir of furnitureSrcCandidates) {
+  if (!existsSync(fDir)) continue;
+  const targetDir = path.join(backend, 'dist-server', 'assets', 'furniture');
+  mkdirSync(targetDir, { recursive: true });
+  let copied = 0;
+  for (const name of readdirSync(fDir)) {
+    if (name.toLowerCase().endsWith('.glb')) {
+      copyFileSync(path.join(fDir, name), path.join(targetDir, name));
+      copied++;
+    }
+  }
+  console.log(`Colocated ${copied} furniture GLBs into packages/backend/dist-server/assets/furniture`);
+  break;
+}
+
 if (process.argv.includes('--run')) {
   const { fork } = await import('node:child_process');
   const envFile = path.join(root, '.env');
   fork(path.join(backend, 'dist-server', 'server.cjs'), {
     stdio: 'inherit',
+    // Vite owns :3000 in development. A direct production start still honors PORT.
+    env: process.env.npm_lifecycle_event === 'dev'
+      ? { ...process.env, PORT: process.env.BACKEND_DEV_PORT || '4200' } : process.env,
     execArgv: existsSync(envFile) ? [...process.execArgv, '--env-file=' + envFile] : process.execArgv,
   });
 } else if (process.argv.includes('--worker-windows')) {

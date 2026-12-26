@@ -89,6 +89,8 @@ export interface CanonicalFurnitureItem {
   readonly widthMm: number;
   readonly depthMm: number;
   readonly rotationDeg: number;
+  /** Open portion of the shower front measured from the left of the unrotated tray. */
+  readonly showerEntry?: { readonly offsetMm: number; readonly widthMm: number };
   readonly anchorWall?: 'NORTH' | 'SOUTH' | 'EAST' | 'WEST' | 'CENTER';
   readonly layer: 'A-FURN';
   readonly styleId?: string;

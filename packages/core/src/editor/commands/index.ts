@@ -46,6 +46,7 @@ export {
 } from './batch-command';
 
 export { ReplaceBuildingCommand } from './replace-building-command';
+export { UpdateWallGeometryCommand, type WallGeometryPatch } from './wall-commands';
 export { UpdateSiteCommand, type UpdateSiteParams } from './update-site-command';
 export { AddFloorCommand, RemoveFloorCommand, type AddFloorParams } from './floor-commands';
 

@@ -1,4 +1,11 @@
 import type { ColumnSectionType, FramingSystemId } from '@ai-floor-planner/core';
+import {
+  computeInstalledCostBreakdown,
+  USD_TO_INR_RATE,
+  type MissingCostInput,
+  type RateProvenanceEntry,
+  type ResolvedInstalledCostSchedule,
+} from './installed-cost.js';
 import type {
   DerivedBuildingFrame,
   FrameShearWallMeta,
@@ -106,12 +113,17 @@ export interface PourStageSummary {
   readonly cementBags: number;
   readonly sandM3: number;
   readonly aggregateM3: number;
+  readonly materialCostInr: number;
+  readonly labourCostInr: number;
+  readonly installedCostInr: number;
   readonly estimatedCostInr: number;
   readonly estimatedCostUsd: number;
   readonly embodiedCarbonTonnes: number;
   readonly cumulativeConcreteM3: number;
   readonly cumulativeSteelMt: number;
   readonly cumulativeShutteringM2: number;
+  readonly cumulativeMaterialCostInr: number;
+  readonly cumulativeLabourCostInr: number;
   readonly cumulativeCostInr: number;
   readonly cumulativeCostUsd: number;
   readonly cumulativeCarbonTonnes: number;
@@ -123,14 +135,41 @@ export interface CostAndCarbonSummary {
   readonly concreteRatePerM3: number;
   readonly steelRatePerMt: number;
   readonly shutteringRatePerM2: number;
+  readonly concretePlacementLabourPerM3: number;
+  readonly rebarFixingLabourPerMt: number;
+  readonly shutteringLabourPerM2: number;
   readonly totalConcreteM3: number;
+  readonly totalSteelKg: number;
   readonly totalSteelMt: number;
   readonly totalShutteringM2: number;
   readonly totalCementBags: number;
   readonly totalSandM3: number;
   readonly totalAggregateM3: number;
+  readonly concreteMaterialInr: number;
+  readonly steelMaterialInr: number;
+  readonly shutteringMaterialInr: number;
+  readonly materialCostInr: number;
+  readonly concretePlacementLabourInr: number;
+  readonly rebarFixingLabourInr: number;
+  readonly shutteringLabourInr: number;
+  readonly labourCostInr: number;
+  readonly installedCostInr: number;
+  readonly installedCostUsd: number;
   readonly totalCostInr: number;
   readonly totalCostUsd: number;
+  readonly materialSharePct: number;
+  readonly labourSharePct: number;
+  readonly doubleCountingGuard: {
+    readonly noOverlapVerified: true;
+    readonly materialBasis: 'MATERIAL_SUPPLY_ONLY';
+    readonly labourBasis: 'LABOUR_INSTALLATION_ONLY';
+    readonly reconciliationDeltaInr: number;
+  };
+  readonly rateLocality: string;
+  readonly rateEffectiveDate: string;
+  readonly rateStatus: ResolvedInstalledCostSchedule['status'];
+  readonly rateProvenance: readonly RateProvenanceEntry[];
+  readonly missingInputs: readonly MissingCostInput[];
   readonly embodiedCarbonTonnes: number;
   readonly concreteCarbonKgPerM3: number;
 }
@@ -677,13 +716,20 @@ export function computePourSequenceCostAndCarbon(params: {
   beams: readonly { id: string; floorIndex: number; widthMm: number; depthMm: number; spanM: number }[];
   slabs: readonly SlabDesignResult[];
   shearWalls: readonly FrameShearWallMeta[];
-  footings: readonly { footingId: string; lengthM: number; widthM: number; depthMm: number }[];
+  footings: readonly {
+    footingId: string;
+    lengthM: number;
+    widthM: number;
+    depthMm: number;
+    profileQuantities?: { concreteM3: number; formworkM2: number };
+  }[];
   boq: {
     columnsSteelKg: number;
     beamsSteelKg: number;
     shearWallsSteelKg: number;
     slabsSteelKg: number;
     footingsSteelKg: number;
+    footingsConcreteM3?: number;
   };
 }): { pourStages: PourStageSummary[]; costAndCarbon: CostAndCarbonSummary } {
   const { derived, columns, beams, slabs, shearWalls, footings, boq } = params;
@@ -692,10 +738,24 @@ export function computePourSequenceCostAndCarbon(params: {
   const concreteCarbonKgPerM3 = Math.round(260 + (fck - 20) * 5.2); // 260..416 kg CO2e/m³
   const steelCarbonKgPerMt = 1850; // ~1.85 tCO2e / MT rebar
 
-  const usdRate = 83.5;
+  const usdRate = USD_TO_INR_RATE;
   const cRateInr = derived.currency === 'USD' ? derived.concreteRatePerM3 * usdRate : derived.concreteRatePerM3;
   const sRateInr = derived.currency === 'USD' ? derived.steelRatePerMt * usdRate : derived.steelRatePerMt;
   const shRateInr = derived.currency === 'USD' ? derived.shutteringRatePerM2 * usdRate : derived.shutteringRatePerM2;
+  const schedule: ResolvedInstalledCostSchedule = {
+    currency: derived.currency,
+    locality: derived.costRateLocality,
+    effectiveDate: derived.costRateEffectiveDate,
+    status: derived.costRateStatus,
+    concreteRatePerM3: cRateInr,
+    steelRatePerMt: sRateInr,
+    shutteringRatePerM2: shRateInr,
+    concretePlacementLabourPerM3: derived.concretePlacementLabourPerM3,
+    rebarFixingLabourPerMt: derived.rebarFixingLabourPerMt,
+    shutteringLabourPerM2: derived.shutteringLabourPerM2,
+    provenance: derived.costRateProvenance,
+    missingInputs: derived.costMissingInputs,
+  };
 
   const colVolById = new Map(derived.columns.map(c => [c.id, (c.widthMm / 1000) * (c.depthMm / 1000) * (c.lengthMm / 1000)]));
   const colLenById = new Map(derived.columns.map(c => [c.id, c.lengthMm / 1000]));
@@ -708,7 +768,11 @@ export function computePourSequenceCostAndCarbon(params: {
   const totalSwVol = Math.max(0.01, Array.from(swVolById.values()).reduce((a, b) => a + b, 0));
 
   const totalSlabVol = Math.max(0.01, slabs.reduce((s, p) => s + p.concreteM3, 0));
-  const ftgTotalVol = Math.max(0.01, footings.reduce((s, f) => s + f.lengthM * f.widthM * (f.depthMm / 1000), 0));
+  const ftgRawVol = footings.reduce(
+    (s, f) => s + (f.profileQuantities?.concreteM3 ?? f.lengthM * f.widthM * (f.depthMm / 1000)),
+    0,
+  );
+  const ftgTotalVol = Math.max(0.01, (boq.footingsConcreteM3 ?? 0) > 0 ? (boq.footingsConcreteM3 ?? 0) : ftgRawVol);
 
   const stagesDraft: Array<{
     stageIndex: number;
@@ -721,7 +785,10 @@ export function computePourSequenceCostAndCarbon(params: {
   }> = [];
 
   // Stage 0: Foundation & Footings
-  const ftgShutter = footings.reduce((s, f) => s + 2 * (f.lengthM + f.widthM) * (f.depthMm / 1000), 0);
+  const ftgShutter = footings.reduce(
+    (s, f) => s + (f.profileQuantities?.formworkM2 ?? 2 * (f.lengthM + f.widthM) * (f.depthMm / 1000)),
+    0,
+  );
   stagesDraft.push({
     stageIndex: 0,
     stageName: 'Stage 0 · Foundation & Footings',
@@ -777,6 +844,8 @@ export function computePourSequenceCostAndCarbon(params: {
   let cumConc = 0;
   let cumSteel = 0;
   let cumShut = 0;
+  let cumMaterialInr = 0;
+  let cumLabourInr = 0;
   let cumCostInr = 0;
   let cumCarbon = 0;
   let totalBags = 0;
@@ -788,13 +857,20 @@ export function computePourSequenceCostAndCarbon(params: {
     const bags = Math.round(st.concreteM3 * cementBagsPerM3);
     const sand = st.concreteM3 * 0.44;
     const agg = st.concreteM3 * 0.88;
-    const costInr = st.concreteM3 * cRateInr + steelMt * sRateInr + st.shutteringM2 * shRateInr;
+    const stageBreakdown = computeInstalledCostBreakdown({
+      concreteM3: st.concreteM3,
+      steelMt,
+      shutteringM2: st.shutteringM2,
+      schedule,
+    });
     const carbonT = (st.concreteM3 * concreteCarbonKgPerM3 + steelMt * steelCarbonKgPerMt) / 1000;
 
     cumConc += st.concreteM3;
     cumSteel += steelMt;
     cumShut += st.shutteringM2;
-    cumCostInr += costInr;
+    cumMaterialInr += stageBreakdown.materialCostInr;
+    cumLabourInr += stageBreakdown.labourCostInr;
+    cumCostInr += stageBreakdown.installedCostInr;
     cumCarbon += carbonT;
     totalBags += bags;
     totalSand += sand;
@@ -810,17 +886,29 @@ export function computePourSequenceCostAndCarbon(params: {
       cementBags: bags,
       sandM3: r2(sand),
       aggregateM3: r2(agg),
-      estimatedCostInr: Math.round(costInr),
-      estimatedCostUsd: Math.round(costInr / usdRate),
+      materialCostInr: stageBreakdown.materialCostInr,
+      labourCostInr: stageBreakdown.labourCostInr,
+      installedCostInr: stageBreakdown.installedCostInr,
+      estimatedCostInr: stageBreakdown.installedCostInr,
+      estimatedCostUsd: stageBreakdown.installedCostUsd,
       embodiedCarbonTonnes: r2(carbonT),
       cumulativeConcreteM3: r2(cumConc),
       cumulativeSteelMt: r2(cumSteel),
       cumulativeShutteringM2: r1(cumShut),
+      cumulativeMaterialCostInr: Math.round(cumMaterialInr),
+      cumulativeLabourCostInr: Math.round(cumLabourInr),
       cumulativeCostInr: Math.round(cumCostInr),
       cumulativeCostUsd: Math.round(cumCostInr / usdRate),
       cumulativeCarbonTonnes: r2(cumCarbon),
       memberIds: st.memberIds,
     };
+  });
+
+  const totalBreakdown = computeInstalledCostBreakdown({
+    concreteM3: cumConc,
+    steelMt: cumSteel,
+    shutteringM2: cumShut,
+    schedule,
   });
 
   return {
@@ -830,14 +918,36 @@ export function computePourSequenceCostAndCarbon(params: {
       concreteRatePerM3: derived.concreteRatePerM3,
       steelRatePerMt: derived.steelRatePerMt,
       shutteringRatePerM2: derived.shutteringRatePerM2,
+      concretePlacementLabourPerM3: schedule.concretePlacementLabourPerM3,
+      rebarFixingLabourPerMt: schedule.rebarFixingLabourPerMt,
+      shutteringLabourPerM2: schedule.shutteringLabourPerM2,
       totalConcreteM3: r2(cumConc),
+      totalSteelKg: totalBreakdown.quantities.steelKg,
       totalSteelMt: r2(cumSteel),
       totalShutteringM2: r1(cumShut),
       totalCementBags: totalBags,
       totalSandM3: r2(totalSand),
       totalAggregateM3: r2(totalAgg),
-      totalCostInr: Math.round(cumCostInr),
-      totalCostUsd: Math.round(cumCostInr / usdRate),
+      concreteMaterialInr: totalBreakdown.material.concreteInr,
+      steelMaterialInr: totalBreakdown.material.steelInr,
+      shutteringMaterialInr: totalBreakdown.material.shutteringInr,
+      materialCostInr: totalBreakdown.materialCostInr,
+      concretePlacementLabourInr: totalBreakdown.labour.concretePlacementInr,
+      rebarFixingLabourInr: totalBreakdown.labour.rebarFixingInr,
+      shutteringLabourInr: totalBreakdown.labour.shutteringErectionInr,
+      labourCostInr: totalBreakdown.labourCostInr,
+      installedCostInr: totalBreakdown.installedCostInr,
+      installedCostUsd: totalBreakdown.installedCostUsd,
+      totalCostInr: totalBreakdown.installedCostInr,
+      totalCostUsd: totalBreakdown.installedCostUsd,
+      materialSharePct: totalBreakdown.materialSharePct,
+      labourSharePct: totalBreakdown.labourSharePct,
+      doubleCountingGuard: totalBreakdown.doubleCountingGuard,
+      rateLocality: schedule.locality,
+      rateEffectiveDate: schedule.effectiveDate,
+      rateStatus: schedule.status,
+      rateProvenance: schedule.provenance,
+      missingInputs: schedule.missingInputs,
       embodiedCarbonTonnes: r2(cumCarbon),
       concreteCarbonKgPerM3,
     },

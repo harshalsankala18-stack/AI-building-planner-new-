@@ -1,5 +1,9 @@
 
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LocalProjectRepository } from '../persistence/project-repository.js';
 import { inflateSync } from 'node:zlib';
 import { afterEach, expect, it } from 'vitest';
 import type { Server } from 'node:http';
@@ -12,9 +16,11 @@ import { canonicalRevisionHash } from '../services/geometry-report.js';
 import { structuralExportProjects } from './fixtures/structural-export-projects.js';
 
 let server: Server | undefined;
+let output: string | undefined;
 afterEach(async () => {
   const current = server;
   if (current) await new Promise<void>(resolve => current.close(() => resolve()));
+  if (output) rmSync(output, { recursive: true, force: true });
 });
 
 it('binds frame forces and a calculation PDF to the approved input, session, and canonical revision', async () => {
@@ -63,7 +69,8 @@ it('binds frame forces and a calculation PDF to the approved input, session, and
     },
   };
 
-  const current = createBackendServer({ gemini: null });
+  output = mkdtempSync(join(tmpdir(), 'vanto-structural-route-'));
+  const current = createBackendServer({ gemini: null, repository: new LocalProjectRepository(output) });
   server = current;
   await new Promise<void>(resolve => current.listen(0, '127.0.0.1', resolve));
   const address = current.address();

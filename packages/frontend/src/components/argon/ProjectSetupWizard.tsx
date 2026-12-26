@@ -1,3 +1,4 @@
+import { areaInputIssue } from '../../services/flat-areas';
 import { ShapeFeasibilityPanel, wizardFeasibility } from './wizard/ShapeFeasibilityPanel';
 import type { InterFlatOtsMode, FlatOrientationMode, BalconyGeometry } from '@ai-floor-planner/core';
 import React from 'react';
@@ -39,6 +40,7 @@ export interface ProjectSetupWizardData {
   projectName: string;
   plotWidthM: number;
   plotDepthM: number;
+  readonly parcel?: import('@ai-floor-planner/core').CanonicalParcelInput;
   roadWidthM: number;
   roadFacing: 'North' | 'East' | 'South' | 'West';
   frontSetbackM: number;
@@ -63,6 +65,17 @@ export interface ProjectSetupWizardData {
   includeWindowChajjas?: boolean;
   staggeredBalconies?: boolean;
   areaMode?: ReraAreaMode;
+  sizingStrategy?: import('@ai-floor-planner/core').SizingStrategy;
+  sizingTolerancePct?: number;
+  spaceUsePreference?: import('@ai-floor-planner/core').SpaceUsePreference;
+  efficiency?: import('@ai-floor-planner/core').MultiSheetApartmentConfig['efficiency'];
+  coordinateStilt?: boolean;
+  structuralStiltHeightMm?: number;
+  typicalFloorHeightMm?: number;
+  includeUtilityBalcony?: boolean;
+  parkingFactorCategory?: import('@ai-floor-planner/core').RegulatoryContextInput['parkingFactorCategory'];
+  areaContractVersion?: 1;
+  apartmentTargets?: readonly import('@ai-floor-planner/core').UnitAreaInput[];
   customAreaConfig?: CustomReraAreaConfig;
   cornerWindowStyle?: CornerWindowStyle;
   cornerWindowRoomPriority?: 'bedrooms_first' | 'all_corners';
@@ -73,6 +86,8 @@ export interface ProjectSetupWizardData {
   siteConfig?: BuildingSiteConfig;
   parkingConfig?: ParkingEngineeringConfig;
   aiPrompt: string;
+  /** Generated wizard summary before any selected clauses or design notes. */
+  generatedSummary?: string;
   referenceSketchName?: string;
   referenceImage?: { name: string; mimeType: string; dataUrl: string };
 }
@@ -105,8 +120,9 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
   ];
 
   const feasibility = wizardFeasibility(wizard);
+  const areaError = areaInputIssue(wizard);
   const handleFinish = () => {
-    if (!feasibility.feasible) return;
+    if (!feasibility.feasible || areaError) return;
     const data = getProjectSetupWizardData();
     onGenerate(data);
   };
@@ -147,8 +163,13 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
         <div className="p-6 sm:p-8 flex-1 overflow-y-auto">
           {currentStep === 1 && <Stage1PlotAndSetbacks />}
           {currentStep === 2 && <Stage2FloorsAndParking />}
-          {currentStep === 3 && <Stage3FlatsAndBhkMix />}
+          {currentStep === 3 && <Stage3FlatsAndBhkMix areaError={areaError} />}
           {currentStep === 4 && <Stage4PromptAndUpload />}
+          {areaError && (currentStep === 3 || currentStep === 4) &&
+            <p id="apartment-area-error" role="alert" className="mt-3 rounded-lg border border-rose-400/50 bg-rose-400/10 p-3 text-sm text-rose-500">
+              {areaError.replace('.targetCarpetSqFt', ' · Carpet').replace('.targetBuiltUpSqFt', ' · Built-up')
+                .replace('.targetSuperBuiltUpSqFt', ' · Super built-up')}
+            </p>}
           {(currentStep === 3 || currentStep === 4) && <ShapeFeasibilityPanel result={feasibility} />}
         </div>
 
@@ -172,7 +193,7 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
                 variant="primary"
                 size="md"
                 rightIcon={<ArrowRight className="w-4 h-4" />}
-                disabled={currentStep === 3 && !isBhkMixValid}
+                disabled={(currentStep === 3 && !isBhkMixValid) || Boolean(areaError && currentStep === 3)}
                 onClick={nextStep}
               >
                 Continue to Step 0{currentStep + 1}
@@ -182,7 +203,7 @@ export const ProjectSetupWizard: React.FC<ProjectSetupWizardProps> = ({
                 variant="primary"
                 size="md"
                 leftIcon={<Sparkles className="w-4 h-4" />}
-                disabled={!isBhkMixValid || !feasibility.feasible}
+                disabled={!isBhkMixValid || !feasibility.feasible || Boolean(areaError)}
                 onClick={handleFinish}
               >
                 Generate Architectural Project
